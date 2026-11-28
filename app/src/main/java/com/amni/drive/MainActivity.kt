@@ -84,6 +84,17 @@ lifecycleScope.launch { apps = controller.apps() }
 }
 )
 } else {
+val carLive by androidx.compose.runtime.produceState(false) { while (true) { value = com.amni.drive.wire.CarLink.connected || com.amni.drive.wire.ProjectionHostService.active != null; delay(1000L) } }
+var fullDash by remember { mutableStateOf(false) }
+LaunchedEffect(carLive) { if (!carLive) fullDash = false }
+if (carLive && !fullDash) {
+com.amni.drive.ui.PhoneDriveScreen(
+apps = apps,
+onLaunch = { controller.onLaunch(it, cfg, state, passenger) },
+onFullDashboard = { fullDash = true },
+onOpenSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
+)
+} else
 androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
 Dashboard(
 apps = apps, cfg = cfg, driveState = state, passenger = passenger, theme = theme,
