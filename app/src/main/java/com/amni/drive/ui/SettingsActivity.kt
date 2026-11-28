@@ -63,7 +63,7 @@ private enum class SettingsPage(val icon: String, val title: String, val sub: St
     UPDATES("📦", "OTA & AMNI APPS", "Auto-updater · Amni-Map & suite"),
     GATE("🛡️", "DISTRACTION GATE", "Per-display · no hard locks"),
     NAV("🧭", "NAVIGATION", "Voice prompts · rerouting"),
-    AUTO("🔌", "AUTO-START", "Plug in & go · wireless & go"),
+    AUTO("🔌", "AUTO-START", "Opens when your car connects"),
     CAR("🚗", "CAR / USB", "Plug phone into factory Android Auto"),
     WIRE("⚡", "AMNI WIRE", "Audio · certs · wireless AA · sign-ins"),
     LINK("🔗", "AMNI LINK", "Phone host · Android head unit"),
@@ -98,7 +98,7 @@ class SettingsActivity : ComponentActivity() {
 private fun SettingsScreen(store: ConfigStore, themes: ThemeStore, theme: UiTheme, initialPage: SettingsPage = SettingsPage.LOOKS, paneOpenInitially: Boolean = false, onBack: () -> Unit) {
     val p = LocalAmni.current
     val ctx = LocalContext.current
-    val primaryPages = setOf(SettingsPage.LOOKS, SettingsPage.AMNI_MAP, SettingsPage.UPDATES, SettingsPage.WIRE, SettingsPage.ABOUT)
+    val primaryPages = setOf(SettingsPage.LOOKS, SettingsPage.AMNI_MAP, SettingsPage.UPDATES, SettingsPage.AUTO, SettingsPage.WIRE, SettingsPage.ABOUT)
     var page by remember { mutableStateOf(initialPage) }
     var advanced by remember { mutableStateOf(initialPage !in primaryPages) }
     val ota by com.amni.drive.update.OtaUpdater.state.collectAsStateWithLifecycle()
@@ -197,8 +197,9 @@ private fun AutoPane(store: ConfigStore) {
     val cfg by store.config.collectAsStateWithLifecycle(DriveConfig())
     val bonded = remember { runCatching { (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bondedDevices?.toList() ?: emptyList() }.getOrDefault(emptyList()) }
     val overlayOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)
-    SetRow("🔌", "Start on power (plug in & go)", "Cable into the car → the dash opens itself. On a dedicated tablet dash this is all you need.", cfg.autoStartOnPower) { scope.launch { store.setAutoPower(it) } }
-    SetRow("📶", "Start on Bluetooth (wireless & go)", "Phone links to the car stereo → the dash opens. Pick your car below so headphones don't trigger it.", cfg.autoStartOnBluetooth) { scope.launch { store.setAutoBt(it) } }
+    SetRow("🚗", "Open when my car connects", "Opens the dash when Android Auto, a car USB head unit or your car's Bluetooth connects. Plain charging never opens it.", cfg.autoStartOnCar) { scope.launch { store.setAutoStartOnCar(it) } }
+    SetRow("📶", "Open on my chosen Bluetooth device", "Pick the device below. Headphones and speakers never trigger it unless you choose them.", cfg.autoStartOnBluetooth) { scope.launch { store.setAutoBt(it) } }
+    SetRow("🔌", "Open on ANY charger (dedicated dash tablets only)", "Off by default. Opens every time power is connected, so leave it off on a phone you also charge at home or at work.", cfg.autoStartOnPower) { scope.launch { store.setAutoPower(it) } }
     SetRow("🚗", "Enter system car mode", "Also flips Android into CAR_DOCK / car UI on connect for bigger touch targets.", cfg.autoEnterCarMode) { scope.launch { store.setAutoCarMode(it) } }
     Text("MY CAR'S BLUETOOTH" + if (cfg.carBtMac.isNotBlank()) " · SET" else "", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
     if (bonded.isEmpty()) Text("No paired Bluetooth devices found (grant Nearby devices / pair your car first).", color = p.dim, fontSize = 10.sp)

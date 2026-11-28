@@ -10,6 +10,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.usb.UsbAccessory
+import android.hardware.usb.UsbManager
+import com.amni.drive.wire.CarLink
 import android.os.Build
 import android.os.IBinder
 import com.amni.drive.AmniDriveApp
@@ -25,18 +28,39 @@ import kotlinx.coroutines.launch
 class CarConnectionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @Volatile private var cfg = DriveConfig()
+    private val gate = AutoLaunchPolicy.Gate()
+    private fun opts() = AutoLaunchPolicy.Opts(cfg.autoStartOnCar, cfg.autoStartOnPower, cfg.autoStartOnBluetooth, cfg.carBtMac)
+    private fun now() = android.os.SystemClock.elapsedRealtime()
+    private fun connected(t: AutoLaunchPolicy.Trigger, via: String, btMac: String = "", btClass: Int = -1) {
+        if (!AutoLaunchPolicy.allows(t, opts(), btMac, btClass)) return
+        val go = synchronized(gate) { gate.connected(t, now()) }
+        if (go) launchDrive(via)
+    }
+    private fun disconnected(t: AutoLaunchPolicy.Trigger) {
+        synchronized(gate) { gate.disconnected(t, now()) }
+    }
     private val receiver = object : BroadcastReceiver() {
+        @android.annotation.SuppressLint("MissingPermission")
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_POWER_CONNECTED -> if (cfg.autoStartOnPower) launchDrive("power")
-                Intent.ACTION_POWER_DISCONNECTED -> onDisconnect()
+                Intent.ACTION_POWER_CONNECTED -> connected(AutoLaunchPolicy.Trigger.POWER, "charger")
+                Intent.ACTION_POWER_DISCONNECTED -> { disconnected(AutoLaunchPolicy.Trigger.POWER); if (cfg.autoStartOnPower) onDisconnect() }
+                UsbManager.ACTION_USB_ACCESSORY_ATTACHED -> {
+                    val acc = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra<UsbAccessory>(UsbManager.EXTRA_ACCESSORY)
+                    if (AutoLaunchPolicy.isCarAccessory(acc?.manufacturer, acc?.model)) connected(AutoLaunchPolicy.Trigger.USB_CAR, "car usb")
+                }
+                UsbManager.ACTION_USB_ACCESSORY_DETACHED -> disconnected(AutoLaunchPolicy.Trigger.USB_CAR)
                 BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                    val mac = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)?.address.orEmpty()
-                    if (cfg.autoStartOnBluetooth && (cfg.carBtMac.isBlank() || mac.equals(cfg.carBtMac, true))) launchDrive("bt")
+                    val d = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                    val mac = d?.address.orEmpty()
+                    val cls = runCatching { d?.bluetoothClass?.deviceClass ?: -1 }.getOrDefault(-1)
+                    connected(AutoLaunchPolicy.Trigger.BLUETOOTH, "car bluetooth", mac, cls)
                 }
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
-                    val mac = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)?.address.orEmpty()
-                    if (cfg.autoStartOnBluetooth && (cfg.carBtMac.isBlank() || mac.equals(cfg.carBtMac, true))) onDisconnect()
+                    val d = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                    val mac = d?.address.orEmpty()
+                    val cls = runCatching { d?.bluetoothClass?.deviceClass ?: -1 }.getOrDefault(-1)
+                    if (AutoLaunchPolicy.allows(AutoLaunchPolicy.Trigger.BLUETOOTH, opts(), mac, cls)) { disconnected(AutoLaunchPolicy.Trigger.BLUETOOTH); onDisconnect() }
                 }
             }
         }
@@ -48,11 +72,23 @@ class CarConnectionService : Service() {
         val f = IntentFilter().apply {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED)
+            addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(receiver, f, Context.RECEIVER_EXPORTED) else registerReceiver(receiver, f)
         scope.launch { (application as AmniDriveApp).configStore.config.collectLatest { cfg = it } }
+        // Android Auto projection is the one signal that means "this phone is really in a car".
+        scope.launch {
+            var was = false
+            CarLink.type.collect { t ->
+                val on = t == androidx.car.app.connection.CarConnection.CONNECTION_TYPE_PROJECTION
+                if (on && !was) connected(AutoLaunchPolicy.Trigger.ANDROID_AUTO, "android auto")
+                if (!on && was) disconnected(AutoLaunchPolicy.Trigger.ANDROID_AUTO)
+                was = on
+            }
+        }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
     override fun onBind(intent: Intent?): IBinder? = null

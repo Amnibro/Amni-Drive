@@ -21,10 +21,11 @@ it[REAR] ?: false,
 it[THRESH] ?: 1.8f,
 it[TIMEOUT] ?: 1800000L,
 it[AUTOROUTE] ?: true,
-it[AUTOPOWER] ?: true,
+it[AUTOPOWER] ?: false,
 it[AUTOBT] ?: false,
 it[CARMAC] ?: "",
 it[CARMODE] ?: true,
+it[AUTOCAR] ?: true,
 DriveConfig.normalizePath(it[AAPATH]),
 it[MESH] ?: true,
 it[VOICENAV] ?: true,
@@ -43,6 +44,7 @@ suspend fun setAutoPower(v: Boolean) = write { it[AUTOPOWER] = v }
 suspend fun setAutoBt(v: Boolean) = write { it[AUTOBT] = v }
 suspend fun setCarMac(v: String) = write { it[CARMAC] = v }
 suspend fun setAutoCarMode(v: Boolean) = write { it[CARMODE] = v }
+suspend fun setAutoStartOnCar(v: Boolean) = write { it[AUTOCAR] = v }
 suspend fun setAaPathMode(v: String) = write { it[AAPATH] = DriveConfig.normalizePath(v) }
 suspend fun setMeshBridge(v: Boolean) = write { it[MESH] = v }
 suspend fun setVoiceNav(v: Boolean) = write { it[VOICENAV] = v }
@@ -69,6 +71,7 @@ private val AUTOPOWER = booleanPreferencesKey("autopower")
 private val AUTOBT = booleanPreferencesKey("autobt")
 private val CARMAC = stringPreferencesKey("carmac")
 private val CARMODE = booleanPreferencesKey("carmode")
+private val AUTOCAR = booleanPreferencesKey("autocar")
 private val AAPATH = stringPreferencesKey("aapath")
 private val MESH = booleanPreferencesKey("meshbridge")
 private val VOICENAV = booleanPreferencesKey("voicenav")
