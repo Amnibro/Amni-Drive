@@ -293,44 +293,8 @@ fun OnboardingWizard(
                             ota.errorMsg?.let { Text("⚠ $it", color = p.err, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp) }
                         }
                         2 -> {
-                            Text("Grant these once on your phone so GPS, voice search, background music wake, and USB handoff work reliably every drive.", color = p.soft, fontSize = 12.5.sp, lineHeight = 18.sp)
-                            WizardActionCard(
-                                title = "📍 Location (Live Map & Heading)",
-                                subtitle = "Shows dynamic free-drive location and top-dead-center heading even without an active route.",
-                                ok = locOk,
-                                buttonLabel = if (locOk) "GRANTED ✓" else "GRANT"
-                            ) {
-                                val perms = buildList {
-                                    add(Manifest.permission.ACCESS_FINE_LOCATION)
-                                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                                    if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-                                }.toTypedArray()
-                                permLauncher.launch(perms)
-                            }
-                            WizardActionCard(
-                                title = "🎤 Microphone (Car Voice Search)",
-                                subtitle = "Powers 🎤 voice destination & song search right from the car touchscreen.",
-                                ok = micOk,
-                                buttonLabel = if (micOk) "GRANTED ✓" else "GRANT"
-                            ) {
-                                permLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                            }
-                            WizardActionCard(
-                                title = "🎵 Media & Notification Access",
-                                subtitle = "Carries over your signed-in Spotify / music sessions, album art & incoming message banners.",
-                                ok = notifMediaOk,
-                                buttonLabel = if (notifMediaOk) "ENABLED ✓" else "ENABLE"
-                            ) {
-                                MediaSessionBridge.requestAccess(ctx)
-                            }
-                            WizardActionCard(
-                                title = "🪟 Display Over Other Apps",
-                                subtitle = "Lets Amni-Drive wake up automatically when you plug in with your phone locked.",
-                                ok = overlayOk,
-                                buttonLabel = if (overlayOk) "ALLOWED ✓" else "ALLOW"
-                            ) {
-                                runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))) }
-                            }
+                            Text("Grant these once on your phone. Each one says why it is needed; GRANT opens the prompt or the exact Settings page, and the status here updates when you come back. Skip anything you don't want.", color = p.soft, fontSize = 12.5.sp, lineHeight = 18.sp)
+                            PermissionGuideList(refreshTick) { perms -> permLauncher.launch(perms) }
                             if (gearheadEnabled != null) {
                                 WizardActionCard(
                                     title = "🔌 Claim USB from Stock Android Auto",
