@@ -15,6 +15,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -144,14 +147,26 @@ fun OnboardingWizard(
         "4 · SIGN-IN CARRY-OVER & CAR AUDIO",
         "5 · PLUG IN OR CONNECT WIRELESS"
     )
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(p.bg)
-            .padding(14.dp)
+            .safeScreen()
+            .padding(if (cfg.screenWidthDp < 400) 8.dp else 14.dp),
+        contentAlignment = Alignment.TopCenter
     ) {
-        GlassCard(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Short windows (landscape phone, split-screen): the whole card scrolls, header and footer included,
+        // so the step content is never squeezed into a sliver between fixed chrome.
+        val shortWindow = maxHeight < 520.dp
+        val pageScroll = rememberScrollState()
+        GlassCard(Modifier.fillMaxHeight().widthIn(max = PageMaxWidth).fillMaxWidth()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (shortWindow) Modifier.verticalScroll(pageScroll) else Modifier)
+                    .padding(if (cfg.screenWidthDp < 400) 12.dp else 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(p.acc))
                     Text("AMNI-DRIVE SETUP GUIDE", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.weight(1f))
@@ -183,17 +198,15 @@ fun OnboardingWizard(
                 }
                 Text(stepTitles[step], color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                    (if (shortWindow) Modifier else Modifier.weight(1f).verticalScroll(rememberScrollState()))
+                        .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     when (step) {
                         0 -> {
                             Text("Calibrate text, tile sizing, and theme for both your phone and your car's head unit. Light themes automatically switch both the cockpit and map into daylight mode.", color = p.soft, fontSize = 12.5.sp, lineHeight = 18.sp)
                             Text("THEME MODE (SYNCED TO MAP)", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            ChipFlow(gap = 7.dp) {
                                 listOf(AmniPreset.AMNI_DARK, AmniPreset.AMNI_LIGHT, AmniPreset.HAVEN, AmniPreset.BRAID_LIGHT, AmniPreset.OLED, AmniPreset.HIGH_CONTRAST).forEach { pr ->
                                     val sel = theme.preset == pr
                                     WizardChip(pr.label, sel) {
@@ -205,24 +218,24 @@ fun OnboardingWizard(
                                 }
                             }
                             Text("CAR DISPLAY UI SCALE", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            ChipFlow(gap = 7.dp) {
                                 listOf("85%" to 0.85f, "100%" to 1.0f, "115%" to 1.15f, "130%" to 1.30f).forEach { (lbl, sc) ->
                                     WizardChip(lbl, abs(theme.carUiScale - sc) < 0.04f) { scope.launch { themeStore.setCarUiScale(sc) } }
                                 }
                             }
                             Text("TEXT READABILITY", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            ChipFlow(gap = 7.dp) {
                                 listOf("Standard" to 1.0f, "Comfortable" to 1.12f, "Large" to 1.22f, "XL" to 1.32f).forEach { (lbl, fs) ->
                                     WizardChip(lbl, abs(theme.fontScale - fs) < 0.04f) { scope.launch { themeStore.setFontScale(fs) } }
                                 }
                             }
                             Text("NAVIGATION BAR POSITION", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            ChipFlow(gap = 7.dp) {
                                 WizardChip("Bottom Center Dock", theme.dockPosition == 1) { scope.launch { themeStore.setDockPosition(1) } }
                                 WizardChip("Left Driver Rail", theme.dockPosition == 0) { scope.launch { themeStore.setDockPosition(0) } }
                             }
                             Text("BESPOKE COCKPIT GEOMETRY", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            ChipFlow(gap = 7.dp) {
                                 listOf(
                                     TileLayout.AUTO to "✦ Auto",
                                     TileLayout.DRUM_3D to "◎ 3D Dash Roller",
@@ -333,7 +346,7 @@ fun OnboardingWizard(
                             Text("Music apps you're already signed into on your phone carry over automatically into the Media Box — no re-typing Spotify passwords on the car screen.", color = p.soft, fontSize = 12.5.sp, lineHeight = 18.sp)
                             if (detectedAudio.isNotEmpty()) {
                                 Text("DETECTED SIGNED-IN PHONE AUDIO APPS (${detectedAudio.size})", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ChipFlow(gap = 6.dp) {
                                     detectedAudio.forEach { (label, pkg) ->
                                         WizardChip("✓ $label", true) { MediaBrowserHub.wakeAndPlay(ctx, pkg) }
                                     }
@@ -348,7 +361,7 @@ fun OnboardingWizard(
                                 if (audioArmed) AaAudioStreamer.stopAll(ctx) else AudioCaptureGrantActivity.launch(ctx)
                             }
                             Text("OPTIONAL WEB VIDEO SIGN-INS (SHARED WITH CAR)", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ChipFlow(gap = 6.dp) {
                                 WebAppEntry.CATALOG.take(7).forEach { web ->
                                     WizardChip("${web.emoji} ${web.label}", false) { WebLoginActivity.open(ctx, web.url, web.label) }
                                 }
@@ -393,7 +406,7 @@ fun OnboardingWizard(
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (step > 0) Arrangement.SpaceBetween else Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     if (step > 0) {
                         Box(
                             Modifier
@@ -406,9 +419,9 @@ fun OnboardingWizard(
                             Text("◀ BACK", color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    Spacer(Modifier.weight(1f))
                     Box(
                         Modifier
+                            .weight(1f, fill = false)
                             .clip(RoundedCornerShape(12.dp))
                             .background(p.acc)
                             .clickable {
@@ -426,7 +439,8 @@ fun OnboardingWizard(
                             color = if (p.isLight) Color.White else Color(0xFF05070A),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                     }
                 }
@@ -457,35 +471,46 @@ private fun WizardChip(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun WizardActionCard(title: String, subtitle: String, ok: Boolean, buttonLabel: String, onClick: () -> Unit) {
     val p = LocalAmni.current
-    Row(
-        Modifier
+    val fs = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Narrow card or big text: stack the button under the copy instead of squeezing the copy to a sliver.
+        val stacked = maxWidth < 340.dp || fs >= 1.3f
+        val body: @Composable (Modifier) -> Unit = { mod ->
+            Column(mod, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(subtitle, color = p.soft, fontSize = 11.sp, lineHeight = 15.sp)
+            }
+        }
+        val button: @Composable () -> Unit = {
+            Box(
+                Modifier
+                    .widthIn(max = 180.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (ok) p.panel else p.acc)
+                    .border(1.dp, p.acc, RoundedCornerShape(10.dp))
+                    .clickable { onClick() }
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+                Text(
+                    buttonLabel,
+                    color = if (ok) p.acc else (if (p.isLight) Color.White else Color(0xFF05070A)),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+        }
+        val cardMod = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(13.dp))
             .background(if (ok) p.accDim.copy(alpha = 0.55f) else p.panel2.copy(alpha = 0.85f))
             .border(1.dp, if (ok) p.acc.copy(alpha = 0.65f) else p.hairline, RoundedCornerShape(13.dp))
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            Text(subtitle, color = p.soft, fontSize = 11.sp, lineHeight = 15.sp)
-        }
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (ok) p.panel else p.acc)
-                .border(1.dp, p.acc, RoundedCornerShape(10.dp))
-                .clickable { onClick() }
-                .padding(horizontal = 12.dp, vertical = 9.dp)
-        ) {
-            Text(
-                buttonLabel,
-                color = if (ok) p.acc else (if (p.isLight) Color.White else Color(0xFF05070A)),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
-            )
+            .padding(12.dp)
+        if (stacked) {
+            Column(cardMod, verticalArrangement = Arrangement.spacedBy(8.dp)) { body(Modifier.fillMaxWidth()); button() }
+        } else {
+            Row(cardMod, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { body(Modifier.weight(1f)); button() }
         }
     }
 }
@@ -527,7 +552,7 @@ fun HeliumLayoutPreview(theme: UiTheme, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("LIVE PREVIEW · ${theme.tileLayout.label.uppercase()}", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+            Text("LIVE PREVIEW · ${theme.tileLayout.label.uppercase()}", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp))
             if (theme.tileLayout == TileLayout.DRUM_3D) {
                 Box(
                     Modifier

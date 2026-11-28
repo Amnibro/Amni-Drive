@@ -560,7 +560,7 @@ fun NativeMediaAppTile(
                             ) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(18.dp), tint = p.ink) }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    com.amni.drive.ui.ChipFlow(gap = 5.dp) {
                         listOf("Liked Songs", "Recently Played", "Chill Mix", "Driving Mix", "Podcasts").forEach { preset ->
                             Box(
                                 Modifier

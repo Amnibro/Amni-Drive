@@ -56,12 +56,14 @@ import com.amni.drive.link.LinkDiscovery
 import com.amni.drive.link.LinkHost
 import com.amni.drive.link.LinkProto
 import com.amni.drive.link.LinkReceiver
+import androidx.compose.foundation.verticalScroll
 import com.amni.drive.ui.AmniDriveTheme
 import com.amni.drive.ui.Dashboard
 import com.amni.drive.ui.LocalAmni
 import com.amni.drive.ui.SettingsActivity
 import com.amni.drive.ui.UiTheme
 import com.amni.drive.ui.rememberPalette
+import com.amni.drive.ui.safeScreen
 import com.amni.drive.weather.WeatherNow
 import com.amni.drive.weather.WeatherService
 import kotlinx.coroutines.delay
@@ -98,7 +100,7 @@ else -> PickScreen()
 @Composable
 private fun PickScreen() {
 val p = LocalAmni.current
-Column(Modifier.fillMaxSize().background(p.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+Column(Modifier.fillMaxSize().background(p.bg).safeScreen().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
 Text("AMNI LINK", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
 Text("Android Auto replacement · phone is the brain · head unit is the screen", color = p.soft, fontSize = 13.sp)
 Spacer(Modifier.height(12.dp))
@@ -153,7 +155,7 @@ discovery?.stop()
 app.tracker.stop()
 }
 }
-Column(Modifier.fillMaxSize().background(p.bg)) {
+Column(Modifier.fillMaxSize().background(p.bg).safeScreen()) {
 Row(Modifier.fillMaxWidth().background(p.panel).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
 Text("AMNI LINK · HOST", color = p.acc, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
 Text(if (linked) "LIVE" else "WAITING", color = if (linked) p.acc else p.dim, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
@@ -213,14 +215,14 @@ receiver = nr
 }
 Column(Modifier.fillMaxSize().background(Color.Black)) {
 if (!linked) {
-Column(Modifier.fillMaxSize().background(p.bg).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+Column(Modifier.fillMaxSize().background(p.bg).safeScreen().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 Text("AMNI LINK · RECEIVER", color = p.acc, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 16.sp)
 Text(status, color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
 Text("Hosts on this network", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 items(peers) { peer ->
 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.panel2).clickable { startRecv(peer.host, peer.port) }.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-Text(peer.name, color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+Text(peer.name, color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
 Text("${peer.host}:${peer.port}", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
 }
 }

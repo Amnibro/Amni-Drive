@@ -14,6 +14,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,12 +76,14 @@ class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as AmniDriveApp
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val explicitTab = intent.hasExtra(EXTRA_TAB)
         val startTab = runCatching {
             intent.getStringExtra(EXTRA_TAB)?.let { SettingsPage.valueOf(it) }
         }.getOrNull() ?: SettingsPage.LOOKS
         setContent {
             val theme by app.themeStore.theme.collectAsStateWithLifecycle(UiTheme())
-            AmniDriveTheme(rememberPalette(theme)) { SettingsScreen(app.configStore, app.themeStore, theme, startTab) { finish() } }
+            AmniDriveTheme(rememberPalette(theme)) { SettingsScreen(app.configStore, app.themeStore, theme, startTab, explicitTab) { finish() } }
         }
     }
     override fun onResume() {
@@ -90,7 +95,7 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 @Composable
-private fun SettingsScreen(store: ConfigStore, themes: ThemeStore, theme: UiTheme, initialPage: SettingsPage = SettingsPage.LOOKS, onBack: () -> Unit) {
+private fun SettingsScreen(store: ConfigStore, themes: ThemeStore, theme: UiTheme, initialPage: SettingsPage = SettingsPage.LOOKS, paneOpenInitially: Boolean = false, onBack: () -> Unit) {
     val p = LocalAmni.current
     val ctx = LocalContext.current
     val primaryPages = setOf(SettingsPage.LOOKS, SettingsPage.AMNI_MAP, SettingsPage.UPDATES, SettingsPage.WIRE, SettingsPage.ABOUT)
@@ -99,37 +104,30 @@ private fun SettingsScreen(store: ConfigStore, themes: ThemeStore, theme: UiThem
     val ota by com.amni.drive.update.OtaUpdater.state.collectAsStateWithLifecycle()
     val mapPrefs by AmniMapStudio.prefs.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(Unit) { AmniMapStudio.ensureLoaded(ctx) }
-    Column(Modifier.fillMaxSize().background(p.bg).padding(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("‹", color = p.acc, fontSize = 22.sp, modifier = Modifier.clickable { onBack() }.padding(horizontal = 8.dp))
-            Text("SETTINGS", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-            Spacer(Modifier.weight(1f))
-            Box(Modifier.clip(RoundedCornerShape(99.dp)).background(p.accDim).border(1.dp, p.acc, RoundedCornerShape(99.dp)).clickable {
-                CrashReportActivity.openBugReporter(ctx)
-            }.padding(horizontal = 11.dp, vertical = 5.dp)) {
-                Text("🐞 REPORT BUG", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    BoxWithConstraints(Modifier.fillMaxSize().background(p.bg).safeScreen().padding(12.dp)) {
+        // Phones (<640dp wide) get a two-step flow: page list, then the page. Tablets / unfolded Folds keep the side-by-side layout.
+        val compact = maxWidth < 640.dp
+        var paneOpen by remember { mutableStateOf(paneOpenInitially) }
+        androidx.activity.compose.BackHandler(enabled = compact && paneOpen) { paneOpen = false }
+        val navList: @Composable () -> Unit = {
+            Column(Modifier.padding(8.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SettingsPage.entries.filter { advanced || it in primaryPages }.forEach { pg ->
+                    val sel = page == pg && (!compact || paneOpen)
+                    val badge = if (pg == SettingsPage.UPDATES && ota.totalUpdatesCount > 0) " (${ota.totalUpdatesCount})" else ""
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (sel) p.accDim else Color.Transparent).border(1.dp, if (sel) p.acc.copy(alpha = 0.4f) else Color.Transparent, RoundedCornerShape(12.dp)).clickable { page = pg; paneOpen = true }.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(pg.icon, fontSize = 18.sp)
+                        Column(Modifier.weight(1f)) {
+                            Text(pg.title + badge, color = if (sel || badge.isNotEmpty()) p.acc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Text(pg.sub, color = p.dim, fontSize = 9.sp)
+                        }
+                        if (compact) Text("›", color = p.dim, fontSize = 18.sp)
+                    }
+                }
+                Text(if (advanced) "HIDE ADVANCED" else "ADVANCED", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { advanced = !advanced; if (!advanced && page !in primaryPages) page = SettingsPage.LOOKS }.padding(horizontal = 12.dp, vertical = 14.dp))
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassCard(Modifier.width(250.dp).fillMaxHeight()) {
-                Column(Modifier.padding(8.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SettingsPage.entries.filter { advanced || it in primaryPages }.forEach { pg ->
-                        val sel = page == pg
-                        val badge = if (pg == SettingsPage.UPDATES && ota.totalUpdatesCount > 0) " (${ota.totalUpdatesCount})" else ""
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (sel) p.accDim else Color.Transparent).border(1.dp, if (sel) p.acc.copy(alpha = 0.4f) else Color.Transparent, RoundedCornerShape(12.dp)).clickable { page = pg }.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(pg.icon, fontSize = 18.sp)
-                            Column {
-                                Text(pg.title + badge, color = if (sel || badge.isNotEmpty()) p.acc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                                Text(pg.sub, color = p.dim, fontSize = 9.sp)
-                            }
-                        }
-                    }
-                    Text(if (advanced) "HIDE ADVANCED" else "ADVANCED", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { advanced = !advanced; if (!advanced && page !in primaryPages) page = SettingsPage.LOOKS }.padding(horizontal = 12.dp, vertical = 14.dp))
-                }
-            }
-            GlassCard(Modifier.weight(1f).fillMaxHeight()) {
-                Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val pane: @Composable () -> Unit = {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (compact) 12.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     when (page) {
                         SettingsPage.GATE -> GatePane(store)
                         SettingsPage.NAV -> NavPane(store)
@@ -142,6 +140,27 @@ private fun SettingsScreen(store: ConfigStore, themes: ThemeStore, theme: UiThem
                         SettingsPage.LINK -> LinkPane()
                         SettingsPage.ABOUT -> AboutPane()
                     }
+            }
+        }
+        Column(Modifier.fillMaxSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp).clickable { if (compact && paneOpen) paneOpen = false else onBack() }, contentAlignment = Alignment.Center) {
+                    Text("‹", color = p.acc, fontSize = 24.sp)
+                }
+                Text(if (compact && paneOpen) page.title else "SETTINGS", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = if (compact) 1.sp else 2.sp, maxLines = 2, modifier = Modifier.weight(1f))
+                Box(Modifier.clip(RoundedCornerShape(99.dp)).background(p.accDim).border(1.dp, p.acc, RoundedCornerShape(99.dp)).clickable {
+                    CrashReportActivity.openBugReporter(ctx)
+                }.padding(horizontal = 11.dp, vertical = 8.dp)) {
+                    Text(if (compact) "🐞 BUG" else "🐞 REPORT BUG", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            if (compact) {
+                GlassCard(Modifier.fillMaxSize()) { if (paneOpen) pane() else navList() }
+            } else {
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GlassCard(Modifier.width(250.dp).fillMaxHeight()) { navList() }
+                    GlassCard(Modifier.weight(1f).fillMaxHeight()) { pane() }
                 }
             }
         }
@@ -200,7 +219,7 @@ private fun LooksPane(themes: ThemeStore, theme: UiTheme) {
     val p = LocalAmni.current
     val scope = rememberCoroutineScope()
     Text("HAVEN & DRIVING THEMES (${AmniPreset.entries.size})", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    ChipFlow(gap = 8.dp) {
         AmniPreset.entries.forEach { preset ->
             val sel = theme.preset == preset && theme.accent == null
             val pp = paletteFor(preset, null)
@@ -219,7 +238,7 @@ private fun LooksPane(themes: ThemeStore, theme: UiTheme) {
         }
     }
     Text("CUSTOM ACCENT", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    ChipFlow(gap = 10.dp) {
         listOf(
             0xFF00FF9DL, 0xFF7C5CFCL, 0xFF5BA8FFL, 0xFF00E5FFL, 0xFFFF8A3DL,
             0xFFFFD700L, 0xFFFF5A5AL, 0xFFFF2D6FL, 0xFF14FE17L, 0xFFFFFFFFL
@@ -230,13 +249,13 @@ private fun LooksPane(themes: ThemeStore, theme: UiTheme) {
     }
     Text("ACCESSIBILITY & COMFORT", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
     Text("CAR SCREEN UI SCALE", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+    ChipFlow(gap = 7.dp) {
         listOf("COMPACT 85%" to 0.85f, "STANDARD 100%" to 1.0f, "LARGE 115%" to 1.15f, "XL 130%" to 1.30f).forEach { (label, sc) ->
             Seg(label, kotlin.math.abs(theme.carUiScale - sc) < 0.04f) { scope.launch { themes.setCarUiScale(sc) } }
         }
     }
     Text("TEXT SIZE", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+    ChipFlow(gap = 7.dp) {
         listOf("NORMAL" to 1.0f, "LARGE" to 1.15f, "XL" to 1.3f).forEach { (label, sc) ->
             Seg(label, kotlin.math.abs(theme.fontScale - sc) < 0.04f) { scope.launch { themes.setFontScale(sc) } }
         }
@@ -245,26 +264,26 @@ private fun LooksPane(themes: ThemeStore, theme: UiTheme) {
     SetRow("🧤", "Large touch targets", "Extra padding on dash buttons for bumpy roads or gloves.", theme.largeTargets) { scope.launch { themes.setLargeTargets(it) } }
     SetRow("🧘", "Reduce motion", "Disables animated weather particles and extra visual motion.", theme.reduceMotion) { scope.launch { themes.setReduceMotion(it) } }
     Text("CORNER STYLE", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    ChipFlow(gap = 6.dp) {
         listOf("SHARP" to 0, "ROUNDED" to 1, "SOFT" to 2).forEach { (label, v) -> Seg(label, theme.cornerStyle == v) { scope.launch { themes.setCornerStyle(v) } } }
     }
     SetRow("🌦️", "Weather background", "Live rain/snow particles behind the dashboard by GPS — auto-calms while MOVING.", theme.weatherBg) { scope.launch { themes.setWeather(it) } }
     Text("TILE SIZE", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    ChipFlow(gap = 6.dp) {
         listOf("COMPACT", "COZY", "BIG").forEachIndexed { i, label -> Seg(label, theme.tileScale == i) { scope.launch { themes.setScale(i) } } }
     }
     Text("TILE LAYOUT — BESPOKE & CLASSIC COCKPITS", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
     Text("Circular chronos, Solar Orbit, Aero Hex HUD, Capsule Deck, Golden Triptych & splits", color = p.soft, fontSize = 11.sp)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+    ChipFlow(gap = 7.dp) {
         TileLayout.entries.forEach { mode -> Seg(mode.label.uppercase(), theme.tileLayout == mode) { scope.launch { themes.setTileLayout(mode) } } }
     }
     HeliumLayoutPreview(theme)
     Text("APP LAUNCHER SHAPE", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+    ChipFlow(gap = 7.dp) {
         AppLauncherShape.entries.forEach { sh -> Seg("${sh.glyph} ${sh.label.uppercase()}", theme.appShape == sh) { scope.launch { themes.setAppShape(sh) } } }
     }
     Text("MAP STYLE", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+    ChipFlow(gap = 7.dp) {
         listOf("AUTO — MATCH THEME" to -1, "DARK" to 0, "LIGHT" to 1, "SATELLITE" to 2).forEach { (label, v) -> Seg(label, theme.basemap == v) { scope.launch { themes.setBasemap(v) } } }
     }
 }
@@ -454,7 +473,7 @@ private fun WirePane() {
 
     Text("CAR WEB SIGN-INS (SYNCED PHONE → CAR)", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
     Text("Sign in once here using your phone keyboard & autofill — cookies are shared automatically with the car display's Media box.", color = p.soft, fontSize = 11.sp, lineHeight = 15.sp)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    ChipFlow(gap = 6.dp) {
         WebAppEntry.CATALOG.forEach { web ->
             Box(Modifier.clip(RoundedCornerShape(10.dp)).background(p.panel2).border(1.dp, p.acc.copy(alpha = 0.55f), RoundedCornerShape(10.dp)).clickable {
                 WebLoginActivity.open(ctx, web.url, web.label)
@@ -472,7 +491,7 @@ private fun WirePane() {
     } + if (lastRefusal != 0) "\nLast car auth refusal: status=$lastRefusal (auto-fallback armed)" else ""
     Text(certSummary, color = if (certStatus.googleRootVerified && !certStatus.expired && lastRefusal == 0) p.acc else p.soft, fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 14.sp)
     certMsg?.let { Text(it, color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    ChipFlow(gap = 8.dp) {
         Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if (certBusy) p.panel2 else p.acc).clickable(enabled = !certBusy) {
             certBusy = true
             certMsg = "Downloading & verifying against Google Automotive Link root…"
@@ -520,7 +539,7 @@ private fun WirePane() {
         fontSize = 10.sp,
         lineHeight = 14.sp
     )
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    ChipFlow(gap = 8.dp) {
         Box(
             Modifier.clip(RoundedCornerShape(10.dp))
                 .background(if (waa.running) p.panel2 else p.acc)
@@ -772,7 +791,7 @@ private fun UpdatesAndAppsPane() {
             Text("⚠ $err", color = p.err, fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 14.sp)
         }
 
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChipFlow(gap = 8.dp) {
             if (ota.selfUpdateAvailable && ota.selfRelease != null) {
                 val rel = ota.selfRelease!!
                 Box(
@@ -990,7 +1009,7 @@ private fun AboutPane() {
         fontSize = 12.sp,
         lineHeight = 17.sp
     )
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    ChipFlow(gap = 8.dp) {
         Box(Modifier.clip(RoundedCornerShape(12.dp)).background(p.acc).clickable {
             ctx.startActivity(
                 Intent(ctx, com.amni.drive.MainActivity::class.java)

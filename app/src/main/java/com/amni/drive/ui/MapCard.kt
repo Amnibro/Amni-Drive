@@ -370,7 +370,7 @@ private fun LayersPanel(camera: MapCamera, tiles: TileStore, modifier: Modifier)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf("") }
-    GlassCard(modifier.width(250.dp)) {
+    GlassCard(modifier.width(minOf(250.dp, (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * 0.8f).dp))) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Text("MAP MENU", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 2.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

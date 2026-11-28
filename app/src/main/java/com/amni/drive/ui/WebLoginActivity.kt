@@ -77,6 +77,7 @@ class WebLoginActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         val startUrl = intent.getStringExtra(EXTRA_URL) ?: "https://m.youtube.com"
         val startLabel = intent.getStringExtra(EXTRA_LABEL) ?: "Car Web Sign-In"
         val app = application as AmniDriveApp
@@ -86,7 +87,7 @@ class WebLoginActivity : ComponentActivity() {
                 val p = LocalAmni.current
                 var webRef by remember { mutableStateOf<WebView?>(null) }
                 var title by remember { mutableStateOf(startLabel) }
-                Column(Modifier.fillMaxSize().background(p.bg)) {
+                Column(Modifier.fillMaxSize().background(p.bg).safeScreen()) {
                     Row(
                         Modifier
                             .fillMaxWidth()

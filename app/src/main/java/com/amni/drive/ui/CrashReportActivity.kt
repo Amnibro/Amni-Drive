@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +57,7 @@ class CrashReportActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         val isCrash = intent.getBooleanExtra(EXTRA_CRASH, false)
         val existingPath = intent.getStringExtra(EXTRA_PATH)
         setContent {
@@ -86,11 +88,13 @@ class CrashReportActivity : ComponentActivity() {
                         uploaded = true
                     }
                 }
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(p.bg).safeScreen()) {
+                val shortWindow = maxHeight < 560.dp
                 Column(
                     Modifier
                         .fillMaxSize()
-                        .background(p.bg)
-                        .padding(17.dp),
+                        .then(if (shortWindow) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                        .padding(if (maxWidth < 400.dp) 12.dp else 17.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
@@ -123,7 +127,7 @@ class CrashReportActivity : ComponentActivity() {
                         cursorBrush = SolidColor(p.acc),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(74.dp)
+                            .heightIn(min = 74.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(p.panel2)
                             .border(1.dp, p.line, RoundedCornerShape(12.dp))
@@ -198,8 +202,7 @@ class CrashReportActivity : ComponentActivity() {
                     }
                     Text("SCRUBBED LOG PREVIEW", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                     Box(
-                        Modifier
-                            .weight(1f)
+                        (if (shortWindow) Modifier.height(220.dp) else Modifier.weight(1f))
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(p.panel)
@@ -216,6 +219,7 @@ class CrashReportActivity : ComponentActivity() {
                         )
                     }
                     Spacer(Modifier.height(2.dp))
+                }
                 }
             }
         }

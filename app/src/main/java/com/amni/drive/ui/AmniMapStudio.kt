@@ -184,7 +184,7 @@ fun AmniMapStudioControls(ctx: Context, prefs: AmniMapPrefs, hostIsLight: Boolea
     val p = LocalAmni.current
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 9.dp)) {
         Text("MAP THEME SYNC", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        com.amni.drive.ui.ChipFlow(gap = 6.dp) {
             listOf("follow" to "Follow Amni-Drive (${if (hostIsLight) "Light" else "Dark"})", "light" to "Always Light", "dark" to "Always Dark", "sunset" to "Sunset Auto").forEach { (id, lbl) ->
                 val sel = prefs.themeMode == id
                 Box(
@@ -222,7 +222,7 @@ fun AmniMapStudioControls(ctx: Context, prefs: AmniMapPrefs, hostIsLight: Boolea
             AmniMapStudio.update(ctx, hostIsLight) { s -> s.copy(traffic = it) }
         }
         Text("MAP STYLE (${AmniMapStudio.LOOKS.size})", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        com.amni.drive.ui.ChipFlow(gap = 6.dp) {
             AmniMapStudio.LOOKS.forEach { (id, lbl) ->
                 val sel = prefs.look == id
                 Box(
@@ -238,7 +238,7 @@ fun AmniMapStudioControls(ctx: Context, prefs: AmniMapPrefs, hostIsLight: Boolea
             }
         }
         Text("3D VEHICLE MODEL (${AmniMapStudio.VEHICLES.size})", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        com.amni.drive.ui.ChipFlow(gap = 6.dp) {
             AmniMapStudio.VEHICLES.forEach { (id, lbl) ->
                 val sel = prefs.vehicle == id
                 Box(
@@ -254,7 +254,7 @@ fun AmniMapStudioControls(ctx: Context, prefs: AmniMapPrefs, hostIsLight: Boolea
             }
         }
         Text("VEHICLE PAINT", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.amni.drive.ui.ChipFlow(gap = 8.dp) {
             AmniMapStudio.PAINTS.forEach { (hex, name) ->
                 val sel = prefs.paintHex == hex
                 Box(
@@ -274,7 +274,7 @@ fun AmniMapStudioControls(ctx: Context, prefs: AmniMapPrefs, hostIsLight: Boolea
         StudioSwitchRow("🪙 Avoid Tolls", "Route around toll roads & bridges", prefs.avoidTolls) {
             AmniMapStudio.update(ctx, hostIsLight) { s -> s.copy(avoidTolls = it) }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        com.amni.drive.ui.ChipFlow(gap = 6.dp) {
             listOf("all" to "🔊 All Turns & Alerts", "alerts" to "⚠ Alerts Only", "mute" to "🔇 Muted").forEach { (id, lbl) ->
                 val sel = prefs.voiceMode == id
                 Box(

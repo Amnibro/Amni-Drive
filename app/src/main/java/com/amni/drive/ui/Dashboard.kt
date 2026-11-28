@@ -29,6 +29,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -383,7 +385,7 @@ val anyOverlayOpen = menuOpen || layoutPicker || widgetPicker || mapStudioOpen |
 SideEffect { com.amni.drive.launcher.CarEmbed.overlayBlocking = anyOverlayOpen }
 DisposableEffect(Unit) { onDispose { com.amni.drive.launcher.CarEmbed.overlayBlocking = false } }
 CompositionLocalProvider(LocalDashKeyboard provides dashKbHost) {
-BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(p.bg, if (p.isLight) Color(0xFFE8ECF0) else Color(0xFF05070A))))) {
+BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(p.bg, if (p.isLight) Color(0xFFE8ECF0) else Color(0xFF05070A)))).then(if (carSurface) Modifier else Modifier.safeBars())) {
 val isPortraitPhone = !carSurface && maxHeight > maxWidth * 1.15f
 val aspect = maxWidth / maxHeight
 val micro = maxWidth < 520.dp || maxHeight < 220.dp
@@ -1239,12 +1241,16 @@ onWidgets: () -> Unit,
 onToggleGate: () -> Unit
 ) {
 val p = LocalAmni.current
-Box(
+BoxWithConstraints(
 Modifier.fillMaxWidth().padding(bottom = if (compact) 4.dp else 8.dp, top = 2.dp),
 contentAlignment = Alignment.Center
 ) {
+// Seven labelled pills need ~560dp. Narrower: only the selected pill keeps its label; below 400dp all are icon-only.
+val labels = if (maxWidth >= 560.dp) 2 else if (maxWidth >= 400.dp) 1 else 0
 Row(
 Modifier
+.widthIn(max = maxWidth)
+.horizontalScroll(rememberScrollState())
 .clip(RoundedCornerShape(99.dp))
 .background(p.panel.copy(alpha = 0.96f))
 .border(1.dp, p.hairline, RoundedCornerShape(99.dp))
@@ -1252,19 +1258,19 @@ Modifier
 horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
 verticalAlignment = Alignment.CenterVertically
 ) {
-DockPillBtn(Icons.Rounded.Menu, "MENU", false, false, onMenu)
-DockPillBtn(Icons.Rounded.Home, "HOME", page == DrivePage.HOME, false) { onPage(DrivePage.HOME) }
-DockPillBtn(Icons.Rounded.Apps, "APPS", page == DrivePage.APPS, false) { onPage(DrivePage.APPS) }
-DockPillBtn(Icons.Rounded.Map, "NAV", page == DrivePage.NAV, false) { onPage(DrivePage.NAV) }
-Box(Modifier.width(1.dp).height(20.dp).background(p.hairline))
-DockPillBtn(Icons.Rounded.MusicNote, "MEDIA", false, false, onMedia)
-DockPillBtn(Icons.Rounded.ViewModule, "LAYOUT", false, false, onLayout)
-DockPillBtn(Icons.Rounded.Security, if (gateOn) "GATE" else "OPEN", gateOn, !gateOn, onToggleGate)
+DockPillBtn(Icons.Rounded.Menu, "MENU", false, false, labels == 2, onMenu)
+DockPillBtn(Icons.Rounded.Home, "HOME", page == DrivePage.HOME, false, labels == 2 || (labels == 1 && page == DrivePage.HOME)) { onPage(DrivePage.HOME) }
+DockPillBtn(Icons.Rounded.Apps, "APPS", page == DrivePage.APPS, false, labels == 2 || (labels == 1 && page == DrivePage.APPS)) { onPage(DrivePage.APPS) }
+DockPillBtn(Icons.Rounded.Map, "NAV", page == DrivePage.NAV, false, labels == 2 || (labels == 1 && page == DrivePage.NAV)) { onPage(DrivePage.NAV) }
+if (labels > 0) Box(Modifier.width(1.dp).height(20.dp).background(p.hairline))
+DockPillBtn(Icons.Rounded.MusicNote, "MEDIA", false, false, labels == 2, onMedia)
+DockPillBtn(Icons.Rounded.ViewModule, "LAYOUT", false, false, labels == 2, onLayout)
+DockPillBtn(Icons.Rounded.Security, if (gateOn) "GATE" else "OPEN", gateOn, !gateOn, labels >= 1, onToggleGate)
 }
 }
 }
 @Composable
-private fun DockPillBtn(icon: ImageVector, label: String, sel: Boolean, err: Boolean, onClick: () -> Unit) {
+private fun DockPillBtn(icon: ImageVector, label: String, sel: Boolean, err: Boolean, showLabel: Boolean = true, onClick: () -> Unit) {
 val p = LocalAmni.current
 val tint = if (err) p.err else if (sel) p.acc else p.ink
 Row(
@@ -1273,12 +1279,12 @@ Modifier
 .background(if (sel || err) tint.copy(alpha = 0.20f) else p.panel2.copy(alpha = 0.65f))
 .border(1.dp, if (sel || err) tint.copy(alpha = 0.65f) else Color.Transparent, RoundedCornerShape(99.dp))
 .clickable { onClick() }
-.padding(horizontal = 10.dp, vertical = 7.dp),
+.padding(horizontal = if (showLabel) 10.dp else 9.dp, vertical = 7.dp),
 verticalAlignment = Alignment.CenterVertically,
 horizontalArrangement = Arrangement.spacedBy(4.dp)
 ) {
 Icon(icon, label, Modifier.size(17.dp), tint = tint)
-Text(label, color = tint, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+if (showLabel) Text(label, color = tint, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
 }
 }
 @Composable
@@ -1321,7 +1327,7 @@ Modifier.clip(RoundedCornerShape(99.dp)).background(p.panel2).border(1.dp, p.hai
 Text("CLOSE ✕", color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
 }
 }
-Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+com.amni.drive.ui.ChipFlow(gap = 5.dp) {
 Text("UI SIZE:", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
 listOf("85%" to 0.85f, "100%" to 1.0f, "115%" to 1.15f, "130%" to 1.30f).forEach { (lbl, sc) ->
 val on = kotlin.math.abs(carUiScale - sc) < 0.04f
@@ -1350,7 +1356,7 @@ Text(lbl, color = if (on) (if (p.isLight) Color.White else Color(0xFF05070A)) el
 }
 }
 }
-Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+com.amni.drive.ui.ChipFlow(gap = 7.dp) {
 Text("APPS SHAPE:", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
 AppLauncherShape.entries.forEach { sh ->
 val on = appShape == sh
@@ -1579,12 +1585,16 @@ DriveState.IDLING -> "STOP"
 DriveState.MOVING -> "$speedMph MPH"
 DriveState.UNKNOWN -> "GATED"
 }
+BoxWithConstraints(Modifier.fillMaxWidth()) {
+// Full labels need ~900dp; tighter strips drop to short labels so no pill wraps or clips behind the clock.
+val tight = maxWidth < 900.dp
+val veryTight = maxWidth < 560.dp
 Row(
 Modifier.fillMaxWidth().height(37.dp).padding(start = 8.dp, end = 8.dp + endPad),
 verticalAlignment = Alignment.CenterVertically,
 horizontalArrangement = Arrangement.spacedBy(5.dp)
 ) {
-Text("AMNI", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+if (!veryTight) Text("AMNI", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
 Chip((if (passenger) "PSGR · " else "") + stTxt, if (moving) p.gold else p.acc)
 weather?.let { Chip("${it.emoji} ${it.tempF}°", p.ink) }
 Spacer(Modifier.weight(1f))
@@ -1595,7 +1605,7 @@ Modifier.clip(RoundedCornerShape(99.dp))
 .clickable { onInstallUpdate() }
 .padding(horizontal = 9.dp, vertical = 4.dp)
 ) {
-Text("⬆ UPDATE", color = if (p.isLight) Color.White else Color(0xFF05070A), fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+Text("⬆ UPDATE", color = if (p.isLight) Color.White else Color(0xFF05070A), fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
 }
 }
 Box(
@@ -1612,15 +1622,16 @@ fontWeight = FontWeight.Bold
 )
 }
 Box(Modifier.clip(RoundedCornerShape(99.dp)).background(p.panel2).border(1.dp, p.acc.copy(alpha = 0.5f), RoundedCornerShape(99.dp)).clickable { onOpenMedia() }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-Text("♪ MEDIA", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+Text(if (tight) "♪" else "♪ MEDIA", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
 }
 Box(Modifier.clip(RoundedCornerShape(99.dp)).background(p.panel2).border(1.dp, p.hairline, RoundedCornerShape(99.dp)).clickable { onOpenLayout() }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-Text("◯ LAYOUT · SHAPE", color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+Text(if (tight) "◯ LAYOUT" else "◯ LAYOUT · SHAPE", color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
 }
 Box(Modifier.clip(RoundedCornerShape(99.dp)).background(p.panel2).border(1.dp, p.hairline, RoundedCornerShape(99.dp)).clickable { onOpenWidgets() }.padding(horizontal = 10.dp, vertical = 4.dp)) {
-Text("✎ WIDGETS", color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+Text(if (tight) "✎" else "✎ WIDGETS", color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
 }
-Text(clock, color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+Text(clock, color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+}
 }
 }
 @Composable
@@ -1658,9 +1669,10 @@ onTheme: () -> Unit = {}
 val p = LocalAmni.current
 val ctx = LocalContext.current
 Row(Modifier.fillMaxSize().background(p.scrim)) {
+val drawerW = minOf(347.dp, (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * 0.88f).dp)
 SoftSurface(
 Modifier
-.width(347.dp)
+.width(drawerW)
 .fillMaxHeight()
 .padding(8.dp)
 .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {},
@@ -1783,12 +1795,6 @@ val greet = when { hour < 12 -> "Good morning"; hour < 17 -> "Good afternoon"; e
 val clock by produceState(LocalTime.now().format(DateTimeFormatter.ofPattern("h:mm"))) {
 while (true) { value = LocalTime.now().format(DateTimeFormatter.ofPattern("h:mm")); delay(10000) }
 }
-Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-Column {
-Text(greet.uppercase(), color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
-Text("Anthony", color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-}
-Spacer(Modifier.weight(1f))
 val moving = state == DriveState.MOVING || state == DriveState.UNKNOWN
 val stTint = if (moving) p.gold else p.acc
 val stTxt = when (state) {
@@ -1797,11 +1803,40 @@ DriveState.IDLING -> "STOPPED"
 DriveState.MOVING -> "MOVING · $speedMph MPH"
 DriveState.UNKNOWN -> "NO SIGNAL · GATED"
 }
-Chip((if (passenger) "PSGR · " else "") + stTxt, stTint)
-weather?.let { Chip("${it.emoji} ${it.tempF}°", p.soft) }
+val statusText = (if (passenger) "PSGR · " else "") + stTxt
+val greeting: @Composable () -> Unit = {
+Column {
+Text(greet.uppercase(), color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
+Text("Anthony", color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+}
+}
+val clockPill: @Composable () -> Unit = {
 SoftSurface(Modifier.height(40.dp), radius = 12.dp, elevated = false) {
 Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
 Text(clock, color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+}
+}
+}
+androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+if (maxWidth >= 560.dp) {
+Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+greeting()
+Spacer(Modifier.weight(1f))
+Chip(statusText, stTint)
+weather?.let { Chip("${it.emoji} ${it.tempF}°", p.soft) }
+clockPill()
+}
+} else {
+// Phone portrait: greeting + clock on one line, status chips wrap underneath instead of running off the right edge.
+Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+greeting()
+clockPill()
+}
+ChipFlow(gap = 8.dp) {
+Chip(statusText, stTint)
+weather?.let { Chip("${it.emoji} ${it.tempF}°", p.soft) }
+}
 }
 }
 }

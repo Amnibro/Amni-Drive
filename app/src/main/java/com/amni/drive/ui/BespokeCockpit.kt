@@ -1251,58 +1251,78 @@ fun InAppUpdateBanner(
         ota.bundledMapMissing -> "INSTALL BUILT-IN"
         else -> "UPDATE NOW"
     }
-    Row(
-        modifier
-            .shadow(10.dp, RoundedCornerShape(99.dp))
-            .clip(RoundedCornerShape(99.dp))
-            .background(p.panel.copy(alpha = 0.98f))
-            .border(1.5.dp, p.acc, RoundedCornerShape(99.dp))
-            .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            headline,
-            color = p.ink,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 360.dp).clickable { onOpenDetails() }
-        )
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(99.dp))
-                .background(p.acc)
-                .clickable(enabled = !busy) { onInstallNow() }
-                .padding(horizontal = 11.dp, vertical = 5.dp)
-        ) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.safeBars()) {
+        // A one-line pill needs ~560dp. On phones the headline wraps and the buttons sit underneath, so
+        // nothing is squeezed into a vertical letter stack or runs past the screen edge.
+        val stacked = maxWidth < 560.dp
+        val headlineText: @Composable (Modifier) -> Unit = { mod ->
             Text(
-                ctaLabel,
-                color = if (p.isLight) Color.White else Color(0xFF05070A),
+                headline,
+                color = p.ink,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = if (stacked) 3 else 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = mod.clickable { onOpenDetails() }
             )
         }
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(99.dp))
-                .background(p.panel2)
-                .border(1.dp, p.hairline, RoundedCornerShape(99.dp))
-                .clickable { onOpenDetails() }
-                .padding(horizontal = 8.dp, vertical = 5.dp)
-        ) {
-            Text("NOTES", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+        val actions: @Composable () -> Unit = {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(p.acc)
+                    .clickable(enabled = !busy) { onInstallNow() }
+                    .padding(horizontal = 11.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    ctaLabel,
+                    color = if (p.isLight) Color.White else Color(0xFF05070A),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(p.panel2)
+                    .border(1.dp, p.hairline, RoundedCornerShape(99.dp))
+                    .clickable { onOpenDetails() }
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            ) {
+                Text("NOTES", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            Text(
+                "✕",
+                color = p.dim,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { onDismiss() }.padding(horizontal = 8.dp, vertical = 5.dp)
+            )
         }
-        Text(
-            "✕",
-            color = p.dim,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.clickable { onDismiss() }.padding(horizontal = 5.dp)
-        )
+        val shape = RoundedCornerShape(if (stacked) 18.dp else 99.dp)
+        val frame = Modifier
+            .shadow(10.dp, shape)
+            .clip(shape)
+            .background(p.panel.copy(alpha = 0.98f))
+            .border(1.5.dp, p.acc, shape)
+        if (stacked) {
+            Column(frame.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                headlineText(Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+            }
+        } else {
+            Row(
+                frame.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                headlineText(Modifier.widthIn(max = 360.dp))
+                actions()
+            }
+        }
     }
 }
 @Composable
