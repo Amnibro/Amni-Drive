@@ -204,6 +204,7 @@ fun OnboardingWizard(
                 ) {
                     when (step) {
                         0 -> {
+                            UserNameField()
                             Text("Calibrate text, tile sizing, and theme for both your phone and your car's head unit. Light themes automatically switch both the cockpit and map into daylight mode.", color = p.soft, fontSize = 12.5.sp, lineHeight = 18.sp)
                             Text("THEME MODE (SYNCED TO MAP)", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                             ChipFlow(gap = 7.dp) {

@@ -1277,7 +1277,7 @@ verticalAlignment = Alignment.CenterVertically,
 horizontalArrangement = Arrangement.spacedBy(4.dp)
 ) {
 Icon(icon, label, Modifier.size(17.dp), tint = tint)
-if (showLabel) Text(label, color = tint, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+if (showLabel) Text(label, color = tint, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
 }
 }
 @Composable
@@ -1623,7 +1623,7 @@ Text(if (tight) "◯ LAYOUT" else "◯ LAYOUT · SHAPE", color = p.ink, fontFami
 Box(Modifier.clip(RoundedCornerShape(99.dp)).background(p.panel2).border(1.dp, p.hairline, RoundedCornerShape(99.dp)).clickable { onOpenWidgets() }.padding(horizontal = 10.dp, vertical = 4.dp)) {
 Text(if (tight) "✎" else "✎ WIDGETS", color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
 }
-Text(clock, color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+Text(clock, color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, textAlign = TextAlign.Center, style = CenteredText)
 }
 }
 }
@@ -1780,11 +1780,19 @@ Text(label, color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, m
 Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = p.acc, checkedThumbColor = if (p.isLight) Color.White else Color(0xFF05070A)))
 }
 }
+/** No font padding + centred line box, so digits sit in the optical middle of their tile instead of drifting up/right. */
+private val CenteredText = androidx.compose.ui.text.TextStyle(
+platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)
+)
 @Composable
 private fun TopBar(state: DriveState, speedMph: Int, weather: WeatherNow?, passenger: Boolean) {
 val p = LocalAmni.current
 val hour = LocalTime.now().hour
-val greet = when { hour < 12 -> "Good morning"; hour < 17 -> "Good afternoon"; else -> "Good evening" }
+val ctxTop = androidx.compose.ui.platform.LocalContext.current
+androidx.compose.runtime.remember { com.amni.drive.profile.UserProfile.load(ctxTop) }
+val userName by com.amni.drive.profile.UserProfile.name.collectAsState()
+val greet = com.amni.drive.profile.UserProfile.greeting(hour, "").let { it }
 val clock by produceState(LocalTime.now().format(DateTimeFormatter.ofPattern("h:mm"))) {
 while (true) { value = LocalTime.now().format(DateTimeFormatter.ofPattern("h:mm")); delay(10000) }
 }
@@ -1799,14 +1807,18 @@ DriveState.UNKNOWN -> "NO SIGNAL · GATED"
 val statusText = (if (passenger) "PSGR · " else "") + stTxt
 val greeting: @Composable () -> Unit = {
 Column {
-Text(greet.uppercase(), color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
-Text("Anthony", color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+if (userName.isBlank()) {
+Text(greet, color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+} else {
+Text(greet.uppercase(), color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp, maxLines = 1)
+Text(userName, color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+}
 }
 }
 val clockPill: @Composable () -> Unit = {
-SoftSurface(Modifier.height(40.dp), radius = 12.dp, elevated = false) {
-Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-Text(clock, color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+SoftSurface(Modifier, radius = 12.dp, elevated = false) {
+Box(Modifier.heightIn(min = 40.dp).widthIn(min = 72.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+Text(clock, color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, textAlign = TextAlign.Center, style = CenteredText)
 }
 }
 }

@@ -219,6 +219,7 @@ private fun AutoPane(store: ConfigStore) {
 private fun LooksPane(themes: ThemeStore, theme: UiTheme) {
     val p = LocalAmni.current
     val scope = rememberCoroutineScope()
+    UserNameField()
     Text("HAVEN & DRIVING THEMES (${AmniPreset.entries.size})", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
     ChipFlow(gap = 8.dp) {
         AmniPreset.entries.forEach { preset ->
