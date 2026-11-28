@@ -211,20 +211,7 @@ val hasAmniMap = remember(apps) { com.amni.drive.launcher.CarEmbed.supports(ctxR
 var useAmniMap by remember(carSurface, hasAmniMap) { mutableStateOf(carSurface && hasAmniMap) }
 val navScope = rememberCoroutineScope()
 LaunchedEffect(launchHint) { if (launchHint != null) { delay(3200); launchHint = null } }
-val mediaAppsList = remember(apps) {
-apps.filter {
-it.category == com.amni.drive.gate.AppCategory.MEDIA ||
-it.category == com.amni.drive.gate.AppCategory.VIDEO ||
-MediaBrowserHub.isAudioApp(ctxRoot, it.packageName) ||
-it.packageName.contains("youtube", true) ||
-it.packageName.contains("netflix", true) ||
-it.packageName.contains("disney", true) ||
-it.packageName.contains("hulu", true) ||
-it.packageName.contains("plex", true) ||
-it.packageName.contains("twitch", true) ||
-it.packageName.contains("prime", true)
-}
-}
+val mediaAppsList = remember(apps) { com.amni.drive.launcher.RealApps.mediaApps(ctxRoot, apps) }
 val openWebInMediaBox: (WebAppEntry) -> Unit = { web ->
 autoRegisteredMedia = true
 embeddedMediaApp = null
@@ -256,14 +243,8 @@ blocked = app
 autoRegisteredMedia = true
 mediaHint = app.label
 if (carSurface) {
-val webMatch = if (!com.amni.drive.launcher.CarApps.ready.value) WebAppEntry.matchPackage(app.packageName) else null
-if (webMatch != null) {
-embeddedMediaApp = null
-embeddedWebApp = webMatch
-} else {
 embeddedWebApp = null
 embeddedMediaApp = app
-}
 page = DrivePage.HOME
 }
 launchHint = "▶ ${app.label}"
@@ -1041,10 +1022,22 @@ Text("⇄", color = p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, 
 val media: @Composable (Modifier, Boolean) -> Unit = { mod, d ->
 val mediaFull = expandedTile == "MEDIA"
 val onToggleMediaFull: () -> Unit = { onToggleExpand("MEDIA") }
+val directReady by com.amni.drive.launcher.CarApps.ready.collectAsState()
+LaunchedEffect(carSurface, directReady, embeddedMediaApp?.packageName) { while (carSurface && !directReady && embeddedMediaApp != null) { com.amni.drive.launcher.CarApps.probe(); delay(7_000L) } }
+val standIn = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+val ea = embeddedMediaApp
+val eaAudio = ea != null && (MediaBrowserHub.isAudioApp(ctxHome, ea.packageName) || ea.category == com.amni.drive.gate.AppCategory.MEDIA)
+val eaWeb = ea?.let { WebAppEntry.matchPackage(it.packageName) }
 when {
 embeddedWebApp != null -> EmbeddedWebMediaTile(embeddedWebApp, mod.then(mediaMod), isExpanded = mediaFull, fontScale = fontScale, onToggleExpand = onToggleMediaFull, onChangeApp = onOpenMediaPicker, onCloseToControls = onClearMediaApp)
-embeddedMediaApp != null && (MediaBrowserHub.isAudioApp(ctxHome, embeddedMediaApp.packageName) || embeddedMediaApp.category == com.amni.drive.gate.AppCategory.MEDIA) -> NativeMediaAppTile(app = embeddedMediaApp, modifier = mod.then(mediaMod), isExpanded = mediaFull, onToggleExpand = onToggleMediaFull, onOpenWebFallback = WebAppEntry.matchPackage(embeddedMediaApp.packageName)?.let { w -> ({ onOpenWebFallback(w) }) }, onChangeApp = onOpenMediaPicker, onCloseToControls = onClearMediaApp)
-embeddedMediaApp != null && carSurface -> EmbeddedAppMediaTile(embeddedMediaApp, mod.then(mediaMod), isExpanded = mediaFull, onToggleExpand = onToggleMediaFull, onChangeApp = onOpenMediaPicker, onCloseToControls = onClearMediaApp)
+ea != null && carSurface && directReady -> EmbeddedAppMediaTile(ea, mod.then(mediaMod), isExpanded = mediaFull, onToggleExpand = onToggleMediaFull, onChangeApp = onOpenMediaPicker, onCloseToControls = onClearMediaApp)
+ea != null && carSurface -> when (standIn[ea.packageName]) {
+MediaFallback.MIRROR -> EmbeddedAppMediaTile(ea, mod.then(mediaMod), isExpanded = mediaFull, onToggleExpand = onToggleMediaFull, allowMirror = true, onChangeApp = onOpenMediaPicker, onCloseToControls = onClearMediaApp)
+MediaFallback.WEB -> if (eaWeb != null) EmbeddedWebMediaTile(eaWeb, mod.then(mediaMod), isExpanded = mediaFull, fontScale = fontScale, onToggleExpand = onToggleMediaFull, onChangeApp = onOpenMediaPicker, onCloseToControls = onClearMediaApp) else RealAppNeedsEngineTile(ea, mod.then(mediaMod), false, eaAudio, { standIn[ea.packageName] = it }, onOpenMediaPicker, onClearMediaApp)
+MediaFallback.CONTROLS -> NativeMediaAppTile(app = ea, modifier = mod.then(mediaMod), isExpanded = mediaFull, onToggleExpand = onToggleMediaFull, onOpenWebFallback = null, onChangeApp = onOpenMediaPicker, onCloseToControls = onClearMediaApp)
+else -> RealAppNeedsEngineTile(ea, mod.then(mediaMod), eaWeb != null, eaAudio, { standIn[ea.packageName] = it }, onOpenMediaPicker, onClearMediaApp)
+}
+eaAudio -> NativeMediaAppTile(app = ea!!, modifier = mod.then(mediaMod), isExpanded = mediaFull, onToggleExpand = onToggleMediaFull, onOpenWebFallback = eaWeb?.let { w -> ({ onOpenWebFallback(w) }) }, onChangeApp = onOpenMediaPicker, onCloseToControls = onClearMediaApp)
 else -> MediaCard(mod.then(mediaMod), d, mediaHint, surfaceDisplayId, mediaApps, onOpenMediaPicker, isExpanded = mediaFull, onToggleExpand = onToggleMediaFull)
 }
 }
@@ -2060,8 +2053,8 @@ Modifier
 radius = 18.dp
 ) {
 Column(Modifier.padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-Text("MEDIA BOX", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+ChipFlow(gap = 7.dp) {
+Text("MEDIA BOX", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(vertical = 5.dp))
 listOf("SIGNED-IN AUDIO", "CAR WEB APPS", "ALL (${allApps.size})").forEachIndexed { idx, label ->
 val on = tab == idx
 Box(Modifier.clip(RoundedCornerShape(99.dp)).background(if (on) p.acc else p.panel2).border(1.dp, p.acc.copy(alpha = 0.6f), RoundedCornerShape(99.dp)).clickable { tab = idx }.padding(horizontal = 9.dp, vertical = 4.dp)) {
@@ -2077,7 +2070,6 @@ Modifier.clip(RoundedCornerShape(99.dp))
 ) {
 Text(if (query.isBlank()) "🔎 FILTER" else "🔎 ${query.take(10)}", color = if (showKb || query.isNotBlank()) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
 }
-Spacer(Modifier.weight(1f))
 Box(
 Modifier.clip(RoundedCornerShape(99.dp)).background(p.panel2).border(1.dp, p.hairline, RoundedCornerShape(99.dp))
 .clickable { onClose() }.padding(horizontal = 10.dp, vertical = 4.dp)

@@ -697,6 +697,7 @@ fun EmbeddedAppMediaTile(
     modifier: Modifier,
     isExpanded: Boolean = false,
     onToggleExpand: (() -> Unit)? = null,
+    allowMirror: Boolean = false,
     onChangeApp: () -> Unit,
     onCloseToControls: () -> Unit
 ) {
@@ -705,7 +706,7 @@ fun EmbeddedAppMediaTile(
     val fallbackDpi = (LocalDensity.current.density * 160f).roundToInt().coerceIn(160, 240)
     val directReady by CarApps.ready.collectAsState()
     val mirrorLive by CarMirror.live.collectAsState()
-    var optInMirror by remember(app.packageName) { mutableStateOf(false) }
+    var optInMirror by remember(app.packageName) { mutableStateOf(allowMirror) }
     var surfaceInfo by remember { mutableStateOf<Triple<Surface, Int, Int>?>(null) }
     var showKb by remember { mutableStateOf(false) }
     var typedPreview by remember { mutableStateOf("") }

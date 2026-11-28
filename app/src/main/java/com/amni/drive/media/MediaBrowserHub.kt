@@ -475,40 +475,10 @@ fun NativeMediaAppTile(
                         .padding(horizontal = 7.dp, vertical = 4.dp)
                 ) { Text("✕", color = p.ink, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val narrow = maxWidth < 330.dp
                 Column(Modifier.fillMaxSize().padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(p.panel2.copy(alpha = 0.85f))
-                            .border(1.dp, p.hairline, RoundedCornerShape(14.dp))
-                            .padding(9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(p.accDim)
-                                .border(1.dp, p.acc.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (effArt != null) Image(effArt.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            else Icon(Icons.Rounded.MusicNote, null, Modifier.size(26.dp), tint = p.acc)
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(effTitle, color = p.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(effArtist, color = p.soft, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                if (connected || matchedBridge != null) "✓ SIGNED IN ON PHONE" else "TAP ▶ TO WAKE ${app.label.uppercase()}",
-                                color = p.acc,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                    val controls: @Composable () -> Unit = {
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 Modifier
@@ -560,6 +530,41 @@ fun NativeMediaAppTile(
                             ) { Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(18.dp), tint = p.ink) }
                         }
                     }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(p.panel2.copy(alpha = 0.85f))
+                            .border(1.dp, p.hairline, RoundedCornerShape(14.dp))
+                            .padding(9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(p.accDim)
+                                .border(1.dp, p.acc.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (effArt != null) Image(effArt.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            else Icon(Icons.Rounded.MusicNote, null, Modifier.size(26.dp), tint = p.acc)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(effTitle, color = p.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(effArtist, color = p.soft, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (connected || matchedBridge != null) "✓ SIGNED IN ON PHONE" else "TAP ▶ TO WAKE ${app.label.uppercase()}",
+                                color = p.acc,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (!narrow) controls()
+                    }
+                    if (narrow) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { controls() }
                     com.amni.drive.ui.ChipFlow(gap = 5.dp) {
                         listOf("Liked Songs", "Recently Played", "Chill Mix", "Driving Mix", "Podcasts").forEach { preset ->
                             Box(
