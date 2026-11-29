@@ -41,7 +41,8 @@ class MainActivity : ComponentActivity() {
         val app = application as AmniDriveApp
         controller = DriveController(this, app.configStore)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) app.tracker.start()
-        walk = !Dash.walked(this)
+        walk = savedInstanceState?.getBoolean(EXTRA_WALKTHROUGH) ?: !Dash.walked(this)
+        appsOpen = savedInstanceState?.getBoolean(EXTRA_PAGE) ?: false
         setContent {
             val loc by app.tracker.location.collectAsStateWithLifecycle()
             BackHandler(appsOpen) { appsOpen = false }
@@ -50,6 +51,11 @@ class MainActivity : ComponentActivity() {
             else DriveDash(loc, app.tileStore, { appsOpen = true }, { startActivity(Intent(this, SettingsActivity::class.java)) }, { walk = true })
         }
         applyDriveIntent(intent)
+    }
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putBoolean(EXTRA_WALKTHROUGH, walk)
+        out.putBoolean(EXTRA_PAGE, appsOpen)
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
