@@ -88,6 +88,9 @@ private fun styleBuilderFor(basemap: Int): Style.Builder = when (basemap) {
     else -> Style.Builder().fromUri("https://tiles.openfreemap.org/styles/dark")
 }
 
+private fun liftRoads(style: Style) = style.layers.filterIsInstance<LineLayer>().filter { it.sourceLayer == "transportation" && !it.id.startsWith("railway") }.forEach { l ->
+    l.setProperties(PropertyFactory.lineColor(if (l.id.contains("casing")) "#5C6573" else "#3A414C"), PropertyFactory.lineOpacity(1f))
+}
 private fun installOverlayLayers(style: Style, accentArgb: Int) {
     fun ensureSource(id: String) {
         if (style.getSource(id) == null) style.addSource(GeoJsonSource(id))
@@ -301,6 +304,7 @@ fun AmniMap(
             m.setStyle(styleBuilderFor(camera.basemap)) { style ->
                 if (mapDestroyed) return@setStyle
                 runCatching {
+                    if (camera.basemap == 0) liftRoads(style)
                     installOverlayLayers(style, accentArgb)
                     loadedStyle = style
                     styleGen++
