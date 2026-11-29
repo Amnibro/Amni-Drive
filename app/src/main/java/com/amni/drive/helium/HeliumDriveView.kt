@@ -18,8 +18,9 @@ import com.amni.drive.media.MediaBrowserHub
 import com.amni.drive.media.MediaSessionBridge
 import com.amni.drive.ui.AmniPreset
 import com.amni.drive.ui.TileLayout
+import com.amni.drive.ui.openOrInstallAmniMap
+import com.amni.drive.ui.voicePlay
 import com.amni.drive.update.OtaUpdater
-import com.amni.drive.voice.VoiceSearch
 import com.amni.drive.weather.WeatherService
 import com.amni.drive.wire.AoaProbeService
 import com.amni.drive.wire.WirelessAaService
@@ -278,14 +279,12 @@ class HeliumDriveView(
             2 -> MediaSessionBridge.prev()
             3 -> MediaSessionBridge.next()
             4 -> launchNativeApp(arg)
-            5 -> openOrInstallMap()
+            5 -> openOrInstallAmniMap(context, scope)
             6 -> openSystemAudioPanel()
             7 -> runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             8 -> runCatching { AoaProbeService.claim(context) }
             9 -> if (WirelessAaService.state.value.running) WirelessAaService.stop(context) else WirelessAaService.start(context)
-            10 -> VoiceSearch.listen(context, { }, { q ->
-                if (!q.isNullOrBlank()) MediaBrowserHub.wakeAndPlay(context, MediaSessionBridge.nowPlaying.value?.pkg ?: "com.spotify.music", q)
-            })
+            10 -> voicePlay(context) { }
             11 -> scope.launch { OtaUpdater.installPrimaryAction(context) }
             13 -> runCatching { context.startActivity(Intent(context, com.amni.drive.ui.SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             14 -> { HeliumCore.uiSetText(7, HeliumSettings.tabsText()); HeliumSettings.onShow(context, arg); scope.launch { refreshSettings() } }
@@ -312,11 +311,6 @@ class HeliumDriveView(
         val launch = context.packageManager.getLaunchIntentForPackage(entry.packageName)
         if (launch != null) runCatching { context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         else Toast.makeText(context, "${entry.label} not launchable", Toast.LENGTH_SHORT).show()
-    }
-    private fun openOrInstallMap() {
-        val launch = context.packageManager.getLaunchIntentForPackage("com.amniscient.map")
-        if (launch != null) runCatching { context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        else scope.launch { OtaUpdater.installBundledAmniMap(context) }
     }
     private fun openSystemAudioPanel() {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return

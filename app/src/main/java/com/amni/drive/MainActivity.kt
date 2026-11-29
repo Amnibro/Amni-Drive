@@ -6,13 +6,22 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.amni.drive.helium.HeliumDriveView
+import com.amni.drive.ui.Dash
+import com.amni.drive.ui.DriveDash
+import com.amni.drive.ui.PermissionWalkthrough
 import com.amni.drive.ui.SettingsActivity
 import com.amni.drive.update.OtaUpdater
 import com.amni.drive.wire.AoaProbeService
@@ -22,18 +31,24 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private lateinit var controller: DriveController
     private var driveView: HeliumDriveView? = null
+    private var walk by mutableStateOf(false)
+    private var appsOpen by mutableStateOf(false)
+    private var forceTut = false
     @Volatile private var huMode = false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val app = application as AmniDriveApp
         controller = DriveController(this, app.configStore)
-        requestLocation()
-        val forceTut = intent?.getBooleanExtra(EXTRA_TUTORIAL, false) == true
-        val view = HeliumDriveView(this, controller, forceTut)
-        driveView = view
-        setContentView(view)
-        view.startHost()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) app.tracker.start()
+        walk = !Dash.walked(this)
+        setContent {
+            val loc by app.tracker.location.collectAsStateWithLifecycle()
+            BackHandler(appsOpen) { appsOpen = false }
+            if (walk) PermissionWalkthrough { walk = false; app.tracker.start(); AoaProbeService.refreshForeground(this); lifecycleScope.launch { app.configStore.setOnboardingCompleted(true) } }
+            else if (appsOpen) AndroidView({ HeliumDriveView(it, controller, forceTut).also { v -> driveView = v; v.startHost() } }, onRelease = { it.destroyHost(); driveView = null })
+            else DriveDash(loc, app.tileStore, { appsOpen = true }, { startActivity(Intent(this, SettingsActivity::class.java)) }, { walk = true })
+        }
         applyDriveIntent(intent)
     }
     override fun onNewIntent(intent: Intent) {
@@ -60,6 +75,8 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
     private fun applyDriveIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_WALKTHROUGH, false) == true) { intent.removeExtra(EXTRA_WALKTHROUGH); walk = true }
+        if (intent?.getBooleanExtra(EXTRA_TUTORIAL, false) == true) { intent.removeExtra(EXTRA_TUTORIAL); forceTut = true; appsOpen = true }
         if (intent?.getBooleanExtra(EXTRA_OPEN_OTA, false) == true) {
             intent.removeExtra(EXTRA_OPEN_OTA)
             startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_TAB, "UPDATES"))
@@ -100,27 +117,13 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && huMode) applyImmersive()
     }
-    private val locPermLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { res ->
-        if (res.values.any { it }) {
-            (application as AmniDriveApp).tracker.start()
-            AoaProbeService.refreshForeground(this)
-        }
-    }
-    private fun requestLocation() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            locPermLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-        } else {
-            (application as AmniDriveApp).tracker.start()
-        }
-    }
     companion object {
         const val EXTRA_PAGE = "amni_page"
         const val EXTRA_DRIVE_MODE = "amni_drive_mode"
         const val EXTRA_START_PROJECTION = "amni_start_projection"
         const val EXTRA_START_AOA = "amni_start_aoa"
         const val EXTRA_TUTORIAL = "amni_open_tutorial"
+        const val EXTRA_WALKTHROUGH = "amni_open_walkthrough"
         const val EXTRA_OPEN_OTA = "amni_open_ota"
         const val ACTION_OPEN_NAV = "com.amni.drive.action.OPEN_NAV"
         const val ACTION_OWN_STACK = "com.amni.drive.action.OWN_STACK"

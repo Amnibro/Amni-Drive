@@ -66,7 +66,7 @@ private enum class SettingsPage(val icon: String, val title: String, val sub: St
     CAR("🚗", "CAR / USB", "Plug phone into factory Android Auto"),
     WIRE("⚡", "AMNI WIRE", "Audio · certs · wireless AA · sign-ins"),
     LINK("🔗", "AMNI LINK", "Phone host · Android head unit"),
-    ABOUT("ℹ️", "ABOUT & LOGS", "Tutorial · bug report · v${com.amni.drive.BuildConfig.VERSION_NAME}")
+    ABOUT("ℹ️", "ABOUT & LOGS", "Permissions · tutorial · bug report · v${com.amni.drive.BuildConfig.VERSION_NAME}")
 }
 class SettingsActivity : ComponentActivity() {
     companion object {
@@ -1001,6 +1001,11 @@ private fun AboutPane() {
             )
         }.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text("🎓 SETUP & CONNECTION GUIDE", color = if (p.isLight) Color.White else Color(0xFF05070A), fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(Modifier.clip(RoundedCornerShape(12.dp)).background(p.panel2).border(1.dp, p.acc, RoundedCornerShape(12.dp)).clickable {
+            ctx.startActivity(Intent(ctx, com.amni.drive.MainActivity::class.java).putExtra(com.amni.drive.MainActivity.EXTRA_WALKTHROUGH, true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        }.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text("PERMISSIONS WALKTHROUGH", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
         Box(Modifier.clip(RoundedCornerShape(12.dp)).background(p.panel2).border(1.dp, p.acc, RoundedCornerShape(12.dp)).clickable {
             CrashReportActivity.openBugReporter(ctx)
