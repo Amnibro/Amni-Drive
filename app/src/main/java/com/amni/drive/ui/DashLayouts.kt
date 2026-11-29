@@ -31,6 +31,7 @@ enum class Frame(val amniMap: String) { RECT("rect"), CIRCLE("circle"), HEX("hex
 sealed class Node { abstract val w: Float }
 data class Cell(val slot: Slot, val frame: Frame = Frame.RECT, override val w: Float = 1f) : Node()
 data class Line(val row: Boolean, val kids: List<Node>, override val w: Float = 1f) : Node()
+data class Dial(val kids: List<Cell>, override val w: Float = 1f) : Node()
 private fun r(vararg k: Node, w: Float = 1f) = Line(true, k.toList(), w)
 private fun c(vararg k: Node, w: Float = 1f) = Line(false, k.toList(), w)
 private val S = Slot.SPEED
@@ -39,7 +40,7 @@ private val D = Slot.MEDIA
 private fun wideSpec(l: TileLayout): Node = when (l) {
     TileLayout.TWIN_CHRONO -> r(Cell(M, Frame.CIRCLE), Cell(S, Frame.CIRCLE, 0.62f), Cell(D, Frame.CIRCLE))
     TileLayout.SOLAR_ORBIT -> r(Cell(S, w = 0.62f), Cell(M, Frame.CIRCLE, 1.6f), Cell(D, w = 0.62f))
-    TileLayout.DRUM_3D -> c(Cell(S, Frame.CAPSULE, 0.34f), Cell(M), Cell(D, Frame.CAPSULE, 0.34f))
+    TileLayout.DRUM_3D -> Dial(listOf(Cell(S, Frame.CIRCLE), Cell(M), Cell(D)))
     TileLayout.ORB_CENTER -> r(Cell(S, Frame.CAPSULE, 0.55f), Cell(M, Frame.CIRCLE, 0.9f), Cell(D, w = 0.75f))
     TileLayout.HORIZON_DIALS -> c(Cell(M), r(Cell(S, Frame.CIRCLE), Cell(D, Frame.CIRCLE), w = 0.47f))
     TileLayout.HEX_COCKPIT -> r(Cell(M, Frame.HEX, 1.3f), c(Cell(S, Frame.HEX), Cell(D, Frame.HEX)))
@@ -53,10 +54,11 @@ private fun wideSpec(l: TileLayout): Node = when (l) {
     TileLayout.MAP_ONLY -> c(Cell(M), r(Cell(S, Frame.CAPSULE), Cell(D, Frame.CAPSULE), w = 0.24f))
     TileLayout.AUTO -> r(c(Cell(S), Cell(D, w = 0.67f), w = 0.43f), Cell(M, w = 0.57f))
 }
-private fun Node.turn(): Node = when (this) { is Cell -> this; is Line -> copy(row = !row, kids = kids.map { it.turn() }) }
-private fun Node.has(s: Slot): Boolean = when (this) { is Cell -> slot == s; is Line -> kids.any { it.has(s) } }
-private fun Node.swap(): Node = when (this) { is Cell -> copy(slot = if (slot == M) D else if (slot == D) M else slot); is Line -> copy(kids = kids.map { it.swap() }) }
-private fun Node.reweigh(k: Float): Node = when (this) { is Cell -> copy(w = w * k); is Line -> copy(w = w * k) }
+private fun Node.turn(): Node = when (this) { is Cell, is Dial -> this; is Line -> copy(row = !row, kids = kids.map { it.turn() }) }
+private fun Node.has(s: Slot): Boolean = when (this) { is Cell -> slot == s; is Line -> kids.any { it.has(s) }; is Dial -> kids.any { it.has(s) } }
+private fun Cell.swap() = copy(slot = if (slot == M) D else if (slot == D) M else slot)
+private fun Node.swap(): Node = when (this) { is Cell -> swap(); is Line -> copy(kids = kids.map { it.swap() }); is Dial -> copy(kids = kids.map { it.swap() }) }
+private fun Node.reweigh(k: Float): Node = when (this) { is Cell -> copy(w = w * k); is Line -> copy(w = w * k); is Dial -> copy(w = w * k) }
 private fun Node.split(ratio: Float): Node = (this as? Line)?.takeIf { kids.size > 1 && kids.any { it.has(M) } && !kids.all { it.has(M) } }?.let { l -> l.copy(kids = l.kids.map { k -> k.reweigh(if (k.has(M)) ratio / 0.54f else (1f - ratio) / 0.46f) }) } ?: this
 fun dashSpec(t: UiTheme, wide: Boolean): Node = (if (wide) wideSpec(t.tileLayout) else if (t.tileLayout == TileLayout.AUTO) c(Cell(S, w = 0.27f), Cell(M), Cell(D, w = 0.24f)) else wideSpec(t.tileLayout).turn()).let { if (t.swapMapMedia) it.swap() else it }.split(t.mapSplitRatio)
 @Composable
@@ -72,6 +74,7 @@ fun DashSlots(node: Node, modifier: Modifier, gap: Dp = 12.dp, content: @Composa
     when (node) {
         is Line -> if (node.row) Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap)) { node.kids.forEach { DashSlots(it, Modifier.weight(it.w).fillMaxHeight(), gap, content) } }
         else Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) { node.kids.forEach { DashSlots(it, Modifier.weight(it.w).fillMaxWidth(), gap, content) } }
+        is Dial -> DashDial(node, modifier, gap, content)
         is Cell -> BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
             val round = node.frame == Frame.CIRCLE
             val side = minOf(maxWidth, maxHeight)
