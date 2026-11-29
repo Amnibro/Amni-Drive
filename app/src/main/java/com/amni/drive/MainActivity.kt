@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
             BackHandler(appsOpen) { appsOpen = false }
             if (walk) PermissionWalkthrough { walk = false; app.tracker.start(); AoaProbeService.refreshForeground(this); lifecycleScope.launch { app.configStore.setOnboardingCompleted(true) } }
             else if (appsOpen) AndroidView({ HeliumDriveView(it, controller, forceTut).also { v -> driveView = v; v.startHost() } }, onRelease = { it.destroyHost(); driveView = null })
-            else DriveDash(loc, app.tileStore, { appsOpen = true }, { startActivity(Intent(this, SettingsActivity::class.java)) }, { walk = true })
+            else DriveDash(loc, { appsOpen = true }, { startActivity(Intent(this, SettingsActivity::class.java)) }, { walk = true })
         }
         applyDriveIntent(intent)
     }

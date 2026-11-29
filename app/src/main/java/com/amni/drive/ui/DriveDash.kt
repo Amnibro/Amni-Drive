@@ -8,8 +8,13 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Location
 import android.text.format.DateFormat
+import android.view.Surface
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,6 +56,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -58,7 +67,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,16 +80,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amni.drive.map.AmniMap
-import com.amni.drive.map.TileStore
-import com.amni.drive.map.rememberMapCamera
+import com.amni.drive.launcher.CarEmbed
 import com.amni.drive.media.MediaSessionBridge
 import com.amni.drive.media.NowPlaying
+import com.amni.drive.voice.VoiceSearch
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun DriveDash(location: Location?, tiles: TileStore, onApps: () -> Unit, onSettings: () -> Unit, onAskLocation: () -> Unit) {
+fun DriveDash(location: Location?, onApps: () -> Unit, onSettings: () -> Unit, onAskLocation: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
@@ -102,7 +112,7 @@ fun DriveDash(location: Location?, tiles: TileStore, onApps: () -> Unit, onSetti
         val wide = maxWidth > maxHeight || maxWidth >= 600.dp
         val short = wide && maxHeight < 500.dp
         val speed = @Composable { m: Modifier -> SpeedPanel(location, metric, clock, heading, gpsHeading != null, toggleUnit, m) }
-        val map = @Composable { m: Modifier -> MapPanel(location, locOk, tiles, onAskLocation, m) }
+        val map = @Composable { m: Modifier -> MapPanel(location, locOk, onAskLocation, m) }
         val media = @Composable { m: Modifier -> MediaPanel(np?.takeIf { it.title.isNotBlank() || it.playing }, mediaOk, voiceMsg, short, m) }
         val thumbs = @Composable { ThumbBar({ openOrInstallAmniMap(ctx, scope) }, onApps, { voicePlay(ctx) { voiceMsg = it } }, onSettings) }
         if (wide) Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -172,14 +182,42 @@ private fun SpeedPanel(location: Location?, metric: Boolean, clock: String, head
     }
 }
 @Composable
-private fun MapPanel(location: Location?, locOk: Boolean, tiles: TileStore, onAskLocation: () -> Unit, modifier: Modifier) {
-    val camera = rememberMapCamera()
-    Box(modifier.dashPanel().testTag("dash_map"), contentAlignment = Alignment.Center) {
-        if (location != null) AmniMap(camera, tiles, null, emptyList(), emptyList(), null, location, Dash.gold, Dash.panel, { _, _ -> }, Modifier.fillMaxSize())
-        else Column(Modifier.widthIn(max = 360.dp).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (locOk) "Waiting for GPS" else "Location is off", color = Dash.ink, fontFamily = Dash.serif, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, textAlign = TextAlign.Center)
-            Text(if (locOk) "The map shows up once your phone gets a fix." else "Allow location to see your speed and the map.", color = Dash.soft, fontFamily = Dash.sans, fontSize = 15.sp, textAlign = TextAlign.Center)
-            if (!locOk) DashButton("Allow Location", Modifier.widthIn(min = 177.dp), tag = "dash_allow_location", onClick = onAskLocation)
+private fun MapPanel(location: Location?, locOk: Boolean, onAskLocation: () -> Unit, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dpi = ctx.resources.displayMetrics.densityDpi
+    var tick by remember { mutableIntStateOf(0) }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val o = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) tick++ }
+        owner.lifecycle.addObserver(o)
+        onDispose { owner.lifecycle.removeObserver(o) }
+    }
+    val hasMap = remember(tick) { CarEmbed.supports(ctx, CarEmbed.MAP_PKG) }
+    var surface by remember { mutableStateOf<Triple<Surface, Int, Int>?>(null) }
+    var query by remember { mutableStateOf("") }
+    var typing by remember { mutableStateOf(false) }
+    val kb by CarEmbed.kbPulse.collectAsStateWithLifecycle()
+    val vp by CarEmbed.voicePulse.collectAsStateWithLifecycle()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(kb) { if (kb > 0L) typing = true }
+    LaunchedEffect(vp) { if (vp > 0L) VoiceSearch.listen(ctx, { }, { q -> if (!q.isNullOrBlank()) CarEmbed.sendQuery(q, submit = true, autoGo = true) }) }
+    LaunchedEffect(typing) { if (typing) runCatching { focus.requestFocus() } }
+    LaunchedEffect(hasMap, surface) { if (hasMap) { CarEmbed.attach(ctx, CarEmbed.MAP_PKG); surface?.let { CarEmbed.surface(it.first, it.second, it.third, dpi) } } }
+    LaunchedEffect(location) { location?.let { CarEmbed.sendLocation(it) } }
+    Column(modifier.dashPanel().testTag("dash_map")) {
+        if (typing) Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(query, { query = it; CarEmbed.sendQuery(it, submit = false) }, Modifier.weight(1f).height(48.dp).border(1.dp, Dash.edge, Dash.shape).padding(horizontal = 12.dp, vertical = 13.dp).focusRequester(focus).testTag("dash_map_search"), textStyle = TextStyle(color = Dash.ink, fontFamily = Dash.sans, fontSize = 17.sp), singleLine = true, cursorBrush = SolidColor(Dash.gold), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { CarEmbed.sendQuery(query, submit = true); typing = false }))
+            DashButton("Close", Modifier.width(97.dp), tag = "dash_map_search_close") { typing = false }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (hasMap) AmniMapSurface(Modifier.fillMaxSize().testTag("dash_amnimap"), true, dpi) { surface = it }
+            else Column(Modifier.widthIn(max = 360.dp).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Amni-Map isn't installed", color = Dash.ink, fontFamily = Dash.serif, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, textAlign = TextAlign.Center)
+                Text(if (locOk) "The dash map, search and routes run on Amni-Map." else "Install Amni-Map and allow location to see the map.", color = Dash.soft, fontFamily = Dash.sans, fontSize = 15.sp, textAlign = TextAlign.Center)
+                DashButton("Install Amni-Map", Modifier.widthIn(min = 177.dp), tag = "dash_install_map") { openOrInstallAmniMap(ctx, scope) }
+                if (!locOk) DashButton("Allow Location", Modifier.widthIn(min = 177.dp), tag = "dash_allow_location", onClick = onAskLocation)
+            }
         }
     }
 }
