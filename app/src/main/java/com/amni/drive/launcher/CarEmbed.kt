@@ -76,7 +76,18 @@ object CarEmbed {
         return true
     }
     fun slot(pkg: String, label: String, displayId: Int, slot: String) { shown.value = Shown(pkg, label, displayId, SystemClock.uptimeMillis(), slot = slot); target = 0 }
-    fun attach(ctx: Context, pkg: String) { if (conn == null) bind(ctx.applicationContext, pkg) }
+    fun attach(ctx: Context, pkg: String) { if (conn == null) { val f = frame; bind(ctx.applicationContext, pkg); frame = frame ?: f } }
+    fun reattach(ctx: Context, pkg: String) { val f = frame; bind(ctx.applicationContext, pkg); frame = f }
+    fun version(ctx: Context, pkg: String): Long = runCatching { ctx.packageManager.getPackageInfo(pkg, 0).longVersionCode }.getOrDefault(0L)
+    fun pinch(w: Int, h: Int, grow: Boolean) {
+        val t0 = SystemClock.uptimeMillis()
+        val near = minOf(w, h) * 0.07f
+        val far = minOf(w, h) * 0.3f
+        val props = Array(2) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val ev = { k: Int, act: Int, n: Int, u: Float -> MotionEvent.obtain(t0, t0 + k * 17L, act, n, props.copyOf(n).requireNoNulls(), Array(n) { i -> MotionEvent.PointerCoords().apply { val d = (if (grow) near + (far - near) * u else far - (far - near) * u) * (if (i == 0) -1 else 1); x = w / 2f + d; y = h / 2f; pressure = 1f; size = 1f } }, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0) }
+        val seq = listOf(ev(0, MotionEvent.ACTION_DOWN, 1, 0f), ev(1, MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, 0f)) + (1..14).map { ev(it + 1, MotionEvent.ACTION_MOVE, 2, it / 14f) } + listOf(ev(16, MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, 1f), ev(17, MotionEvent.ACTION_UP, 1, 1f))
+        seq.forEachIndexed { k, e -> ipc.postDelayed({ try { remote?.send(Message.obtain(null, TOUCH).apply { obj = e }) } catch (x: Exception) { Log.w(TAG, "send pinch failed: ${x.message}") } finally { e.recycle() } }, k * 17L) }
+    }
     fun full(pkg: String, displayId: Int, mirror: Boolean) { shown.value = Shown(pkg, pkg, displayId, SystemClock.uptimeMillis(), mirror = mirror) }
     fun home() { shown.value = shown.value?.copy(front = false); target = 0 }
     fun drop(displayId: Int) { shown.value = null; target = 0; area = null; overlayBlocking = false; tileKeyboardBlocking = false; CarMirror.area = null; CarApps.drop(); unbind() }
@@ -117,7 +128,7 @@ object CarEmbed {
     }
     fun sendConfig(b: Bundle) {
         val copy = Bundle(b)
-        latestConfig = copy
+        latestConfig = (latestConfig?.let { Bundle(it) } ?: Bundle()).apply { putAll(copy) }
         if (remote != null) send(Message.obtain(null, CONFIG).apply { data = Bundle(copy) })
     }
     fun sendText(text: String) {
@@ -155,6 +166,8 @@ object CarEmbed {
                 pendingQuery?.let { q -> send(Message.obtain(null, TEXT).apply { data = Bundle(q) }); pendingQuery = null }
             }
             override fun onServiceDisconnected(name: ComponentName) { remote = null; main.post { if (shown.value?.mirror != true) shown.value = null; target = 0 } }
+            override fun onBindingDied(name: ComponentName) { Log.w(TAG, "binding died $pkg"); main.post { if (conn === this) reattach(app, pkg) } }
+            override fun onNullBinding(name: ComponentName) { Log.w(TAG, "null binding $pkg") }
         }
         val ok = runCatching { app.bindService(Intent(ACTION).setPackage(pkg), c, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT or Context.BIND_INCLUDE_CAPABILITIES) }.onFailure { Log.w(TAG, "bind $pkg failed: ${it.message}") }.getOrDefault(false)
         if (ok) { conn = c; bound = app } else Log.w(TAG, "bind $pkg refused")

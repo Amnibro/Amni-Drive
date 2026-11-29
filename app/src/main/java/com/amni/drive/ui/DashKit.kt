@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
@@ -65,6 +66,8 @@ object Dash {
     val serif = FontFamily(Font(R.font.source_serif_regular, FontWeight.Normal), Font(R.font.source_serif_semibold, FontWeight.SemiBold))
     private fun sp(c: Context) = c.getSharedPreferences("amni_dash", Context.MODE_PRIVATE)
     fun metric(c: Context) = sp(c).getBoolean("metric", false)
+    fun heading(c: Context) = sp(c).getFloat("heading", -1f).takeIf { it >= 0f }
+    fun heading(c: Context, h: Float) = sp(c).edit().putFloat("heading", h).apply()
     fun setMetric(c: Context, v: Boolean) = sp(c).edit().putBoolean("metric", v).apply()
     fun walked(c: Context) = sp(c).getBoolean("walkthrough_v1", false)
     fun setWalked(c: Context) = sp(c).edit().putBoolean("walkthrough_v1", true).apply()
@@ -111,7 +114,9 @@ fun voicePlay(ctx: Context, onState: (String?) -> Unit) = VoiceSearch.listen(ctx
     if (!q.isNullOrBlank()) MediaBrowserHub.wakeAndPlay(ctx, MediaSessionBridge.nowPlaying.value?.pkg ?: "com.spotify.music", q)
 })
 @Composable
-fun AmniMapSurface(modifier: Modifier, local: Boolean, dpi: Int, onSurface: (Triple<Surface, Int, Int>?) -> Unit) {
+fun AmniMapSurface(modifier: Modifier, local: Boolean, dpi: Int, onFrame: () -> Unit = {}, onSurface: (Triple<Surface, Int, Int>?) -> Unit) {
+    val frame by rememberUpdatedState(onFrame)
+    val emit by rememberUpdatedState(onSurface)
     AndroidView({ c ->
         object : TextureView(c) {
             override fun onTouchEvent(e: MotionEvent): Boolean = if (local) { CarEmbed.touch(e); true } else super.onTouchEvent(e)
@@ -119,10 +124,10 @@ fun AmniMapSurface(modifier: Modifier, local: Boolean, dpi: Int, onSurface: (Tri
             isOpaque = true
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 private var surf: Surface? = null
-                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { surf?.release(); onSurface(Triple(Surface(st).also { surf = it }, w, h)) }
-                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { onSurface(Triple(surf ?: Surface(st).also { surf = it }, w, h)) }
-                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { onSurface(null); CarEmbed.surface(null, 0, 0, dpi); surf?.release(); surf = null; return true }
-                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { surf?.release(); emit(Triple(Surface(st).also { surf = it }, w, h)) }
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { emit(Triple(surf ?: Surface(st).also { surf = it }, w, h)) }
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { emit(null); CarEmbed.surface(null, 0, 0, dpi); surf?.release(); surf = null; return true }
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = frame()
             }
         }
     }, modifier.background(Color.Black))
