@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -52,11 +54,11 @@ import com.amni.drive.voice.VoiceSearch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 object Dash {
-    val bg = Color(0xFF0B0D10)
-    val panel = Color(0xFF15181D)
-    val edge = Color(0xFF353B46)
-    val ink = Color(0xFFF2F1EC)
-    val soft = Color(0xFFA7AEB8)
+    val bg: Color @Composable @ReadOnlyComposable get() = LocalDashLook.current.p.bg
+    val panel: Color @Composable @ReadOnlyComposable get() = LocalDashLook.current.p.panel
+    val edge: Color @Composable @ReadOnlyComposable get() = LocalDashLook.current.p.line2
+    val ink: Color @Composable @ReadOnlyComposable get() = LocalDashLook.current.p.ink
+    val soft: Color @Composable @ReadOnlyComposable get() = LocalDashLook.current.p.soft
     val gold = Color(0xFFE8B04B)
     val goldDeep = Color(0xFFC89B4E)
     val sans = FontFamily(Font(R.font.archivo_regular, FontWeight.Normal), Font(R.font.archivo_semibold, FontWeight.SemiBold), Font(R.font.archivo_bold, FontWeight.Bold))
@@ -69,22 +71,26 @@ object Dash {
     fun asked(c: Context, k: String) = sp(c).getBoolean("asked_$k", false)
     fun markAsked(c: Context, k: String) = sp(c).edit().putBoolean("asked_$k", true).apply()
 }
-data class DashLook(val shape: Shape = RoundedCornerShape(4.dp), val accent: Color = Dash.gold, val rail: Int = 1, val mapLight: Boolean = false)
-val LocalDashLook = compositionLocalOf { DashLook() }
+data class DashLook(val p: AmniPalette, val t: UiTheme = UiTheme()) {
+    val shape: Shape get() = RoundedCornerShape(p.cornerRadiusDp.dp)
+    val target: Dp get() = if (t.largeTargets) 57.dp else 48.dp
+    val mapLight: Boolean get() = t.basemap == 1 || (t.basemap == -1 && p.isLight)
+}
+val LocalDashLook = compositionLocalOf { DashLook(paletteFor(AmniPreset.AMNI_DARK, null, cornerStyle = 0)) }
 @Composable
 fun ProvideDashLook(content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val theme by (ctx.applicationContext as AmniDriveApp).themeStore.theme.collectAsStateWithLifecycle(UiTheme())
     val p = rememberPalette(theme)
     val d = LocalDensity.current
-    CompositionLocalProvider(LocalDashLook provides DashLook(RoundedCornerShape(p.cornerRadiusDp.dp), p.acc, theme.dockPosition, theme.basemap == 1 || (theme.basemap == -1 && p.isLight)), LocalDensity provides Density(d.density, d.fontScale * listOf(0.9f, 1f, 1.17f)[theme.tileScale.coerceIn(0, 2)]), content = content)
+    CompositionLocalProvider(LocalDashLook provides DashLook(p, theme), LocalDensity provides Density(d.density, d.fontScale * theme.fontScale * listOf(0.9f, 1f, 1.17f)[theme.tileScale.coerceIn(0, 2)]), content = content)
 }
-fun Modifier.dashPanel(accent: Boolean = false): Modifier = composed { val l = LocalDashLook.current; clip(l.shape).background(Dash.panel).border(if (accent) 2.dp else 1.dp, if (accent) l.accent else Dash.edge, l.shape) }
+fun Modifier.dashPanel(accent: Boolean = false, shape: Shape? = null): Modifier = composed { val l = LocalDashLook.current; val sh = shape ?: l.shape; clip(sh).background(Dash.panel).border(if (accent) 2.dp else 1.dp, if (accent) l.p.acc else Dash.edge, sh) }
 @Composable
 fun DashButton(label: String, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true, icon: ImageVector? = null, tag: String = label, onClick: () -> Unit) {
     val fg = if (primary) Dash.bg else if (enabled) Dash.ink else Dash.soft.copy(alpha = 0.5f)
     val shape = LocalDashLook.current.shape
-    Box(modifier.heightIn(min = 48.dp).clip(shape).background(if (primary) Dash.gold else Dash.panel).border(1.dp, if (primary) Dash.goldDeep else Dash.edge, shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick).testTag(tag).padding(horizontal = 12.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
+    Box(modifier.heightIn(min = LocalDashLook.current.target).clip(shape).background(if (primary) Dash.gold else Dash.panel).border(1.dp, if (primary) Dash.goldDeep else Dash.edge, shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick).testTag(tag).padding(horizontal = 12.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             icon?.let { Icon(it, label, tint = fg, modifier = Modifier.size(if (label.isEmpty()) 28.dp else 24.dp)) }
             if (label.isNotEmpty()) Text(label, color = fg, fontFamily = Dash.sans, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
