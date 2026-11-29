@@ -173,10 +173,10 @@ object AmniMapStudio {
         CarEmbed.sendConfig(next.toBundle(hostIsLight, lastShape))
     }
     @Volatile private var lastShape: String = "rect"
-    fun syncHostTheme(ctx: Context, hostIsLight: Boolean, shape: String = lastShape) {
+    fun syncHostTheme(ctx: Context, hostIsLight: Boolean, shape: String = lastShape, look: String? = null) {
         lastShape = shape
         val cur = ensureLoaded(ctx)
-        CarEmbed.sendConfig(cur.toBundle(hostIsLight, shape))
+        CarEmbed.sendConfig(cur.toBundle(hostIsLight, shape).apply { look?.let { putString("look", it) } })
     }
 }
 @Composable
