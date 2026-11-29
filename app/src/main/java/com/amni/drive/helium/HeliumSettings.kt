@@ -109,7 +109,7 @@ object HeliumSettings {
         r.h("Theme & layout")
         r.c("Theme (${AmniPreset.entries.size})", AmniPreset.entries.map { it.label }, if (th.accent == null) th.preset.ordinal else -1) { ts.setPreset(AmniPreset.entries[it]) }
         r.c("Custom accent color", ACCENTS.map { it.second }, ACCENTS.indexOfFirst { it.first == th.accent }) { ACCENTS[it].first.let { c -> ts.setAccent(if (th.accent == c) null else c) } }
-        r.c("Dock", listOf("LEFT RAIL", "BOTTOM DOCK"), th.dockPosition.coerceIn(0, 1)) { ts.setDockPosition(it) }
+        r.c("Dock", listOf("LEFT RAIL", "BOTTOM DOCK", "RIGHT RAIL"), th.dockPosition) { ts.setDockPosition(it) }
         r.c("Tile layout", TileLayout.entries.map { it.label.uppercase() }, th.tileLayout.ordinal) { ts.setTileLayout(TileLayout.entries[it]) }
         r.c("Tile size", listOf("COMPACT", "COZY", "BIG"), th.tileScale) { ts.setScale(it) }
         r.h("Accessibility & comfort")

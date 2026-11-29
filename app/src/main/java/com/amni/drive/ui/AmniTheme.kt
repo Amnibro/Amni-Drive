@@ -309,7 +309,7 @@ class ThemeStore(private val context: Context) {
             widgets = DashWidget.parse(it[WIDGETS]),
             widgetWidthMode = (it[WIDGET_WIDTH] ?: 1).coerceIn(0, 2),
             widgetCompact = it[WIDGET_COMPACT] ?: true,
-            dockPosition = (it[DOCK_POSITION] ?: 0).coerceIn(0, 1),
+            dockPosition = (it[DOCK_POSITION] ?: 0).coerceIn(0, 2),
             mapSplitRatio = (it[MAP_SPLIT_RATIO] ?: 0.54f).coerceIn(0.24f, 0.78f),
             widgetRatio = (it[WIDGET_RATIO] ?: 0.24f).coerceIn(0.14f, 0.42f),
             swapMapMedia = it[SWAP_MAP_MEDIA] ?: false,
@@ -334,7 +334,7 @@ class ThemeStore(private val context: Context) {
     }
     suspend fun setWidgetWidthMode(mode: Int) = context.themeStore.edit { it[WIDGET_WIDTH] = mode.coerceIn(0, 2) }
     suspend fun setWidgetCompact(compact: Boolean) = context.themeStore.edit { it[WIDGET_COMPACT] = compact }
-    suspend fun setDockPosition(pos: Int) = context.themeStore.edit { it[DOCK_POSITION] = pos.coerceIn(0, 1) }
+    suspend fun setDockPosition(pos: Int) = context.themeStore.edit { it[DOCK_POSITION] = pos.coerceIn(0, 2) }
     suspend fun setMapSplitRatio(ratio: Float) = context.themeStore.edit { it[MAP_SPLIT_RATIO] = ratio.coerceIn(0.24f, 0.78f) }
     suspend fun setWidgetRatio(ratio: Float) = context.themeStore.edit { it[WIDGET_RATIO] = ratio.coerceIn(0.14f, 0.42f) }
     suspend fun setSwapMapMedia(swap: Boolean) = context.themeStore.edit { it[SWAP_MAP_MEDIA] = swap }

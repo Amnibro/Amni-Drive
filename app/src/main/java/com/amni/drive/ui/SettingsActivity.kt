@@ -257,6 +257,10 @@ private fun LooksPane(themes: ThemeStore, theme: UiTheme) {
         listOf("SHARP" to 0, "ROUNDED" to 1, "SOFT" to 2).forEach { (label, v) -> Seg(label, theme.cornerStyle == v) { scope.launch { themes.setCornerStyle(v) } } }
     }
     SetRow("🌦️", "Weather background", "Live rain/snow particles behind the dashboard by GPS — auto-calms while MOVING.", theme.weatherBg) { scope.launch { themes.setWeather(it) } }
+    Text("CONTROLS", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
+    ChipFlow(gap = 7.dp) {
+        listOf("LEFT" to 0, "BOTTOM" to 1, "RIGHT" to 2).forEach { (label, v) -> Seg(label, theme.dockPosition == v) { scope.launch { themes.setDockPosition(v) } } }
+    }
     Text("TILE SIZE", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.5.sp)
     ChipFlow(gap = 6.dp) {
         listOf("COMPACT", "COZY", "BIG").forEachIndexed { i, label -> Seg(label, theme.tileScale == i) { scope.launch { themes.setScale(i) } } }
