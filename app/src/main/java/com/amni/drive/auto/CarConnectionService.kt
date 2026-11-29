@@ -100,7 +100,7 @@ class CarConnectionService : Service() {
         lastLaunchMs = now
         if (cfg.autoEnterCarMode) runCatching { (getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).enableCarMode(0) }
         val nav = MainActivity.openNavIntent(this)
-        runCatching { startActivity(nav) }
+        if (android.provider.Settings.canDrawOverlays(this) && runCatching { startActivity(nav) }.isSuccess) return
         val pi = PendingIntent.getActivity(this, 42, nav, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val note = Notification.Builder(this, CH_LAUNCH)
             .setSmallIcon(R.drawable.ic_amni_drive)
