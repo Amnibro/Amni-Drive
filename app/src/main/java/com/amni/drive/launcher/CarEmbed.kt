@@ -2,6 +2,7 @@ package com.amni.drive.launcher
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.Handler
@@ -40,6 +41,8 @@ object CarEmbed {
     private var bound: Context? = null
     private var target = 0
     private var frame: Bundle? = null
+    private val owners = mutableMapOf<Boolean, Bundle>()
+    val carMap = MutableStateFlow(false)
     private var pendingQuery: Bundle? = null
     private var latestConfig: Bundle? = null
     @Volatile var overlayBlocking: Boolean = false
@@ -56,7 +59,7 @@ object CarEmbed {
         }
         true
     })
-    fun supports(ctx: Context, pkg: String): Boolean = runCatching { ctx.packageManager.resolveService(Intent(ACTION).setPackage(pkg), 0) != null }.getOrDefault(false)
+    fun supports(ctx: Context, pkg: String): Boolean = runCatching { ctx.packageManager.resolveService(Intent(ACTION).setPackage(pkg), PackageManager.MATCH_DISABLED_COMPONENTS) != null }.getOrDefault(false) || version(ctx, pkg) > 0
     fun up(s: Shown?, displayId: Int?): Boolean = s != null && s.front && displayId != null && s.displayId == displayId
     fun on(displayId: Int?): Shown? = shown.value?.takeIf { up(it, displayId) }
     fun open(ctx: Context, entry: AppEntry, displayId: Int): Boolean {
@@ -76,8 +79,8 @@ object CarEmbed {
         return true
     }
     fun slot(pkg: String, label: String, displayId: Int, slot: String) { shown.value = Shown(pkg, label, displayId, SystemClock.uptimeMillis(), slot = slot); target = 0 }
-    fun attach(ctx: Context, pkg: String) { if (conn == null) { val f = frame; bind(ctx.applicationContext, pkg); frame = frame ?: f } }
-    fun reattach(ctx: Context, pkg: String) { val f = frame; bind(ctx.applicationContext, pkg); frame = f }
+    fun attach(ctx: Context, pkg: String) { if (conn == null) bind(ctx.applicationContext, pkg) }
+    fun reattach(ctx: Context, pkg: String) { bind(ctx.applicationContext, pkg) }
     fun version(ctx: Context, pkg: String): Long = runCatching { ctx.packageManager.getPackageInfo(pkg, 0).longVersionCode }.getOrDefault(0L)
     fun pinch(w: Int, h: Int, grow: Boolean) {
         val t0 = SystemClock.uptimeMillis()
@@ -90,8 +93,13 @@ object CarEmbed {
     }
     fun full(pkg: String, displayId: Int, mirror: Boolean) { shown.value = Shown(pkg, pkg, displayId, SystemClock.uptimeMillis(), mirror = mirror) }
     fun home() { shown.value = shown.value?.copy(front = false); target = 0 }
-    fun drop(displayId: Int) { shown.value = null; target = 0; area = null; overlayBlocking = false; tileKeyboardBlocking = false; CarMirror.area = null; CarApps.drop(); unbind() }
-    fun surface(s: Surface?, w: Int, h: Int, dpi: Int) { frame = Bundle().apply { putParcelable("s", s); putInt("w", w); putInt("h", h); putInt("dpi", dpi) }; sendFrame() }
+    fun drop(displayId: Int) { shown.value = null; target = 0; area = null; overlayBlocking = false; tileKeyboardBlocking = false; CarMirror.area = null; CarApps.drop(); val a = bound; unbind(); owners.remove(false); carMap.value = false; if (owners.isNotEmpty()) a?.let { bind(it, MAP_PKG) } }
+    fun surface(s: Surface?, w: Int, h: Int, dpi: Int, local: Boolean = false) {
+        if (s == null) owners.remove(local) else owners[local] = Bundle().apply { putParcelable("s", s); putInt("w", w); putInt("h", h); putInt("dpi", dpi) }
+        carMap.value = owners.containsKey(false)
+        val f = owners[false] ?: owners[true]
+        if (f == null || f !== frame) { frame = f ?: Bundle().apply { putParcelable("s", null); putInt("w", 0); putInt("h", 0); putInt("dpi", dpi) }; sendFrame() }
+    }
     fun area(a: IntArray?) { area = a }
     private fun hit(a: IntArray?, ev: MotionEvent): Boolean = a != null && ev.x >= a[0] && ev.x < a[2] && ev.y >= a[1] && ev.y < a[3]
     fun route(root: View, ev: MotionEvent, displayId: Int): Boolean {
@@ -160,6 +168,7 @@ object CarEmbed {
         val c = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
                 remote = Messenger(service).also { r -> runCatching { r.send(Message.obtain(null, HELLO).apply { replyTo = inbox }) } }
+                frame = owners[false] ?: owners[true] ?: frame
                 sendFrame()
                 latestConfig?.let { cfg -> send(Message.obtain(null, CONFIG).apply { data = Bundle(cfg) }) }
                 latestLoc?.let { l -> send(Message.obtain(null, LOCATION).apply { obj = android.location.Location(l) }) }

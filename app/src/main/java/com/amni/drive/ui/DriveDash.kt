@@ -235,11 +235,12 @@ private fun MapPanel(location: Location?, locOk: Boolean, onAskLocation: () -> U
     LaunchedEffect(vp) { if (vp > 0L) VoiceSearch.listen(ctx, { }, { q -> if (!q.isNullOrBlank()) CarEmbed.sendQuery(q, submit = true, autoGo = true) }) }
     LaunchedEffect(typing) { if (typing) runCatching { focus.requestFocus() } }
     val legacy = remember(tick) { CarEmbed.version(ctx, CarEmbed.MAP_PKG) < 42 }
-    var drawn by remember(surface) { mutableStateOf(false) }
-    var stuck by remember(surface) { mutableStateOf(false) }
+    val onCar by CarEmbed.carMap.collectAsStateWithLifecycle()
+    var drawn by remember(surface, onCar) { mutableStateOf(false) }
+    var stuck by remember(surface, onCar) { mutableStateOf(false) }
     var tries by remember { mutableIntStateOf(0) }
-    LaunchedEffect(hasMap, surface, tick) { if (hasMap) { CarEmbed.attach(ctx, CarEmbed.MAP_PKG); surface?.let { CarEmbed.surface(it.first, it.second, it.third, dpi) } } }
-    LaunchedEffect(surface, drawn, tries) { if (hasMap && surface != null && !drawn) { delay(4000); if (!drawn) { CarEmbed.reattach(ctx, CarEmbed.MAP_PKG); delay(4000); stuck = !drawn } } }
+    LaunchedEffect(hasMap, surface, tick) { if (hasMap) { CarEmbed.attach(ctx, CarEmbed.MAP_PKG); surface?.let { CarEmbed.surface(it.first, it.second, it.third, dpi, true) } } }
+    LaunchedEffect(surface, drawn, tries, onCar) { if (hasMap && surface != null && !drawn && !onCar) { delay(4000); if (!drawn) { CarEmbed.reattach(ctx, CarEmbed.MAP_PKG); delay(4000); stuck = !drawn } } }
     LaunchedEffect(location) { location?.let { CarEmbed.sendLocation(it) } }
     val look = LocalDashLook.current
     LaunchedEffect(hasMap, look.mapLight, look.t.basemap, frame) { if (hasMap) AmniMapStudio.syncHostTheme(ctx, look.mapLight, frame.amniMap, if (look.t.basemap == 2) "sat" else null) }
@@ -251,9 +252,9 @@ private fun MapPanel(location: Location?, locOk: Boolean, onAskLocation: () -> U
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (hasMap) AmniMapSurface(Modifier.fillMaxSize().testTag("dash_amnimap"), true, dpi, { if (!drawn) drawn = true }) { surface = it }
             if (hasMap && !drawn) Column(Modifier.fillMaxSize().background(Dash.panel).padding(pad).testTag("dash_map_wait"), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (stuck) "Amni-Map isn't drawing" else "Starting Amni-Map", color = Dash.ink, fontFamily = Dash.serif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, textAlign = TextAlign.Center)
-                if (stuck) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    DashButton("Retry", tag = "dash_map_retry") { stuck = false; tries++; CarEmbed.reattach(ctx, CarEmbed.MAP_PKG); surface?.let { CarEmbed.surface(it.first, it.second, it.third, dpi) } }
+                Text(if (onCar) "Map is on the car screen" else if (stuck) "Amni-Map isn't drawing" else "Starting Amni-Map", color = Dash.ink, fontFamily = Dash.serif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, textAlign = TextAlign.Center)
+                if (stuck && !onCar) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    DashButton("Retry", tag = "dash_map_retry") { stuck = false; tries++; CarEmbed.reattach(ctx, CarEmbed.MAP_PKG); surface?.let { CarEmbed.surface(it.first, it.second, it.third, dpi, true) } }
                     DashButton("Open Amni-Map", tag = "dash_map_open") { openOrInstallAmniMap(ctx, scope) }
                 }
             }
