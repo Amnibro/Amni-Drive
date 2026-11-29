@@ -1,0 +1,211 @@
+package com.amni.drive.ui
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.text.format.DateFormat
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amni.drive.map.AmniMap
+import com.amni.drive.map.TileStore
+import com.amni.drive.map.rememberMapCamera
+import com.amni.drive.media.MediaSessionBridge
+import com.amni.drive.media.NowPlaying
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun DriveDash(location: Location?, tiles: TileStore, onApps: () -> Unit, onSettings: () -> Unit, onAskLocation: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val owner = LocalLifecycleOwner.current
+    var tick by remember { mutableIntStateOf(0) }
+    var metric by remember { mutableStateOf(Dash.metric(ctx)) }
+    var voiceMsg by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(owner) {
+        val o = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) { tick++; MediaSessionBridge.ensureStarted(ctx) } }
+        owner.lifecycle.addObserver(o)
+        onDispose { owner.lifecycle.removeObserver(o) }
+    }
+    val np by MediaSessionBridge.nowPlaying.collectAsStateWithLifecycle()
+    val mediaOk = remember(tick) { MediaSessionBridge.hasAccess(ctx) }
+    val locOk = remember(tick, location) { listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION).any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED } }
+    val compass = rememberCompass()
+    val gpsHeading = location?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 1.4f }?.bearing
+    val heading = gpsHeading ?: compass
+    val clock by produceState("", ctx) { while (true) { value = DateFormat.getTimeFormat(ctx).format(System.currentTimeMillis()); delay(1000L - System.currentTimeMillis() % 1000L) } }
+    val toggleUnit = { metric = !metric; Dash.setMetric(ctx, metric) }
+    BoxWithConstraints(Modifier.fillMaxSize().background(Dash.bg).semantics { testTagsAsResourceId = true }.safeDrawingPadding().padding(12.dp)) {
+        val wide = maxWidth > maxHeight || maxWidth >= 600.dp
+        val speed = @Composable { m: Modifier -> SpeedPanel(location, metric, clock, heading, gpsHeading != null, toggleUnit, m) }
+        val map = @Composable { m: Modifier -> MapPanel(location, locOk, tiles, onAskLocation, m) }
+        val media = @Composable { m: Modifier -> MediaPanel(np, mediaOk, voiceMsg, m) }
+        val thumbs = @Composable { ThumbBar({ openOrInstallAmniMap(ctx, scope) }, onApps, { voicePlay(ctx) { voiceMsg = it } }, onSettings) }
+        if (wide) Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(0.43f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    speed(Modifier.weight(1f).fillMaxWidth())
+                    media(Modifier.fillMaxWidth())
+                }
+                map(Modifier.weight(0.57f).fillMaxHeight())
+            }
+            thumbs()
+        } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            speed(Modifier.fillMaxWidth().height(177.dp))
+            map(Modifier.weight(1f).fillMaxWidth())
+            media(Modifier.fillMaxWidth())
+            thumbs()
+        }
+    }
+}
+@Composable
+private fun rememberCompass(): Float? {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    var az by remember { mutableFloatStateOf(Float.NaN) }
+    DisposableEffect(ctx) {
+        val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val s = sm?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        val m = FloatArray(9)
+        val o = FloatArray(3)
+        val l = object : SensorEventListener {
+            override fun onSensorChanged(e: SensorEvent) {
+                SensorManager.getRotationMatrixFromVector(m, e.values)
+                SensorManager.getOrientation(m, o)
+                az = ((Math.toDegrees(o[0].toDouble()).toFloat() + (view.display?.rotation ?: 0) * 90f) % 360f + 360f) % 360f
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+        s?.let { sm.registerListener(l, it, SensorManager.SENSOR_DELAY_UI) }
+        onDispose { sm?.unregisterListener(l) }
+    }
+    return az.takeUnless { it.isNaN() }
+}
+private fun cardinal(d: Float) = listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")[(((d % 360f) + 382.5f) / 45f).toInt() % 8]
+@Composable
+private fun SpeedPanel(location: Location?, metric: Boolean, clock: String, heading: Float?, fromGps: Boolean, onUnit: () -> Unit, modifier: Modifier) {
+    val v = location?.takeIf { it.hasSpeed() }?.speed?.let { (it * if (metric) 3.6f else 2.23694f).roundToInt().coerceAtLeast(0) }
+    Row(modifier.dashPanel().testTag("dash_speed").padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+            val big = with(LocalDensity.current) { min(maxHeight * 0.7f, maxWidth * 0.5f).toSp() }
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                Text(v?.toString() ?: "--", color = Dash.ink, fontFamily = Dash.sans, fontWeight = FontWeight.Bold, fontSize = big, lineHeight = big, maxLines = 1, modifier = Modifier.testTag("dash_speed_value"))
+                Text(if (v == null) (if (location == null) "No GPS signal" else "Speed not reported") else if (metric) "km/h" else "mph", color = Dash.soft, fontFamily = Dash.sans, fontSize = 15.sp, maxLines = 1)
+            }
+        }
+        Column(Modifier.width(117.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.End) {
+            Text(clock, color = Dash.ink, fontFamily = Dash.sans, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, maxLines = 1, modifier = Modifier.testTag("dash_clock"))
+            Column(horizontalAlignment = Alignment.End, modifier = Modifier.testTag("dash_heading")) {
+                Text(heading?.let { "${cardinal(it)} ${it.roundToInt() % 360}°" } ?: "--", color = if (heading != null) Dash.gold else Dash.soft, fontFamily = Dash.sans, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1)
+                Text(if (heading == null) "No heading" else if (fromGps) "GPS heading" else "Compass", color = Dash.soft, fontFamily = Dash.sans, fontSize = 13.sp, maxLines = 1)
+            }
+            DashButton(if (metric) "km/h" else "mph", Modifier.fillMaxWidth(), tag = "dash_unit", onClick = onUnit)
+        }
+    }
+}
+@Composable
+private fun MapPanel(location: Location?, locOk: Boolean, tiles: TileStore, onAskLocation: () -> Unit, modifier: Modifier) {
+    val camera = rememberMapCamera()
+    Box(modifier.dashPanel().testTag("dash_map"), contentAlignment = Alignment.Center) {
+        if (location != null) AmniMap(camera, tiles, null, emptyList(), emptyList(), null, location, Dash.gold, Dash.panel, { _, _ -> }, Modifier.fillMaxSize())
+        else Column(Modifier.widthIn(max = 360.dp).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (locOk) "Waiting for GPS" else "Location is off", color = Dash.ink, fontFamily = Dash.serif, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, textAlign = TextAlign.Center)
+            Text(if (locOk) "The map shows up once your phone gets a fix." else "Allow location to see your speed and the map.", color = Dash.soft, fontFamily = Dash.sans, fontSize = 15.sp, textAlign = TextAlign.Center)
+            if (!locOk) DashButton("Allow Location", Modifier.widthIn(min = 177.dp), tag = "dash_allow_location", onClick = onAskLocation)
+        }
+    }
+}
+@Composable
+private fun MediaPanel(np: NowPlaying?, mediaOk: Boolean, voiceMsg: String?, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val title = np?.title?.takeIf { it.isNotBlank() } ?: if (!mediaOk) "Media access is off" else if (np != null) np.appLabel else "Nothing playing"
+    val sub = voiceMsg ?: np?.let { listOf(it.artist, it.appLabel).filter { s -> s.isNotBlank() }.distinct().joinToString(" · ") } ?: if (!mediaOk) "Allow it to show what's playing here." else "Start music in any app and it shows here."
+    Column(modifier.dashPanel().testTag("dash_media").padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().height(56.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(56.dp).dashPanel(), contentAlignment = Alignment.Center) {
+                np?.art?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(Dash.shape)) } ?: Icon(Icons.Rounded.MusicNote, null, tint = Dash.soft, modifier = Modifier.size(28.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Dash.ink, fontFamily = Dash.sans, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("dash_media_title"))
+                Text(sub, color = Dash.soft, fontFamily = Dash.sans, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (!mediaOk) DashButton("Allow", Modifier.width(97.dp), tag = "dash_allow_media") { MediaSessionBridge.requestAccess(ctx) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            DashButton("", Modifier.weight(1f).height(56.dp), enabled = np != null, icon = Icons.Rounded.SkipPrevious, tag = "dash_prev") { MediaSessionBridge.prev(np?.pkg) }
+            DashButton("", Modifier.weight(1f).height(56.dp), enabled = np != null, icon = if (np?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, tag = "dash_play") { np?.let { MediaSessionBridge.playPausePackage(it.pkg) } }
+            DashButton("", Modifier.weight(1f).height(56.dp), enabled = np != null, icon = Icons.Rounded.SkipNext, tag = "dash_next") { MediaSessionBridge.next(np?.pkg) }
+        }
+    }
+}
+@Composable
+private fun ThumbBar(onNav: () -> Unit, onApps: () -> Unit, onVoice: () -> Unit, onSettings: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(67.dp).testTag("dash_thumbs"), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        listOf(Triple("Navigate", Icons.Rounded.Navigation, onNav), Triple("Apps", Icons.Rounded.Apps, onApps), Triple("Voice", Icons.Rounded.Mic, onVoice), Triple("Settings", Icons.Rounded.Settings, onSettings)).forEach { (l, i, f) ->
+            DashButton(l, Modifier.weight(1f).fillMaxHeight(), icon = i, tag = "dash_thumb_${l.lowercase()}", onClick = f)
+        }
+    }
+}
