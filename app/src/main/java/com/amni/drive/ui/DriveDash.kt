@@ -16,6 +16,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
+import android.os.Bundle
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.FlowColumn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -109,8 +118,10 @@ fun DriveDash(location: Location?, onApps: () -> Unit, onSettings: () -> Unit, o
     val mediaOk = remember(tick) { MediaSessionBridge.hasAccess(ctx) }
     val locOk = remember(tick, location) { listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION).any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED } }
     val compass = rememberCompass()
-    val gpsHeading = location?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 1.4f }?.bearing
-    val heading = gpsHeading ?: compass
+    val filter = remember { HeadingFilter(Dash.heading(ctx)) }
+    val heading = remember(location, compass) { filter.update(location?.takeIf { it.hasBearing() }?.bearing, location?.takeIf { it.hasSpeed() }?.speed, compass) }
+    val gpsHeading = heading.takeIf { filter.fromGps }
+    LaunchedEffect(gpsHeading?.div(7f)?.roundToInt()) { gpsHeading?.let { Dash.heading(ctx, it) } }
     val clock by produceState("", ctx) { while (true) { value = DateFormat.getTimeFormat(ctx).format(System.currentTimeMillis()); delay(1000L - System.currentTimeMillis() % 1000L) } }
     val toggleUnit = { metric = !metric; Dash.setMetric(ctx, metric) }
     val look = LocalDashLook.current
@@ -127,7 +138,7 @@ fun DriveDash(location: Location?, onApps: () -> Unit, onSettings: () -> Unit, o
                 DashSlots(dashSpec(look.t, wide), m) { slot, frame, pad ->
                     when (slot) {
                         Slot.SPEED -> SpeedPanel(location, metric, clock, temp, heading, gpsHeading != null, toggleUnit, pad)
-                        Slot.MAP -> MapPanel(location, locOk, onAskLocation, frame, pad)
+                        Slot.MAP -> MapPanel(location?.let { l -> Location(l).apply { heading?.let { bearing = it } } }, locOk, onAskLocation, frame, pad)
                         Slot.MEDIA -> MediaPanel(np?.takeIf { it.title.isNotBlank() || it.playing }, mediaOk, voiceMsg, pad)
                     }
                 }
@@ -223,7 +234,12 @@ private fun MapPanel(location: Location?, locOk: Boolean, onAskLocation: () -> U
     LaunchedEffect(kb) { if (kb > 0L) typing = true }
     LaunchedEffect(vp) { if (vp > 0L) VoiceSearch.listen(ctx, { }, { q -> if (!q.isNullOrBlank()) CarEmbed.sendQuery(q, submit = true, autoGo = true) }) }
     LaunchedEffect(typing) { if (typing) runCatching { focus.requestFocus() } }
-    LaunchedEffect(hasMap, surface) { if (hasMap) { CarEmbed.attach(ctx, CarEmbed.MAP_PKG); surface?.let { CarEmbed.surface(it.first, it.second, it.third, dpi) } } }
+    val legacy = remember(tick) { CarEmbed.version(ctx, CarEmbed.MAP_PKG) < 42 }
+    var drawn by remember(surface) { mutableStateOf(false) }
+    var stuck by remember(surface) { mutableStateOf(false) }
+    var tries by remember { mutableIntStateOf(0) }
+    LaunchedEffect(hasMap, surface, tick) { if (hasMap) { CarEmbed.attach(ctx, CarEmbed.MAP_PKG); surface?.let { CarEmbed.surface(it.first, it.second, it.third, dpi) } } }
+    LaunchedEffect(surface, drawn, tries) { if (hasMap && surface != null && !drawn) { delay(4000); if (!drawn) { CarEmbed.reattach(ctx, CarEmbed.MAP_PKG); delay(4000); stuck = !drawn } } }
     LaunchedEffect(location) { location?.let { CarEmbed.sendLocation(it) } }
     val look = LocalDashLook.current
     LaunchedEffect(hasMap, look.mapLight, look.t.basemap, frame) { if (hasMap) AmniMapStudio.syncHostTheme(ctx, look.mapLight, frame.amniMap, if (look.t.basemap == 2) "sat" else null) }
@@ -233,12 +249,34 @@ private fun MapPanel(location: Location?, locOk: Boolean, onAskLocation: () -> U
             DashButton("Close", Modifier.width(97.dp), tag = "dash_map_search_close") { typing = false }
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (hasMap) AmniMapSurface(Modifier.fillMaxSize().testTag("dash_amnimap"), true, dpi) { surface = it }
+            if (hasMap) AmniMapSurface(Modifier.fillMaxSize().testTag("dash_amnimap"), true, dpi, { if (!drawn) drawn = true }) { surface = it }
+            if (hasMap && !drawn) Column(Modifier.fillMaxSize().background(Dash.panel).padding(pad).testTag("dash_map_wait"), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(if (stuck) "Amni-Map isn't drawing" else "Starting Amni-Map", color = Dash.ink, fontFamily = Dash.serif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, textAlign = TextAlign.Center)
+                if (stuck) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    DashButton("Retry", tag = "dash_map_retry") { stuck = false; tries++; CarEmbed.reattach(ctx, CarEmbed.MAP_PKG); surface?.let { CarEmbed.surface(it.first, it.second, it.third, dpi) } }
+                    DashButton("Open Amni-Map", tag = "dash_map_open") { openOrInstallAmniMap(ctx, scope) }
+                }
+            }
+            if (hasMap && drawn && legacy && frame == Frame.CIRCLE) surface?.let { MapKeys(pad, it.second, it.third) }
             else Column(Modifier.widthIn(max = 360.dp).padding(pad), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Amni-Map isn't installed", color = Dash.ink, fontFamily = Dash.serif, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, textAlign = TextAlign.Center)
                 Text(if (locOk) "The dash map, search and routes run on Amni-Map." else "Install Amni-Map and allow location to see the map.", color = Dash.soft, fontFamily = Dash.sans, fontSize = 15.sp, textAlign = TextAlign.Center)
                 DashButton("Install Amni-Map", Modifier.widthIn(min = 177.dp), tag = "dash_install_map") { openOrInstallAmniMap(ctx, scope) }
                 if (!locOk) DashButton("Allow Location", Modifier.widthIn(min = 177.dp), tag = "dash_allow_location", onClick = onAskLocation)
+            }
+        }
+    }
+}
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BoxScope.MapKeys(pad: PaddingValues, w: Int, h: Int) {
+    var north by remember { mutableStateOf(false) }
+    val t = LocalDashLook.current.target
+    val cfg = { CarEmbed.sendConfig(Bundle().apply { putBoolean("north", north) }) }
+    BoxWithConstraints(Modifier.matchParentSize().padding(pad)) {
+        FlowColumn(Modifier.align(Alignment.CenterEnd), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(12.dp), maxItemsInEachColumn = ((maxHeight + 12.dp) / (t + 12.dp)).toInt().coerceAtLeast(1)) {
+            listOf(Triple("Zoom in", Icons.Rounded.Add) { CarEmbed.pinch(w, h, true) }, Triple("Zoom out", Icons.Rounded.Remove) { CarEmbed.pinch(w, h, false) }, Triple(if (north) "North up" else "Heading up", Icons.Rounded.Explore) { north = !north; cfg() }, Triple("Recenter", Icons.Rounded.MyLocation) { cfg() }).forEach { (label, icon, act) ->
+                DashButton("", Modifier.size(t).semantics { contentDescription = label }, icon = icon, tag = "dash_map_" + label.lowercase().replace(' ', '_'), onClick = act)
             }
         }
     }
