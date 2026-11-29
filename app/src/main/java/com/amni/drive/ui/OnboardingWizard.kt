@@ -497,61 +497,12 @@ private fun heliumLayoutId(ly: TileLayout): Int = when (ly) {
 @Composable
 fun HeliumLayoutPreview(theme: UiTheme, modifier: Modifier = Modifier) {
     val p = LocalAmni.current
-    val ctx = LocalContext.current
-    val layoutId = heliumLayoutId(theme.tileLayout)
-    val presetIdx = theme.preset.ordinal
-    val dockMode = theme.dockPosition
-    var rollDeg by remember(layoutId) { mutableFloatStateOf(0f) }
-    var bmp by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(presetIdx, layoutId, dockMode, rollDeg) {
-        val rendered = withContext(Dispatchers.Default) {
-            HeliumCore.renderCockpitBitmap(ctx, 640, 360, presetIdx, layoutId, dockMode, 64, 72, 0, rollDeg)
-        }
-        if (rendered != null) bmp = rendered
-    }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(p.panel2.copy(alpha = 0.85f))
-            .border(1.dp, p.acc.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.panel2.copy(alpha = 0.85f)).border(1.dp, p.acc.copy(alpha = 0.45f), RoundedCornerShape(14.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("LIVE PREVIEW · ${theme.tileLayout.label.uppercase()}", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp))
-            if (theme.tileLayout == TileLayout.DRUM_3D) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(p.accDim)
-                        .border(1.dp, p.acc.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-                        .clickable { rollDeg = (rollDeg + 46f) % 184f }
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text("↻ SPIN DIAL", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Text(if (dockMode == 1) "BOTTOM DOCK" else "LEFT RAIL", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            }
+            Text("LIVE PREVIEW · ${theme.tileLayout.label.uppercase()}", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f, fill = false))
+            Text(listOf("LEFT RAIL", "BOTTOM DOCK", "RIGHT RAIL")[theme.dockPosition.coerceIn(0, 2)], color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(p.bg)
-                .border(1.dp, p.hairline, RoundedCornerShape(10.dp))
-                .clickable(enabled = theme.tileLayout == TileLayout.DRUM_3D) { rollDeg = (rollDeg + 46f) % 184f },
-            contentAlignment = Alignment.Center
-        ) {
-            val frame = bmp
-            if (frame != null) {
-                Image(frame.asImageBitmap(), "${theme.tileLayout.label} cockpit preview", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            } else {
-                Text("Rendering Helium preview…", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-            }
-        }
+        DashPreview(theme, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).border(1.dp, p.hairline, RoundedCornerShape(10.dp)))
         Text(theme.tileLayout.blurb, color = p.soft, fontSize = 11.sp, lineHeight = 15.sp)
     }
 }

@@ -46,6 +46,7 @@ class HeliumDriveView(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
     private var surfaceReady = false
+    @Volatile private var dockSeed = 1
     private var initialized = false
     private var dirty = true
     private var lastFrameNs = 0L
@@ -113,7 +114,7 @@ class HeliumDriveView(
             val cfg = runCatching { app.configStore.config.first() }.getOrNull()
             val pIdx = theme?.preset?.ordinal ?: 0
             val lId = layoutToId(theme?.tileLayout)
-            val dMode = theme?.dockPosition?.coerceIn(0, 1) ?: 1
+            val dMode = (theme?.dockPosition?.coerceIn(0, 1) ?: 1).also { dockSeed = it }
             val onb = (cfg?.onboardingCompleted ?: false) && !forceTutorial
             HeliumCore.uiInit(context, pIdx, lId, dMode, onb)
             HeliumCore.uiSetInsets(insetTop, insetBottom)
@@ -288,7 +289,7 @@ class HeliumDriveView(
             11 -> scope.launch { OtaUpdater.installPrimaryAction(context) }
             13 -> runCatching { context.startActivity(Intent(context, com.amni.drive.ui.SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             14 -> { HeliumCore.uiSetText(7, HeliumSettings.tabsText()); HeliumSettings.onShow(context, arg); scope.launch { refreshSettings() } }
-            15 -> scope.launch { HeliumSettings.tap(arg); refreshSettings(); if (HeliumCore.uiGetPref(5) == HeliumSettings.LOOKS_TAB) app.themeStore.theme.first().let { HeliumCore.uiSetPrefs(it.preset.ordinal, layoutToId(it.tileLayout), it.dockPosition.coerceIn(0, 1)) }; delay(700L); refreshSettings() }
+            15 -> scope.launch { HeliumSettings.tap(arg); refreshSettings(); if (HeliumCore.uiGetPref(5) == HeliumSettings.LOOKS_TAB) app.themeStore.theme.first().let { HeliumCore.uiSetPrefs(it.preset.ordinal, layoutToId(it.tileLayout), it.dockPosition.coerceIn(0, 1).also { d -> dockSeed = d }) }; delay(700L); refreshSettings() }
             12 -> {
                 val pIdx = HeliumCore.uiGetPref(0)
                 val lId = HeliumCore.uiGetPref(1)
@@ -297,7 +298,7 @@ class HeliumDriveView(
                 scope.launch {
                     app.themeStore.setPreset(AmniPreset.entries.getOrElse(pIdx) { AmniPreset.AMNI_DARK })
                     app.themeStore.setTileLayout(idToLayout(lId))
-                    app.themeStore.setDockPosition(dMode)
+                    if (dMode != dockSeed) app.themeStore.setDockPosition(dMode)
                     if (onb) app.configStore.setOnboardingCompleted(true)
                 }
             }
