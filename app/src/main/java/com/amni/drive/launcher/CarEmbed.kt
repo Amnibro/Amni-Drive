@@ -94,21 +94,13 @@ object CarEmbed {
         if (target == 2) {
             CarMirror.touch(ev, a[0], a[1])
         } else {
-            val copy = MotionEvent.obtain(ev).apply {
-                source = InputDevice.SOURCE_TOUCHSCREEN
-                offsetLocation(-a[0].toFloat(), -a[1].toFloat())
-            }
-            ipc.post {
-                try {
-                    remote?.send(Message.obtain(null, TOUCH).apply { obj = copy })
-                } catch (e: Exception) {
-                    Log.w(TAG, "send TOUCH failed: ${e.message}")
-                } finally {
-                    copy.recycle()
-                }
-            }
+            touch(ev, a[0].toFloat(), a[1].toFloat())
         }
         return true
+    }
+    fun touch(ev: MotionEvent, dx: Float = 0f, dy: Float = 0f) {
+        val copy = MotionEvent.obtain(ev).apply { source = InputDevice.SOURCE_TOUCHSCREEN; offsetLocation(-dx, -dy) }
+        ipc.post { try { remote?.send(Message.obtain(null, TOUCH).apply { obj = copy }) } catch (e: Exception) { Log.w(TAG, "send TOUCH failed: ${e.message}") } finally { copy.recycle() } }
     }
     fun key(ev: KeyEvent, displayId: Int): Boolean = on(displayId)?.let { if (it.slot != null) return CarApps.key(it.slot, ev); if (it.mirror) return (ev.keyCode == KeyEvent.KEYCODE_BACK || ev.keyCode == KeyEvent.KEYCODE_ESCAPE) && (ev.action != KeyEvent.ACTION_UP || CarMirror.back() || true); send(Message.obtain(null, KEY).apply { obj = KeyEvent(ev) }); true } ?: false
     fun sendKeyCode(keyCode: Int) {

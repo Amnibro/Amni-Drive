@@ -455,51 +455,7 @@ fun AmniMapEmbedTile(
         }
     }
     val mapSurfaceBox: @Composable (Modifier) -> Unit = { boxMod ->
-        Box(
-            boxMod
-                .background(Color.Black)
-                .onGloballyPositioned { coords ->
-                    val pos = coords.positionInRoot()
-                    val sz = coords.size
-                    val rect = intArrayOf(
-                        pos.x.roundToInt(),
-                        pos.y.roundToInt(),
-                        (pos.x + sz.width).roundToInt(),
-                        (pos.y + sz.height).roundToInt()
-                    )
-                    CarEmbed.area(rect)
-                }
-        ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = {
-                    TextureView(it).apply {
-                        isOpaque = true
-                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                            private var surf: Surface? = null
-                            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                surf?.release()
-                                val s = Surface(st)
-                                surf = s
-                                surfaceInfo = Triple(s, w, h)
-                            }
-                            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                                val s = surf ?: Surface(st).also { surf = it }
-                                surfaceInfo = Triple(s, w, h)
-                            }
-                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                surfaceInfo = null
-                                CarEmbed.surface(null, 0, 0, fallbackDpi)
-                                surf?.release()
-                                surf = null
-                                return true
-                            }
-                            override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
-                        }
-                    }
-                }
-            )
-        }
+        AmniMapSurface(boxMod.onGloballyPositioned { c -> val pos = c.positionInRoot(); CarEmbed.area(intArrayOf(pos.x.roundToInt(), pos.y.roundToInt(), (pos.x + c.size.width).roundToInt(), (pos.y + c.size.height).roundToInt())) }, false, fallbackDpi) { surfaceInfo = it }
     }
     if (compactOrb) {
         mapSurfaceBox(modifier.fillMaxSize())

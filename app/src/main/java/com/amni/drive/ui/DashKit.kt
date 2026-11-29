@@ -1,6 +1,10 @@
 package com.amni.drive.ui
 import android.content.Context
 import android.content.Intent
+import android.graphics.SurfaceTexture
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.amni.drive.launcher.CarEmbed
 import com.amni.drive.R
 import com.amni.drive.media.MediaBrowserHub
 import com.amni.drive.media.MediaSessionBridge
@@ -78,3 +84,20 @@ fun voicePlay(ctx: Context, onState: (String?) -> Unit) = VoiceSearch.listen(ctx
     onState(null)
     if (!q.isNullOrBlank()) MediaBrowserHub.wakeAndPlay(ctx, MediaSessionBridge.nowPlaying.value?.pkg ?: "com.spotify.music", q)
 })
+@Composable
+fun AmniMapSurface(modifier: Modifier, local: Boolean, dpi: Int, onSurface: (Triple<Surface, Int, Int>?) -> Unit) {
+    AndroidView({ c ->
+        object : TextureView(c) {
+            override fun onTouchEvent(e: MotionEvent): Boolean = if (local) { CarEmbed.touch(e); true } else super.onTouchEvent(e)
+        }.apply {
+            isOpaque = true
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                private var surf: Surface? = null
+                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { surf?.release(); onSurface(Triple(Surface(st).also { surf = it }, w, h)) }
+                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { onSurface(Triple(surf ?: Surface(st).also { surf = it }, w, h)) }
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { onSurface(null); CarEmbed.surface(null, 0, 0, dpi); surf?.release(); surf = null; return true }
+                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+            }
+        }
+    }, modifier.background(Color.Black))
+}
