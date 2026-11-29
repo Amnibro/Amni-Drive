@@ -52,7 +52,6 @@ class PermStep(val key: String, val title: String, val why: String, val perms: L
 private fun pkgUri(c: Context) = Uri.parse("package:${c.packageName}")
 private fun appDetails(c: Context) = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri(c))
 private fun granted(c: Context, p: String) = ContextCompat.checkSelfPermission(c, p) == PackageManager.PERMISSION_GRANTED
-private fun isHome(c: Context) = c.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == c.packageName
 fun permSteps(): List<PermStep> = listOfNotNull(
     PermStep("location", "Location", "Shows your live speed, heading and spot on the map.", listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), { granted(it, Manifest.permission.ACCESS_FINE_LOCATION) }, ::appDetails),
     if (Build.VERSION.SDK_INT >= 33) PermStep("notify", "Notifications", "Shows drive status and update alerts.", listOf(Manifest.permission.POST_NOTIFICATIONS), { granted(it, Manifest.permission.POST_NOTIFICATIONS) }, ::appDetails) else null,
@@ -60,8 +59,7 @@ fun permSteps(): List<PermStep> = listOfNotNull(
     if (Build.VERSION.SDK_INT >= 31) PermStep("bluetooth", "Bluetooth", "Spots your car's Bluetooth so Amni-Drive can start when you get in.", listOf(Manifest.permission.BLUETOOTH_CONNECT), { granted(it, Manifest.permission.BLUETOOTH_CONNECT) }, ::appDetails) else null,
     PermStep("mic", "Microphone", "Lets you ask for music by voice.", listOf(Manifest.permission.RECORD_AUDIO), { granted(it, Manifest.permission.RECORD_AUDIO) }, ::appDetails),
     PermStep("overlay", "Open Over Other Apps", "Lets Amni-Drive come up when your car connects.", emptyList(), { Settings.canDrawOverlays(it) }, { Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri(it)) }),
-    PermStep("install", "Install Apps", "Lets Amni-Drive install Amni-Map and its own updates.", emptyList(), { it.packageManager.canRequestPackageInstalls() }, { Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkgUri(it)) }),
-    PermStep("home", "Home Screen", "Optional. Makes Amni-Drive your home screen. Skip to keep yours.", emptyList(), ::isHome, { Intent(Settings.ACTION_HOME_SETTINGS) })
+    PermStep("install", "Install Apps", "Lets Amni-Drive install Amni-Map and its own updates.", emptyList(), { it.packageManager.canRequestPackageInstalls() }, { Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkgUri(it)) })
 )
 fun permState(a: Activity, s: PermStep): PermState = if (s.check(a)) PermState.GRANTED else if (!Dash.asked(a, s.key)) PermState.OPEN else if (s.perms.isNotEmpty() && s.perms.none { ActivityCompat.shouldShowRequestPermissionRationale(a, it) }) PermState.BLOCKED else PermState.DENIED
 @OptIn(ExperimentalComposeUiApi::class)
