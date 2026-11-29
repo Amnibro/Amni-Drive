@@ -101,12 +101,12 @@ fun PermissionWalkthrough(onDone: () -> Unit) {
         Column(Modifier.widthIn(max = 560.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (step == null) "Welcome" else "Step $page of ${steps.size}", color = Dash.soft, fontFamily = Dash.sans, fontSize = 15.sp, modifier = Modifier.testTag("walk_step"))
             Row(Modifier.fillMaxWidth().height(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                steps.indices.forEach { i -> Box(Modifier.weight(1f).height(4.dp).background(if (i < page) Dash.ink else Dash.edge, Dash.shape)) }
+                steps.indices.forEach { i -> Box(Modifier.weight(1f).height(4.dp).background(if (i < page) Dash.ink else Dash.edge, LocalDashLook.current.shape)) }
             }
             Spacer(Modifier.weight(1f))
             Text(title, color = Dash.ink, fontFamily = Dash.serif, fontWeight = FontWeight.SemiBold, fontSize = 34.sp, lineHeight = 40.sp, modifier = Modifier.testTag("walk_title"))
             Text(why, color = Dash.soft, fontFamily = Dash.sans, fontSize = 18.sp, lineHeight = 25.sp, modifier = Modifier.testTag("walk_why"))
-            state?.let { Text(it.label, color = if (it == PermState.GRANTED) Dash.ink else Dash.soft, fontFamily = Dash.sans, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.border(1.dp, Dash.edge, Dash.shape).padding(horizontal = 12.dp, vertical = 7.dp).testTag("walk_status")) }
+            state?.let { Text(it.label, color = if (it == PermState.GRANTED) Dash.ink else Dash.soft, fontFamily = Dash.sans, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.border(1.dp, Dash.edge, LocalDashLook.current.shape).padding(horizontal = 12.dp, vertical = 7.dp).testTag("walk_status")) }
             Spacer(Modifier.weight(1f))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DashButton(if (step == null) "Skip Setup" else "Skip", Modifier.weight(1f).height(56.dp), tag = "walk_skip") { if (step == null) finish() else next() }

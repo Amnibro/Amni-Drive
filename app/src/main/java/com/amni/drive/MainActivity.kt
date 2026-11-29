@@ -22,6 +22,7 @@ import com.amni.drive.helium.HeliumDriveView
 import com.amni.drive.ui.Dash
 import com.amni.drive.ui.DriveDash
 import com.amni.drive.ui.PermissionWalkthrough
+import com.amni.drive.ui.ProvideDashLook
 import com.amni.drive.ui.SettingsActivity
 import com.amni.drive.update.OtaUpdater
 import com.amni.drive.wire.AoaProbeService
@@ -46,9 +47,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             val loc by app.tracker.location.collectAsStateWithLifecycle()
             BackHandler(appsOpen) { appsOpen = false }
-            if (walk) PermissionWalkthrough { walk = false; app.tracker.start(); AoaProbeService.refreshForeground(this); lifecycleScope.launch { app.configStore.setOnboardingCompleted(true) } }
-            else if (appsOpen) AndroidView({ HeliumDriveView(it, controller, forceTut).also { v -> driveView = v; v.startHost() } }, onRelease = { it.destroyHost(); driveView = null })
-            else DriveDash(loc, { appsOpen = true }, { startActivity(Intent(this, SettingsActivity::class.java)) }, { walk = true })
+            ProvideDashLook {
+                if (walk) PermissionWalkthrough { walk = false; app.tracker.start(); AoaProbeService.refreshForeground(this); lifecycleScope.launch { app.configStore.setOnboardingCompleted(true) } }
+                else if (appsOpen) AndroidView({ HeliumDriveView(it, controller, forceTut).also { v -> driveView = v; v.startHost() } }, onRelease = { it.destroyHost(); driveView = null })
+                else DriveDash(loc, { appsOpen = true }, { startActivity(Intent(this, SettingsActivity::class.java)) }, { walk = true })
+            }
         }
         applyDriveIntent(intent)
     }
