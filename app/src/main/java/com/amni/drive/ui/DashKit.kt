@@ -126,7 +126,7 @@ fun AmniMapSurface(modifier: Modifier, local: Boolean, dpi: Int, onFrame: () -> 
                 private var surf: Surface? = null
                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { surf?.release(); emit(Triple(Surface(st).also { surf = it }, w, h)) }
                 override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { emit(Triple(surf ?: Surface(st).also { surf = it }, w, h)) }
-                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { emit(null); CarEmbed.surface(null, 0, 0, dpi, local); surf?.release(); surf = null; return true }
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { emit(null); CarEmbed.release(surf); surf?.release(); surf = null; return true }
                 override fun onSurfaceTextureUpdated(st: SurfaceTexture) = frame()
             }
         }

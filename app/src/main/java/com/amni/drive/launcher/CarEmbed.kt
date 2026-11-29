@@ -18,6 +18,11 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
 import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.geometry.Offset
+import android.view.ViewGroup
 object CarEmbed {
     const val ACTION = "com.amniscient.DASH_INPUT"
     const val MAP_PKG = "com.amniscient.map"
@@ -41,7 +46,7 @@ object CarEmbed {
     private var bound: Context? = null
     private var target = 0
     private var frame: Bundle? = null
-    private val owners = mutableMapOf<Boolean, Bundle>()
+    private val owners = LinkedHashMap<Surface, Pair<Boolean, Bundle>>()
     val carMap = MutableStateFlow(false)
     private var pendingQuery: Bundle? = null
     private var latestConfig: Bundle? = null
@@ -93,21 +98,25 @@ object CarEmbed {
     }
     fun full(pkg: String, displayId: Int, mirror: Boolean) { shown.value = Shown(pkg, pkg, displayId, SystemClock.uptimeMillis(), mirror = mirror) }
     fun home() { shown.value = shown.value?.copy(front = false); target = 0 }
-    fun drop(displayId: Int) { shown.value = null; target = 0; area = null; overlayBlocking = false; tileKeyboardBlocking = false; CarMirror.area = null; CarApps.drop(); val a = bound; unbind(); owners.remove(false); carMap.value = false; if (owners.isNotEmpty()) a?.let { bind(it, MAP_PKG) } }
-    fun surface(s: Surface?, w: Int, h: Int, dpi: Int, local: Boolean = false) {
-        if (s == null) owners.remove(local) else owners[local] = Bundle().apply { putParcelable("s", s); putInt("w", w); putInt("h", h); putInt("dpi", dpi) }
-        carMap.value = owners.containsKey(false)
-        val f = owners[false] ?: owners[true]
-        if (f == null || f !== frame) { frame = f ?: Bundle().apply { putParcelable("s", null); putInt("w", 0); putInt("h", 0); putInt("dpi", dpi) }; sendFrame() }
+    fun drop(displayId: Int) { shown.value = null; target = 0; area = null; overlayBlocking = false; tileKeyboardBlocking = false; CarMirror.area = null; CarApps.drop(); val a = bound; unbind(); owners.values.removeAll { !it.first }; carMap.value = false; if (owners.isNotEmpty()) a?.let { bind(it, MAP_PKG) } }
+    fun surface(s: Surface?, w: Int, h: Int, dpi: Int, local: Boolean = false) { if (s != null) { owners.remove(s); owners[s] = local to Bundle().apply { putParcelable("s", s); putInt("w", w); putInt("h", h); putInt("dpi", dpi) }; pick() } }
+    fun release(s: Surface?) { if (s != null && owners.remove(s) != null) pick() }
+    private fun current(): Bundle? = owners.values.let { v -> (v.lastOrNull { !it.first } ?: v.lastOrNull())?.second }
+    private fun pick() {
+        carMap.value = owners.values.any { !it.first }
+        val f = current()
+        if (f == null || f !== frame) { frame = f ?: Bundle().apply { putParcelable("s", null); putInt("w", 0); putInt("h", 0) }; sendFrame() }
     }
     fun area(a: IntArray?) { area = a }
+    private fun composeRoots(v: View): List<ViewRootForTest> = (if (v is ViewRootForTest) listOf(v) else emptyList()) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { composeRoots(g.getChildAt(it)) } } ?: emptyList())
+    private fun ours(root: View, ev: MotionEvent): Boolean = runCatching { composeRoots(root).any { r -> r.semanticsOwner.getAllSemanticsNodes(false).any { n -> n.config.contains(SemanticsActions.OnClick) && n.boundsInRoot.contains(Offset(ev.x, ev.y)) } } }.getOrDefault(false)
     private fun hit(a: IntArray?, ev: MotionEvent): Boolean = a != null && ev.x >= a[0] && ev.x < a[2] && ev.y >= a[1] && ev.y < a[3]
     fun route(root: View, ev: MotionEvent, displayId: Int): Boolean {
         if (overlayBlocking || tileKeyboardBlocking) {
             target = 0
             return root.dispatchTouchEvent(ev)
         }
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) target = if (CarApps.pick(ev)) 3 else if (hit(CarMirror.area, ev)) 2 else if (hit(area, ev) && remote != null) 1 else 0
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) target = if (CarApps.pick(ev)) 3 else if (hit(CarMirror.area, ev)) 2 else if (hit(area, ev) && remote != null && !ours(root, ev)) 1 else 0
         if (target == 3) { CarApps.touch(ev); return true }
         val a = (if (target == 2) CarMirror.area else if (target == 1) area else null) ?: return root.dispatchTouchEvent(ev)
         if (target == 2) {
@@ -118,7 +127,8 @@ object CarEmbed {
         return true
     }
     fun touch(ev: MotionEvent, dx: Float = 0f, dy: Float = 0f) {
-        val copy = MotionEvent.obtain(ev).apply { source = InputDevice.SOURCE_TOUCHSCREEN; offsetLocation(-dx, -dy) }
+        val n = ev.pointerCount
+        val copy = MotionEvent.obtain(ev.downTime, ev.eventTime, ev.action, n, Array(n) { i -> MotionEvent.PointerProperties().apply { ev.getPointerProperties(i, this); toolType = MotionEvent.TOOL_TYPE_FINGER } }, Array(n) { i -> MotionEvent.PointerCoords().apply { ev.getPointerCoords(i, this); x -= dx; y -= dy; pressure = 1f; size = 0.07f } }, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
         ipc.post { try { remote?.send(Message.obtain(null, TOUCH).apply { obj = copy }) } catch (e: Exception) { Log.w(TAG, "send TOUCH failed: ${e.message}") } finally { copy.recycle() } }
     }
     fun key(ev: KeyEvent, displayId: Int): Boolean = on(displayId)?.let { if (it.slot != null) return CarApps.key(it.slot, ev); if (it.mirror) return (ev.keyCode == KeyEvent.KEYCODE_BACK || ev.keyCode == KeyEvent.KEYCODE_ESCAPE) && (ev.action != KeyEvent.ACTION_UP || CarMirror.back() || true); send(Message.obtain(null, KEY).apply { obj = KeyEvent(ev) }); true } ?: false
@@ -168,7 +178,7 @@ object CarEmbed {
         val c = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
                 remote = Messenger(service).also { r -> runCatching { r.send(Message.obtain(null, HELLO).apply { replyTo = inbox }) } }
-                frame = owners[false] ?: owners[true] ?: frame
+                frame = current() ?: frame
                 sendFrame()
                 latestConfig?.let { cfg -> send(Message.obtain(null, CONFIG).apply { data = Bundle(cfg) }) }
                 latestLoc?.let { l -> send(Message.obtain(null, LOCATION).apply { obj = android.location.Location(l) }) }

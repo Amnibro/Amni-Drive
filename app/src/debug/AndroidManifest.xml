@@ -2,5 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity android:name="com.amni.drive.debug.CarPreviewActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+        <receiver android:name="com.amni.drive.debug.CarSim" android:exported="true" android:permission="android.permission.DUMP"><intent-filter><action android:name="com.amni.drive.CARSIM" /></intent-filter></receiver>
     </application>
 </manifest>
