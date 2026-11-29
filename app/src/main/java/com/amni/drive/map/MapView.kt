@@ -89,7 +89,7 @@ private fun styleBuilderFor(basemap: Int): Style.Builder = when (basemap) {
 }
 
 private fun liftRoads(style: Style) = style.layers.filterIsInstance<LineLayer>().filter { it.sourceLayer == "transportation" && !it.id.startsWith("railway") }.forEach { l ->
-    l.setProperties(PropertyFactory.lineColor(if (l.id.contains("casing")) "#5C6573" else "#3A414C"), PropertyFactory.lineOpacity(1f))
+    l.setProperties(PropertyFactory.lineColor(if (l.id.contains("casing")) "#7D8695" else "#5A6370"), PropertyFactory.lineOpacity(1f))
 }
 private fun installOverlayLayers(style: Style, accentArgb: Int) {
     fun ensureSource(id: String) {

@@ -100,17 +100,18 @@ fun DriveDash(location: Location?, tiles: TileStore, onApps: () -> Unit, onSetti
     val toggleUnit = { metric = !metric; Dash.setMetric(ctx, metric) }
     BoxWithConstraints(Modifier.fillMaxSize().background(Dash.bg).semantics { testTagsAsResourceId = true }.safeDrawingPadding().padding(12.dp)) {
         val wide = maxWidth > maxHeight || maxWidth >= 600.dp
+        val short = wide && maxHeight < 500.dp
         val speed = @Composable { m: Modifier -> SpeedPanel(location, metric, clock, heading, gpsHeading != null, toggleUnit, m) }
         val map = @Composable { m: Modifier -> MapPanel(location, locOk, tiles, onAskLocation, m) }
-        val media = @Composable { m: Modifier -> MediaPanel(np, mediaOk, voiceMsg, m) }
+        val media = @Composable { m: Modifier -> MediaPanel(np?.takeIf { it.title.isNotBlank() || it.playing }, mediaOk, voiceMsg, short, m) }
         val thumbs = @Composable { ThumbBar({ openOrInstallAmniMap(ctx, scope) }, onApps, { voicePlay(ctx) { voiceMsg = it } }, onSettings) }
         if (wide) Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(0.43f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(if (short) 0.5f else 0.43f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     speed(Modifier.weight(1f).fillMaxWidth())
                     media(Modifier.fillMaxWidth())
                 }
-                map(Modifier.weight(0.57f).fillMaxHeight())
+                map(Modifier.weight(if (short) 0.5f else 0.57f).fillMaxHeight())
             }
             thumbs()
         } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -148,7 +149,9 @@ private fun cardinal(d: Float) = listOf("N", "NE", "E", "SE", "S", "SW", "W", "N
 @Composable
 private fun SpeedPanel(location: Location?, metric: Boolean, clock: String, heading: Float?, fromGps: Boolean, onUnit: () -> Unit, modifier: Modifier) {
     val v = location?.takeIf { it.hasSpeed() }?.speed?.let { (it * if (metric) 3.6f else 2.23694f).roundToInt().coerceAtLeast(0) }
-    Row(modifier.dashPanel().testTag("dash_speed").padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    BoxWithConstraints(modifier.dashPanel().testTag("dash_speed").padding(12.dp)) {
+    val tight = maxHeight < 137.dp
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val big = with(LocalDensity.current) { min(maxHeight * 0.7f, maxWidth * 0.5f).toSp() }
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
@@ -162,8 +165,10 @@ private fun SpeedPanel(location: Location?, metric: Boolean, clock: String, head
                 Text(heading?.let { "${cardinal(it)} ${it.roundToInt() % 360}°" } ?: "--", color = if (heading != null) Dash.gold else Dash.soft, fontFamily = Dash.sans, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1)
                 Text(if (heading == null) "No heading" else if (fromGps) "GPS heading" else "Compass", color = Dash.soft, fontFamily = Dash.sans, fontSize = 13.sp, maxLines = 1)
             }
-            DashButton(if (metric) "km/h" else "mph", Modifier.fillMaxWidth(), tag = "dash_unit", onClick = onUnit)
+            if (!tight) DashButton(if (metric) "km/h" else "mph", Modifier.fillMaxWidth(), tag = "dash_unit", onClick = onUnit)
         }
+        if (tight) DashButton(if (metric) "km/h" else "mph", Modifier.width(77.dp).align(Alignment.CenterVertically), tag = "dash_unit", onClick = onUnit)
+    }
     }
 }
 @Composable
@@ -179,12 +184,12 @@ private fun MapPanel(location: Location?, locOk: Boolean, tiles: TileStore, onAs
     }
 }
 @Composable
-private fun MediaPanel(np: NowPlaying?, mediaOk: Boolean, voiceMsg: String?, modifier: Modifier) {
+private fun MediaPanel(np: NowPlaying?, mediaOk: Boolean, voiceMsg: String?, inline: Boolean, modifier: Modifier) {
     val ctx = LocalContext.current
     val title = np?.title?.takeIf { it.isNotBlank() } ?: if (!mediaOk) "Media access is off" else if (np != null) np.appLabel else "Nothing playing"
     val sub = voiceMsg ?: np?.let { listOf(it.artist, it.appLabel).filter { s -> s.isNotBlank() }.distinct().joinToString(" · ") } ?: if (!mediaOk) "Allow it to show what's playing here." else "Start music in any app and it shows here."
-    Column(modifier.dashPanel().testTag("dash_media").padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().height(56.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val info = @Composable { m: Modifier ->
+        Row(m.height(56.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(56.dp).dashPanel(), contentAlignment = Alignment.Center) {
                 np?.art?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(Dash.shape)) } ?: Icon(Icons.Rounded.MusicNote, null, tint = Dash.soft, modifier = Modifier.size(28.dp))
             }
@@ -194,11 +199,20 @@ private fun MediaPanel(np: NowPlaying?, mediaOk: Boolean, voiceMsg: String?, mod
             }
             if (!mediaOk) DashButton("Allow", Modifier.width(97.dp), tag = "dash_allow_media") { MediaSessionBridge.requestAccess(ctx) }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            DashButton("", Modifier.weight(1f).height(56.dp), enabled = np != null, icon = Icons.Rounded.SkipPrevious, tag = "dash_prev") { MediaSessionBridge.prev(np?.pkg) }
-            DashButton("", Modifier.weight(1f).height(56.dp), enabled = np != null, icon = if (np?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, tag = "dash_play") { np?.let { MediaSessionBridge.playPausePackage(it.pkg) } }
-            DashButton("", Modifier.weight(1f).height(56.dp), enabled = np != null, icon = Icons.Rounded.SkipNext, tag = "dash_next") { MediaSessionBridge.next(np?.pkg) }
+    }
+    val controls = @Composable { m: Modifier, w: Modifier ->
+        Row(m, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            DashButton("", w.height(56.dp), enabled = np != null, icon = Icons.Rounded.SkipPrevious, tag = "dash_prev") { MediaSessionBridge.prev(np?.pkg) }
+            DashButton("", w.height(56.dp), enabled = np != null, icon = if (np?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, tag = "dash_play") { np?.let { MediaSessionBridge.playPausePackage(it.pkg) } }
+            DashButton("", w.height(56.dp), enabled = np != null, icon = Icons.Rounded.SkipNext, tag = "dash_next") { MediaSessionBridge.next(np?.pkg) }
         }
+    }
+    if (inline && mediaOk) Row(modifier.dashPanel().testTag("dash_media").padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        info(Modifier.weight(1f))
+        controls(Modifier, Modifier.width(56.dp))
+    } else Column(modifier.dashPanel().testTag("dash_media").padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        info(Modifier.fillMaxWidth())
+        controls(Modifier.fillMaxWidth(), Modifier.weight(1f))
     }
 }
 @Composable
