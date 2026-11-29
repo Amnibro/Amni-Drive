@@ -12,6 +12,7 @@ extern double he_drive_haversine(double lat1, double lon1, double lat2, double l
 extern float he_drive_bearing(double lat1, double lon1, double lat2, double lon2);
 extern uint32_t he_drive_palette_color(int32_t preset_idx, int32_t slot, uint32_t custom_acc, int32_t high_contrast);
 extern float he_drive_type_metric(float screen_w, float screen_h, float user_scale, int32_t slot);
+extern float he_drive_text_dp(float sp, float user_scale);
 extern int64_t he_drive_cockpit_valid(float screen_w, float screen_h, float user_scale, int32_t layout_id, int32_t dock_mode, int32_t swap);
 extern int32_t he_drive_scrub_buf(uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
 extern int32_t he_drive_load_font(uint64_t font_ptr, int32_t font_len);
@@ -36,6 +37,10 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativePaletteColor(
 JNIEXPORT jfloat JNICALL Java_com_amni_drive_helium_HeliumCore_nativeTypeMetric(JNIEnv *env, jclass cls, jfloat w, jfloat h, jfloat s, jint slot) {
     (void)env; (void)cls;
     return he_drive_type_metric(w, h, s, slot);
+}
+JNIEXPORT jfloat JNICALL Java_com_amni_drive_helium_HeliumCore_nativeTextDp(JNIEnv *env, jclass cls, jfloat sp, jfloat s) {
+    (void)env; (void)cls;
+    return he_drive_text_dp(sp, s);
 }
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeCockpitValid(JNIEnv *env, jclass cls, jfloat w, jfloat h, jfloat s, jint lid, jint dock, jint swap) {
     (void)env; (void)cls;
@@ -91,4 +96,63 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeDrumStep(JNIE
         (*env)->SetFloatArrayRegion(env, outState, 0, 2, vals);
     }
     return idx;
+}
+extern int32_t he_drive_ui_init(int32_t preset_idx, int32_t layout_id, int32_t dock_mode, int32_t onboarded);
+extern int32_t he_drive_ui_set_insets(int32_t top, int32_t bottom);
+extern int32_t he_drive_ui_set_telemetry(int32_t speed_mph, int32_t temp_f, int32_t bt_on, int32_t playing, int32_t map_ok, int32_t wireless_on, int32_t ota_avail);
+extern int32_t he_drive_ui_set_text(int32_t slot, uint64_t ptr, int32_t len);
+extern int32_t he_drive_ui_touch(int32_t action, float x, float y, float w, float h);
+extern int32_t he_drive_ui_tick(float dt);
+extern int32_t he_drive_ui_render(uint64_t out_ptr, int32_t w, int32_t h);
+extern int32_t he_drive_ui_poll_action(void);
+extern int32_t he_drive_ui_get_pref(int32_t slot);
+extern int32_t he_drive_ui_set_prefs(int32_t preset_idx, int32_t layout_id, int32_t dock_mode);
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiInit(JNIEnv *env, jclass cls, jint presetIdx, jint layoutId, jint dockMode, jint onboarded) {
+    (void)env; (void)cls;
+    return he_drive_ui_init(presetIdx, layoutId, dockMode, onboarded);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiSetInsets(JNIEnv *env, jclass cls, jint top, jint bottom) {
+    (void)env; (void)cls;
+    return he_drive_ui_set_insets(top, bottom);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiSetTelemetry(JNIEnv *env, jclass cls, jint speedMph, jint tempF, jint btOn, jint playing, jint mapOk, jint wirelessOn, jint otaAvail) {
+    (void)env; (void)cls;
+    return he_drive_ui_set_telemetry(speedMph, tempF, btOn, playing, mapOk, wirelessOn, otaAvail);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiSetText(JNIEnv *env, jclass cls, jint slot, jbyteArray bytes) {
+    (void)cls;
+    if (!bytes) return he_drive_ui_set_text(slot, 0, 0);
+    jsize n = (*env)->GetArrayLength(env, bytes);
+    jbyte *ptr = (*env)->GetByteArrayElements(env, bytes, NULL);
+    if (!ptr) return 0;
+    int32_t r = he_drive_ui_set_text(slot, (uint64_t)(uintptr_t)ptr, (int32_t)n);
+    (*env)->ReleaseByteArrayElements(env, bytes, ptr, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiTouch(JNIEnv *env, jclass cls, jint action, jfloat x, jfloat y, jfloat w, jfloat h) {
+    (void)env; (void)cls;
+    return he_drive_ui_touch(action, x, y, w, h);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiTick(JNIEnv *env, jclass cls, jfloat dt) {
+    (void)env; (void)cls;
+    return he_drive_ui_tick(dt);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiRender(JNIEnv *env, jclass cls, jobject directBuf, jint w, jint h) {
+    (void)cls;
+    void *ptr = (*env)->GetDirectBufferAddress(env, directBuf);
+    jlong cap = (*env)->GetDirectBufferCapacity(env, directBuf);
+    if (!ptr || w <= 0 || h <= 0 || cap < (jlong)w * (jlong)h * 4LL) return 0;
+    return he_drive_ui_render((uint64_t)(uintptr_t)ptr, w, h);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiPollAction(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return he_drive_ui_poll_action();
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiGetPref(JNIEnv *env, jclass cls, jint slot) {
+    (void)env; (void)cls;
+    return he_drive_ui_get_pref(slot);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiSetPrefs(JNIEnv *env, jclass cls, jint presetIdx, jint layoutId, jint dockMode) {
+    (void)env; (void)cls;
+    return he_drive_ui_set_prefs(presetIdx, layoutId, dockMode);
 }

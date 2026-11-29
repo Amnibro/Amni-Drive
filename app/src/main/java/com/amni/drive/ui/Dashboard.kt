@@ -366,7 +366,7 @@ val anyOverlayOpen = menuOpen || layoutPicker || widgetPicker || mapStudioOpen |
 SideEffect { com.amni.drive.launcher.CarEmbed.overlayBlocking = anyOverlayOpen }
 DisposableEffect(Unit) { onDispose { com.amni.drive.launcher.CarEmbed.overlayBlocking = false } }
 CompositionLocalProvider(LocalDashKeyboard provides dashKbHost) {
-BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(p.bg, if (p.isLight) Color(0xFFE8ECF0) else Color(0xFF05070A)))).then(if (carSurface) Modifier else Modifier.safeBars())) {
+BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(p.bg, p.panel))).then(if (carSurface) Modifier else Modifier.safeBars())) {
 val isPortraitPhone = !carSurface && maxHeight > maxWidth * 1.15f
 val aspect = maxWidth / maxHeight
 val micro = maxWidth < 520.dp || maxHeight < 220.dp
@@ -513,7 +513,7 @@ cue?.let { c -> if (page != DrivePage.APPS && !useAmniMap) TurnBanner(c, route?.
 incoming?.let { m -> if (cfg.msgBanner) MsgBanner(m, { voice.say("Message from ${m.sender}. ${m.text}", true) }, { MessageFeed.dismiss() }, dense || micro, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) }
 val toastText = voiceHint?.let { "🎤 $it" } ?: launchHint
 toastText?.let { h ->
-Box(Modifier.align(Alignment.BottomCenter).padding(bottom = if (incoming != null && cfg.msgBanner) 64.dp else 10.dp).clip(RoundedCornerShape(99.dp)).background(if (p.isLight) Color(0xF8FFFFFF) else Color(0xF512151C)).border(1.5.dp, p.acc.copy(alpha = 0.7f), RoundedCornerShape(99.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) {
+Box(Modifier.align(Alignment.BottomCenter).padding(bottom = if (incoming != null && cfg.msgBanner) 64.dp else 10.dp).clip(RoundedCornerShape(99.dp)).background(p.panel.copy(alpha = 0.96f)).border(1.5.dp, p.acc.copy(alpha = 0.7f), RoundedCornerShape(99.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) {
 Text(h, color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 }
@@ -845,7 +845,7 @@ onToggleExpand = if (orb) null else ({ onToggleExpand("MAP") })
 if (hasAmniMap && carSurface && !orb) {
 Box(
 Modifier.align(Alignment.TopStart).padding(7.dp).clip(RoundedCornerShape(99.dp))
-.background(Color(0xD8080B10)).border(1.dp, p.acc.copy(alpha = 0.65f), RoundedCornerShape(99.dp))
+.background(p.panel.copy(alpha = 0.86f)).border(1.dp, p.acc.copy(alpha = 0.65f), RoundedCornerShape(99.dp))
 .clickable { onToggleAmniMap() }.padding(horizontal = 10.dp, vertical = 4.dp)
 ) {
 Text("USE AMNI-MAP", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -883,7 +883,7 @@ Modifier.clip(RoundedCornerShape(7.dp))
 ) {
 Text(
 if (editingWidgets) "DONE ✓" else "✎",
-color = if (editingWidgets) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
+color = if (editingWidgets) p.onAcc else p.ink,
 fontFamily = FontFamily.Monospace,
 fontSize = 10.5.sp,
 fontWeight = FontWeight.Bold
@@ -898,7 +898,7 @@ Modifier.clip(RoundedCornerShape(7.dp))
 ) {
 Text(
 if (widgetsFull) "⤡" else "⤢",
-color = if (widgetsFull) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
+color = if (widgetsFull) p.onAcc else p.ink,
 fontFamily = FontFamily.Monospace,
 fontSize = 10.5.sp,
 fontWeight = FontWeight.Bold
@@ -914,7 +914,7 @@ Modifier
 .fillMaxWidth()
 .then(if (editingWidgets) Modifier.border(1.5.dp, p.acc.copy(alpha = 0.8f), RoundedCornerShape(16.dp)) else Modifier)
 .combinedClickable(
-onClick = { if (!editingWidgets && w == DashWidget.GATE) onToggleGate() },
+onClick = { },
 onLongClick = { editingWidgets = !editingWidgets }
 )
 .then(
@@ -959,7 +959,6 @@ onSetWidgets(widgetsList - w)
 when (w) {
 DashWidget.WEATHER -> WeatherCard(weather, wDense)
 DashWidget.TRIP -> TripCard(speedMph, route, wDense)
-DashWidget.GATE -> GateHintCard(cfg, wDense)
 DashWidget.CLOCK -> ClockWidgetCard(wDense)
 DashWidget.MEDIA_MINI -> QuickMediaWidgetCard(wDense, onOpenMediaPicker)
 DashWidget.SHORTCUTS -> ShortcutsWidgetCard(allApps, wDense, onQuickLaunch)
@@ -972,7 +971,7 @@ Modifier
 .align(Alignment.TopEnd)
 .padding(4.dp)
 .clip(RoundedCornerShape(99.dp))
-.background(Color(0xE80A0D12))
+.background(p.panel.copy(alpha = 0.92f))
 .border(1.dp, p.acc.copy(alpha = 0.7f), RoundedCornerShape(99.dp))
 .padding(horizontal = 4.dp, vertical = 2.dp),
 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -1140,7 +1139,6 @@ verticalAlignment = Alignment.CenterVertically
 Text(weather?.let { "${it.emoji} ${it.tempF}°" } ?: "WX --", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold)
 Text("$speedMph MPH", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.Bold)
 MediaMiniBar(Modifier.weight(1f).clickable { onOpenMediaPicker() })
-Text(if (cfg.masterGateEnabled && cfg.driverGateEnabled) "GATE" else "OPEN", color = if (cfg.masterGateEnabled && cfg.driverGateEnabled) p.acc else p.err, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold)
 }
 }
 TileLayout.STACKED -> Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -1170,7 +1168,6 @@ Text("$speedMph MPH", color = p.acc, fontFamily = FontFamily.Monospace, fontSize
 } else {
 WeatherCard(weather, dense)
 TripCard(speedMph, route, dense)
-GateHintCard(cfg, dense)
 media(Modifier.weight(1f).fillMaxWidth(), true)
 }
 }
@@ -1258,7 +1255,6 @@ DockPillBtn(Icons.Rounded.Map, "NAV", page == DrivePage.NAV, false, labels == 2 
 if (labels > 0) Box(Modifier.width(1.dp).height(20.dp).background(p.hairline))
 DockPillBtn(Icons.Rounded.MusicNote, "MEDIA", false, false, labels == 2, onMedia)
 DockPillBtn(Icons.Rounded.ViewModule, "LAYOUT", false, false, labels == 2, onLayout)
-DockPillBtn(Icons.Rounded.Security, if (gateOn) "GATE" else "OPEN", gateOn, !gateOn, labels >= 1, onToggleGate)
 }
 }
 }
@@ -1331,7 +1327,7 @@ Modifier.clip(RoundedCornerShape(8.dp))
 .clickable { onSetCarUiScale(sc) }
 .padding(horizontal = 9.dp, vertical = 5.dp)
 ) {
-Text(lbl, color = if (on) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+Text(lbl, color = if (on) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
 }
 }
 Spacer(Modifier.width(7.dp))
@@ -1345,7 +1341,7 @@ Modifier.clip(RoundedCornerShape(8.dp))
 .clickable { onSetFontScale(fs) }
 .padding(horizontal = 8.dp, vertical = 5.dp)
 ) {
-Text(lbl, color = if (on) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+Text(lbl, color = if (on) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
 }
 }
 }
@@ -1360,7 +1356,7 @@ Modifier.clip(RoundedCornerShape(99.dp))
 .clickable { onSetAppShape(sh) }
 .padding(horizontal = 9.dp, vertical = 4.dp)
 ) {
-Text("${sh.glyph} ${sh.label}", color = if (on) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+Text("${sh.glyph} ${sh.label}", color = if (on) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
 }
 }
 }
@@ -1375,7 +1371,7 @@ Modifier.clip(RoundedCornerShape(8.dp))
 .clickable { onSetDock(pos) }
 .padding(horizontal = 9.dp, vertical = 5.dp)
 ) {
-Text(lbl, color = if (on) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+Text(lbl, color = if (on) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
 }
 }
 Spacer(Modifier.weight(1f))
@@ -1525,7 +1521,6 @@ RailBtn(Icons.Rounded.Home, "HOME", page == DrivePage.HOME, compact, railW) { on
 RailBtn(Icons.Rounded.Apps, "APPS", page == DrivePage.APPS, compact, railW) { onPage(DrivePage.APPS) }
 RailBtn(Icons.Rounded.Map, "NAV", page == DrivePage.NAV, compact, railW) { onPage(DrivePage.NAV) }
 Spacer(Modifier.weight(1f))
-RailBtn(Icons.Rounded.Security, if (gateOn) "GATE" else "OPEN", gateOn, compact, railW, err = !gateOn, onClick = onToggleGate)
 }
 }
 @Composable
@@ -1598,7 +1593,7 @@ Modifier.clip(RoundedCornerShape(99.dp))
 .clickable { onInstallUpdate() }
 .padding(horizontal = 9.dp, vertical = 4.dp)
 ) {
-Text("⬆ UPDATE", color = if (p.isLight) Color.White else Color(0xFF05070A), fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+Text("⬆ UPDATE", color = p.onAcc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
 }
 }
 Box(
@@ -1697,7 +1692,7 @@ Text("SIZE:", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 10.s
 listOf("85%" to 0.85f, "100%" to 1.0f, "115%" to 1.15f, "130%" to 1.30f).forEach { (lbl, sc) ->
 val on = kotlin.math.abs(carUiScale - sc) < 0.04f
 Box(Modifier.clip(RoundedCornerShape(7.dp)).background(if (on) p.acc else p.panel2).border(1.dp, if (on) p.acc else p.hairline, RoundedCornerShape(7.dp)).clickable { onSetCarUiScale(sc) }.padding(horizontal = 8.dp, vertical = 4.dp)) {
-Text(lbl, color = if (on) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+Text(lbl, color = if (on) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
 }
 }
 }
@@ -1706,7 +1701,7 @@ Text("TEXT:", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 10.s
 listOf("NORMAL" to 1.0f, "LARGE" to 1.15f, "XL" to 1.30f).forEach { (lbl, fs) ->
 val on = kotlin.math.abs(fontScale - fs) < 0.04f
 Box(Modifier.clip(RoundedCornerShape(7.dp)).background(if (on) p.acc else p.panel2).border(1.dp, if (on) p.acc else p.hairline, RoundedCornerShape(7.dp)).clickable { onSetFontScale(fs) }.padding(horizontal = 8.dp, vertical = 4.dp)) {
-Text(lbl, color = if (on) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+Text(lbl, color = if (on) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
 }
 }
 }
@@ -1734,7 +1729,6 @@ onClose()
 }
 }
 Box(Modifier.fillMaxWidth().height(1.dp).background(p.hairline).padding(vertical = 5.dp))
-MenuSwitch(Icons.Rounded.Security, "Driver gate", gateOn) { onToggleGate() }
 MenuSwitch(Icons.Rounded.WaterDrop, "Weather background", weatherOn) { onToggleWeather(it) }
 Box(Modifier.fillMaxWidth().height(1.dp).background(p.hairline))
 MenuRow(Icons.Rounded.Info, "Report Bug", "Attach scrubbed log · no personal data", false) { onReportBug() }
@@ -1777,7 +1771,7 @@ val p = LocalAmni.current
 Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
 Icon(icon, label, Modifier.size(22.dp), tint = if (checked) p.acc else p.dim)
 Text(label, color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = p.acc, checkedThumbColor = if (p.isLight) Color.White else Color(0xFF05070A)))
+Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = p.acc, checkedThumbColor = p.onAcc))
 }
 }
 /** No font padding + centred line box, so digits sit in the optical middle of their tile instead of drifting up/right. */
@@ -1946,8 +1940,8 @@ Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, hor
 AccentBar(Modifier.width(if (dense) 14.dp else 28.dp).height(3.dp))
 Text("MEDIA", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = if (dense) 9.sp else 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
 Spacer(Modifier.weight(1f))
-Box(Modifier.clip(RoundedCornerShape(99.dp)).background(if (audioArmed) p.accDim else p.panel2).border(1.dp, if (audioArmed) p.acc else p.hairline, RoundedCornerShape(99.dp)).clickable { if (audioArmed) AaAudioStreamer.stopAll(ctx) else AudioCaptureGrantActivity.launch(ctx) }.padding(horizontal = 7.dp, vertical = 2.dp)) {
-Text(if (audioStreaming) "🔊 LIVE" else if (audioArmed) "🔊 CAR" else "🔊 BT", color = if (audioArmed) p.acc else p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+Box(Modifier.clip(RoundedCornerShape(99.dp)).background(if (audioArmed) p.accDim else p.panel2).border(1.dp, if (audioArmed) p.acc else p.hairline, RoundedCornerShape(99.dp)).clickable { if (audioArmed) AaAudioStreamer.stopAll(ctx) else runCatching { (ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager).adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_SAME, android.media.AudioManager.FLAG_SHOW_UI) } }.padding(horizontal = 7.dp, vertical = 2.dp)) {
+Text(if (audioStreaming) "🔊 LIVE" else if (audioArmed) "🔊 USB" else "🔊 BT", color = if (audioArmed) p.acc else p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
 }
 Box(Modifier.clip(RoundedCornerShape(99.dp)).background(p.accDim).border(1.dp, p.acc.copy(alpha = 0.5f), RoundedCornerShape(99.dp)).clickable { onOpenPicker() }.padding(horizontal = 8.dp, vertical = 2.dp)) {
 Text("SOURCE", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -1962,7 +1956,7 @@ Modifier.clip(RoundedCornerShape(99.dp))
 ) {
 Text(
 if (isExpanded) "⤡" else "⤢",
-color = if (isExpanded) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
+color = if (isExpanded) p.onAcc else p.ink,
 fontFamily = FontFamily.Monospace,
 fontSize = 9.sp,
 fontWeight = FontWeight.Bold
@@ -2004,18 +1998,9 @@ Modifier.size(if (dense) 44.dp else 56.dp).clip(CircleShape).background(p.accent
 .clickable { if (!MediaSessionBridge.playPause()) mediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) },
 contentAlignment = Alignment.Center
 ) {
-Text(if (playing) "❚❚" else "▶", color = if (p.isLight) Color.White else Color(0xFF05070A), fontSize = if (dense) 15.sp else 18.sp, fontWeight = FontWeight.Bold)
+Text(if (playing) "❚❚" else "▶", color = p.onAcc, fontSize = if (dense) 15.sp else 18.sp, fontWeight = FontWeight.Bold)
 }
 MediaCtrl(Icons.Rounded.SkipNext, "Next", dense) { if (!MediaSessionBridge.next()) mediaKey(ctx, KeyEvent.KEYCODE_MEDIA_NEXT) }
-}
-if (!dense) {
-Box(
-Modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, p.acc.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-.clickable { if (!MediaSessionBridge.play()) mediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PLAY) }
-.padding(horizontal = 18.dp, vertical = 10.dp)
-) {
-Text("PLAY / RESUME", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-}
 }
 }
 }
@@ -2070,7 +2055,7 @@ Text("MEDIA BOX", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 1
 listOf("SIGNED-IN AUDIO", "CAR WEB APPS", "ALL (${allApps.size})").forEachIndexed { idx, label ->
 val on = tab == idx
 Box(Modifier.clip(RoundedCornerShape(99.dp)).background(if (on) p.acc else p.panel2).border(1.dp, p.acc.copy(alpha = 0.6f), RoundedCornerShape(99.dp)).clickable { tab = idx }.padding(horizontal = 9.dp, vertical = 4.dp)) {
-Text(label, color = if (on) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+Text(label, color = if (on) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
 }
 }
 Box(
@@ -2080,7 +2065,7 @@ Modifier.clip(RoundedCornerShape(99.dp))
 .clickable { showKb = !showKb }
 .padding(horizontal = 9.dp, vertical = 4.dp)
 ) {
-Text(if (query.isBlank()) "🔎 FILTER" else "🔎 ${query.take(10)}", color = if (showKb || query.isNotBlank()) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+Text(if (query.isBlank()) "🔎 FILTER" else "🔎 ${query.take(10)}", color = if (showKb || query.isNotBlank()) p.onAcc else p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
 }
 Box(
 Modifier.clip(RoundedCornerShape(99.dp)).background(p.panel2).border(1.dp, p.hairline, RoundedCornerShape(99.dp))
@@ -2117,7 +2102,7 @@ Text("Play / Resume Active Audio", color = p.ink, fontSize = 12.5.sp, fontWeight
 }
 if (tab == 1) {
 Text("Runs directly inside car display · synced with phone Web Sign-In", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp)
-val webFiltered = if (query.isBlank()) WebAppEntry.CATALOG else WebAppEntry.CATALOG.filter { it.label.contains(query.trim(), ignoreCase = true) || it.id.contains(query.trim(), ignoreCase = true) }
+val webFiltered = WebAppEntry.CATALOG.filter { w -> allApps.none { a -> w.pkgHint.isNotBlank() && a.packageName.lowercase().contains(w.pkgHint) } && (query.isBlank() || w.label.contains(query.trim(), ignoreCase = true) || w.id.contains(query.trim(), ignoreCase = true)) }
 webFiltered.chunked(2).forEach { pair ->
 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
 pair.forEach { web ->
@@ -2197,7 +2182,7 @@ Text(title, color = p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, max
 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
 MediaCtrl(Icons.Rounded.SkipPrevious, "Prev", true) { if (!MediaSessionBridge.prev()) mediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
 Box(Modifier.size(34.dp).clip(CircleShape).background(p.accentBrush).clickable { if (!MediaSessionBridge.playPause()) mediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }, contentAlignment = Alignment.Center) {
-Text(if (playing) "❚❚" else "▶", color = if (p.isLight) Color.White else Color(0xFF05070A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+Text(if (playing) "❚❚" else "▶", color = p.onAcc, fontSize = 13.sp, fontWeight = FontWeight.Bold)
 }
 MediaCtrl(Icons.Rounded.SkipNext, "Next", true) { if (!MediaSessionBridge.next()) mediaKey(ctx, KeyEvent.KEYCODE_MEDIA_NEXT) }
 }
@@ -2369,28 +2354,6 @@ if (!dense) Text(if (route != null) "Search or long-press to add stops" else "Se
 }
 }
 @Composable
-private fun GateHintCard(cfg: DriveConfig, dense: Boolean = false) {
-val p = LocalAmni.current
-val on = cfg.masterGateEnabled && cfg.driverGateEnabled
-val pad = if (dense) 8.dp else 14.dp
-GlassCard(Modifier.fillMaxWidth()) {
-Column(Modifier.padding(pad)) {
-Row(verticalAlignment = Alignment.CenterVertically) {
-AccentBar(Modifier.width(if (dense) 16.dp else 24.dp).height(3.dp))
-Spacer(Modifier.width(7.dp))
-Text("GATE", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = if (dense) 10.sp else 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-Spacer(Modifier.weight(1f))
-Chip(if (on) "ON" else "OFF", if (on) p.acc else p.err)
-}
-if (!dense) Text(
-if (on) "Video & games pause up front while moving. Rear never gates."
-else "Everything unlocked this drive. Re-arms next start.",
-color = p.soft, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 8.dp)
-) else Text(if (on) "Moving locks video" else "Unlocked", color = p.soft, fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
-}
-}
-}
-@Composable
 private fun GateSheet(app: AppEntry, rear: Boolean, onRear: () -> Unit, onPassenger: () -> Unit, onDismiss: () -> Unit) {
 val p = LocalAmni.current
 Box(Modifier.fillMaxSize().background(p.scrim).clickable { onDismiss() }, contentAlignment = Alignment.Center) {
@@ -2408,7 +2371,7 @@ Text("${app.label} is gated while moving", color = p.ink, fontSize = 17.sp, font
 Text("Video pauses on the driver screen when moving. Send it rear — crew watches, you drive.", color = p.soft, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 18.sp)
 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
 if (rear) Box(Modifier.clip(RoundedCornerShape(12.dp)).background(p.accentBrush).clickable { onRear() }.padding(horizontal = 15.dp, vertical = 11.dp)) {
-Text("SEND TO REAR →", color = if (p.isLight) Color.White else Color(0xFF05070A), fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+Text("SEND TO REAR →", color = p.onAcc, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
 }
 Box(Modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, p.acc, RoundedCornerShape(12.dp)).clickable { onPassenger() }.padding(horizontal = 15.dp, vertical = 11.dp)) {
 Text("I'M A PASSENGER", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)

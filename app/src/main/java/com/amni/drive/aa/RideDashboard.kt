@@ -69,7 +69,7 @@ delay(900_000L)
 val baseDens = androidx.compose.ui.platform.LocalDensity.current
 val uiScale = theme.carUiScale.coerceIn(0.80f, 1.40f)
 androidx.compose.runtime.CompositionLocalProvider(
-androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(baseDens.density * uiScale, fontScale = 1.14f)
+androidx.compose.ui.platform.LocalDensity provides com.amni.drive.ui.CarDensity(baseDens.density * uiScale, 1f)
 ) {
 AmniDriveTheme(rememberPalette(theme)) {
 Dashboard(

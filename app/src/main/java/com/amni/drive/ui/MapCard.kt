@@ -101,7 +101,7 @@ fun MapCard(
             onShowReport(false)
         }
     }
-    val chromeBg = if (p.isLight) Color(0xF5FFFFFF) else Color(0xF012151C)
+    val chromeBg = p.panel.copy(alpha = 0.94f)
     val chromeLine = p.hairline
     val corner = if (dense) 12.dp else 20.dp
     val btnPad = if (dense) 6.dp else 10.dp
@@ -163,7 +163,7 @@ fun MapCard(
                         ) {
                             Text(
                                 if (isExpanded) "⤡" else "⤢",
-                                color = if (isExpanded) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
+                                color = if (isExpanded) p.onAcc else p.ink,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
@@ -193,7 +193,7 @@ fun MapCard(
                         ) {
                             Text(
                                 if (isExpanded) "⤡ EXIT" else "⤢ FULL",
-                                color = if (isExpanded) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
+                                color = if (isExpanded) p.onAcc else p.ink,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold
@@ -220,9 +220,9 @@ fun MapCard(
                 }
             }
             if (routing) Box(Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(99.dp)).background(p.accDim).border(1.dp, p.acc.copy(alpha = 0.45f), RoundedCornerShape(99.dp)).padding(horizontal = 14.dp, vertical = 7.dp)) { Text("Routing…", color = p.acc, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-            if (location == null && !searchOpen) Box(Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(99.dp)).background(Color(0xEE3A2808)).border(1.dp, Color(0xFFFFB454).copy(alpha = 0.6f), RoundedCornerShape(99.dp)).padding(horizontal = 12.dp, vertical = 7.dp)) { Text("📍 Waiting for GPS — grant Location in Amni-Drive Settings → WIRE", color = Color(0xFFFFB454), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold) }
+            if (location == null && !searchOpen) Box(Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(99.dp)).background(p.panel.copy(alpha = 0.94f)).border(1.dp, p.gold.copy(alpha = 0.6f), RoundedCornerShape(99.dp)).padding(horizontal = 12.dp, vertical = 7.dp)) { Text("📍 Waiting for GPS — grant Location in Amni-Drive Settings → WIRE", color = p.gold, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold) }
             else if (route == null && !routing && !searchOpen && (!dense || fullNav)) Box(Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(99.dp)).background(chromeBg).border(1.dp, chromeLine, RoundedCornerShape(99.dp)).padding(horizontal = 12.dp, vertical = 7.dp)) { Text("Search or long-press for destination", color = p.soft, fontSize = 11.sp) }
-            if (!netOk) Box(Modifier.align(Alignment.BottomCenter).padding(10.dp).clip(RoundedCornerShape(99.dp)).background(Color(0xEE3A2808)).border(1.dp, Color(0xFFFFB454).copy(alpha = 0.55f), RoundedCornerShape(99.dp)).padding(horizontal = 14.dp, vertical = 8.dp)) { Text("No network — map, search & routing need Wi‑Fi/hotspot", color = Color(0xFFFFB454), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+            if (!netOk) Box(Modifier.align(Alignment.BottomCenter).padding(10.dp).clip(RoundedCornerShape(99.dp)).background(p.panel.copy(alpha = 0.94f)).border(1.dp, p.gold.copy(alpha = 0.55f), RoundedCornerShape(99.dp)).padding(horizontal = 14.dp, vertical = 8.dp)) { Text("No network — map, search & routing need Wi‑Fi/hotspot", color = p.gold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
             if (searchOpen) SearchPanel(location, route != null, dense, Modifier.align(Alignment.TopCenter).fillMaxWidth(if (dense) 0.94f else 0.72f).padding(top = 6.dp, start = 6.dp, end = if (dense) 48.dp else 8.dp), { searchOpen = false; onGo(it) }, { searchOpen = false; onAddStop(it) }, { searchOpen = false }, onVoice = onVoice)
             if (showLayers) LayersPanel(camera, tiles, Modifier.align(Alignment.TopEnd).padding(end = 62.dp, top = if (dense) 48.dp else 8.dp))
             if (showReport) ReportPanel(location, reportStore, Modifier.align(if (fullNav) Alignment.BottomCenter else Alignment.BottomEnd).padding(8.dp)) { onShowReport(false) }
@@ -288,7 +288,7 @@ private fun SearchPanel(
                                     Text(place.name, color = p.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                     if (place.detail.isNotEmpty()) Text(place.detail, color = p.soft, fontSize = 10.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 }
-                                Box(Modifier.clip(RoundedCornerShape(7.dp)).background(p.acc).clickable { onGo(place) }.padding(horizontal = 9.dp, vertical = 5.dp)) { Text("GO", color = if (p.isLight) Color.White else Color(0xFF05070A), fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
+                                Box(Modifier.clip(RoundedCornerShape(7.dp)).background(p.acc).clickable { onGo(place) }.padding(horizontal = 9.dp, vertical = 5.dp)) { Text("GO", color = p.onAcc, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
                                 if (hasRoute) Box(Modifier.clip(RoundedCornerShape(7.dp)).border(1.dp, p.acc, RoundedCornerShape(7.dp)).clickable { onAddStop(place) }.padding(horizontal = 7.dp, vertical = 5.dp)) { Text("+STOP", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold) }
                             }
                         }
@@ -328,7 +328,7 @@ private fun SearchPanel(
                             }
                             if (results.isNotEmpty()) {
                                 Box(Modifier.weight(1.5f).height(keyH).clip(RoundedCornerShape(6.dp)).background(p.acc).clickable { onGo(results.first()) }, contentAlignment = Alignment.Center) {
-                                    Text("GO ↵", color = if (p.isLight) Color.White else Color(0xFF05070A), fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("GO ↵", color = p.onAcc, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -355,7 +355,7 @@ private fun MapBtn(icon: ImageVector, label: String, active: Boolean, tint: Colo
     val ic = if (dense) 18.dp else 22.dp
     Column(
         Modifier.size(sz).clip(RoundedCornerShape(r))
-            .background(if (active) tint.copy(alpha = 0.18f) else if (p.isLight) Color(0xF0FFFFFF) else Color(0xE012151C))
+            .background(if (active) tint.copy(alpha = 0.18f) else p.panel.copy(alpha = 0.92f))
             .border(1.dp, if (active) tint.copy(alpha = 0.5f) else p.hairline, RoundedCornerShape(r))
             .clickable { onClick() },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
@@ -380,11 +380,11 @@ private fun LayersPanel(camera: MapCamera, tiles: TileStore, modifier: Modifier)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("PERSPECTIVE TOP-DEAD-CENTER", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.sp, modifier = Modifier.weight(1f))
-                Switch(!camera.northUp, { camera.northUp = !it }, colors = SwitchDefaults.colors(checkedTrackColor = p.acc, checkedThumbColor = if (p.isLight) Color.White else Color(0xFF05070A)))
+                Switch(!camera.northUp, { camera.northUp = !it }, colors = SwitchDefaults.colors(checkedTrackColor = p.acc, checkedThumbColor = p.onAcc))
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("3D TILT", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.sp, modifier = Modifier.weight(1f))
-                Switch(camera.tilt, { camera.tilt = it }, colors = SwitchDefaults.colors(checkedTrackColor = p.acc, checkedThumbColor = if (p.isLight) Color.White else Color(0xFF05070A)))
+                Switch(camera.tilt, { camera.tilt = it }, colors = SwitchDefaults.colors(checkedTrackColor = p.acc, checkedThumbColor = p.onAcc))
             }
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(if (saving) p.panel2 else p.accDim).border(1.dp, p.acc.copy(alpha = 0.4f), RoundedCornerShape(11.dp)).clickable {
                 if (!saving) { saving = true; progress = ""; scope.launch { tiles.prefetch(camera.basemap, camera.lat, camera.lon) { d, t -> progress = "$d/$t" }; saving = false; progress = "SAVED ✓" } }
@@ -399,7 +399,7 @@ private fun LayersPanel(camera: MapCamera, tiles: TileStore, modifier: Modifier)
 private fun LayerChip(label: String, sel: Boolean, onClick: () -> Unit) {
     val p = LocalAmni.current
     Box(Modifier.clip(RoundedCornerShape(9.dp)).background(if (sel) p.acc else p.panel2).border(1.dp, if (sel) p.acc else p.line2, RoundedCornerShape(9.dp)).clickable { onClick() }.padding(horizontal = 10.dp, vertical = 7.dp)) {
-        Text(label, color = if (sel) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = if (sel) p.onAcc else p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
     }
 }
 @Composable

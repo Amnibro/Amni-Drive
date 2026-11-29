@@ -19,10 +19,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -45,6 +56,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -233,7 +246,7 @@ fun CarTouchKeyboard(
                         ) {
                             Text(
                                 "⇧",
-                                color = if (shiftOn) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
+                                color = if (shiftOn) p.onAcc else p.ink,
                                 fontSize = keyFont,
                                 fontWeight = FontWeight.Bold
                             )
@@ -341,7 +354,7 @@ fun CarTouchKeyboard(
                 ) {
                     Text(
                         if (narrow && enterLabel.length > 6) "↵" else enterLabel,
-                        color = if (onAutoGo != null) p.acc else (if (p.isLight) Color.White else Color(0xFF05070A)),
+                        color = if (onAutoGo != null) p.acc else p.onAcc,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -360,7 +373,7 @@ fun CarTouchKeyboard(
                     ) {
                         Text(
                             "GO ↱",
-                            color = if (p.isLight) Color.White else Color(0xFF05070A),
+                            color = p.onAcc,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -522,7 +535,7 @@ fun AmniMapEmbedTile(
                     ) {
                         Text(
                             "⌨ TYPE",
-                            color = if (showKb) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
+                            color = if (showKb) p.onAcc else p.ink,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold
@@ -577,7 +590,7 @@ fun AmniMapEmbedTile(
                         ) {
                             Text(
                                 if (isExpanded) "⤡ EXIT" else "⤢",
-                                color = if (isExpanded) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
+                                color = if (isExpanded) p.onAcc else p.ink,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -692,6 +705,29 @@ fun AmniMapEmbedTile(
  * screen and never triggers MediaProjection screenshare automatically.
  */
 @Composable
+fun CarIconButton(icon: ImageVector, desc: String, size: Dp = 41.dp, iconSize: Dp = 23.dp, primary: Boolean = false, on: Boolean = false, onClick: () -> Unit) {
+    val p = LocalAmni.current
+    Box(Modifier.size(size).clip(CircleShape).then(if (primary) Modifier.background(p.accentBrush) else Modifier.background(if (on) p.acc else p.panel2)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, desc, Modifier.size(iconSize), tint = if (primary || on) p.onAcc else p.ink)
+    }
+}
+@Composable
+fun CarTileHeader(title: String, onBack: (() -> Unit)?, onTitle: (() -> Unit)?, kbOn: Boolean? = null, onKb: () -> Unit = {}, kbIcon: ImageVector = Icons.Rounded.Keyboard, voiceOn: Boolean? = null, onVoice: () -> Unit = {}, onSignIn: (() -> Unit)? = null, isExpanded: Boolean = false, onToggleExpand: (() -> Unit)? = null, onClose: () -> Unit) {
+    val p = LocalAmni.current
+    Row(Modifier.fillMaxWidth().height(51.dp).padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        onBack?.let { CarIconButton(Icons.Rounded.ChevronLeft, "Back", iconSize = 27.dp, onClick = it) }
+        Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).then(if (onTitle != null) Modifier.clickable { onTitle() } else Modifier).padding(horizontal = 7.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (onTitle != null) Icon(Icons.Rounded.ExpandMore, "Change app", Modifier.size(21.dp), tint = p.soft)
+        }
+        kbOn?.let { CarIconButton(kbIcon, "Type", on = it, onClick = onKb) }
+        voiceOn?.let { CarIconButton(Icons.Rounded.Mic, "Voice", on = it, onClick = onVoice) }
+        onSignIn?.let { CarIconButton(Icons.Rounded.Key, "Sign in", onClick = it) }
+        onToggleExpand?.let { CarIconButton(if (isExpanded) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull, if (isExpanded) "Shrink" else "Expand", iconSize = 21.dp, on = isExpanded, onClick = it) }
+        CarIconButton(Icons.Rounded.Close, "Close", onClick = onClose)
+    }
+}
+@Composable
 fun EmbeddedAppMediaTile(
     app: AppEntry,
     modifier: Modifier,
@@ -761,109 +797,7 @@ fun EmbeddedAppMediaTile(
     }
     GlassCard(modifier) {
         Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .background(p.panel)
-                    .padding(horizontal = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(p.panel2)
-                        .border(1.dp, p.hairline, RoundedCornerShape(7.dp))
-                        .clickable {
-                            if (directReady) {
-                                CarApps.key(CarApps.MEDIA, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
-                                CarApps.key(CarApps.MEDIA, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
-                            } else if (optInMirror) {
-                                CarMirror.back()
-                            }
-                        }
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
-                ) {
-                    Text("◀", color = p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                }
-                Text(
-                    app.label,
-                    color = p.ink,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (directReady) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (showKb) p.acc else p.panel2)
-                            .border(1.dp, if (showKb) p.acc else p.hairline, RoundedCornerShape(7.dp))
-                            .clickable { showKb = !showKb }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            "⌨ TYPE",
-                            color = if (showKb) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (voiceStatus != null) p.acc else p.accDim)
-                            .border(1.dp, p.acc.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
-                            .clickable { startAppVoice() }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text("🎤", fontSize = 12.sp)
-                    }
-                }
-                if (onToggleExpand != null) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (isExpanded) p.acc else p.panel2)
-                            .border(1.dp, if (isExpanded) p.acc else p.hairline, RoundedCornerShape(7.dp))
-                            .clickable { onToggleExpand() }
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            if (isExpanded) "⤡" else "⤢",
-                            color = if (isExpanded) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(p.accDim)
-                        .border(1.dp, p.acc.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
-                        .clickable { onChangeApp() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text("APP", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(p.panel2)
-                        .border(1.dp, p.hairline, RoundedCornerShape(7.dp))
-                        .clickable { onCloseToControls() }
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
-                ) {
-                    Text("♪", color = p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                }
-            }
+            CarTileHeader(app.label, onBack = { if (directReady) { CarApps.key(CarApps.MEDIA, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)); CarApps.key(CarApps.MEDIA, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)) } else if (optInMirror) CarMirror.back() }, onTitle = onChangeApp, kbOn = if (directReady) showKb else null, onKb = { showKb = !showKb }, voiceOn = if (directReady) voiceStatus != null else null, onVoice = { startAppVoice() }, isExpanded = isExpanded, onToggleExpand = onToggleExpand, onClose = onCloseToControls)
             if (voiceStatus != null && !showKb) {
                 Box(
                     Modifier
@@ -930,65 +864,12 @@ fun EmbeddedAppMediaTile(
                         }
                     }
                 )
-                if (!directReady && !(optInMirror && mirrorLive)) {
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .background(p.bg.copy(alpha = 0.94f))
-                            .padding(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            "DIRECT CAR APP ENGINE OFFLINE",
-                            color = p.acc,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(7.dp))
-                        Text(
-                            "Start ShellAngel once (Settings → WIRE) to run ${app.label} directly inside the car display without opening on your phone.",
-                            color = p.ink,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(p.acc)
-                                    .clickable { CarApps.probe() }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    "RECONNECT ENGINE",
-                                    color = if (p.isLight) Color.White else Color(0xFF05070A),
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(p.panel2)
-                                    .border(1.dp, p.hairline, RoundedCornerShape(99.dp))
-                                    .clickable { optInMirror = true }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    "MIRROR INSTEAD",
-                                    color = p.soft,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
+                val touchOk = remember(mirrorLive) { CarMirror.touchReady() }
+                if (!directReady && mirrorLive && !touchOk) Box(Modifier.align(Alignment.BottomCenter).padding(7.dp).clip(RoundedCornerShape(99.dp)).background(p.acc).clickable { CarMirror.askTouch(ctx) }.padding(horizontal = 17.dp, vertical = 7.dp)) { Text("Turn on touch: on your phone, allow Amni-Drive in Accessibility", color = p.onAcc, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                if (!directReady && !mirrorLive) Column(Modifier.fillMaxSize().background(p.bg.copy(alpha = 0.94f)).padding(17.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(11.dp, Alignment.CenterVertically)) {
+                    Text("Opening ${app.label}", color = p.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    Text("On your phone, tap Start to show it here.", color = p.soft, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    Box(Modifier.clip(RoundedCornerShape(99.dp)).background(p.acc).clickable { optInMirror = true; CarMirror.open(ctx, app.packageName); com.amni.drive.launcher.CarEngine.autoStart() }.padding(horizontal = 21.dp, vertical = 11.dp)) { Text("Try again", color = p.onAcc, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
                 }
                 if (showKb && directReady) {
                     Box(
@@ -1117,7 +998,7 @@ fun WidgetPickerSheet(
                                 .clickable { onWidthMode(m) }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text(lbl, color = if (on) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text(lbl, color = if (on) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -1132,7 +1013,7 @@ fun WidgetPickerSheet(
                                 .clickable { onCompactCards(c) }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text(lbl, color = if (on) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text(lbl, color = if (on) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1224,7 +1105,8 @@ data class WebAppEntry(
     val label: String,
     val emoji: String,
     val url: String,
-    val pkgHint: String = ""
+    val pkgHint: String = "",
+    val desktop: Boolean = false
 ) {
     fun buildSearchUrl(query: String): String {
         val enc = java.net.URLEncoder.encode(query.trim(), "UTF-8")
@@ -1245,7 +1127,7 @@ data class WebAppEntry(
             WebAppEntry("youtube", "YouTube", "▶️", "https://m.youtube.com", "youtube"),
             WebAppEntry("ytmusic", "YT Music", "🎵", "https://music.youtube.com", "youtube.music"),
             WebAppEntry("spotify", "Spotify Web", "🎧", "https://open.spotify.com", "spotify"),
-            WebAppEntry("netflix", "Netflix", "🎬", "https://www.netflix.com", "netflix"),
+            WebAppEntry("netflix", "Netflix", "🎬", "https://www.netflix.com/browse", "netflix", desktop = true),
             WebAppEntry("twitch", "Twitch", "📺", "https://m.twitch.tv", "twitch"),
             WebAppEntry("plex", "Plex", "🍿", "https://app.plex.tv/desktop", "plex"),
             WebAppEntry("soundcloud", "SoundCloud", "☁️", "https://m.soundcloud.com", "soundcloud"),
@@ -1519,130 +1401,19 @@ fun EmbeddedWebMediaTile(
     }
     GlassCard(modifier) {
         Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .background(p.panel)
-                    .padding(horizontal = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(p.panel2)
-                        .border(1.dp, p.hairline, RoundedCornerShape(7.dp))
-                        .clickable { if (webRef?.canGoBack() == true) webRef?.goBack() }
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
-                ) { Text("◀", color = p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(p.panel2)
-                        .border(1.dp, p.hairline, RoundedCornerShape(7.dp))
-                        .clickable { webRef?.reload() }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                ) { Text("↻", color = p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
-                Text(
-                    "${app.emoji} $pageTitle",
-                    color = p.ink,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (showKb) p.acc else p.panel2)
-                        .border(1.dp, if (showKb) p.acc else p.hairline, RoundedCornerShape(7.dp))
-                        .clickable {
-                            showKb = !showKb
-                            if (showKb) installWebInputTracker(webRef)
-                        }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        "⌨ TYPE",
-                        color = if (showKb) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (voiceStatus != null) p.acc else p.accDim)
-                        .border(1.dp, p.acc.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
-                        .clickable { startWebVoice() }
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
-                ) { Text("🎤", fontSize = 12.sp) }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(p.panel2)
-                        .border(1.dp, p.hairline, RoundedCornerShape(7.dp))
-                        .clickable {
-                            val ok = WebLoginActivity.open(ctx, webRef?.url ?: app.url, app.label)
-                            loginBanner = if (ok) {
-                                "🔑 Opened ${app.label} sign-in on phone · tap SAVE & SYNC, then ↻"
-                            } else {
-                                "🔑 Unlock phone → Amni-Drive → Settings → WIRE → Sign-Ins"
-                            }
-                        }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                ) { Text("🔑", fontSize = 11.sp) }
-                if (onToggleExpand != null) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (isExpanded) p.acc else p.panel2)
-                            .border(1.dp, if (isExpanded) p.acc else p.hairline, RoundedCornerShape(7.dp))
-                            .clickable { onToggleExpand() }
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            if (isExpanded) "⤡" else "⤢",
-                            color = if (isExpanded) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(p.accDim)
-                        .border(1.dp, p.acc.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
-                        .clickable { onChangeApp() }
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
-                ) { Text("APP", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(p.panel2)
-                        .border(1.dp, p.hairline, RoundedCornerShape(7.dp))
-                        .clickable { onCloseToControls() }
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
-                ) { Text("♪", color = p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
-            }
+            CarTileHeader(pageTitle, onBack = { if (webRef?.canGoBack() == true) webRef?.goBack() }, onTitle = onChangeApp, kbOn = showKb, onKb = { showKb = !showKb; if (showKb) installWebInputTracker(webRef) }, voiceOn = voiceStatus != null, onVoice = { startWebVoice() }, onSignIn = { loginBanner = if (WebLoginActivity.open(ctx, webRef?.url ?: app.url, app.label)) "Sign in on your phone, then tap here to reload" else "Unlock your phone to sign in" }, isExpanded = isExpanded, onToggleExpand = onToggleExpand, onClose = onCloseToControls)
             (voiceStatus?.takeIf { !showKb }?.let { "🎤 $it" } ?: loginBanner)?.let { banner ->
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .background(p.accDim)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clickable { webRef?.reload(); loginBanner = null }
+                        .padding(horizontal = 11.dp, vertical = 7.dp)
                 ) {
                     Text(
                         banner,
                         color = p.acc,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.5.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2
                     )
@@ -1666,7 +1437,8 @@ fun EmbeddedWebMediaTile(
                             settings.useWideViewPort = true
                             settings.loadWithOverviewMode = true
                             settings.textZoom = targetZoom
-                            settings.userAgentString = WebLoginActivity.cleanChromeUserAgent(settings.userAgentString)
+                            settings.userAgentString = if (app.desktop) WebLoginActivity.desktopUserAgent(settings.userAgentString) else WebLoginActivity.cleanChromeUserAgent(settings.userAgentString)
+                            if (app.desktop && androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.USER_AGENT_METADATA)) androidx.webkit.WebSettingsCompat.setUserAgentMetadata(settings, androidx.webkit.UserAgentMetadata.Builder().setPlatform("Windows").setPlatformVersion("15.0.0").setMobile(false).setArchitecture("x86").setBitness(64).build())
                             settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                             addJavascriptInterface(
                                 AmniWebInputBridge { cur ->

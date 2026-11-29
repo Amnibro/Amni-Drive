@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.Density
 @Composable
 fun AmniDriveTheme(palette: AmniPalette = paletteFor(AmniPreset.AMNI_DARK, null), content: @Composable () -> Unit) {
     val curDensity = LocalDensity.current
-    val scaledDensity = Density(curDensity.density, curDensity.fontScale * palette.fontScale)
+    val scaledDensity = (curDensity as? CarDensity)?.copy(user = curDensity.user * palette.fontScale) ?: Density(curDensity.density, curDensity.fontScale * palette.fontScale)
     val scheme = if (palette.isLight) {
         lightColorScheme(
             primary = palette.acc,

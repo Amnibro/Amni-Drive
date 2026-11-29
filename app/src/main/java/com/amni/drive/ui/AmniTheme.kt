@@ -98,7 +98,9 @@ data class AmniPalette(
     val cornerRadiusDp: Float = 16f,
     val fontScale: Float = 1.0f,
     val largeTargets: Boolean = false,
-    val reduceMotion: Boolean = false
+    val reduceMotion: Boolean = false,
+    val onAcc: Color = if (isLight) Color.White else Color(0xFF05070A),
+    val ok: Color = if (isLight) Color(0xFF0B7A4B) else Color(0xFF2CE8A0)
 ) {
     val accDim: Color get() = acc.copy(alpha = if (highContrast) 0.28f else if (isLight) 0.16f else 0.20f)
     val accGlow: Color get() = acc.copy(alpha = if (highContrast) 0.55f else 0.40f)
@@ -129,7 +131,15 @@ fun paletteFor(
         else -> 16f
     }
 
-    // Haven's color-mix derivation: tint surfaces and borders from (bg, accent)
+    val hcOn = highContrast || preset == AmniPreset.HIGH_CONTRAST
+    com.amni.drive.helium.HeliumCore.palette(preset.ordinal, accentOverride?.toInt() ?: 0, hcOn)?.let { h ->
+        return AmniPalette(
+            bg = Color(h[0]), panel = Color(h[1]), panel2 = Color(h[2]), line = Color(h[3]), line2 = Color(h[4]),
+            acc = Color(h[5]), ink = Color(h[6]), soft = Color(h[7]), dim = Color(h[8]), gold = Color(h[9]), err = Color(h[10]),
+            isLight = h[12] == 1, highContrast = hcOn, cornerRadiusDp = radius, fontScale = fontScale,
+            largeTargets = largeTargets, reduceMotion = reduceMotion, onAcc = Color(h[13]), ok = Color(h[11])
+        )
+    }
     val base = if (preset.light) {
         val panel = lerp(Color.White, acc, 0.04f)
         val panel2 = lerp(bg, acc, 0.07f)
@@ -245,14 +255,13 @@ enum class AppLauncherShape(val label: String, val glyph: String) {
 enum class DashWidget(val label: String, val emoji: String, val blurb: String) {
     WEATHER("Weather", "🌤️", "Live temp & conditions"),
     TRIP("Trip & Speed", "🧭", "Speed MPH or route ETA"),
-    GATE("Driver Gate", "🛡️", "Tap to toggle video gate"),
     CLOCK("Big Clock", "🕒", "Large time & AM/PM"),
     MEDIA_MINI("Quick Media", "🎵", "Compact play/pause/skip"),
     SHORTCUTS("Quick Apps", "⚡", "1-tap Spotify / YT / Map"),
     VEHICLE("Car & Link", "🚗", "GPS, net & app status"),
     COMPASS("Compass", "🧿", "Heading direction & bearing");
     companion object {
-        val DEFAULTS = listOf(WEATHER, TRIP, GATE)
+        val DEFAULTS = listOf(WEATHER, TRIP, CLOCK)
         fun parse(raw: String?): List<DashWidget> {
             if (raw.isNullOrBlank()) return DEFAULTS
             val parsed = raw.split(',').mapNotNull { runCatching { valueOf(it.trim()) }.getOrNull() }.distinct()

@@ -5,6 +5,7 @@ import gate;
 import scrub;
 import drum3d;
 import cockpit_render;
+import drive_ui;
 import ffi;
 export fn he_drive_gate(drive_state i32, gate_on i32, passenger i32, category i32) i32 {
 	resolve_gate(drive_state, gate_on != 0, passenger != 0, category)
@@ -37,6 +38,7 @@ export fn he_drive_palette_color(preset_idx i32, slot i32, custom_acc u32, high_
 				10 => pal.err,
 				11 => pal.ok,
 				12 => light,
+				13 => pal.on_acc,
 				_ => 0,
 			};
 			return color;
@@ -44,6 +46,9 @@ export fn he_drive_palette_color(preset_idx i32, slot i32, custom_acc u32, high_
 		i++;
 	}
 	return 0;
+}
+export fn he_drive_text_dp(sp f32, user_scale f32) f32 {
+	car_text_dp(sp, user_scale)
 }
 export fn he_drive_type_metric(screen_w f32, screen_h f32, user_scale f32, slot i32) f32 {
 	let ts = car_type_scale(screen_w, screen_h, user_scale);
@@ -100,6 +105,44 @@ export fn he_drive_drum_step(angle_deg f32, vel_deg f32, dt f32, dragging i32, o
 	packed.append(bytes_of(active));
 	ffi::write(out_ptr, packed[..]);
 	st.active_idx
+}
+export fn he_drive_ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) i32 {
+	ui_init(preset_idx, layout_id, dock_mode, onboarded);
+	1
+}
+export fn he_drive_ui_set_insets(top i32, bottom i32) i32 {
+	ui_set_insets(top, bottom);
+	1
+}
+export fn he_drive_ui_set_telemetry(speed_mph i32, temp_f i32, bt_on i32, playing i32, map_ok i32, wireless_on i32, ota_avail i32) i32 {
+	ui_set_telemetry(speed_mph, temp_f, bt_on, playing, map_ok, wireless_on, ota_avail);
+	1
+}
+export fn he_drive_ui_set_text(slot i32, ptr uint, len i32) i32 {
+	let data = ffi::bytes(ptr, len);
+	ui_set_text(slot, data[..]);
+	1
+}
+export fn he_drive_ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
+	ui_touch(action, x, y, w, h)
+}
+export fn he_drive_ui_tick(dt f32) i32 {
+	ui_tick(dt)
+}
+export fn he_drive_ui_render(out_ptr uint, w i32, h i32) i32 {
+	let canvas = ui_render_rgba(w, h);
+	ffi::write(out_ptr, canvas.px[..]);
+	canvas.px.len as i32
+}
+export fn he_drive_ui_poll_action() i32 {
+	ui_poll_action()
+}
+export fn he_drive_ui_get_pref(slot i32) i32 {
+	ui_get_pref(slot)
+}
+export fn he_drive_ui_set_prefs(preset_idx i32, layout_id i32, dock_mode i32) i32 {
+	ui_set_prefs(preset_idx, layout_id, dock_mode);
+	1
 }
 fn main() {
 }

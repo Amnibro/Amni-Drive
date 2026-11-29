@@ -317,20 +317,22 @@ fun OnboardingWizard(
                                     }
                                 }
                             }
+                            val btAudioOn = remember(step) {
+                                runCatching {
+                                    val am = ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+                                    am.isBluetoothA2dpOn || am.isBluetoothScoOn
+                                }.getOrDefault(false)
+                            }
                             WizardActionCard(
-                                title = "🔊 Audio via Amni-Drive (USB / Wi-Fi Car Speakers)",
-                                subtitle = "Essential for Honda, VW/Audi, Ford & GM stereos that mute Bluetooth when USB connects. Streams 48 kHz PCM/AAC audio directly over Amni-Drive.",
-                                ok = audioArmed,
-                                buttonLabel = if (audioArmed) "ARMED ✓" else "ENABLE AUDIO"
+                                title = "🔊 Car Speaker Audio (Bluetooth Direct)",
+                                subtitle = "Music, podcasts & voice stream straight to your car's Bluetooth stereo — zero screen-recording or screenshare permission required.",
+                                ok = btAudioOn || audioArmed,
+                                buttonLabel = if (btAudioOn) "BT READY ✓" else "BLUETOOTH"
                             ) {
-                                if (audioArmed) AaAudioStreamer.stopAll(ctx) else AudioCaptureGrantActivity.launch(ctx)
+                                runCatching { ctx.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
                             }
-                            Text("OPTIONAL WEB VIDEO SIGN-INS (SHARED WITH CAR)", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                            ChipFlow(gap = 6.dp) {
-                                WebAppEntry.CATALOG.take(7).forEach { web ->
-                                    WizardChip("${web.emoji} ${web.label}", false) { WebLoginActivity.open(ctx, web.url, web.label) }
-                                }
-                            }
+                            Text("NATIVE APPS IN MEDIA BOX", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                            Text("Amni-Drive controls and launches your real installed Spotify, YouTube Music, Apple Music, Audible & media apps directly — never web versions.", color = p.soft, fontSize = 11.5.sp, lineHeight = 16.sp)
                         }
                         else -> {
                             Text("Choose how you connect to your vehicle. If the app ever crashes on plug-in, Amni-Drive automatically captures a privacy-scrubbed diagnostic log for anthony@amni-scient.com.", color = p.soft, fontSize = 12.5.sp, lineHeight = 18.sp)

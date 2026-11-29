@@ -195,7 +195,7 @@ fun AmniMapStudioControls(ctx: Context, prefs: AmniMapPrefs, hostIsLight: Boolea
                         .clickable { AmniMapStudio.update(ctx, hostIsLight) { it.copy(themeMode = id) } }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Text(lbl, color = if (sel) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(lbl, color = if (sel) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -233,7 +233,7 @@ fun AmniMapStudioControls(ctx: Context, prefs: AmniMapPrefs, hostIsLight: Boolea
                         .clickable { AmniMapStudio.update(ctx, hostIsLight) { it.copy(look = id) } }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Text(lbl, color = if (sel) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(lbl, color = if (sel) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -249,7 +249,7 @@ fun AmniMapStudioControls(ctx: Context, prefs: AmniMapPrefs, hostIsLight: Boolea
                         .clickable { AmniMapStudio.update(ctx, hostIsLight) { it.copy(vehicle = id) } }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Text(lbl, color = if (sel) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(lbl, color = if (sel) p.onAcc else p.ink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -285,7 +285,7 @@ fun AmniMapStudioControls(ctx: Context, prefs: AmniMapPrefs, hostIsLight: Boolea
                         .clickable { AmniMapStudio.update(ctx, hostIsLight) { it.copy(voiceMode = id) } }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Text(lbl, color = if (sel) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(lbl, color = if (sel) p.onAcc else p.ink, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -309,7 +309,7 @@ private fun StudioSwitchRow(title: String, sub: String, checked: Boolean, onChan
             Text(title, color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text(sub, color = p.soft, fontSize = 9.5.sp)
         }
-        Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = p.acc, checkedThumbColor = if (p.isLight) Color.White else Color(0xFF05070A)))
+        Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = p.acc, checkedThumbColor = p.onAcc))
     }
 }
 @Composable

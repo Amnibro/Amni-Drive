@@ -1,0 +1,952 @@
+=== -b039bfac5134975
+import math;
+import look;
+import layout;
+import drum3d;
+import cockpit_render;
+struct HitZone { x f32, y f32, w f32, h f32, kind i32, arg i32 }
+struct DriveUiState {
+	screen i32 = 0,
+	set_tab i32 = 0,
+	set_scroll f32 = 0.0,
+	set_content_h f32 = 0.0,
+	set_view_h f32 = 0.0,
+	drag_start_scroll f32 = 0.0,
+	scrolling bool = false,
+	set_rows byte[..24576],
+	set_tabs byte[..512],
+	tutorial_step i32 = 0,
+	preset_idx i32 = 0,
+	layout_id i32 = 10,
+	dock_mode i32 = 1,
+	onboarded i32 = 0,
+	inset_top i32 = 0,
+	inset_bottom i32 = 0,
+	speed_mph i32 = 0,
+	temp_f i32 = 72,
+	bt_on i32 = 0,
+	playing i32 = 0,
+	map_ok i32 = 0,
+	wireless_on i32 = 0,
+	ota_avail i32 = 0,
+	roll_deg f32 = 0.0,
+	roll_vel f32 = 0.0,
+	dragging bool = false,
+	drag_start_x f32 = 0.0,
+	drag_start_y f32 = 0.0,
+	last_x f32 = 0.0,
+	drag_start_roll f32 = 0.0,
+	moved bool = false,
+	dirty bool = true,
+	pending_action i32 = 0,
+	pending_arg i32 = 0,
+	time_txt byte[..32],
+	media_title byte[..160],
+	media_artist byte[..160],
+	media_app byte[..64],
+	ota_txt byte[..160],
+	apps_csv byte[..2048],
+	perm_txt byte[..512],
+	hits HitZone[..512],
+}
+var UI = DriveUiState { layout_id: 10, dock_mode: 1, speed_mph: 0, temp_f: 72, dirty: true, .. };
+fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
+	UI.preset_idx = preset_idx;
+	UI.layout_id = layout_id;
+	UI.dock_mode = dock_mode;
+	UI.onboarded = onboarded;
+	UI.screen = if onboarded != 0 { 0 } else { 2 };
+	UI.tutorial_step = 0;
+	UI.roll_deg = 0.0;
+	UI.roll_vel = 0.0;
+	UI.dirty = true;
+}
+fn ui_set_insets(top i32, bottom i32) {
+	let t i32 = max(top, 0);
+	let b i32 = max(bottom, 0);
+	if UI.inset_top != t || UI.inset_bottom != b {
+		UI.inset_top = t;
+		UI.inset_bottom = b;
+		UI.dirty = true;
+	}
+}
+fn ui_set_telemetry(speed_mph i32, temp_f i32, bt_on i32, playing i32, map_ok i32, wireless_on i32, ota_avail i32) {
+	if UI.speed_mph != speed_mph || UI.temp_f != temp_f || UI.bt_on != bt_on || UI.playing != playing || UI.map_ok != map_ok || UI.wireless_on != wireless_on || UI.ota_avail != ota_avail {
+		UI.speed_mph = speed_mph;
+		UI.temp_f = temp_f;
+		UI.bt_on = bt_on;
+		UI.playing = playing;
+		UI.map_ok = map_ok;
+		UI.wireless_on = wireless_on;
+		UI.ota_avail = ota_avail;
+		UI.dirty = true;
+	}
+}
+fn set_buf<B>(dst B&, data const byte[:]) bool {
+	let n = min(data.len, dst.cap);
+	if dst[..] == data[..n] { return false; }
+	dst.clear();
+	dst.append(data[..n]);
+	true
+}
+fn ui_set_text(slot i32, data const byte[:]) {
+	let changed = match slot {
+		0 => set_buf(UI.time_txt, data),
+		1 => set_buf(UI.media_title, data),
+		2 => set_buf(UI.media_artist, data),
+		3 => set_buf(UI.media_app, data),
+		4 => set_buf(UI.ota_txt, data),
+		5 => set_buf(UI.apps_csv, data),
+		6 => set_buf(UI.set_rows, data),
+		7 => set_buf(UI.set_tabs, data),
+		_ => false,
+	};
+	if changed { UI.dirty = true; }
+}
+fn ui_get_pref(slot i32) i32 {
+	match slot {
+		0 => UI.preset_idx,
+		1 => UI.layout_id,
+		2 => UI.dock_mode,
+		3 => UI.onboarded,
+		4 => UI.screen,
+		5 => UI.set_tab,
+		_ => 0,
+	}
+}
+fn ui_set_prefs(preset_idx i32, layout_id i32, dock_mode i32) {
+	if UI.preset_idx != preset_idx || UI.layout_id != layout_id || UI.dock_mode != dock_mode {
+		UI.preset_idx = preset_idx;
+		UI.layout_id = layout_id;
+		UI.dock_mode = dock_mode;
+		UI.dirty = true;
+	}
+}
+fn ui_poll_action() i32 {
+	let packed i32 = (UI.pending_action << 16) | (UI.pending_arg & 0xFFFF);
+	UI.pending_action = 0;
+	UI.pending_arg = 0;
+	packed
+}
+fn emit_action(id i32, arg i32) {
+	UI.pending_action = id;
+	UI.pending_arg = arg;
+}
+fn add_hit(x f32, y f32, w f32, h f32, kind i32, arg i32) {
+	if UI.hits.len < UI.hits.cap { UI.hits.push(HitZone { x, y, w, h, kind, arg }); }
+}
+fn ui_dp(w i32, h i32) f32 {
+	let v f32 = min(w, h) as f32 / 450.0;
+	clamp(v, 1.0, 2.5)
+}
+fn current_preset_key(out byte[>..]&) {
+	let all = presets();
+	let want = clamp(UI.preset_idx as int, 0, max(all.len - 1, 0));
+	var i = 0;
+	for p in all {
+		if i == want { out.append(p.key[..]); }
+		i += 1;
+	}
+}
+fn preset_palette() Palette {
+	var key byte[>..] = [];
+	current_preset_key(key);
+	build_palette(key[..], 0, false)
+}
+fn layout_name(lid i32) const byte[:] {
+	match lid {
+		10 => "3D DASH ROLLER",
+		1 => "SOLAR ORBIT",
+		0 => "TWIN CHRONO",
+		4 => "AERO HEX",
+		5 => "CAPSULE DECK",
+		7 => "TRI-COCKPIT",
+		9 => "FULL MAP",
+		_ => "COCKPIT",
+	}
+}
+fn preset_name(pidx i32) const byte[:] {
+	match pidx {
+		0 => "AMNI DARK",
+		1 => "AMNI LIGHT",
+		2 => "HAVEN",
+		9 => "HIGH CONTRAST",
+		10 => "OLED",
+		12 => "NIGHT AMBER",
+		16 => "BRAID LIGHT",
+		_ => "THEME",
+	}
+}
+fn app_label_at(idx i32) byte[>..] {
+	var out byte[>..] = [];
+	var line = 0;
+	var run = 0;
+	for ch in UI.apps_csv {
+		if ch == '\n' {
+			if run > 0 { line += 1; }
+			run = 0;
+		} else {
+			if line == idx as int { out.push(ch); }
+			run += 1;
+		}
+	}
+	out
+}
+fn app_count() i32 {
+	var n i32 = 0;
+	var run = 0;
+	for ch in UI.apps_csv {
+		if ch == '\n' {
+			if run > 0 { n += 1; }
+			run = 0;
+		} else {
+			run += 1;
+		}
+	}
+	if run > 0 { n += 1; }
+	min(n, 24)
+}
+fn copy_canvas_at(dst Canvas&, src Canvas&, dx i32, dy i32) {
+	if src.w <= 0 || src.h <= 0 || dst.w <= 0 || dst.h <= 0 { return; }
+	let sw = src.w as int;
+	let sh = src.h as int;
+	let stride = dst.w as int;
+	let sbpp = src.px.len / (sw * sh);
+	let dbpp = dst.px.len / (stride * (dst.h as int));
+	let bpp = min(sbpp, dbpp);
+	let x0 = max(dx as int, 0);
+	let y0 = max(dy as int, 0);
+	let x1 = min(dx as int + sw, stride);
+	let y1 = min(dy as int + sh, dst.h as int);
+	for y in y0..y1 {
+		let sy = y - dy as int;
+		for x in x0..x1 {
+			let sx = x - dx as int;
+			let si = (sy * sw + sx) * sbpp;
+			let di = (y * stride + x) * dbpp;
+			for k in bpp { dst.px[di + k] = src.px[si + k]; }
+		}
+	}
+}
+fn draw_ui_label(c Canvas&, text const byte[:], x f32, y f32, size f32, max_w f32, col u32, center bool) {
+	var px f32 = size;
+	let tw f32 = measure_ttf(text, px);
+	if tw > max_w && tw > 0.0 { px = px * max(max_w, 1.0) / tw; }
+	draw_text_ttf(c, text, x, y, px, col, center);
+}
+fn draw_pill_btn(c Canvas&, x f32, y f32, w f32, h f32, label const byte[:], active bool, pal Palette, hit_kind i32, hit_arg i32) {
+	let s f32 = ui_dp(c.w, c.h);
+	let fill u32 = if active { pal.acc } else { pal.panel2 };
+	let border u32 = if active { pal.acc } else { pal.line };
+	let ink u32 = if !active { pal.ink } else if pal.light { 0xFFFFFFFF } else { 0xFF06090F };
+	fill_round_rect(c, x, y, w, h, 11.0 * s, fill, border, 1.5 * s);
+	let size f32 = min(15.0 * s, h * 0.45);
+	draw_ui_label(c, label, x + w * 0.5, y + h * 0.5, size, w - 14.0 * s, ink, true);
+	add_hit(x, y, w, h, hit_kind, hit_arg);
+}
+fn draw_theme_btn(c Canvas&, x f32, y f32, w f32, h f32, pidx i32, active bool, pal Palette) {
+	let s f32 = ui_dp(c.w, c.h);
+	let all = presets();
+	let want = clamp(pidx as int, 0, max(all.len - 1, 0));
+	var accent u32 = 0;
+	var base u32 = 0;
+	var i = 0;
+	for p in all {
+		if i == want {
+			accent = p.accent;
+			base = p.bg;
+		}
+		i += 1;
+	}
+	let fill u32 = if active { pal.acc } else { pal.panel2 };
+	let border u32 = if active { pal.acc } else { pal.line };
+	let ink u32 = if !active { pal.ink } else if pal.light { 0xFFFFFFFF } else { 0xFF06090F };
+	fill_round_rect(c, x, y, w, h, 11.0 * s, fill, border, 1.5 * s);
+	let sw_x f32 = x + 7.0 * s;
+	let sw_y f32 = y + 7.0 * s;
+	let sw_edge u32 = if active { base } else { pal.line };
+	fill_round_rect(c, sw_x, sw_y, 12.0 * s, max(h - 14.0 * s, 8.0 * s), 4.0 * s, accent, sw_edge, 1.5 * s);
+	let tx f32 = x + 23.0 * s + (w - 30.0 * s) * 0.5;
+	let max_w f32 = max(w - 30.0 * s, 10.0 * s);
+	let size f32 = min(14.5 * s, h * 0.44);
+	draw_ui_label(c, preset_name(pidx), tx, y + h * 0.5, size, max_w, ink, true);
+	add_hit(x, y, w, h, 12, pidx);
+}
+fn draw_top_nav(c Canvas&, pal Palette, title const byte[:], show_back bool) f32 {
+	let s f32 = ui_dp(c.w, c.h);
+	let top f32 = UI.inset_top as f32;
+	let bar_h f32 = 52.0 * s;
+	let cy f32 = top + bar_h * 0.5;
+	let sw f32 = c.w as f32;
+	fill_round_rect(c, 0.0, 0.0, sw, top + bar_h, 0.0, pal.panel, pal.line, 1.0);
+	var right f32 = sw - 12.0 * s;
+	if show_back {
+		right -= 108.0 * s;
+		draw_pill_btn(c, right, cy - 19.0 * s, 108.0 * s, 38.0 * s, "< HOME", false, pal, 10, 0);
+		right -= 8.0 * s;
+	}
+	right -= 58.0 * s;
+	draw_pill_btn(c, right, cy - 19.0 * s, 58.0 * s, 38.0 * s, "BT", UI.bt_on != 0, pal, 20, 0);
+	var info byte[>..] = [];
+	info.append(UI.time_txt[..]);
+	format(info, "  ", UI.temp_f, "F");
+	let info_w f32 = measure_ttf(info[..], 17.0 * s);
+	right -= info_w + 14.0 * s;
+	draw_text_ttf(c, info[..], right, cy, 17.0 * s, pal.soft, false);
+	draw_ui_label(c, title, 15.0 * s, cy, 21.0 * s, right - 27.0 * s, pal.ink, false);
+	top + bar_h
+}
+fn draw_media_strip(c Canvas&, pal Palette, x f32, y f32, w f32, h f32) {
+	let s f32 = ui_dp(c.w, c.h);
+	let sh f32 = min(h, 108.0 * s);
+	let sx f32 = x + 6.0 * s;
+	let sw f32 = w - 12.0 * s;
+	let sy f32 = y + h - sh - 4.0 * s;
+	fill_round_rect(c, sx, sy, sw, sh, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+	if UI.media_title.len > 0 {
+		draw_ui_label(c, UI.media_title[..], sx + 12.0 * s, sy + 18.0 * s, 18.0 * s, sw * 0.65 - 16.0 * s, pal.ink, false);
+	} else {
+		draw_ui_label(c, "Ready to Play", sx + 12.0 * s, sy + 18.0 * s, 18.0 * s, sw * 0.65 - 16.0 * s, pal.ink, false);
+	}
+	if UI.media_artist.len > 0 {
+		draw_ui_label(c, UI.media_artist[..], sx + 12.0 * s, sy + 39.0 * s, 13.5 * s, sw * 0.65 - 16.0 * s, pal.dim, false);
+	}
+	if UI.media_app.len > 0 {
+		draw_ui_label(c, UI.media_app[..], sx + sw * 0.82, sy + 19.0 * s, 13.5 * s, sw * 0.32, pal.acc, true);
+	}
+	let gap f32 = 8.0 * s;
+	let bw f32 = (sw - gap * 5.0) / 4.0;
+	let bh f32 = min(sh * 0.48, 50.0 * s);
+	let by f32 = sy + sh - bh - 8.0 * s;
+	let play_label const byte[:] = if UI.playing != 0 { "PAUSE" } else { "PLAY" };
+	draw_pill_btn(c, sx + gap, by, bw, bh, "PREV", false, pal, 23, 0);
+	draw_pill_btn(c, sx + gap * 2.0 + bw, by, bw, bh, play_label, true, pal, 24, 0);
+	draw_pill_btn(c, sx + gap * 3.0 + bw * 2.0, by, bw, bh, "NEXT", false, pal, 25, 0);
+	draw_pill_btn(c, sx + gap * 4.0 + bw * 3.0, by, bw, bh, "APPS", false, pal, 10, 1);
+}
+fn draw_home_screen(c Canvas&, pal Palette) {
+	let s f32 = ui_dp(c.w, c.h);
+	let top_i i32 = UI.inset_top;
+	let bot_i i32 = UI.inset_bottom;
+	let safe_h i32 = max(c.h - top_i - bot_i, 200);
+	var key byte[>..] = [];
+	current_preset_key(key);
+	let shot = draw_cockpit_at(c.w, safe_h, key[..], UI.layout_id, UI.dock_mode, UI.speed_mph, UI.temp_f, 0, UI.roll_deg);
+	copy_canvas_at(c, shot, 0, top_i);
+	let dp f32 = cockpit_dp(c.w, safe_h);
+	let lw f32 = c.w as f32 / dp;
+	let lh f32 = safe_h as f32 / dp;
+	let ts0 = car_type_scale(lw, lh, 1.0);
+	let plan = compute_cockpit(lw, lh, ts0.min_hit_px, ts0.gutter_px, ts0.pad_px, UI.layout_id, UI.dock_mode, false);
+	let oy f32 = top_i as f32;
+	var mx f32 = 0.0;
+	var my f32 = 0.0;
+	var mw f32 = 0.0;
+	var mh f32 = 0.0;
+	var best f32 = 0.0;
+	for p in plan.pods {
+		if p.kind == 0 { add_hit(p.rect.x * dp, p.rect.y * dp + oy, p.rect.w * dp, p.rect.h * dp, 21, 0); }
+		let area f32 = p.rect.w * p.rect.h;
+		let wanted = if UI.layout_id == 10 { area > best } else { p.kind == 1 && area > best };
+		if wanted {
+			best = area;
+			mx = p.rect.x * dp;
+			my = p.rect.y * dp + oy;
+			mw = p.rect.w * dp;
+			mh = p.rect.h * dp;
+		}
+	}
+	for p in plan.pods {
+		if p.kind == 2 || p.kind == 3 { add_hit(p.rect.x * dp, p.rect.y * dp + oy, p.rect.w * dp, p.rect.h * dp, 20, 0); }
+	}
+	for b in plan.buttons {
+		if b.id == 1 {
+			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 21, 0);
+		} else if b.id == 2 {
+			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 24, 0);
+		} else if b.id == 3 {
+			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 10, 1);
+		} else if b.id == 4 {
+			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 22, 0);
+		} else if b.id == 5 {
+			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 15, 0);
+		} else if b.id == 6 {
+			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 10, 3);
+		}
+	}
+	if best > 0.0 { draw_media_strip(c, pal, mx, my, mw, mh); }
+	if UI.ota_avail != 0 {
+		let ow f32 = min(350.0 * s, c.w as f32 - 24.0 * s);
+		let ox f32 = (c.w as f32 - ow) * 0.5;
+		let uy f32 = oy + 8.0 * s;
+		fill_round_rect(c, ox, uy, ow, 40.0 * s, 20.0 * s, pal.gold, pal.gold, 1.0);
+		let ink u32 = if pal.light { 0xFFFFFFFF } else { 0xFF06090F };
+		draw_ui_label(c, "UPDATE READY - TAP TO INSTALL", ox + ow * 0.5, uy + 20.0 * s, 15.0 * s, ow - 20.0 * s, ink, true);
+		add_hit(ox, uy, ow, 40.0 * s, 28, 0);
+	}
+}
+fn draw_apps_screen(c Canvas&, pal Palette) {
+	let s f32 = ui_dp(c.w, c.h);
+	let nav_end f32 = draw_top_nav(c, pal, "NATIVE APPS", true);
+	let sw f32 = c.w as f32;
+	draw_ui_label(c, "INSTALLED ANDROID APPS - LAUNCHES REAL NATIVE APPS (NO WEB VERSIONS)", 15.0 * s, nav_end + 18.0 * s, 14.0 * s, sw - 30.0 * s, pal.dim, false);
+	let cols i32 = if c.w >= c.h { 3 } else { 2 };
+	let gap f32 = 10.0 * s;
+	let cw f32 = (sw - 30.0 * s - gap * (cols - 1) as f32) / cols as f32;
+	let n i32 = min(app_count(), 15);
+	for i in n {
+		let x f32 = 15.0 * s + (cw + gap) * (i % cols) as f32;
+		let y f32 = nav_end + 38.0 * s + (64.0 * s + gap) * (i / cols) as f32;
+		fill_round_rect(c, x, y, cw, 64.0 * s, 12.0 * s, pal.panel, pal.line, 1.5 * s);
+		add_hit(x, y, cw, 64.0 * s, 30, i);
+		let name = app_label_at(i);
+		draw_ui_label(c, name[..], x + 14.0 * s, y + 32.0 * s, 17.0 * s, cw - 104.0 * s, pal.ink, false);
+		draw_pill_btn(c, x + cw - 82.0 * s, y + 12.0 * s, 72.0 * s, 40.0 * s, "OPEN", true, pal, 30, i);
+	}
+}
+fn draw_look_controls(c Canvas&, pal Palette, top f32, bottom f32) {
+	let s f32 = ui_dp(c.w, c.h);
+	let margin f32 = 15.0 * s;
+	let gap f32 = 7.0 * s;
+	let sw f32 = c.w as f32;
+	let landscape = c.w >= c.h;
+	let avail_h f32 = bottom - top;
+	let card_gap f32 = if landscape { 8.0 * s } else { 12.0 * s };
+	let card_pad f32 = if landscape { 8.0 * s } else { 10.0 * s };
+	let hdr_h f32 = if landscape { 15.0 * s } else { 18.0 * s };
+	let btn_h f32 = if landscape { clamp((avail_h - card_gap * 2.0 - card_pad * 5.0 - hdr_h * 2.0 - gap * 2.0) / 5.0, 24.0 * s, 37.0 * s) } else { 37.0 * s };
+	let ctl_w f32 = if landscape { sw * 0.53 - margin * 1.5 } else { sw - margin * 2.0 };
+	let inner_w f32 = ctl_w - card_pad * 2.0;
+	let three_w f32 = (inner_w - gap * 2.0) / 3.0;
+	let theme_h f32 = card_pad * 2.0 + hdr_h + btn_h * 2.0 + gap;
+	fill_round_rect(c, margin, top, ctl_w, theme_h, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+	draw_ui_label(c, "THEME", margin + card_pad, top + card_pad + hdr_h * 0.42, 12.5 * s, inner_w, pal.acc, false);
+	let themes i32[6] = [0, 1, 2, 12, 10, 9];
+	for pidx, i in themes {
+		draw_theme_btn(c, margin + card_pad + (three_w + gap) * (i % 3) as f32, top + card_pad + hdr_h + (btn_h + gap) * (i / 3) as f32, three_w, btn_h, pidx, UI.preset_idx == pidx, pal);
+	}
+	let dock_card_y f32 = top + theme_h + card_gap;
+	let dock_card_h f32 = card_pad * 2.0 + btn_h;
+	fill_round_rect(c, margin, dock_card_y, ctl_w, dock_card_h, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+	draw_ui_label(c, "DOCK", margin + card_pad, dock_card_y + dock_card_h * 0.5, 12.5 * s, 54.0 * s, pal.acc, false);
+	let track_x f32 = margin + card_pad + 58.0 * s;
+	let track_w f32 = ctl_w - card_pad * 2.0 - 58.0 * s;
+	let track_y f32 = dock_card_y + card_pad;
+	fill_round_rect(c, track_x, track_y, track_w, btn_h, 11.0 * s, pal.bg, pal.line, 1.0 * s);
+	let seg_w f32 = (track_w - 8.0 * s - gap) * 0.5;
+	draw_pill_btn(c, track_x + 4.0 * s, track_y + 2.0 * s, seg_w, btn_h - 4.0 * s, "BOTTOM DOCK", UI.dock_mode == 1, pal, 14, 1);
+	draw_pill_btn(c, track_x + 4.0 * s + seg_w + gap, track_y + 2.0 * s, seg_w, btn_h - 4.0 * s, "LEFT RAIL", UI.dock_mode == 0, pal, 14, 0);
+	let layout_card_y f32 = dock_card_y + dock_card_h + card_gap;
+	let layout_card_h f32 = card_pad * 2.0 + hdr_h + btn_h * 2.0 + gap;
+	fill_round_rect(c, margin, layout_card_y, ctl_w, layout_card_h, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+	draw_ui_label(c, "LAYOUT", margin + card_pad, layout_card_y + card_pad + hdr_h * 0.42, 12.5 * s, inner_w, pal.acc, false);
+	let layouts i32[6] = [10, 1, 0, 4, 5, 7];
+	for lid, i in layouts {
+		let label const byte[:] = match lid {
+			10 => "3D ROLLER",
+			5 => "CAPSULE",
+			_ => layout_name(lid),
+		};
+		draw_pill_btn(c, margin + card_pad + (three_w + gap) * (i % 3) as f32, layout_card_y + card_pad + hdr_h + (btn_h + gap) * (i / 3) as f32, three_w, btn_h, label, UI.layout_id == lid, pal, 13, lid);
+	}
+	let area_x f32 = if landscape { margin + ctl_w + margin } else { margin };
+	let area_y f32 = if landscape { top } else { layout_card_y + layout_card_h + card_gap };
+	let area_w f32 = sw - area_x - margin;
+	let area_h f32 = bottom - area_y;
+	let pv_hdr f32 = 18.0 * s;
+	let fit_h f32 = area_h - pv_hdr;
+	var pw f32 = area_w;
+	var ph f32 = pw * 9.0 / 16.0;
+	if ph > fit_h {
+		ph = fit_h;
+		pw = ph * 16.0 / 9.0;
+	}
+	if ph > 20.0 * s {
+		let header const byte[:] = if UI.layout_id == 10 { "LIVE PREVIEW - TAP TO SPIN" } else { "LIVE PREVIEW" };
+		let px f32 = area_x + (area_w - pw) * 0.5;
+		let py f32 = area_y + pv_hdr + (fit_h - ph) * 0.5;
+		draw_ui_label(c, header, px, py - 11.0 * s, 12.5 * s, area_w, pal.soft, false);
+		var key byte[>..] = [];
+		current_preset_key(key);
+		let iw i32 = (pw - 8.0 * s) as i32;
+		let ih i32 = (ph - 8.0 * s) as i32;
+		let preview = draw_cockpit_at(iw, ih, key[..], UI.layout_id, UI.dock_mode, 64, 72, 0, UI.roll_deg);
+		fill_round_rect(c, px, py, pw, ph, 12.0 * s, pal.panel, pal.acc, 3.0 * s);
+		copy_canvas_at(c, preview, (px + 4.0 * s) as i32, (py + 4.0 * s) as i32);
+		if UI.layout_id == 10 { add_hit(px, py, pw, ph, 15, 0); }
+	}
+}
+fn draw_info_card(c Canvas&, pal Palette, y f32, h f32, title const byte[:], detail const byte[:], text_w f32) {
+	let s f32 = ui_dp(c.w, c.h);
+	fill_round_rect(c, 15.0 * s, y, c.w as f32 - 30.0 * s, h, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+	draw_ui_label(c, title, 29.0 * s, y + 22.0 * s, 17.5 * s, text_w, pal.ink, false);
+	draw_ui_label(c, detail, 29.0 * s, y + 52.0 * s, 13.5 * s, text_w, pal.soft, false);
+}
+fn draw_footer_bar(c Canvas&, pal Palette, footer_y f32) {
+	let s f32 = ui_dp(c.w, c.h);
+	let sw f32 = c.w as f32;
+	fill_round_rect(c, 0.0, footer_y, sw, c.h as f32 - footer_y, 0.0, pal.panel, pal.panel, 0.0);
+	fill_round_rect(c, 0.0, footer_y - 1.0 * s, sw, 2.0 * s, 0.0, pal.line, pal.line, 0.0);
+}
+fn draw_tutorial_screen(c Canvas&, pal Palette) {
+	let s f32 = ui_dp(c.w, c.h);
+	let margin f32 = 15.0 * s;
+	let nav_end f32 = draw_top_nav(c, pal, "AMNI-DRIVE SETUP", UI.onboarded > 0);
+	let footer_y f32 = c.h as f32 - UI.inset_bottom as f32 - 70.0 * s;
+	let bot_y f32 = footer_y + 13.0 * s;
+	let sw f32 = c.w as f32;
+	let track_y f32 = nav_end + 10.0 * s;
+	fill_round_rect(c, margin, track_y, sw - margin * 2.0, 44.0 * s, 13.0 * s, pal.panel, pal.line, 1.5 * s);
+	let step_w f32 = (sw - margin * 2.0 - 18.0 * s) / 3.0;
+	draw_pill_btn(c, margin + 4.0 * s, track_y + 4.0 * s, step_w, 36.0 * s, "1. LAYOUT & THEME", UI.tutorial_step == 0, pal, 11, 0);
+	draw_pill_btn(c, margin + 9.0 * s + step_w, track_y + 4.0 * s, step_w, 36.0 * s, "2. AUDIO & APPS", UI.tutorial_step == 1, pal, 11, 1);
+	draw_pill_btn(c, margin + 14.0 * s + step_w * 2.0, track_y + 4.0 * s, step_w, 36.0 * s, "3. CONNECT CAR", UI.tutorial_step == 2, pal, 11, 2);
+	let body_top f32 = nav_end + 67.0 * s;
+	let body_bot f32 = footer_y - 10.0 * s;
+	let btn_w f32 = min(185.0 * s, sw * 0.32);
+	let btn_x f32 = sw - margin - 14.0 * s - btn_w;
+	let text_w f32 = btn_x - 41.0 * s;
+	if UI.tutorial_step == 0 {
+		draw_look_controls(c, pal, body_top, body_bot);
+	} else if UI.tutorial_step == 1 {
+		draw_info_card(c, pal, body_top, 78.0 * s, "CAR SPEAKER AUDIO (BLUETOOTH DIRECT)", "Music & nav stream straight over Bluetooth. Zero screenshare permission required.", text_w);
+		let bt_label const byte[:] = if UI.bt_on != 0 { "BT READY" } else { "BLUETOOTH" };
+		draw_pill_btn(c, btn_x, body_top + 17.0 * s, btn_w, 44.0 * s, bt_label, UI.bt_on != 0, pal, 26, 0);
+		let map_status const byte[:] = if UI.map_ok != 0 { "INSTALLED" } else { "BUILT-IN APK READY" };
+		let map_y f32 = body_top + 86.0 * s;
+		draw_info_card(c, pal, map_y, 78.0 * s, "AMNI-MAP 3D NAVIGATION", map_status, text_w);
+		let map_label const byte[:] = if UI.map_ok != 0 { "OPEN MAP" } else { "INSTALL MAP" };
+		draw_pill_btn(c, btn_x, map_y + 17.0 * s, btn_w, 44.0 * s, map_label, true, pal, 21, 0);
+		let apps_y f32 = map_y + 86.0 * s;
+		fill_round_rect(c, margin, apps_y, sw - margin * 2.0, 115.0 * s, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+		draw_ui_label(c, "REAL INSTALLED NATIVE MEDIA APPS", margin + 14.0 * s, apps_y + 18.0 * s, 17.5 * s, sw - margin * 2.0 - 28.0 * s, pal.ink, false);
+		let n i32 = min(app_count(), 6);
+		let aw f32 = (sw - margin * 2.0 - 44.0 * s) / 3.0;
+		for i in n {
+			let name = app_label_at(i);
+			draw_pill_btn(c, margin + 14.0 * s + (aw + 8.0 * s) * (i % 3) as f32, apps_y + 34.0 * s + 40.0 * s * (i / 3) as f32, aw, 36.0 * s, name[..], false, pal, 30, i);
+		}
+	} else {
+		draw_info_card(c, pal, body_top, 92.0 * s, "USB ANDROID AUTO CABLE", "Plug into the car USB port.", text_w);
+		draw_pill_btn(c, btn_x, body_top + 24.0 * s, btn_w, 44.0 * s, "CLAIM USB NOW", true, pal, 27, 0);
+		let wl_y f32 = body_top + 102.0 * s;
+		draw_info_card(c, pal, wl_y, 92.0 * s, "WIRELESS ANDROID AUTO", "Connect without a cable.", text_w);
+		let wl_label const byte[:] = if UI.wireless_on != 0 { "RUNNING" } else { "START WIRELESS" };
+		draw_pill_btn(c, btn_x, wl_y + 24.0 * s, btn_w, 44.0 * s, wl_label, UI.wireless_on != 0, pal, 29, 0);
+	}
+	draw_footer_bar(c, pal, footer_y);
+	let prev_step i32 = max(UI.tutorial_step - 1, 0);
+	let back_w f32 = min(122.0 * s, sw * 0.27);
+	let next_w f32 = min(172.0 * s, sw * 0.37);
+	let back_right f32 = margin + back_w;
+	let next_left f32 = sw - margin - next_w;
+	draw_pill_btn(c, margin, bot_y, back_w, 44.0 * s, "< BACK", false, pal, 11, prev_step);
+	let step_txt const byte[:] = match UI.tutorial_step {
+		0 => "STEP 1 / 3",
+		1 => "STEP 2 / 3",
+		_ => "STEP 3 / 3",
+	};
+	draw_ui_label(c, step_txt, (back_right + next_left) * 0.5, bot_y + 22.0 * s, 14.0 * s, max(next_left - back_right - 14.0 * s, 10.0 * s), pal.soft, true);
+	if UI.tutorial_step < 2 {
+		draw_pill_btn(c, next_left, bot_y, next_w, 44.0 * s, "NEXT >", true, pal, 11, UI.tutorial_step + 1);
+	} else {
+		draw_pill_btn(c, next_left, bot_y, next_w, 44.0 * s, "FINISH & DRIVE", true, pal, 16, 0);
+	}
+}
+fn draw_settings_screen(c Canvas&, pal Palette) {
+	let s f32 = ui_dp(c.w, c.h);
+	let nav_end f32 = draw_top_nav(c, pal, "SETTINGS (HELIUM + GOLD)", true);
+	let footer_y f32 = c.h as f32 - UI.inset_bottom as f32 - 70.0 * s;
+	let bot_y f32 = footer_y + 13.0 * s;
+	let sw f32 = c.w as f32;
+	draw_look_controls(c, pal, nav_end + 10.0 * s, footer_y - 10.0 * s);
+	draw_footer_bar(c, pal, footer_y);
+	let bw f32 = (sw - 54.0 * s) / 4.0;
+	draw_pill_btn(c, 15.0 * s, bot_y, bw, 44.0 * s, "ALL SETTINGS", false, pal, 31, 0);
+	draw_pill_btn(c, 23.0 * s + bw, bot_y, bw, 44.0 * s, "BLUETOOTH", false, pal, 26, 0);
+	draw_pill_btn(c, 31.0 * s + bw * 2.0, bot_y, bw, 44.0 * s, "TUTORIAL", false, pal, 10, 2);
+	draw_pill_btn(c, 39.0 * s + bw * 3.0, bot_y, bw, 44.0 * s, "AMNI-MAP", true, pal, 21, 0);
+}
+fn line_field(line const byte[:], idx i32) const byte[:] {
+	list_item(line, 9, idx)
+}
+fn list_item(list const byte[:], sep byte, idx i32) const byte[:] {
+	if list.len == 0 { return list[0..0]; }
+	var n = 0;
+	var start = 0;
+	for i in list.len + 1 {
+		if i == list.len || list[i] == sep {
+			if n == idx as int { return list[start..i]; }
+			n += 1;
+			start = i + 1;
+		}
+	}
+	return list[0..0];
+}
+fn list_count(list const byte[:], sep byte) i32 {
+	if list.len == 0 { return 0; }
+	var n i32 = 1;
+	for ch in list {
+		if ch == sep { n += 1; }
+	}
+	n
+}
+fn parse_int(text const byte[:]) i32 {
+	var i = 0;
+	var neg = false;
+	if text.len > 0 && text[0] == '-' {
+		neg = true;
+		i = 1;
+	}
+	var v i32 = 0;
+	while i < text.len && text[i] >= '0' && text[i] <= '9' {
+		v = v * 10 + (text[i] - '0') as i32;
+		i += 1;
+	}
+	if neg { -v } else { v }
+}
+fn draw_wrapped(c Canvas&, text const byte[:], x f32, y f32, max_w f32, size f32, line_h f32, col u32, draw bool) f32 {
+	var line byte[>..] = [];
+	var lines i32 = 0;
+	var start = 0;
+	for i in text.len + 1 {
+		if i < text.len && text[i] != ' ' { continue; }
+		if i > start {
+			let word = text[start..i];
+			let keep = line.len;
+			if keep > 0 { line.push(' '); }
+			line.append(word);
+			if keep > 0 && measure_ttf(line[..], size) > max_w {
+				if draw { draw_text_ttf(c, line[..keep], x, y + line_h * (lines as f32 + 0.5), size, col, false); }
+				lines += 1;
+				line.clear();
+				line.append(word);
+			}
+		}
+		start = i + 1;
+	}
+	if line.len > 0 {
+		if draw { draw_text_ttf(c, line[..], x, y + line_h * (lines as f32 + 0.5), size, col, false); }
+		lines += 1;
+	}
+	line_h * lines as f32
+}
+fn draw_switch(c Canvas&, x f32, y f32, s f32, on bool, pal Palette) {
+	let fill u32 = if on { pal.acc } else { pal.panel2 };
+	let border u32 = if on { pal.acc } else { pal.line };
+	fill_round_rect(c, x, y, 54.0 * s, 30.0 * s, 15.0 * s, fill, border, 1.5 * s);
+	let cx f32 = if on { x + 54.0 * s - 15.0 * s } else { x + 15.0 * s };
+	let knob u32 = if on { pal.on_acc } else { pal.dim };
+	fill_circle_pod(c, cx, y + 15.0 * s, 11.0 * s, knob, knob, 0.0, false);
+}
+fn draw_settings_rows(c Canvas&, pal Palette, top f32, bottom f32) {
+	let s f32 = ui_dp(c.w, c.h);
+	let margin f32 = 15.0 * s;
+	let inset f32 = 12.0 * s;
+	let card_w f32 = c.w as f32 - margin * 2.0;
+	let gap f32 = 8.0 * s;
+	var y f32 = top + 10.0 * s - UI.set_scroll;
+	var r i32 = 0;
+	var start = 0;
+	for i in UI.set_rows.len + 1 {
+		if i < UI.set_rows.len && UI.set_rows[i] != '\n' { continue; }
+		let line = UI.set_rows[start..i];
+		start = i + 1;
+		if line.len == 0 { continue; }
+		let kind = line_field(line, 0);
+		if kind == "H" {
+			draw_ui_label(c, line_field(line, 1), margin + 4.0 * s, y + 17.0 * s, 14.0 * s, card_w, pal.acc, false);
+			y += 34.0 * s;
+		} else if kind == "T" {
+			let on = line_field(line, 3) == "1";
+			let text_w f32 = card_w - inset * 2.0 - 70.0 * s;
+			let detail = line_field(line, 2);
+			let dh f32 = draw_wrapped(c, detail, margin + inset, y + inset + 23.0 * s, text_w, 13.0 * s, 18.0 * s, pal.soft, false);
+			let ch f32 = max(inset * 2.0 + 23.0 * s + dh, 64.0 * s);
+			fill_round_rect(c, margin, y, card_w, ch, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+			draw_ui_label(c, line_field(line, 1), margin + inset, y + inset + 10.0 * s, 16.5 * s, text_w, pal.ink, false);
+			draw_wrapped(c, detail, margin + inset, y + inset + 23.0 * s, text_w, 13.0 * s, 18.0 * s, pal.soft, true);
+			draw_switch(c, margin + card_w - inset - 54.0 * s, y + ch * 0.5 - 15.0 * s, s, on, pal);
+			add_hit(margin, y, card_w, ch, 33, r * 64);
+			y += ch + gap;
+		} else if kind == "C" {
+			let options = line_field(line, 2);
+			let sel i32 = parse_int(line_field(line, 3));
+			let n i32 = list_count(options, '|');
+			var pill_x f32 = margin + inset;
+			var pill_rows i32 = 1;
+			for k in n {
+				let pw f32 = min(measure_ttf(list_item(options, '|', k), 13.5 * s) + 26.0 * s, card_w - inset * 2.0);
+				if pill_x > margin + inset && pill_x + pw > margin + card_w - inset {
+					pill_x = margin + inset;
+					pill_rows += 1;
+				}
+				pill_x += pw + 7.0 * s;
+			}
+			let ch f32 = inset * 2.0 + 27.0 * s + pill_rows as f32 * 38.0 * s + (pill_rows - 1) as f32 * 7.0 * s;
+			fill_round_rect(c, margin, y, card_w, ch, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+			draw_ui_label(c, line_field(line, 1), margin + inset, y + inset + 10.0 * s, 15.0 * s, card_w - inset * 2.0, pal.soft, false);
+			pill_x = margin + inset;
+			var pill_y f32 = y + inset + 27.0 * s;
+			for k in n {
+				let label = list_item(options, '|', k);
+				let pw f32 = min(measure_ttf(label, 13.5 * s) + 26.0 * s, card_w - inset * 2.0);
+				if pill_x > margin + inset && pill_x + pw > margin + card_w - inset {
+					pill_x = margin + inset;
+					pill_y += 38.0 * s + 7.0 * s;
+				}
+				let chosen = k == sel;
+				let fill u32 = if chosen { pal.acc } else { pal.panel2 };
+				let border u32 = if chosen { pal.acc } else { pal.line };
+				let ink u32 = if chosen { pal.on_acc } else { pal.ink };
+				fill_round_rect(c, pill_x, pill_y, pw, 38.0 * s, 10.0 * s, fill, border, 1.5 * s);
+				draw_ui_label(c, label, pill_x + pw * 0.5, pill_y + 19.0 * s, 13.5 * s, pw - 10.0 * s, ink, true);
+				if k < 63 { add_hit(pill_x, pill_y, pw, 38.0 * s, 33, r * 64 + k); }
+				pill_x += pw + 7.0 * s;
+			}
+			y += ch + gap;
+		} else if kind == "B" || kind == "I" {
+			let button = kind == "B";
+			let state = line_field(line, 3);
+			let bw f32 = if button && state.len > 0 { min(measure_ttf(state, 14.0 * s) + 30.0 * s, card_w * 0.45) } else { 0.0 };
+			let spacing f32 = if bw > 0.0 { 10.0 * s } else { 0.0 };
+			let text_w f32 = card_w - inset * 2.0 - bw - spacing;
+			let detail = line_field(line, 2);
+			let dh f32 = draw_wrapped(c, detail, margin + inset, y + inset + 23.0 * s, text_w, 13.0 * s, 18.0 * s, pal.soft, false);
+			let ch f32 = max(inset * 2.0 + 23.0 * s + dh, 64.0 * s);
+			let title_col u32 = if button { pal.ink } else if state == "1" { pal.ok } else if state == "0" { pal.gold } else { pal.ink };
+			fill_round_rect(c, margin, y, card_w, ch, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+			draw_ui_label(c, line_field(line, 1), margin + inset, y + inset + 10.0 * s, 16.5 * s, text_w, title_col, false);
+			draw_wrapped(c, detail, margin + inset, y + inset + 23.0 * s, text_w, 13.0 * s, 18.0 * s, pal.soft, true);
+			if button {
+				add_hit(margin, y, card_w, ch, 33, r * 64);
+				if bw > 0.0 { draw_pill_btn(c, margin + card_w - inset - bw, y + ch * 0.5 - 20.0 * s, bw, 40.0 * s, state, true, pal, 33, r * 64); }
+			}
+			y += ch + gap;
+		} else if kind == "N" {
+			let text_w f32 = card_w - inset * 2.0;
+			let note = line_field(line, 1);
+			let dh f32 = draw_wrapped(c, note, margin + inset, y + inset * 0.75, text_w, 12.5 * s, 17.0 * s, pal.dim, false);
+			let ch f32 = dh + inset * 1.5;
+			fill_round_rect(c, margin, y, card_w, ch, 11.0 * s, pal.bg, pal.line, 1.0 * s);
+			draw_wrapped(c, note, margin + inset, y + inset * 0.75, text_w, 12.5 * s, 17.0 * s, pal.dim, true);
+			y += ch + gap;
+		}
+		r += 1;
+	}
+	UI.set_content_h = y + UI.set_scroll - top + 20.0 * s;
+	UI.set_view_h = bottom - top;
+	UI.set_scroll = clamp(UI.set_scroll, 0.0, max(0.0, UI.set_content_h - UI.set_view_h));
+}
+fn draw_all_settings_screen(c Canvas&, pal Palette) {
+	let s f32 = ui_dp(c.w, c.h);
+	let sw f32 = c.w as f32;
+	let margin f32 = 15.0 * s;
+	let gap f32 = 7.0 * s;
+	let tab_h f32 = 40.0 * s;
+	let n i32 = list_count(UI.set_tabs[..], '\n');
+	let cols i32 = max(if c.w >= c.h { n } else { 5 }, 1);
+	let tab_rows i32 = max((n + cols - 1) / cols, 1);
+	let nav_end_est f32 = UI.inset_top as f32 + 52.0 * s;
+	let tabs_y f32 = nav_end_est + 8.0 * s;
+	let tabs_bot f32 = tabs_y + tab_rows as f32 * tab_h + (tab_rows - 1) as f32 * gap + 8.0 * s;
+	draw_settings_rows(c, pal, tabs_bot, c.h as f32 - UI.inset_bottom as f32);
+	fill_round_rect(c, 0.0, 0.0, sw, tabs_bot, 0.0, pal.bg, pal.bg, 0.0);
+	draw_top_nav(c, pal, "ALL SETTINGS", true);
+	let cw f32 = (sw - margin * 2.0 - gap * (cols - 1) as f32) / cols as f32;
+	for i in n {
+		draw_pill_btn(c, margin + (cw + gap) * (i % cols) as f32, tabs_y + (tab_h + gap) * (i / cols) as f32, cw, tab_h, list_item(UI.set_tabs[..], '\n', i), i == UI.set_tab, pal, 32, i);
+	}
+	fill_round_rect(c, 0.0, tabs_bot - 1.0 * s, sw, 2.0 * s, 0.0, pal.line, pal.line, 0.0);
+}
+fn ui_render_rgba(w i32, h i32) Canvas {
+	UI.hits.clear();
+	let pal = preset_palette();
+	var c = new_canvas(w, h, pal.bg);
+	match UI.screen {
+		0 => draw_home_screen(c, pal),
+		1 => draw_apps_screen(c, pal),
+		2 => draw_tutorial_screen(c, pal),
+		3 => draw_settings_screen(c, pal),
+		_ => draw_all_settings_screen(c, pal),
+	}
+	UI.dirty = false;
+	c
+}
+fn ui_tick(dt f32) i32 {
+	if UI.layout_id == 10 && (UI.screen == 0 || UI.screen == 2 || UI.screen == 3) {
+		let roll real = UI.roll_deg as real;
+		let off real = roll - floor(roll / 46.0 + 0.5) * 46.0;
+		if !UI.dragging && (abs(UI.roll_vel) > 0.05 || abs(off) > 0.1) {
+			var st = DrumState { .. };
+			st.angle_deg = UI.roll_deg;
+			st.vel_deg = UI.roll_vel;
+			drum_step(st, dt);
+			UI.roll_deg = st.angle_deg;
+			UI.roll_vel = st.vel_deg;
+			UI.dirty = true;
+		}
+	}
+	if UI.dirty { 1 } else { 0 }
+}
+fn dispatch_hit(kind i32, arg i32) {
+	match kind {
+		10 => {
+			UI.screen = arg;
+			UI.dirty = true;
+		},
+		11 => {
+			UI.tutorial_step = clamp(arg, 0, 3);
+			UI.dirty = true;
+		},
+		17 => {
+			UI.screen = 2;
+			UI.tutorial_step = clamp(arg, 0, 3);
+			UI.dirty = true;
+		},
+		12 => {
+			UI.preset_idx = arg;
+			emit_action(12, 0);
+			UI.dirty = true;
+		},
+		13 => {
+			UI.layout_id = arg;
+			emit_action(12, 0);
+			UI.dirty = true;
+		},
+		14 => {
+			UI.dock_mode = arg;
+			emit_action(12, 0);
+			UI.dirty = true;
+		},
+		15 => {
+			UI.roll_vel = 220.0;
+			UI.roll_deg += 46.0;
+			UI.dirty = true;
+		},
+		16 => {
+			UI.onboarded = 1;
+			UI.screen = 0;
+			emit_action(12, 0);
+			UI.dirty = true;
+		},
+		20 => emit_action(6, 0),
+		21 => emit_action(5, 0),
+		22 => emit_action(10, 0),
+		23 => emit_action(2, 0),
+		24 => emit_action(1, 0),
+		25 => emit_action(3, 0),
+		26 => emit_action(7, 0),
+		27 => emit_action(8, 0),
+		28 => emit_action(11, 0),
+		29 => emit_action(9, 0),
+		30 => emit_action(4, arg),
+		31 => {
+			UI.screen = 4;
+			emit_action(14, UI.set_tab);
+			UI.dirty = true;
+		},
+		32 => {
+			UI.set_tab = arg;
+			UI.set_scroll = 0.0;
+			emit_action(14, arg);
+			UI.dirty = true;
+		},
+		33 => emit_action(15, arg),
+		_ => { return; },
+	}
+}
+fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
+	let s f32 = ui_dp(w as i32, h as i32);
+	if action == 0 {
+		UI.drag_start_x = x;
+		UI.drag_start_y = y;
+		UI.last_x = x;
+		UI.drag_start_roll = UI.roll_deg;
+		UI.moved = false;
+		UI.dragging = UI.screen == 0 && UI.layout_id == 10;
+		UI.scrolling = UI.screen == 4;
+		UI.drag_start_scroll = UI.set_scroll;
+		return 1;
+	}
+	if action == 1 {
+		if abs(x - UI.drag_start_x) > 12.0 * s { UI.moved = true; }
+		if UI.scrolling {
+			if abs(y - UI.drag_start_y) > 12.0 * s { UI.moved = true; }
+			if UI.moved {
+				UI.set_scroll = clamp(UI.drag_start_scroll - (y - UI.drag_start_y), 0.0, max(0.0, UI.set_content_h - UI.set_view_h));
+				UI.dirty = true;
+				return 1;
+			}
+			return 0;
+		}
+		if UI.dragging {
+			UI.roll_deg = UI.drag_start_roll - (x - UI.drag_start_x) / s * 0.28;
+			UI.roll_vel = -(x - UI.last_x) / s * 14.0;
+			UI.last_x = x;
+			UI.dirty = true;
+			return 1;
+		}
+		return 0;
+	}
+	if action == 2 {
+		UI.dragging = false;
+		UI.scrolling = false;
+		if UI.moved { return 1; }
+		var i = UI.hits.len - 1;
+		while i >= 0 {
+			let z = UI.hits[i];
+			if x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h {
+				dispatch_hit(z.kind, z.arg);
+				return 1;
+			}
+			i -= 1;
+		}
+	}
+	0
+}
+fn main() {
+	load_font_file("/home/anmire/ai/amni-drive/helium/fonts/AtkinsonHyperlegible-Bold.ttf");
+	ui_init(0, 10, 1, 0);
+	ui_set_insets(95, 55);
+	ui_set_telemetry(64, 72, 1, 1, 1, 0, 0);
+	ui_set_text(0, "9:58 AM");
+	ui_set_text(1, "Midnight City");
+	ui_set_text(2, "M83");
+	ui_set_text(3, "Spotify");
+	ui_set_text(4, "");
+	ui_set_text(5, "Spotify\nYouTube Music\nAmni-Map\nAudible\nApple Music\nYouTube");
+	var tutorial = ui_render_rgba(1080, 2520);
+	write_ppm(tutorial, "/tmp/amni_drive_ui_test/tutorial.ppm");
+	UI.screen = 0;
+	var home = ui_render_rgba(1080, 2520);
+	write_ppm(home, "/tmp/amni_drive_ui_test/home.ppm");
+	UI.screen = 1;
+	var apps = ui_render_rgba(1080, 2520);
+	write_ppm(apps, "/tmp/amni_drive_ui_test/apps.ppm");
+	ui_set_text(7, "LOOKS\nAMNI-MAP\nUPDATES\nNAV\nAUTO-START\nAMNI WIRE\nCAR / USB\nLINK\nABOUT");
+	ui_set_text(6, "H\tAPPEARANCE\nC\tTheme\tAmni Dark|Amni Light|Haven|Night Amber|OLED|High Contrast|Braid Light\t1\nT\tHigh contrast mode\tPure black and white surfaces, crisp borders, and stronger legibility for sun glare or low vision.\t1\nT\tReduce motion\tTurns off animated weather and extra motion.\t0\nB\tCar app engine\tOFF - the Shizuku helper is not running. Open it and tap Start.\tTURN ON\nI\tLocation\tGranted, waiting for a GPS fix.\t1\nN\tAuto-reroute is always on: drift 60 m off the line for 3 GPS fixes and a fresh route is pulled.\n");
+	UI.screen = 4;
+	UI.set_tab = 0;
+	var settings_all = ui_render_rgba(1080, 2520);
+	write_ppm(settings_all, "/tmp/amni_drive_ui_test/settings_all.ppm");
+	var tap_x f32 = 0.0;
+	var tap_y f32 = 0.0;
+	var found = false;
+	for z in UI.hits {
+		if !found && z.kind == 33 {
+			tap_x = z.x + z.w * 0.5;
+			tap_y = z.y + z.h * 0.5;
+			found = true;
+		}
+	}
+	if found {
+		ui_touch(0, tap_x, tap_y, 1080.0, 2520.0);
+		ui_touch(2, tap_x, tap_y, 1080.0, 2520.0);
+	}
+	if found && (ui_poll_action() >> 16) == 15 {
+		print("drive_ui gold+helium ok");
+	} else {
+		print("drive_ui settings tap FAILED");
+	}
+}

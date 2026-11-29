@@ -38,6 +38,7 @@ class AmniDriveApp : Application() {
         themeStore = ThemeStore(this)
         tileStore = TileStore(this)
         reportStore = ReportStore(this)
+        com.amni.drive.launcher.CarEngine.init(this)
         tracker = LocationTracker(this)
         AmniMapStudio.ensureLoaded(this)
         tracker.start()

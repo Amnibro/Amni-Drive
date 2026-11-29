@@ -174,7 +174,7 @@ private fun PolarCrownButton(
     ) {
         Text(
             label,
-            color = if (active) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
+            color = if (active) p.onAcc else p.ink,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Bold
@@ -455,10 +455,13 @@ fun BespokeCircularMediaPod(
                                 .clip(RoundedCornerShape(99.dp))
                                 .background(if (audioArmed) p.accDim else p.panel2)
                                 .border(1.dp, if (audioArmed) p.acc else p.hairline, RoundedCornerShape(99.dp))
-                                .clickable { if (audioArmed) AaAudioStreamer.stopAll(ctx) else AudioCaptureGrantActivity.launch(ctx) }
+                                .clickable {
+                                    if (audioArmed) AaAudioStreamer.stopAll(ctx)
+                                    else runCatching { (ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager).adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_SAME, android.media.AudioManager.FLAG_SHOW_UI) }
+                                }
                                 .padding(horizontal = 7.dp, vertical = 3.dp)
                         ) {
-                            Text(if (audioStreaming) "🔊 LIVE" else if (audioArmed) "🔊 CAR" else "🔊 BT", color = if (audioArmed) p.acc else p.soft, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+                            Text(if (audioStreaming) "🔊 LIVE" else if (audioArmed) "🔊 USB" else "🔊 BT", color = if (audioArmed) p.acc else p.soft, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     Row(
@@ -558,7 +561,7 @@ fun BespokeCircularMediaPod(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(if (playing) "❚❚" else "▶", color = if (p.isLight) Color.White else Color(0xFF05070A), fontSize = if (compact) 13.sp else 15.sp, fontWeight = FontWeight.Bold)
+                            Text(if (playing) "❚❚" else "▶", color = p.onAcc, fontSize = if (compact) 13.sp else 15.sp, fontWeight = FontWeight.Bold)
                         }
                         Box(
                             Modifier
@@ -833,10 +836,13 @@ fun CapsuleMediaDeck(
                                 .clip(RoundedCornerShape(99.dp))
                                 .background(if (audioArmed) p.accDim else p.panel2)
                                 .border(1.dp, if (audioArmed) p.acc else p.hairline, RoundedCornerShape(99.dp))
-                                .clickable { if (audioArmed) AaAudioStreamer.stopAll(ctx) else AudioCaptureGrantActivity.launch(ctx) }
+                                .clickable {
+                                    if (audioArmed) AaAudioStreamer.stopAll(ctx)
+                                    else runCatching { (ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager).adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_SAME, android.media.AudioManager.FLAG_SHOW_UI) }
+                                }
                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                         ) {
-                            Text(if (audioStreaming) "🔊 LIVE" else if (audioArmed) "🔊 CAR" else "🔊 BT", color = if (audioArmed) p.acc else p.soft, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+                            Text(if (audioStreaming) "🔊 LIVE" else if (audioArmed) "🔊 USB" else "🔊 BT", color = if (audioArmed) p.acc else p.soft, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
                         }
                         Box(
                             Modifier
@@ -916,7 +922,7 @@ fun CapsuleMediaDeck(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (playing) "❚❚" else "▶", color = if (p.isLight) Color.White else Color(0xFF05070A), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(if (playing) "❚❚" else "▶", color = p.onAcc, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     }
                     Box(
                         Modifier
@@ -1277,7 +1283,7 @@ fun InAppUpdateBanner(
             ) {
                 Text(
                     ctaLabel,
-                    color = if (p.isLight) Color.White else Color(0xFF05070A),
+                    color = p.onAcc,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -1385,7 +1391,7 @@ fun InAppUpdatePromptDialog(
                     .clickable(enabled = !busy) { onInstallNow() }
                     .padding(horizontal = 16.dp, vertical = 9.dp)
             ) {
-                Text(cta, color = if (p.isLight) Color.White else Color(0xFF05070A), fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(cta, color = p.onAcc, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

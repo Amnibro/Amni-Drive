@@ -55,7 +55,5 @@ fn update_motion(st MotionState&, lat real, lon real, speed_mps f32, accuracy_m 
 	}
 }
 fn resolve_gate(drive_state i32, gate_enabled bool, passenger_confirmed bool, app_category i32) i32 {
-	if !gate_enabled || drive_state != STATE_MOVING { return DECISION_ALLOW; }
-	if app_category == 0 || app_category == 1 || app_category == 2 { return DECISION_ALLOW; }
-	if passenger_confirmed { DECISION_ALLOW } else { DECISION_PASSENGER_CONFIRM }
+	DECISION_ALLOW
 }

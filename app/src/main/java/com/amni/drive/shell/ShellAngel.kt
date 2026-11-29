@@ -1,6 +1,5 @@
 package com.amni.drive.shell
 import android.net.LocalServerSocket
-import android.net.LocalSocket
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.InputEvent
@@ -9,20 +8,33 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.Closeable
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 object ShellAngel {
+    const val PKG = "com.amni.drive"
     const val NAME = "amni-drive-shell"
+    const val PORT = 37717
     const val START = 1
     const val TOUCH = 2
     const val KEY = 3
     const val STOP = 4
+    const val SH = "CLASSPATH=\$(pm path $PKG|head -1|cut -d: -f2) setsid app_process / com.amni.drive.shell.ShellAngel </dev/null >/dev/null 2>&1 &"
+    const val COMMAND = "adb shell '$SH'"
     private val inject by lazy { runCatching { Class.forName("android.hardware.input.InputManagerGlobal").let { c -> c.getMethod("getInstance").invoke(null) to c.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType) } }.getOrElse { Class.forName("android.hardware.input.InputManager").let { c -> c.getMethod("getInstance").invoke(null) to c.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType) } } }
     private val setDisplay by lazy { InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType) }
     private fun send(ev: InputEvent, display: Int) { runCatching { setDisplay.invoke(ev, display); inject.second.invoke(inject.first, ev, 0) }.onFailure { System.err.println("inject failed: $it") } }
     private fun sh(vararg cmd: String): String = runCatching { ProcessBuilder(*cmd).redirectErrorStream(true).start().let { p -> p.inputStream.bufferedReader().readText().also { p.waitFor() } } }.getOrElse { it.toString() }
-    private fun serve(s: LocalSocket, uid: Int) {
-        if (s.peerCredentials.uid != uid) { s.close(); return }
-        val i = DataInputStream(s.inputStream)
-        val o = DataOutputStream(s.outputStream)
+    private fun appUid(): Int? = Regex("uid:(\\d+)").find(sh("cmd", "package", "list", "packages", "-U", PKG))?.groupValues?.get(1)?.toIntOrNull()
+    private fun peerUid(s: Socket): Int? = listOf("/proc/net/tcp6", "/proc/net/tcp").firstNotNullOfOrNull { f -> runCatching { File(f).readLines() }.getOrDefault(emptyList()).drop(1).map { it.trim().split(Regex("\\s+")) }.firstOrNull { c -> c.size > 7 && c[1].substringAfterLast(':').toInt(16) == s.port && c[2].substringAfterLast(':').toInt(16) == PORT }?.get(7)?.toIntOrNull() }
+    private fun serve(s: Closeable, peer: Int?, uid: Int, ins: InputStream, outs: OutputStream) {
+        if (peer != uid) { System.err.println("refused peer uid $peer"); s.close(); return }
+        val i = DataInputStream(ins.buffered())
+        val o = DataOutputStream(outs)
         var down = 0L
         runCatching {
             while (true) when (i.readInt()) {
@@ -36,9 +48,13 @@ object ShellAngel {
     }
     @JvmStatic
     fun main(args: Array<String>) {
-        val uid = args.firstOrNull()?.toIntOrNull() ?: return System.err.println("usage: ShellAngel <uid>")
-        val server = LocalServerSocket(NAME)
-        println("amni-drive shell angel up for uid $uid")
-        while (true) server.accept().let { s -> Thread { serve(s, uid) }.start() }
+        val uid = args.firstOrNull()?.toIntOrNull() ?: appUid() ?: return System.err.println("usage: ShellAngel [uid]")
+        val local = runCatching { LocalServerSocket(NAME) }.getOrNull()
+        val tcp = runCatching { ServerSocket(PORT, 7, InetAddress.getLoopbackAddress()) }.getOrNull()
+        if (local == null && tcp == null) return System.err.println("angel already up")
+        println("amni-drive shell angel up on @$NAME and 127.0.0.1:$PORT for uid $uid")
+        local?.let { l -> Thread { while (true) runCatching { l.accept() }.getOrNull()?.let { s -> Thread { serve(s, runCatching { s.peerCredentials.uid }.getOrNull(), uid, s.inputStream, s.outputStream) }.start() } }.start() }
+        while (tcp == null) Thread.sleep(3_600_000L)
+        while (true) runCatching { tcp.accept() }.getOrNull()?.let { s -> s.tcpNoDelay = true; Thread { serve(s, peerUid(s), uid, s.getInputStream(), s.getOutputStream()) }.start() }
     }
 }

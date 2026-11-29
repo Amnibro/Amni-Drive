@@ -153,7 +153,7 @@ fun AppDrawer(
                 ) {
                     Text(
                         if (query.isBlank()) "🔎 SEARCH" else "🔎 ${query.take(12)}",
-                        color = if (showKb || query.isNotBlank()) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.acc,
+                        color = if (showKb || query.isNotBlank()) p.onAcc else p.acc,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold
@@ -199,7 +199,7 @@ fun AppDrawer(
                         ) {
                             Text(
                                 sh.glyph,
-                                color = if (sel) (if (p.isLight) Color.White else Color(0xFF05070A)) else p.ink,
+                                color = if (sel) p.onAcc else p.ink,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -390,7 +390,7 @@ private fun MedallionAppOrb(app: AppEntry, gated: Boolean, signedAudio: Boolean,
                 Box(
                     Modifier.align(Alignment.BottomEnd).size(20.dp).clip(CircleShape).background(p.acc),
                     contentAlignment = Alignment.Center
-                ) { Text("✓", color = if (p.isLight) Color.White else Color(0xFF05070A), fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                ) { Text("✓", color = p.onAcc, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
             }
         }
         Text(app.label, color = p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
@@ -532,7 +532,7 @@ private fun AppCell(app: AppEntry, gated: Boolean, cell: Dp, onClick: () -> Unit
             }
             if (gated) Box(
                 Modifier.align(Alignment.TopEnd).size(26.dp).clip(CircleShape)
-                    .background(if (p.isLight) Color.White else Color(0xFF0A0B0E))
+                    .background(p.panel)
                     .border(1.dp, p.err.copy(alpha = 0.65f), CircleShape),
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Rounded.Lock, "gated", Modifier.size(13.dp), tint = p.err) }

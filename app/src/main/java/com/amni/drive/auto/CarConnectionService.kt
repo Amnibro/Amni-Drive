@@ -93,7 +93,11 @@ class CarConnectionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() { runCatching { unregisterReceiver(receiver) }; scope.cancel(); super.onDestroy() }
+    @Volatile private var lastLaunchMs = 0L
     private fun launchDrive(via: String) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastLaunchMs != 0L && now - lastLaunchMs < LAUNCH_COOLDOWN_MS) return
+        lastLaunchMs = now
         if (cfg.autoEnterCarMode) runCatching { (getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).enableCarMode(0) }
         val nav = MainActivity.openNavIntent(this)
         runCatching { startActivity(nav) }
@@ -132,6 +136,7 @@ class CarConnectionService : Service() {
         private const val CH_LAUNCH = "amni_car_launch"
         private const val NOTE_IDLE = 4201
         private const val NOTE_LAUNCH = 4202
+        private const val LAUNCH_COOLDOWN_MS = 1800000L
         fun start(c: Context) = runCatching {
             val i = Intent(c, CarConnectionService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) c.startForegroundService(i) else c.startService(i)

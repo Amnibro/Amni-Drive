@@ -61,7 +61,6 @@ private enum class SettingsPage(val icon: String, val title: String, val sub: St
     LOOKS("🎨", "APPEARANCE", "Themes · UI scale · tiles"),
     AMNI_MAP("🗺️", "AMNI-MAP 3D", "Buildings · trees · bridges · rides"),
     UPDATES("📦", "OTA & AMNI APPS", "Auto-updater · Amni-Map & suite"),
-    GATE("🛡️", "DISTRACTION GATE", "Per-display · no hard locks"),
     NAV("🧭", "NAVIGATION", "Voice prompts · rerouting"),
     AUTO("🔌", "AUTO-START", "Opens when your car connects"),
     CAR("🚗", "CAR / USB", "Plug phone into factory Android Auto"),
@@ -129,7 +128,6 @@ private fun SettingsScreen(store: ConfigStore, themes: ThemeStore, theme: UiThem
         val pane: @Composable () -> Unit = {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (compact) 12.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     when (page) {
-                        SettingsPage.GATE -> GatePane(store)
                         SettingsPage.NAV -> NavPane(store)
                         SettingsPage.AUTO -> AutoPane(store)
                         SettingsPage.LOOKS -> LooksPane(themes, theme)
@@ -165,17 +163,6 @@ private fun SettingsScreen(store: ConfigStore, themes: ThemeStore, theme: UiThem
             }
         }
     }
-}
-@Composable
-private fun GatePane(store: ConfigStore) {
-    val p = LocalAmni.current
-    val scope = rememberCoroutineScope()
-    val cfg by store.config.collectAsStateWithLifecycle(DriveConfig())
-    SetRow("🛡️", "Driver display gate", "Light gate while MOVING — video & games pause up front. One tap to bypass, always.", cfg.driverGateEnabled) { scope.launch { store.setDriver(it) } }
-    SetRow("📺", "Rear display gate", "UNGATED by default — the backseat is a free country.", cfg.rearGateEnabled) { scope.launch { store.setRear(it) } }
-    SetRow("↪️", "Auto-route to rear", "A gated launch up front jumps straight to the rear screen instead of dead-ending.", cfg.autoRouteRearDisplay) { scope.launch { store.setAutoRoute(it) } }
-    SetRow("⚡", "Master gate", "Kills every gate for this drive — re-arms next ignition.", cfg.masterGateEnabled) { scope.launch { store.setMaster(it) } }
-    Text("NAV · MEDIA · PHONE ARE NEVER GATED. EVERY DECISION FLOWS THROUGH GATEMANAGER.DECIDE() — WHAT OUI SEE IS WHAT RUNS.", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 9.sp, lineHeight = 13.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(p.accDim).padding(10.dp))
 }
 @Composable
 private fun NavPane(store: ConfigStore) {
@@ -425,21 +412,15 @@ private fun WirePane() {
             Text("ALLOW DASH APP LAUNCH (OVERLAY PERMISSION)", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
     }
-    val directEngineUp by com.amni.drive.launcher.CarApps.ready.collectAsStateWithLifecycle()
-    androidx.compose.runtime.LaunchedEffect(Unit) { com.amni.drive.launcher.CarApps.probe() }
-    Text(
-        if (directEngineUp) "3. Direct Car App Engine (ShellAngel) RUNNING ✓ — apps open directly inside the car display, never on your phone."
-        else "3. Direct Car App Engine (ShellAngel) OFFLINE — start ShellAngel once per reboot so apps open inside the car display instead of your phone.",
-        color = if (directEngineUp) p.acc else p.gold,
-        fontFamily = FontFamily.Monospace,
-        fontSize = 10.sp,
-        lineHeight = 14.sp
-    )
-    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(p.panel2).border(1.dp, p.acc, RoundedCornerShape(12.dp)).clickable {
-        com.amni.drive.launcher.CarApps.probe()
-    }.padding(horizontal = 14.dp, vertical = 10.dp)) {
-        Text("RECHECK DIRECT CAR APP ENGINE", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    val engineStep by com.amni.drive.launcher.CarEngine.step.collectAsStateWithLifecycle()
+    val engineCtx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { com.amni.drive.launcher.CarApps.probe(); kotlinx.coroutines.delay(700L); com.amni.drive.launcher.CarEngine.refresh(engineCtx); kotlinx.coroutines.delay(2300L) } }
+    val engineOn = engineStep == com.amni.drive.launcher.CarEngine.Step.RUNNING
+    Text("3. Car app engine ${if (engineOn) "ON ✓" else "OFF"} — ${engineStep.hint}", color = if (engineOn) p.acc else p.gold, fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 14.sp)
+    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(if (engineOn) p.panel2 else p.acc).border(1.dp, p.acc, RoundedCornerShape(12.dp)).clickable { com.amni.drive.launcher.CarEngine.turnOn(engineCtx) }.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Text(engineStep.button, color = if (engineOn) p.acc else p.onAcc, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
+    if (!engineOn) Text("No Shizuku? From a computer you can also run: ${com.amni.drive.shell.ShellAngel.COMMAND}", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.sp, lineHeight = 13.sp)
 
     Text(
         when {
@@ -611,7 +592,7 @@ private fun WirePane() {
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Text(
-                if (audioArmed) "DISABLE USB/WI-FI AUDIO" else "ENABLE CAR SPEAKER AUDIO (AAP)",
+                if (audioArmed) "DISABLE USB-ONLY AUDIO BRIDGE" else "ADVANCED: USB-ONLY AUDIO BRIDGE",
                 color = if (audioArmed) p.acc else (if (p.isLight) Color.White else Color(0xFF05070A)),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,

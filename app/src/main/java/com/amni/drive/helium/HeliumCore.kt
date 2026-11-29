@@ -29,6 +29,9 @@ object HeliumCore {
         if (!available) null else runCatching { nativeBearing(lat1, lon1, lat2, lon2) }.getOrNull()
     fun paletteColor(presetIdx: Int, slot: Int, customAccent: Int = 0, highContrast: Boolean = false): Int? =
         if (!available) null else runCatching { nativePaletteColor(presetIdx, slot, customAccent, if (highContrast) 1 else 0) }.getOrNull()
+    fun palette(presetIdx: Int, customAccent: Int, highContrast: Boolean): IntArray? = if (!available) null else runCatching { IntArray(14) { nativePaletteColor(presetIdx, it, customAccent, if (highContrast) 1 else 0) } }.getOrNull()
+    private val textCache = java.util.concurrent.ConcurrentHashMap<Long, Float>()
+    fun textDp(sp: Float, userScale: Float): Float? = if (!available) null else textCache.getOrPut((sp.toRawBits().toLong() shl 32) or (userScale.toRawBits().toLong() and 0xFFFFFFFFL)) { runCatching { nativeTextDp(sp, userScale) }.getOrDefault(sp) }
     fun typeMetric(screenW: Float, screenH: Float, userScale: Float, slot: Int): Float? =
         if (!available) null else runCatching { nativeTypeMetric(screenW, screenH, userScale, slot) }.getOrNull()
     fun validateCockpit(screenW: Float, screenH: Float, userScale: Float, layoutId: Int, dockMode: Int, swap: Boolean): Int? =
@@ -69,14 +72,57 @@ object HeliumCore {
         val idx = (((Math.round(a / 46f)) % 4) + 4) % 4
         return DrumStepResult(a, v, idx)
     }
+    fun uiInit(ctx: Context, presetIdx: Int, layoutId: Int, dockMode: Int, onboarded: Boolean): Int = synchronized(renderLock) {
+        if (!available) return 0
+        ensureFontLoaded(ctx)
+        return runCatching { nativeUiInit(presetIdx, layoutId, dockMode, if (onboarded) 1 else 0) }.getOrDefault(0)
+    }
+    fun uiSetInsets(top: Int, bottom: Int): Int = synchronized(renderLock) {
+        if (!available) 0 else runCatching { nativeUiSetInsets(top, bottom) }.getOrDefault(0)
+    }
+    fun uiSetTelemetry(speedMph: Int, tempF: Int, btOn: Boolean, playing: Boolean, mapOk: Boolean, wirelessOn: Boolean, otaAvail: Boolean): Int = synchronized(renderLock) {
+        if (!available) 0 else runCatching {
+            nativeUiSetTelemetry(speedMph, tempF, if (btOn) 1 else 0, if (playing) 1 else 0, if (mapOk) 1 else 0, if (wirelessOn) 1 else 0, if (otaAvail) 1 else 0)
+        }.getOrDefault(0)
+    }
+    fun uiSetText(slot: Int, text: String): Int = synchronized(renderLock) {
+        if (!available) 0 else runCatching { nativeUiSetText(slot, text.toByteArray(Charsets.UTF_8)) }.getOrDefault(0)
+    }
+    fun uiTouch(action: Int, x: Float, y: Float, w: Float, h: Float): Int = synchronized(renderLock) {
+        if (!available) 0 else runCatching { nativeUiTouch(action, x, y, w, h) }.getOrDefault(0)
+    }
+    fun uiTick(dt: Float): Int = synchronized(renderLock) {
+        if (!available) 0 else runCatching { nativeUiTick(dt) }.getOrDefault(0)
+    }
+    fun uiRender(outDirect: ByteBuffer, w: Int, h: Int): Int = synchronized(renderLock) {
+        if (!available || !outDirect.isDirect) 0 else runCatching { nativeUiRender(outDirect, w, h) }.getOrDefault(0)
+    }
+    fun uiPollAction(): Int = synchronized(renderLock) {
+        if (!available) 0 else runCatching { nativeUiPollAction() }.getOrDefault(0)
+    }
+    fun uiSetPrefs(presetIdx: Int, layoutId: Int, dockMode: Int) { synchronized(renderLock) { if (available) runCatching { nativeUiSetPrefs(presetIdx, layoutId, dockMode) } } }
+    fun uiGetPref(slot: Int): Int = synchronized(renderLock) {
+        if (!available) 0 else runCatching { nativeUiGetPref(slot) }.getOrDefault(0)
+    }
     @JvmStatic private external fun nativeGate(ds: Int, on: Int, pass: Int, cat: Int): Int
     @JvmStatic private external fun nativeHaversine(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double
     @JvmStatic private external fun nativeBearing(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float
     @JvmStatic private external fun nativePaletteColor(idx: Int, slot: Int, customAcc: Int, hc: Int): Int
+    @JvmStatic private external fun nativeTextDp(sp: Float, userScale: Float): Float
     @JvmStatic private external fun nativeTypeMetric(w: Float, h: Float, s: Float, slot: Int): Float
     @JvmStatic private external fun nativeCockpitValid(w: Float, h: Float, s: Float, lid: Int, dock: Int, swap: Int): Int
     @JvmStatic private external fun nativeLoadFont(fontBytes: ByteArray): Int
     @JvmStatic private external fun nativeScrub(input: ByteArray): ByteArray?
     @JvmStatic private external fun nativeRenderRgba(outDirect: ByteBuffer, w: Int, h: Int, presetIdx: Int, layoutId: Int, dockMode: Int, speedMph: Int, tempF: Int, activeBtn: Int, rollDeg: Float): Int
     @JvmStatic private external fun nativeDrumStep(angleDeg: Float, velDeg: Float, dt: Float, dragging: Int, outState: FloatArray): Int
+    @JvmStatic private external fun nativeUiInit(presetIdx: Int, layoutId: Int, dockMode: Int, onboarded: Int): Int
+    @JvmStatic private external fun nativeUiSetInsets(top: Int, bottom: Int): Int
+    @JvmStatic private external fun nativeUiSetTelemetry(speedMph: Int, tempF: Int, btOn: Int, playing: Int, mapOk: Int, wirelessOn: Int, otaAvail: Int): Int
+    @JvmStatic private external fun nativeUiSetText(slot: Int, bytes: ByteArray): Int
+    @JvmStatic private external fun nativeUiTouch(action: Int, x: Float, y: Float, w: Float, h: Float): Int
+    @JvmStatic private external fun nativeUiTick(dt: Float): Int
+    @JvmStatic private external fun nativeUiRender(outDirect: ByteBuffer, w: Int, h: Int): Int
+    @JvmStatic private external fun nativeUiPollAction(): Int
+    @JvmStatic private external fun nativeUiGetPref(slot: Int): Int
+    @JvmStatic private external fun nativeUiSetPrefs(presetIdx: Int, layoutId: Int, dockMode: Int): Int
 }

@@ -53,6 +53,7 @@ class WebLoginActivity : ComponentActivity() {
         val syncPulse = kotlinx.coroutines.flow.MutableStateFlow(0L)
         fun cleanChromeUserAgent(raw: String): String =
             raw.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
+        fun desktopUserAgent(raw: String): String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ${Regex("Chrome/[\\d.]+").find(raw)?.value ?: "Chrome/131.0.0.0"} Safari/537.36"
         fun open(ctx: Context, url: String, label: String): Boolean {
             val appCtx = ctx.applicationContext
             val intent = Intent(appCtx, WebLoginActivity::class.java)

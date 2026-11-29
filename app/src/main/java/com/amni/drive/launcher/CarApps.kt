@@ -2,6 +2,7 @@ package com.amni.drive.launcher
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import java.net.InetSocketAddress
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.util.Log
@@ -11,6 +12,7 @@ import android.view.Surface
 import com.amni.drive.shell.ShellAngel
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.net.Socket
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 object CarApps {
@@ -27,7 +29,7 @@ object CarApps {
     }
     private val slots = HashMap<String, Slot>()
     private val io = Executors.newSingleThreadExecutor()
-    private var sock: LocalSocket? = null
+    private var sock: java.io.Closeable? = null
     private var out: DataOutputStream? = null
     private var inp: DataInputStream? = null
     private var touched: Slot? = null
@@ -36,17 +38,15 @@ object CarApps {
     private fun slot(name: String) = slots.getOrPut(name) { Slot(name) }
     fun probe() { io.execute { link() } }
     private fun link(): Boolean {
-        if (sock?.isConnected == true && out != null) {
+        if (sock != null && out != null) {
             ready.value = true
             return true
         }
         return runCatching {
-            LocalSocket().also {
-                it.connect(LocalSocketAddress(ShellAngel.NAME, LocalSocketAddress.Namespace.ABSTRACT))
-                sock = it
-                out = DataOutputStream(it.outputStream.buffered())
-                inp = DataInputStream(it.inputStream)
-            }
+            LocalSocket().also { it.connect(LocalSocketAddress(ShellAngel.NAME, LocalSocketAddress.Namespace.ABSTRACT)); sock = it; out = DataOutputStream(it.outputStream.buffered()); inp = DataInputStream(it.inputStream) }
+            true
+        }.recoverCatching {
+            Socket().also { it.connect(InetSocketAddress("127.0.0.1", ShellAngel.PORT), 700); it.tcpNoDelay = true; sock = it; out = DataOutputStream(it.getOutputStream().buffered()); inp = DataInputStream(it.getInputStream()) }
             true
         }.getOrElse {
             sock = null

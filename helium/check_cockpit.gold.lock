@@ -1,4 +1,4 @@
-=== -6c296b08e96b3467
+=== 20497c829ff5b281
 import look;
 import layout;
 import aap;
@@ -105,13 +105,13 @@ fn check_gate() bool {
 	update_motion(st, 40.0, -74.0, 15.0, 5.0, 2000, 5.0, 3000);
 	update_motion(st, 40.0, -74.0, 15.0, 5.0, 3000, 5.0, 3000);
 	let moving = st.drive_state == STATE_MOVING;
-	let policy = resolve_gate(STATE_MOVING, true, false, 0) == DECISION_ALLOW && resolve_gate(STATE_MOVING, true, false, 1) == DECISION_ALLOW && resolve_gate(STATE_MOVING, true, false, 3) == DECISION_PASSENGER_CONFIRM;
+	let policy = resolve_gate(STATE_MOVING, true, false, 0) == DECISION_ALLOW && resolve_gate(STATE_MOVING, true, false, 1) == DECISION_ALLOW && resolve_gate(STATE_MOVING, true, false, 3) == DECISION_ALLOW && resolve_gate(STATE_MOVING, true, false, 4) == DECISION_ALLOW;
 	let zero = haversine_meters(40.0, -74.0, 40.0, -74.0) == 0.0;
 	guard parked && moving && policy && zero else {
 		print("FAIL  gate: parked ", parked, " moving ", moving, " policy ", policy, " haversine ", zero);
 		return false;
 	}
-	print("ok    gate: motion classifier & safety policy verified");
+	print("ok    gate: motion classifier & no-locks policy verified");
 	true
 }
 fn main() {
