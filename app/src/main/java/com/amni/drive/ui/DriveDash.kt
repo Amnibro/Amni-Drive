@@ -114,21 +114,26 @@ fun DriveDash(location: Location?, onApps: () -> Unit, onSettings: () -> Unit, o
         val speed = @Composable { m: Modifier -> SpeedPanel(location, metric, clock, heading, gpsHeading != null, toggleUnit, m) }
         val map = @Composable { m: Modifier -> MapPanel(location, locOk, onAskLocation, m) }
         val media = @Composable { m: Modifier -> MediaPanel(np?.takeIf { it.title.isNotBlank() || it.playing }, mediaOk, voiceMsg, short, m) }
-        val thumbs = @Composable { ThumbBar({ openOrInstallAmniMap(ctx, scope) }, onApps, { voicePlay(ctx) { voiceMsg = it } }, onSettings) }
-        if (wide) Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(if (short) 0.5f else 0.43f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    speed(Modifier.weight(1f).fillMaxWidth())
-                    media(Modifier.fillMaxWidth())
+        val rail = LocalDashLook.current.rail.takeIf { wide } ?: 1
+        val thumbs = @Composable { ThumbBar(rail != 1, { openOrInstallAmniMap(ctx, scope) }, onApps, { voicePlay(ctx) { voiceMsg = it } }, onSettings) }
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (rail == 0) thumbs()
+            if (wide) Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(if (short) 0.5f else 0.43f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        speed(Modifier.weight(1f).fillMaxWidth())
+                        media(Modifier.fillMaxWidth())
+                    }
+                    map(Modifier.weight(if (short) 0.5f else 0.57f).fillMaxHeight())
                 }
-                map(Modifier.weight(if (short) 0.5f else 0.57f).fillMaxHeight())
+                if (rail == 1) thumbs()
+            } else Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                speed(Modifier.fillMaxWidth().height(177.dp))
+                map(Modifier.weight(1f).fillMaxWidth())
+                media(Modifier.fillMaxWidth())
+                thumbs()
             }
-            thumbs()
-        } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            speed(Modifier.fillMaxWidth().height(177.dp))
-            map(Modifier.weight(1f).fillMaxWidth())
-            media(Modifier.fillMaxWidth())
-            thumbs()
+            if (rail == 2) thumbs()
         }
     }
 }
@@ -205,9 +210,11 @@ private fun MapPanel(location: Location?, locOk: Boolean, onAskLocation: () -> U
     LaunchedEffect(typing) { if (typing) runCatching { focus.requestFocus() } }
     LaunchedEffect(hasMap, surface) { if (hasMap) { CarEmbed.attach(ctx, CarEmbed.MAP_PKG); surface?.let { CarEmbed.surface(it.first, it.second, it.third, dpi) } } }
     LaunchedEffect(location) { location?.let { CarEmbed.sendLocation(it) } }
-    Column(modifier.dashPanel().testTag("dash_map")) {
+    val light = LocalDashLook.current.mapLight
+    LaunchedEffect(hasMap, light) { if (hasMap) AmniMapStudio.syncHostTheme(ctx, light, "rect") }
+    Column(modifier.dashPanel(true).testTag("dash_map")) {
         if (typing) Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicTextField(query, { query = it; CarEmbed.sendQuery(it, submit = false) }, Modifier.weight(1f).height(48.dp).border(1.dp, Dash.edge, Dash.shape).padding(horizontal = 12.dp, vertical = 13.dp).focusRequester(focus).testTag("dash_map_search"), textStyle = TextStyle(color = Dash.ink, fontFamily = Dash.sans, fontSize = 17.sp), singleLine = true, cursorBrush = SolidColor(Dash.gold), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { CarEmbed.sendQuery(query, submit = true); typing = false }))
+            BasicTextField(query, { query = it; CarEmbed.sendQuery(it, submit = false) }, Modifier.weight(1f).height(48.dp).border(1.dp, Dash.edge, LocalDashLook.current.shape).padding(horizontal = 12.dp, vertical = 13.dp).focusRequester(focus).testTag("dash_map_search"), textStyle = TextStyle(color = Dash.ink, fontFamily = Dash.sans, fontSize = 17.sp), singleLine = true, cursorBrush = SolidColor(Dash.gold), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { CarEmbed.sendQuery(query, submit = true); typing = false }))
             DashButton("Close", Modifier.width(97.dp), tag = "dash_map_search_close") { typing = false }
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -229,7 +236,7 @@ private fun MediaPanel(np: NowPlaying?, mediaOk: Boolean, voiceMsg: String?, inl
     val info = @Composable { m: Modifier ->
         Row(m.height(56.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(56.dp).dashPanel(), contentAlignment = Alignment.Center) {
-                np?.art?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(Dash.shape)) } ?: Icon(Icons.Rounded.MusicNote, null, tint = Dash.soft, modifier = Modifier.size(28.dp))
+                np?.art?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(LocalDashLook.current.shape)) } ?: Icon(Icons.Rounded.MusicNote, null, tint = Dash.soft, modifier = Modifier.size(28.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text(title, color = Dash.ink, fontFamily = Dash.sans, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("dash_media_title"))
@@ -245,19 +252,18 @@ private fun MediaPanel(np: NowPlaying?, mediaOk: Boolean, voiceMsg: String?, inl
             DashButton("", w.height(56.dp), enabled = np != null, icon = Icons.Rounded.SkipNext, tag = "dash_next") { MediaSessionBridge.next(np?.pkg) }
         }
     }
-    if (inline && mediaOk) Row(modifier.dashPanel().testTag("dash_media").padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (inline && mediaOk) Row(modifier.dashPanel(true).testTag("dash_media").padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         info(Modifier.weight(1f))
         controls(Modifier, Modifier.width(56.dp))
-    } else Column(modifier.dashPanel().testTag("dash_media").padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    } else Column(modifier.dashPanel(true).testTag("dash_media").padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         info(Modifier.fillMaxWidth())
         controls(Modifier.fillMaxWidth(), Modifier.weight(1f))
     }
 }
 @Composable
-private fun ThumbBar(onNav: () -> Unit, onApps: () -> Unit, onVoice: () -> Unit, onSettings: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(67.dp).testTag("dash_thumbs"), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        listOf(Triple("Navigate", Icons.Rounded.Navigation, onNav), Triple("Apps", Icons.Rounded.Apps, onApps), Triple("Voice", Icons.Rounded.Mic, onVoice), Triple("Settings", Icons.Rounded.Settings, onSettings)).forEach { (l, i, f) ->
-            DashButton(l, Modifier.weight(1f).fillMaxHeight(), icon = i, tag = "dash_thumb_${l.lowercase()}", onClick = f)
-        }
-    }
+private fun ThumbBar(side: Boolean, onNav: () -> Unit, onApps: () -> Unit, onVoice: () -> Unit, onSettings: () -> Unit) {
+    val items = listOf(Triple("Navigate", Icons.Rounded.Navigation, onNav), Triple("Apps", Icons.Rounded.Apps, onApps), Triple("Voice", Icons.Rounded.Mic, onVoice), Triple("Settings", Icons.Rounded.Settings, onSettings))
+    val cells = @Composable { m: Modifier -> items.forEach { (l, i, f) -> DashButton(l, m, icon = i, tag = "dash_thumb_${l.lowercase()}", onClick = f) } }
+    if (side) Column(Modifier.width(97.dp).fillMaxHeight().testTag("dash_thumbs"), verticalArrangement = Arrangement.spacedBy(12.dp)) { cells(Modifier.weight(1f).fillMaxWidth()) }
+    else Row(Modifier.fillMaxWidth().height(67.dp).testTag("dash_thumbs"), horizontalArrangement = Arrangement.spacedBy(12.dp)) { cells(Modifier.weight(1f).fillMaxHeight()) }
 }
