@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.AmniDrive" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@android:color/white</item>
+    <style name="Theme.AmniDrive" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0A0A0A</item>
     </style>
 </resources>

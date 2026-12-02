@@ -14,6 +14,8 @@ object LogScrubber {
     private val PHONE_RE = Regex("(?<!\\d)(?:\\+?1[-.\\s]?)?\\(?\\d{3}\\)?[-.\\s]\\d{3}[-.\\s]\\d{4}(?!\\d)")
     private val USER_PATH_RE = Regex("(?:/storage/emulated/\\d+|/sdcard)/[^\\s\"')]+")
     fun scrub(raw: String): String {
+        PerfCounters.scrub.incrementAndGet()
+        PerfCounters.maybeFlush()
         if (raw.isEmpty()) return raw
         var s = raw
         s = EMAIL_RE.replace(s) { m -> if (m.value.equals(SUPPORT_EMAIL, ignoreCase = true)) SUPPORT_EMAIL else "<EMAIL>" }

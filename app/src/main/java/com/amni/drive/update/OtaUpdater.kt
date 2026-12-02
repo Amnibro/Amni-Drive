@@ -107,9 +107,9 @@ object OtaUpdater {
             name = "Amni-Map",
             packageName = "com.amniscient.map",
             emoji = "🗺️",
-            blurb = "Prebuilt & included inside Amni-Drive · 3D buildings, trees, bridges, vehicles & offline maps",
-            versionCode = 38L,
-            versionName = "2.14.1",
+            blurb = "Zero-Pairip Play-signed 3D car-tile navigation · 3D buildings, trees, bridges, vehicles & offline maps",
+            versionCode = 42L,
+            versionName = "2.15.3",
             downloadUrl = "https://amni-scient.com/downloads/amni-map.apk",
             carDashNative = true,
             requiredForCar = true

@@ -2,9 +2,19 @@ package com.amni.drive.helium
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.Choreographer
+import android.view.Display
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -14,14 +24,25 @@ import androidx.core.view.WindowInsetsCompat
 import com.amni.drive.AmniDriveApp
 import com.amni.drive.DriveController
 import com.amni.drive.launcher.AppEntry
+import com.amni.drive.launcher.CarApps
+import com.amni.drive.launcher.CarEmbed
+import com.amni.drive.launcher.CarEngine
+import com.amni.drive.launcher.RealApps
 import com.amni.drive.media.MediaBrowserHub
 import com.amni.drive.media.MediaSessionBridge
+import com.amni.drive.ui.AmniMapStudio
 import com.amni.drive.ui.AmniPreset
+import com.amni.drive.ui.DockButtons
+import com.amni.drive.ui.HeadingFilter
+import com.amni.drive.ui.NightModeSource
 import com.amni.drive.ui.TileLayout
+import com.amni.drive.ui.UiTheme
 import com.amni.drive.ui.openOrInstallAmniMap
+import com.amni.drive.ui.paletteFor
 import com.amni.drive.ui.voicePlay
 import com.amni.drive.update.OtaUpdater
 import com.amni.drive.weather.WeatherService
+import com.amni.drive.wire.AaPostTls
 import com.amni.drive.wire.AoaProbeService
 import com.amni.drive.wire.WirelessAaService
 import java.nio.ByteBuffer
@@ -35,18 +56,46 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 class HeliumDriveView(
     context: Context,
     private val controller: DriveController,
-    private val forceTutorial: Boolean = false
-) : SurfaceView(context), SurfaceHolder.Callback, Choreographer.FrameCallback {
+    private val forceTutorial: Boolean = false,
+    private val carMode: Boolean = false,
+    private val surfaceDisplayId: Int = Display.DEFAULT_DISPLAY,
+    private val startSettingsTab: Int = -1
+) : SurfaceView(context), SurfaceHolder.Callback, Choreographer.FrameCallback, SensorEventListener {
+    data class LayoutSnapshot(
+        val screen: Int,
+        val mapRect: Rect,
+        val mediaRect: Rect,
+        val tileRect: Rect,
+        val isLight: Boolean,
+        val basemap: Int,
+        val accentArgb: Int,
+        val mapShape: String
+    )
+    private data class HitBox(val x: Float, val y: Float, val w: Float, val h: Float, val kind: Int, val arg: Int)
+    var onLayoutSnapshot: ((LayoutSnapshot) -> Unit)? = null
+    var onTileOpen: ((AppEntry) -> Unit)? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val main = Handler(Looper.getMainLooper())
     private val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
+    private val iconPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val headingFilter = HeadingFilter()
     private var surfaceReady = false
-    @Volatile private var dockSeed = 1
+    @Volatile private var dockSeed = 0
+    @Volatile private var curTheme = UiTheme()
+    @Volatile private var embedFlags = 0
+    @Volatile private var activePreset = AmniPreset.AMNI_DARK
+    @Volatile private var lastLux: Float? = null
+    @Volatile private var lastCarNight: Boolean? = null
+    @Volatile private var lightSensorRegistered = false
+    @Volatile private var hitBoxes: List<HitBox> = emptyList()
+    @Volatile private var lastSnap: LayoutSnapshot? = null
     private var initialized = false
     private var dirty = true
     private var lastFrameNs = 0L
@@ -56,10 +105,14 @@ class HeliumDriveView(
     private var insetBottom = 0
     private var pixelBuf: ByteBuffer? = null
     private var frameBmp: Bitmap? = null
-    private var tempF = 72
+    private var tempF: Int? = null
     private var sortedApps: List<AppEntry> = emptyList()
+    private val iconCache = HashMap<String, Bitmap>()
     private var pollJob: Job? = null
     private var weatherJob: Job? = null
+    private var themeJob: Job? = null
+    private var sensorJob: Job? = null
+    private var tileApp: AppEntry? = null
     private val mediaPkgs = listOf(
         "com.spotify.music", "com.google.android.apps.youtube.music", "com.apple.android.music",
         "com.audible.application", "au.com.shiftyjelly.pocketcasts", "com.google.android.youtube",
@@ -70,15 +123,24 @@ class HeliumDriveView(
         holder.addCallback(this)
         isFocusable = true
         isFocusableInTouchMode = true
-        ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            if (sys.top != insetTop || sys.bottom != insetBottom) {
-                insetTop = sys.top
-                insetBottom = sys.bottom
-                HeliumCore.uiSetInsets(insetTop, insetBottom)
-                dirty = true
+        if (!carMode) {
+            ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+                val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                if (sys.top != insetTop || sys.bottom != insetBottom) {
+                    insetTop = sys.top
+                    insetBottom = sys.bottom
+                    HeliumCore.uiSetInsets(insetTop, insetBottom)
+                    dirty = true
+                }
+                insets
             }
-            insets
+        }
+    }
+    fun setEmbedFlags(flags: Int) {
+        if (embedFlags != flags) {
+            embedFlags = flags
+            if (initialized) pushThemeFlags()
+            dirty = true
         }
     }
     private fun layoutToId(t: TileLayout?): Int = when (t) {
@@ -88,11 +150,13 @@ class HeliumDriveView(
         TileLayout.HORIZON_DIALS -> 3
         TileLayout.HEX_COCKPIT -> 4
         TileLayout.CAPSULE_DECK -> 5
-        TileLayout.ASYM_TRIPTYCH -> 7
+        TileLayout.ASYM_TRIPTYCH -> 6
         TileLayout.BALANCED -> 7
         TileLayout.SPLIT_50 -> 8
         TileLayout.MAP_ONLY -> 9
-        else -> 10
+        TileLayout.DRUM_3D -> 10
+        TileLayout.MEDIA_FOCUS -> 12
+        TileLayout.MAP_FOCUS, TileLayout.AUTO, TileLayout.STACKED, null -> 11
     }
     private fun idToLayout(id: Int): TileLayout = when (id) {
         0 -> TileLayout.TWIN_CHRONO
@@ -101,28 +165,100 @@ class HeliumDriveView(
         3 -> TileLayout.HORIZON_DIALS
         4 -> TileLayout.HEX_COCKPIT
         5 -> TileLayout.CAPSULE_DECK
+        6 -> TileLayout.ASYM_TRIPTYCH
         7 -> TileLayout.BALANCED
         8 -> TileLayout.SPLIT_50
         9 -> TileLayout.MAP_ONLY
-        else -> TileLayout.DRUM_3D
+        10 -> TileLayout.DRUM_3D
+        12 -> TileLayout.MEDIA_FOCUS
+        else -> TileLayout.MAP_FOCUS
+    }
+    private fun resolveActivePreset(th: UiTheme): AmniPreset {
+        val curDark = !activePreset.light
+        val decision = HeliumCore.autoNightMode(th.nightModeSource, lastCarNight, lastLux, curDark) ?: when (th.nightModeSource) {
+            NightModeSource.CAR -> lastCarNight?.let { if (it) 1 else 0 } ?: -1
+            NightModeSource.PHONE_SENSOR -> lastLux?.let { l -> if (curDark) (if (l >= 80f) 0 else 1) else (if (l <= 25f) 1 else 0) } ?: -1
+            else -> -1
+        }
+        return when (decision) {
+            0 -> th.dayPreset
+            1 -> th.nightPreset
+            else -> th.preset
+        }
+    }
+    private fun syncLightSensor(want: Boolean) {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+        if (want && !lightSensorRegistered) {
+            sm.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { s ->
+                sm.registerListener(this, s, SensorManager.SENSOR_DELAY_NORMAL)
+                lightSensorRegistered = true
+            }
+        } else if (!want && lightSensorRegistered) {
+            runCatching { sm.unregisterListener(this) }
+            lightSensorRegistered = false
+        }
+    }
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type == Sensor.TYPE_LIGHT && event.values.isNotEmpty()) {
+            lastLux = event.values[0]
+            if (initialized && curTheme.nightModeSource == NightModeSource.PHONE_SENSOR) applyTheme(curTheme)
+        }
+    }
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    private fun applyTheme(th: UiTheme) {
+        curTheme = th
+        syncLightSensor(th.nightModeSource == NightModeSource.PHONE_SENSOR)
+        val effPreset = resolveActivePreset(th)
+        activePreset = effPreset
+        val lId = layoutToId(th.tileLayout)
+        val dMode = th.dockPosition.coerceIn(0, 2).also { dockSeed = it }
+        HeliumCore.uiSetPrefs(effPreset.ordinal, lId, dMode)
+        pushThemeFlags()
+        val pal = paletteFor(effPreset, th.accent, th.highContrast)
+        AmniMapStudio.syncHostTheme(context, pal.isLight, th.tileLayout.mapShape, if (th.basemap == 2) "sat" else null)
+        dirty = true
+    }
+    private fun pushThemeFlags() {
+        val th = curTheme
+        HeliumCore.uiSetFlags(th.swapMapMedia, th.focusMode, th.dockMask.takeIf { it != 0 } ?: DockButtons.DEFAULT_MASK, th.highContrast, th.accent?.toInt() ?: 0, embedFlags)
     }
     fun startHost() {
         val app = context.applicationContext as AmniDriveApp
         MediaSessionBridge.start(context)
+        if (carMode) {
+            CarEmbed.interceptHit = { x, y -> hitBoxes.any { b -> b.kind != 40 && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h } }
+        }
         scope.launch {
-            val theme = runCatching { app.themeStore.theme.first() }.getOrNull()
+            val theme = runCatching { app.themeStore.theme.first() }.getOrNull() ?: UiTheme()
             val cfg = runCatching { app.configStore.config.first() }.getOrNull()
-            val pIdx = theme?.preset?.ordinal ?: 0
-            val lId = layoutToId(theme?.tileLayout)
-            val dMode = (theme?.dockPosition?.coerceIn(0, 1) ?: 1).also { dockSeed = it }
-            val onb = (cfg?.onboardingCompleted ?: false) && !forceTutorial
-            HeliumCore.uiInit(context, pIdx, lId, dMode, onb)
+            curTheme = theme
+            activePreset = resolveActivePreset(theme)
+            val lId = layoutToId(theme.tileLayout)
+            val dMode = theme.dockPosition.coerceIn(0, 2).also { dockSeed = it }
+            val onb = carMode || startSettingsTab >= 0 || ((cfg?.onboardingCompleted ?: false) && !forceTutorial)
+            HeliumCore.uiInit(context, activePreset.ordinal, lId, dMode, onb)
             HeliumCore.uiSetInsets(insetTop, insetBottom)
             HeliumCore.uiSetText(7, HeliumSettings.tabsText())
+            pushThemeFlags()
             initialized = true
+            syncLightSensor(theme.nightModeSource == NightModeSource.PHONE_SENSOR)
+            if (startSettingsTab >= 0) openAllSettingsTab(startSettingsTab)
             refreshApps()
             syncTelemetry()
             dirty = true
+        }
+        themeJob?.cancel()
+        themeJob = scope.launch {
+            app.themeStore.theme.collectLatest { th -> if (initialized) applyTheme(th) else curTheme = th }
+        }
+        sensorJob?.cancel()
+        sensorJob = scope.launch {
+            AaPostTls.carSensors.collectLatest { s ->
+                if (s.nightMode != lastCarNight) {
+                    lastCarNight = s.nightMode
+                    if (initialized && curTheme.nightModeSource == NightModeSource.CAR) applyTheme(curTheme)
+                }
+            }
         }
         pollJob?.cancel()
         pollJob = scope.launch {
@@ -130,6 +266,7 @@ class HeliumDriveView(
                 if (initialized) {
                     syncTelemetry()
                     if (HeliumCore.uiGetPref(4) == 4) refreshSettings()
+                    if (HeliumCore.uiGetPref(4) == 5) refreshTileStatus()
                     if (HeliumCore.uiTick(0f) != 0) dirty = true
                 }
                 delay(500L)
@@ -140,25 +277,40 @@ class HeliumDriveView(
             while (isActive) {
                 val loc = app.tracker.location.value
                 if (loc != null) {
-                    WeatherService.fetch(loc.latitude, loc.longitude)?.let {
-                        tempF = it.tempF
-                        dirty = true
-                    }
+                    WeatherService.fetch(loc.latitude, loc.longitude)?.let { tempF = it.tempF; dirty = true }
                     delay(900000L)
                 } else delay(5000L)
             }
         }
     }
+    fun openAllSettingsTab(tab: Int) {
+        HeliumCore.uiSetText(7, HeliumSettings.tabsText())
+        HeliumSettings.onShow(context, tab)
+        scope.launch {
+            refreshSettings()
+            val w = renderW.coerceAtLeast(800).toFloat()
+            val h = renderH.coerceAtLeast(480).toFloat()
+            HeliumCore.uiTouch(0, -10f, -10f, w, h)
+            HeliumCore.uiTouch(2, -10f, -10f, w, h)
+            dirty = true
+        }
+    }
     fun stopHost() {
         Choreographer.getInstance().removeFrameCallback(this)
+        syncLightSensor(false)
+        if (carMode) CarEmbed.interceptHit = null
         pollJob?.cancel()
         weatherJob?.cancel()
+        themeJob?.cancel()
+        sensorJob?.cancel()
     }
     fun destroyHost() {
         stopHost()
         scope.cancel()
         frameBmp?.recycle()
         frameBmp = null
+        iconCache.values.forEach { runCatching { it.recycle() } }
+        iconCache.clear()
     }
     fun refreshApps() {
         scope.launch(Dispatchers.IO) {
@@ -170,6 +322,18 @@ class HeliumDriveView(
             sortedApps = ranked
             val listText = ranked.take(18).joinToString("\n") { it.label.take(18) }
             HeliumCore.uiSetText(5, listText)
+            ranked.take(18).forEach { entry ->
+                if (!iconCache.containsKey(entry.packageName)) {
+                    runCatching {
+                        val d = context.packageManager.getApplicationIcon(entry.packageName)
+                        val b = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888)
+                        val cv = Canvas(b)
+                        d.setBounds(0, 0, 72, 72)
+                        d.draw(cv)
+                        synchronized(iconCache) { iconCache[entry.packageName] = b }
+                    }
+                }
+            }
             if (HeliumCore.uiTick(0f) != 0) dirty = true
         }
     }
@@ -179,26 +343,37 @@ class HeliumDriveView(
         if (HeliumCore.uiTick(0f) != 0) dirty = true
         dirty = true
     }
+    private fun refreshTileStatus() {
+        val app = tileApp
+        if (app == null || CarApps.ready.value) { HeliumCore.uiSetText(10, ""); return }
+        val st = CarEngine.step.value
+        HeliumCore.uiSetText(10, "${app.label}: ${st.hint}\t${st.button}")
+    }
     private fun syncTelemetry() {
         val app = context.applicationContext as AmniDriveApp
         val loc = app.tracker.location.value
-        val mph = if (loc != null && loc.hasSpeed()) (loc.speed * 2.23694f).roundToInt().coerceAtLeast(0) else 0
+        val speedKnown = loc != null && loc.hasSpeed()
+        val mph = if (speedKnown && loc != null) (loc.speed * 2.23694f).roundToInt().coerceAtLeast(0) else 0
+        val heading = if (loc != null) headingFilter.update(if (loc.hasBearing()) loc.bearing else null, if (loc.hasSpeed()) loc.speed else null, null) else null
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         @Suppress("DEPRECATION")
         val btOn = runCatching { am != null && (am.isBluetoothA2dpOn || am.isBluetoothScoOn) }.getOrDefault(false)
         val np = MediaSessionBridge.nowPlaying.value
-        val mapOk = runCatching { context.packageManager.getPackageInfo("com.amniscient.map", 0); true }.getOrDefault(false)
+        val mapOk = runCatching { context.packageManager.getPackageInfo(CarEmbed.MAP_PKG, 0); true }.getOrDefault(false)
         val wirelessOn = WirelessAaService.state.value.running
         val ota = OtaUpdater.state.value
-        HeliumCore.uiSetTelemetry(mph, tempF, btOn, np?.playing == true, mapOk, wirelessOn, ota.hasActionableBanner)
+        val tf = tempF
+        HeliumCore.uiSetTelemetry(mph, tf ?: 0, btOn, np?.playing == true, mapOk, wirelessOn, ota.hasActionableBanner)
+        HeliumCore.uiSetLive(MediaSessionBridge.progressPermille(), heading?.roundToInt() ?: -1, tf != null, speedKnown)
         HeliumCore.uiSetText(0, timeFmt.format(Date()))
-        HeliumCore.uiSetText(1, np?.title?.takeIf { it.isNotBlank() } ?: "No Media Active")
-        HeliumCore.uiSetText(2, np?.artist?.takeIf { it.isNotBlank() } ?: "Tap Media App To Play")
-        HeliumCore.uiSetText(3, np?.appLabel?.takeIf { it.isNotBlank() } ?: "BT Audio")
+        HeliumCore.uiSetText(1, np?.title?.takeIf { it.isNotBlank() } ?: "")
+        HeliumCore.uiSetText(2, np?.artist?.takeIf { it.isNotBlank() } ?: "")
+        HeliumCore.uiSetText(3, np?.appLabel?.takeIf { it.isNotBlank() } ?: "")
+        HeliumCore.uiSetText(8, HeliumLive.navLine(loc != null, heading, if (speedKnown) mph else null))
+        HeliumCore.uiSetText(9, if (!mapOk) "Tap to install Amni-Map" else if (!carMode && CarEmbed.carMap.value) "Map is on the car screen" else "Tap to open Amni-Map")
         val otaTxt = when {
             ota.selfUpdateAvailable -> "Drive v${ota.selfRelease?.versionName ?: ""} Ready"
-            ota.bundledMapMissing -> "Install Amni-Map"
-            ota.bundledMapUpdateReady -> "Update Amni-Map"
+            ota.apps.firstOrNull { it.app.id == "amni-map" }?.installed == false -> "Install Amni-Map"
             else -> "Up To Date"
         }
         HeliumCore.uiSetText(4, otaTxt)
@@ -207,7 +382,7 @@ class HeliumDriveView(
         surfaceReady = true
         lastFrameNs = System.nanoTime()
         dirty = true
-        ViewCompat.requestApplyInsets(this)
+        if (!carMode) ViewCompat.requestApplyInsets(this)
         Choreographer.getInstance().postFrameCallback(this)
     }
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -219,12 +394,31 @@ class HeliumDriveView(
             frameBmp?.recycle()
             frameBmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         }
-        ViewCompat.requestApplyInsets(this)
+        if (!carMode) ViewCompat.requestApplyInsets(this)
         dirty = true
     }
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceReady = false
         Choreographer.getInstance().removeFrameCallback(this)
+    }
+    private fun collectHitsAndRects() {
+        val count = HeliumCore.uiGetPref(11).coerceIn(0, 256)
+        val boxes = ArrayList<HitBox>(count)
+        for (i in 0 until count) {
+            val base = 100 + i * 6
+            boxes.add(HitBox(HeliumCore.uiGetPref(base).toFloat(), HeliumCore.uiGetPref(base + 1).toFloat(), HeliumCore.uiGetPref(base + 2).toFloat(), HeliumCore.uiGetPref(base + 3).toFloat(), HeliumCore.uiGetPref(base + 4), HeliumCore.uiGetPref(base + 5)))
+        }
+        hitBoxes = boxes
+        val scr = HeliumCore.uiGetPref(4)
+        val mapR = Rect(HeliumCore.uiGetPref(12), HeliumCore.uiGetPref(13), HeliumCore.uiGetPref(12) + HeliumCore.uiGetPref(14), HeliumCore.uiGetPref(13) + HeliumCore.uiGetPref(15))
+        val medR = Rect(HeliumCore.uiGetPref(16), HeliumCore.uiGetPref(17), HeliumCore.uiGetPref(16) + HeliumCore.uiGetPref(18), HeliumCore.uiGetPref(17) + HeliumCore.uiGetPref(19))
+        val tileR = Rect(HeliumCore.uiGetPref(6), HeliumCore.uiGetPref(7), HeliumCore.uiGetPref(6) + HeliumCore.uiGetPref(8), HeliumCore.uiGetPref(7) + HeliumCore.uiGetPref(9))
+        val pal = paletteFor(activePreset, curTheme.accent, curTheme.highContrast)
+        val snap = LayoutSnapshot(scr, mapR, medR, tileR, pal.isLight, curTheme.basemap, pal.acc, curTheme.tileLayout.mapShape)
+        if (snap != lastSnap) {
+            lastSnap = snap
+            main.post { onLayoutSnapshot?.invoke(snap) }
+        }
     }
     override fun doFrame(frameTimeNanos: Long) {
         if (!surfaceReady) return
@@ -239,15 +433,29 @@ class HeliumDriveView(
                 if (buf != null && bmp != null && HeliumCore.uiRender(buf, renderW, renderH) >= renderW * renderH * 4) {
                     buf.rewind()
                     bmp.copyPixelsFromBuffer(buf)
+                    collectHitsAndRects()
                     val c = holder.lockCanvas()
                     if (c != null) {
-                        try { c.drawBitmap(bmp, 0f, 0f, null) } finally { holder.unlockCanvasAndPost(c) }
+                        try {
+                            c.drawBitmap(bmp, 0f, 0f, null)
+                            if (HeliumCore.uiGetPref(4) == 1) drawAppIcons(c)
+                        } finally { holder.unlockCanvasAndPost(c) }
                     }
                     dirty = false
                 }
             }
         }
         Choreographer.getInstance().postFrameCallback(this)
+    }
+    private fun drawAppIcons(c: Canvas) {
+        val apps = sortedApps
+        hitBoxes.forEach { b ->
+            if (b.kind == 40) {
+                val entry = apps.getOrNull(b.arg) ?: return@forEach
+                val ic = synchronized(iconCache) { iconCache[entry.packageName] } ?: return@forEach
+                if (!ic.isRecycled) c.drawBitmap(ic, null, Rect(b.x.toInt(), b.y.toInt(), (b.x + b.w).toInt(), (b.y + b.h).toInt()), iconPaint)
+            }
+        }
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!initialized || width <= 0 || height <= 0 || renderW <= 0 || renderH <= 0) return true
@@ -279,7 +487,7 @@ class HeliumDriveView(
             1 -> if (!MediaSessionBridge.playPause()) openSystemAudioPanel()
             2 -> MediaSessionBridge.prev()
             3 -> MediaSessionBridge.next()
-            4 -> launchNativeApp(arg)
+            4 -> openApp(arg)
             5 -> openOrInstallAmniMap(context, scope)
             6 -> openSystemAudioPanel()
             7 -> runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -287,13 +495,15 @@ class HeliumDriveView(
             9 -> if (WirelessAaService.state.value.running) WirelessAaService.stop(context) else WirelessAaService.start(context)
             10 -> voicePlay(context) { }
             11 -> scope.launch { OtaUpdater.installPrimaryAction(context) }
-            13 -> runCatching { context.startActivity(Intent(context, com.amni.drive.ui.SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             14 -> { HeliumCore.uiSetText(7, HeliumSettings.tabsText()); HeliumSettings.onShow(context, arg); scope.launch { refreshSettings() } }
-            15 -> scope.launch { HeliumSettings.tap(arg); refreshSettings(); if (HeliumCore.uiGetPref(5) == HeliumSettings.LOOKS_TAB) app.themeStore.theme.first().let { HeliumCore.uiSetPrefs(it.preset.ordinal, layoutToId(it.tileLayout), it.dockPosition.coerceIn(0, 1).also { d -> dockSeed = d }) }; delay(700L); refreshSettings() }
+            15 -> scope.launch { HeliumSettings.tap(arg); refreshSettings(); if (HeliumCore.uiGetPref(5) == HeliumSettings.LOOKS_TAB) applyTheme(app.themeStore.theme.first()); delay(700L); refreshSettings() }
+            16 -> { CarEngine.turnOn(context); refreshTileStatus(); dirty = true }
+            17 -> scope.launch { app.themeStore.setSwapMapMedia(arg != 0) }
+            18 -> scope.launch { app.themeStore.setFocusMode(arg != 0) }
             12 -> {
                 val pIdx = HeliumCore.uiGetPref(0)
                 val lId = HeliumCore.uiGetPref(1)
-                val dMode = HeliumCore.uiGetPref(2).coerceIn(0, 1)
+                val dMode = HeliumCore.uiGetPref(2).coerceIn(0, 2)
                 val onb = HeliumCore.uiGetPref(3) != 0
                 scope.launch {
                     app.themeStore.setPreset(AmniPreset.entries.getOrElse(pIdx) { AmniPreset.AMNI_DARK })
@@ -304,14 +514,27 @@ class HeliumDriveView(
             }
         }
     }
-    private fun launchNativeApp(index: Int) {
+    private fun openApp(index: Int) {
         val entry = sortedApps.getOrNull(index) ?: return
-        if (mediaPkgs.contains(entry.packageName) && entry.packageName != "com.amniscient.map") {
-            runCatching { MediaBrowserHub.wakeAndPlay(context, entry.packageName) }
+        tileApp = entry
+        if (mediaPkgs.contains(entry.packageName) && entry.packageName != CarEmbed.MAP_PKG) runCatching { MediaBrowserHub.wakeAndPlay(context, entry.packageName) }
+        val mode = RealApps.decide(true, entry.packageName == CarEmbed.MAP_PKG, CarApps.ready.value)
+        when (mode) {
+            RealApps.Mode.EMBED -> {
+                if (carMode) CarEmbed.open(context, entry, surfaceDisplayId) else openOrInstallAmniMap(context, scope)
+            }
+            RealApps.Mode.ENGINE -> {
+                HeliumCore.uiSetText(10, "")
+                onTileOpen?.invoke(entry)
+            }
+            else -> {
+                val launch = context.packageManager.getLaunchIntentForPackage(entry.packageName)
+                if (!carMode && launch != null && RealApps.openOnPhone(context, launch)) return
+                refreshTileStatus()
+                if (!carMode) Toast.makeText(context, "${entry.label} needs car app engine", Toast.LENGTH_SHORT).show()
+            }
         }
-        val launch = context.packageManager.getLaunchIntentForPackage(entry.packageName)
-        if (launch != null) runCatching { context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        else Toast.makeText(context, "${entry.label} not launchable", Toast.LENGTH_SHORT).show()
+        dirty = true
     }
     private fun openSystemAudioPanel() {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return

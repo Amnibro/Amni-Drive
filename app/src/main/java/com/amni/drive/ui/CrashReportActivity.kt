@@ -1,227 +1,145 @@
 package com.amni.drive.ui
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
 import com.amni.drive.MainActivity
 import com.amni.drive.diag.CrashReporter
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 class CrashReportActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PATH = "report_path"
         const val EXTRA_CRASH = "is_crash"
         fun openBugReporter(ctx: Context) {
-            val i = Intent(ctx.applicationContext, CrashReportActivity::class.java)
-                .putExtra(EXTRA_CRASH, false)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val i = Intent(ctx.applicationContext, CrashReportActivity::class.java).putExtra(EXTRA_CRASH, false).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { ctx.applicationContext.startActivity(i) }
         }
     }
+    private fun dp(v: Int): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt().coerceAtLeast(1)
+    private fun boxBg(fill: Int, stroke: Int, r: Int = 12) = GradientDrawable().apply { cornerRadius = dp(r).toFloat(); setColor(fill); setStroke(dp(1), stroke) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         val isCrash = intent.getBooleanExtra(EXTRA_CRASH, false)
         val existingPath = intent.getStringExtra(EXTRA_PATH)
-        setContent {
-            AmniDriveTheme(paletteFor(AmniPreset.AMNI_DARK, null)) {
-                val p = LocalAmni.current
-                val scope = rememberCoroutineScope()
-                var note by remember { mutableStateOf("") }
-                var reportFile by remember { mutableStateOf(existingPath?.let(::File)?.takeIf { it.exists() }) }
-                var preview by remember { mutableStateOf("") }
-                var uploaded by remember { mutableStateOf(false) }
-                var busy by remember { mutableStateOf(reportFile == null) }
-                LaunchedEffect(Unit) {
-                    val f = withContext(Dispatchers.IO) {
-                        reportFile ?: CrashReporter.captureReport(applicationContext, if (isCrash) "CRASH" else "BUG_REPORT")
-                    }
-                    reportFile = f
-                    preview = withContext(Dispatchers.IO) { runCatching { f.readText() }.getOrDefault("") }
-                    busy = false
-                    if (isCrash && !CrashReporter.isUploaded(applicationContext, f)) {
-                        val ok = withContext(Dispatchers.IO) {
-                            CrashReporter.uploadGatewaySummary(CrashReporter.buildGatewaySummary("CRASH", null, f))
-                        }
-                        if (ok) {
-                            CrashReporter.markUploaded(applicationContext, f)
-                            uploaded = true
-                        }
-                    } else if (isCrash) {
-                        uploaded = true
-                    }
-                }
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(p.bg).safeScreen()) {
-                val shortWindow = maxHeight < 560.dp
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .then(if (shortWindow) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                        .padding(if (maxWidth < 400.dp) 12.dp else 17.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        if (isCrash) "⚠ AMNI-DRIVE CRASH CAPTURED" else "🐞 REPORT BUG · SCRUBBED SESSION LOG",
-                        color = if (isCrash) p.gold else p.acc,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                    Text(
-                        "Personal data (GPS coordinates, destinations, search queries, emails, phone numbers, MACs, SSIDs & tokens) is stripped before saving or sending to ${CrashReporter.SUPPORT_EMAIL}.",
-                        color = p.soft,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
-                    )
-                    if (uploaded) {
-                        Text(
-                            "✓ Scrubbed crash summary uploaded automatically · tap below to email full log attachment to ${CrashReporter.SUPPORT_EMAIL}",
-                            color = p.acc,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    BasicTextField(
-                        value = note,
-                        onValueChange = { note = it.take(700) },
-                        textStyle = TextStyle(color = p.ink, fontSize = 13.sp),
-                        cursorBrush = SolidColor(p.acc),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 74.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(p.panel2)
-                            .border(1.dp, p.line, RoundedCornerShape(12.dp))
-                            .padding(11.dp),
-                        decorationBox = { inner ->
-                            Box {
-                                if (note.isEmpty()) Text("Optional: what happened? (e.g. plugged into Honda USB, tapped Spotify…)", color = p.dim, fontSize = 12.sp)
-                                inner()
-                            }
-                        }
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (busy) p.panel2 else p.acc)
-                                .clickable(enabled = !busy) {
-                                    scope.launch {
-                                        val finalFile = withContext(Dispatchers.IO) {
-                                            val cur = reportFile
-                                            if (!isCrash && note.isNotBlank()) CrashReporter.captureReport(applicationContext, "BUG_REPORT", note)
-                                            else cur ?: CrashReporter.captureReport(applicationContext, "BUG_REPORT", note)
-                                        }
-                                        withContext(Dispatchers.IO) {
-                                            CrashReporter.uploadGatewaySummary(CrashReporter.buildGatewaySummary(if (isCrash) "CRASH" else "BUG", null, finalFile, note))
-                                        }
-                                        CrashReporter.emailReport(this@CrashReportActivity, finalFile, isCrash, note)
-                                        finish()
-                                    }
-                                }
-                                .padding(vertical = 13.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "✉ SEND TO ANTHONY@AMNI-SCIENT.COM",
-                                color = Color(0xFF05070A),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        if (isCrash) {
-                            Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(p.panel2)
-                                    .border(1.dp, p.acc, RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        CrashReporter.dismissUnsent(applicationContext)
-                                        startActivity(Intent(this@CrashReportActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-                                        finish()
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 13.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("REOPEN", color = p.acc, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        } else {
-                            Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(p.panel2)
-                                    .border(1.dp, p.line, RoundedCornerShape(12.dp))
-                                    .clickable { finish() }
-                                    .padding(horizontal = 14.dp, vertical = 13.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("CLOSE", color = p.soft, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    Text("SCRUBBED LOG PREVIEW", color = p.dim, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                    Box(
-                        (if (shortWindow) Modifier.height(220.dp) else Modifier.weight(1f))
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(p.panel)
-                            .border(1.dp, p.line, RoundedCornerShape(12.dp))
-                            .padding(10.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Text(
-                            if (busy) "Collecting & scrubbing session logs…" else preview.take(9000),
-                            color = p.soft,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.5.sp,
-                            lineHeight = 13.sp
-                        )
-                    }
-                    Spacer(Modifier.height(2.dp))
-                }
-                }
+        val p = paletteFor(AmniPreset.AMNI_DARK, null)
+        var reportFile = existingPath?.let(::File)?.takeIf { it.exists() }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(p.bg) }
+        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; val pad = dp(16); setPadding(pad, pad, pad, pad) }
+        val title = TextView(this).apply {
+            text = if (isCrash) "AMNI-DRIVE CRASH CAPTURED" else "REPORT BUG - SCRUBBED LOG"
+            setTextColor(if (isCrash) p.gold else p.acc)
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setPadding(0, 0, 0, dp(8))
+        }
+        val info = TextView(this).apply {
+            text = "Personal data (GPS, addresses, searches, emails, MACs, SSIDs, tokens) is stripped before saving or sending to ${CrashReporter.SUPPORT_EMAIL}."
+            setTextColor(p.soft)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, 0, 0, dp(10))
+        }
+        val status = TextView(this).apply {
+            setTextColor(p.acc)
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(0, 0, 0, dp(8))
+        }
+        val note = EditText(this).apply {
+            hint = "Optional: what happened?"
+            setHintTextColor(p.dim)
+            setTextColor(p.ink)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            minLines = 3
+            gravity = Gravity.TOP or Gravity.START
+            background = boxBg(p.panel2, p.line)
+            val pad = dp(10)
+            setPadding(pad, pad, pad, pad)
+        }
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, dp(10)) }
+        val sendBtn = TextView(this).apply {
+            text = "SEND TO ${CrashReporter.SUPPORT_EMAIL.uppercase()}"
+            setTextColor(p.onAcc)
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            gravity = Gravity.CENTER
+            background = boxBg(p.acc, p.acc)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            isEnabled = false
+        }
+        val closeBtn = TextView(this).apply {
+            text = if (isCrash) "REOPEN" else "CLOSE"
+            setTextColor(if (isCrash) p.acc else p.soft)
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            gravity = Gravity.CENTER
+            background = boxBg(p.panel2, if (isCrash) p.acc else p.line)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setOnClickListener {
+                if (isCrash) { CrashReporter.dismissUnsent(applicationContext); startActivity(Intent(this@CrashReportActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) }
+                finish()
             }
+        }
+        btnRow.addView(sendBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        btnRow.addView(closeBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+        val preview = TextView(this).apply {
+            text = "Collecting and scrubbing session logs..."
+            setTextColor(p.soft)
+            typeface = Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            background = boxBg(p.panel, p.line)
+            val pad = dp(10)
+            setPadding(pad, pad, pad, pad)
+        }
+        inner.addView(title)
+        inner.addView(info)
+        inner.addView(status)
+        inner.addView(note, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        inner.addView(btnRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        inner.addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val scroll = ScrollView(this).apply { addView(inner) }
+        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, ins ->
+            val sys = ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+            ins
+        }
+        setContentView(root)
+        sendBtn.setOnClickListener {
+            sendBtn.isEnabled = false
+            val txt = note.text?.toString().orEmpty().take(700)
+            lifecycleScope.launch {
+                val f = withContext(Dispatchers.IO) { if (!isCrash && txt.isNotBlank()) CrashReporter.captureReport(applicationContext, "BUG_REPORT", txt) else reportFile ?: CrashReporter.captureReport(applicationContext, "BUG_REPORT", txt) }
+                withContext(Dispatchers.IO) { CrashReporter.uploadGatewaySummary(CrashReporter.buildGatewaySummary(if (isCrash) "CRASH" else "BUG", null, f, txt)) }
+                CrashReporter.emailReport(this@CrashReportActivity, f, isCrash, txt)
+                finish()
+            }
+        }
+        lifecycleScope.launch {
+            val f = withContext(Dispatchers.IO) { reportFile ?: CrashReporter.captureReport(applicationContext, if (isCrash) "CRASH" else "BUG_REPORT") }
+            reportFile = f
+            preview.text = withContext(Dispatchers.IO) { runCatching { f.readText().take(9000) }.getOrDefault("") }
+            sendBtn.isEnabled = true
+            if (isCrash && !CrashReporter.isUploaded(applicationContext, f)) {
+                val ok = withContext(Dispatchers.IO) { CrashReporter.uploadGatewaySummary(CrashReporter.buildGatewaySummary("CRASH", null, f)) }
+                if (ok) { CrashReporter.markUploaded(applicationContext, f); status.text = "Scrubbed summary uploaded automatically." }
+            } else if (isCrash) status.text = "Scrubbed summary already uploaded."
         }
     }
 }

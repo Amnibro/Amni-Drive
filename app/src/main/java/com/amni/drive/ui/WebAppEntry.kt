@@ -1,0 +1,72 @@
+package com.amni.drive.ui
+import android.content.Context
+import android.content.Intent
+import com.amni.drive.launcher.CarEmbed
+import com.amni.drive.media.MediaBrowserHub
+import com.amni.drive.media.MediaSessionBridge
+import com.amni.drive.update.OtaUpdater
+import com.amni.drive.voice.VoiceSearch
+import java.net.URLEncoder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+data class WebAppEntry(val id: String, val label: String, val emoji: String, val url: String, val pkgHint: String = "", val desktop: Boolean = false) {
+    fun buildSearchUrl(query: String): String {
+        val enc = URLEncoder.encode(query.trim(), "UTF-8")
+        return when (id) {
+            "youtube" -> "https://m.youtube.com/results?search_query=$enc"
+            "ytmusic" -> "https://music.youtube.com/search?q=$enc"
+            "spotify" -> "https://open.spotify.com/search/$enc"
+            "netflix" -> "https://www.netflix.com/search?q=$enc"
+            "twitch" -> "https://m.twitch.tv/search?term=$enc"
+            "soundcloud" -> "https://m.soundcloud.com/search?q=$enc"
+            "ace" -> "https://www.acehardware.com/search?query=$enc"
+            else -> "https://www.google.com/search?q=$enc"
+        }
+    }
+    companion object {
+        val CATALOG = listOf(
+            WebAppEntry("youtube", "YouTube", "▶", "https://m.youtube.com", "youtube"),
+            WebAppEntry("ytmusic", "YT Music", "♪", "https://music.youtube.com", "youtube.music"),
+            WebAppEntry("spotify", "Spotify Web", "♫", "https://open.spotify.com", "spotify"),
+            WebAppEntry("netflix", "Netflix", "▶", "https://www.netflix.com/browse", "netflix", desktop = true),
+            WebAppEntry("twitch", "Twitch", "▶", "https://m.twitch.tv", "twitch"),
+            WebAppEntry("plex", "Plex", "▶", "https://app.plex.tv/desktop", "plex"),
+            WebAppEntry("soundcloud", "SoundCloud", "♪", "https://m.soundcloud.com", "soundcloud"),
+            WebAppEntry("radio", "Radio Garden", "♪", "https://radio.garden", "radio"),
+            WebAppEntry("amni-weather", "Amni-Weather", "☀", "https://amni-scient.com/weather/", "weather"),
+            WebAppEntry("amni-chat", "Amni-Chat Web", "●", "https://chat.amni-scient.com", "amniscient.chat"),
+            WebAppEntry("amni-learn", "Amni-Learn", "★", "https://amni-scient.com/learn/", "amnilearn"),
+            WebAppEntry("ace", "Ace Hardware", "★", "https://www.acehardware.com", "acehardware"),
+            WebAppEntry("google", "Web Search", "◎", "https://www.google.com", "chrome")
+        )
+        fun matchPackage(pkg: String): WebAppEntry? {
+            val low = pkg.lowercase()
+            return CATALOG.firstOrNull { it.pkgHint.isNotBlank() && low.contains(it.pkgHint) }
+        }
+    }
+}
+fun openOrInstallAmniMap(ctx: Context, scope: CoroutineScope) {
+    val launch = ctx.packageManager.getLaunchIntentForPackage(CarEmbed.MAP_PKG)
+    if (launch != null) { runCatching { ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }; return }
+    val entry = OtaUpdater.state.value.apps.firstOrNull { it.app.id == "amni-map" }?.app ?: OtaUpdater.FALLBACK_CATALOG.first()
+    scope.launch(Dispatchers.IO) { OtaUpdater.downloadAndInstall(ctx, entry.id, "${entry.name} ${entry.versionName}", entry.downloadUrl, entry.sha256) }
+}
+fun voicePlay(ctx: Context, onState: (String) -> Unit) {
+    VoiceSearch.listen(ctx, onState = onState) { spoken ->
+        val q = spoken?.trim().orEmpty()
+        if (q.isEmpty()) return@listen
+        val low = q.lowercase()
+        val nav = low.startsWith("navigate to ") || low.startsWith("directions to ") || low.startsWith("go to ") || low.startsWith("drive to ")
+        if (nav) {
+            val dst = q.substringAfter(" to ", q).trim()
+            if (dst.isNotEmpty()) CarEmbed.sendQuery(dst, submit = true, autoGo = true)
+            onState("Routing to $dst")
+            return@listen
+        }
+        val song = if (low.startsWith("play ")) q.drop(5).trim() else q
+        val pkg = MediaSessionBridge.nowPlaying.value?.pkg ?: MediaBrowserHub.discoverInstalledAudioPackages(ctx).firstOrNull() ?: "com.spotify.music"
+        if (!MediaSessionBridge.playSearch(pkg, song)) MediaBrowserHub.wakeAndPlay(ctx, pkg, song)
+        onState("Playing $song")
+    }
+}

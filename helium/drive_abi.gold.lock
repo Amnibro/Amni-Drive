@@ -1,4 +1,4 @@
-=== 30fa35e901696d8e
+=== -7f500b71e5a4d8b8
 import look;
 import layout;
 import aap;
@@ -7,6 +7,7 @@ import scrub;
 import drum3d;
 import cockpit_render;
 import drive_ui;
+import drive_logic;
 import ffi;
 export fn he_drive_gate(drive_state i32, gate_on i32, passenger i32, category i32) i32 {
 	resolve_gate(drive_state, gate_on != 0, passenger != 0, category)
@@ -66,9 +67,9 @@ export fn he_drive_type_metric(screen_w f32, screen_h f32, user_scale f32, slot 
 	};
 	metric
 }
-export fn he_drive_cockpit_valid(screen_w f32, screen_h f32, user_scale f32, layout_id i32, dock_mode i32, swap_flag i32) int {
+export fn he_drive_cockpit_valid(screen_w f32, screen_h f32, user_scale f32, layout_id i32, dock_mode i32, swap i32) int {
 	let ts = car_type_scale(screen_w, screen_h, user_scale);
-	let plan = compute_cockpit(screen_w, screen_h, ts.min_hit_px, ts.gutter_px, ts.pad_px, layout_id, dock_mode, swap_flag != 0);
+	let plan = compute_cockpit(screen_w, screen_h, ts.min_hit_px, ts.gutter_px, ts.pad_px, layout_id, dock_mode, swap != 0);
 	validate_cockpit(plan)
 }
 export fn he_drive_scrub_buf(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
@@ -119,6 +120,10 @@ export fn he_drive_ui_set_telemetry(speed_mph i32, temp_f i32, bt_on i32, playin
 	ui_set_telemetry(speed_mph, temp_f, bt_on, playing, map_ok, wireless_on, ota_avail);
 	1
 }
+export fn he_drive_ui_set_live(progress_permille i32, bearing_deg i32, flags i32) i32 {
+	ui_set_live(progress_permille, bearing_deg, flags);
+	1
+}
 export fn he_drive_ui_set_text(slot i32, ptr uint, len i32) i32 {
 	let data = ffi::bytes(ptr, len);
 	ui_set_text(slot, data[..]);
@@ -144,6 +149,127 @@ export fn he_drive_ui_get_pref(slot i32) i32 {
 export fn he_drive_ui_set_prefs(preset_idx i32, layout_id i32, dock_mode i32) i32 {
 	ui_set_prefs(preset_idx, layout_id, dock_mode);
 	1
+}
+export fn he_drive_norm_deg(deg f32) f32 {
+	norm_deg(deg)
+}
+export fn he_drive_angle_delta(from_deg f32, to_deg f32) f32 {
+	angle_delta(from_deg, to_deg)
+}
+export fn he_drive_cardinal_idx(deg f32) i32 {
+	cardinal_idx(deg)
+}
+export fn he_drive_heading_step(flags_in i32, held f32, bearing f32, speed f32, compass f32, enter f32, exit f32, gain f32, jump f32, out_ptr uint) i32 {
+	let res = heading_step(flags_in & 1, (flags_in >> 1) & 1, (flags_in >> 2) & 1, (flags_in >> 3) & 1, (flags_in >> 4) & 1, (flags_in >> 5) & 1, held, bearing, speed, compass, enter, exit, gain, jump);
+	var out f32[1] = [res.held];
+	ffi::write(out_ptr, bytes_of(out));
+	res.has_held | (res.from_gps << 1) | (res.trusted << 2)
+}
+export fn he_drive_map_embed_overlaps(w_px i32, h_px i32, dpi i32) i32 {
+	map_embed_overlaps(w_px, h_px, dpi)
+}
+export fn he_drive_map_embed_dpi(w_px i32, h_px i32, device_dpi i32) i32 {
+	map_embed_dpi(w_px, h_px, device_dpi)
+}
+export fn he_drive_phone_tile_dpi(w i32, h i32) i32 {
+	phone_tile_dpi(w, h)
+}
+export fn he_drive_map_pane_state(has_map i32, drawn i32, on_car i32, stuck i32) i32 {
+	map_pane_state(has_map, drawn, on_car, stuck)
+}
+export fn he_drive_real_app_mode(installed i32, embed_capable i32, engine_ready i32) i32 {
+	real_app_mode(installed, embed_capable, engine_ready)
+}
+export fn he_drive_narration_route(car_audio i32, types_ptr uint, count i32) i32 {
+	var types i32[>..] = [];
+	if count > 0 && types_ptr != 0 {
+		let cnt = count as int;
+		let raw = ffi::bytes(types_ptr, cnt * 4);
+		for i in cnt {
+			let k = i * 4;
+			let v u32 = (raw[k] as u32) | ((raw[k + 1] as u32) << 8) | ((raw[k + 2] as u32) << 16) | ((raw[k + 3] as u32) << 24);
+			types.push(v as! i32);
+		}
+	}
+	narration_route(car_audio, types[..])
+}
+export fn he_drive_narration_verdict(enabled i32, phone_ui i32, car_session i32, route i32, ringer_mode i32) i32 {
+	narration_verdict(enabled, phone_ui, car_session, route, ringer_mode)
+}
+export fn he_drive_narration_focus_granted(result i32) i32 {
+	narration_focus_granted(result)
+}
+export fn he_drive_narration_stop_on_focus(change i32) i32 {
+	narration_stop_on_focus(change)
+}
+export fn he_drive_auto_launch_allows(trigger i32, on_car i32, on_any_charger i32, on_chosen_bt i32, has_car_mac i32, mac_matches i32, bt_class i32) i32 {
+	auto_launch_allows(trigger, on_car, on_any_charger, on_chosen_bt, has_car_mac, mac_matches, bt_class)
+}
+export fn he_drive_is_car_accessory(mfr_ptr uint, mfr_len i32, model_ptr uint, model_len i32) i32 {
+	let mfr = ffi::bytes(mfr_ptr, mfr_len);
+	let model = ffi::bytes(model_ptr, model_len);
+	is_car_accessory(mfr[..], model[..])
+}
+export fn he_drive_motion_step(cur_state i32, moving_cnt i32, stopped_cnt i32, flags i32, moving_samples i32, stopped_samples i32, speed_mps f32, acc_mps f32, moving_thresh f32, max_acc f32) i32 {
+	motion_step(cur_state, moving_cnt, stopped_cnt, flags & 1, (flags >> 1) & 1, (flags >> 2) & 1, moving_samples, stopped_samples, speed_mps, acc_mps, moving_thresh, max_acc)
+}
+export fn he_drive_classify_app(pkg_ptr uint, pkg_len i32, sys_cat i32) i32 {
+	let pkg = ffi::bytes(pkg_ptr, pkg_len);
+	classify_app(pkg[..], sys_cat)
+}
+export fn he_drive_lon_to_tile_x(lon real, z i32) real {
+	lon_to_tile_x(lon, z)
+}
+export fn he_drive_lat_to_tile_y(lat real, z i32) real {
+	lat_to_tile_y(lat, z)
+}
+export fn he_drive_tile_x_to_lon(x real, z i32) real {
+	tile_x_to_lon(x, z)
+}
+export fn he_drive_tile_y_to_lat(y real, z i32) real {
+	tile_y_to_lat(y, z)
+}
+export fn he_drive_turn_stage(dist_m real) i32 {
+	turn_stage(dist_m)
+}
+export fn he_drive_turn_arrow_id(type_ptr uint, type_len i32, mod_ptr uint, mod_len i32) i32 {
+	let st = ffi::bytes(type_ptr, type_len);
+	let md = ffi::bytes(mod_ptr, mod_len);
+	turn_arrow_id(st[..], md[..])
+}
+export fn he_drive_point_to_seg_dist_m(ax real, ay real, bx real, by real) real {
+	point_to_seg_dist_m(ax, ay, bx, by)
+}
+export fn he_drive_sanitize_name(in_ptr uint, in_len i32, max_len i32, out_ptr uint, out_cap i32) i32 {
+	let input = ffi::bytes(in_ptr, in_len);
+	let clean = sanitize_name(input[..], max_len);
+	let n = min(clean.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, clean[..n]);
+	n as i32
+}
+export fn he_drive_dial_wrap(d f32, n i32) f32 {
+	dial_wrap(d, n)
+}
+export fn he_drive_media_progress_permille(pos_ms int, dur_ms int, elapsed_ms int, speed f32, playing i32) i32 {
+	media_progress_permille(pos_ms, dur_ms, elapsed_ms, speed, playing)
+}
+export fn he_drive_ui_set_flags(swap_map_media i32, focus_mode i32, dock_mask i32, high_contrast i32, custom_acc i32, embed_flags i32) i32 {
+	ui_set_flags(swap_map_media, focus_mode, dock_mask, high_contrast, custom_acc, embed_flags);
+	1
+}
+export fn he_drive_cockpit_valid_ex(screen_w f32, screen_h f32, user_scale f32, layout_id i32, dock_mode i32, swap i32, focus_mode i32, dock_mask i32) int {
+	let ts = car_type_scale(screen_w, screen_h, user_scale);
+	let plan = compute_cockpit_ex(screen_w, screen_h, ts.min_hit_px, ts.gutter_px, ts.pad_px, layout_id, dock_mode, swap != 0, focus_mode != 0, dock_mask);
+	validate_cockpit(plan)
+}
+export fn he_drive_auto_night_mode(source i32, car_night i32, has_car_night i32, has_lux i32, cur_dark i32, lux f32) i32 {
+	auto_night_mode(source, car_night, has_car_night, has_lux, cur_dark, lux)
+}
+export fn he_drive_car_dpi(width i32, height i32, width_margin i32, height_margin i32) i32 {
+	car_dpi(width, height, width_margin, height_margin)
+}
+export fn he_drive_auto_mute_action(connected i32, speakers i32, bt_a2dp i32, enabled i32, cur_vol i32, saved_vol i32) i32 {
+	auto_mute_action(connected, speakers, bt_a2dp, enabled, cur_vol, saved_vol)
 }
 fn main() {
 }

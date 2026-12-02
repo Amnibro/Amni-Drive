@@ -62,6 +62,6 @@ if [ "${UPLOAD:-0}" = "1" ]; then
   if "$GH" release view "v${VER_NAME}" --repo Amnibro/Amni-Drive >/dev/null 2>&1; then
     "$GH" release upload "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --clobber
   else
-    "$GH" release create "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --title "Amni-Drive v${VER_NAME} (build ${VER_CODE})" --latest --notes "Signed release APK, Amni-Map Car Edition, and Car Suite Pack ZIP. Verified SHA-256 checksums are published at https://amni-scient.com/drive/android-latest.json"
+    "$GH" release create "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --title "Amni-Drive v${VER_NAME} (build ${VER_CODE})" --latest --notes "Pure Gold+Helium engine rewrite (Compose, MapLibre, androidx.car.app, and bundled Amni-Map APK removed for massive APK & RAM savings). Includes auto Light/Dark mode (Car sensor or Phone light sensor), Focus Mode to hide the dock, customizable dock buttons with 1-tap Swap Map/Media (fixed in Map-Hero and all split layouts), auto-mute phone media volume on USB car audio connect, Shield/Gate clutter removed, and Amni-Map drag freeze fixed. Verified SHA-256 checksums: https://amni-scient.com/drive/android-latest.json"
   fi
 fi

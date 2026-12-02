@@ -1,4 +1,5 @@
 package com.amni.drive.gate
+import com.amni.drive.diag.PerfCounters
 data class GateInput(
     val category: AppCategory,
     val policy: GatePolicy,
@@ -7,5 +8,8 @@ data class GateInput(
     val passengerConfirmed: Boolean
 )
 object GateManager {
-    fun decide(i: GateInput): GateDecision = GateDecision(true, false, false, "no locks")
+    fun decide(i: GateInput): GateDecision {
+        PerfCounters.geoGate.incrementAndGet()
+        return GateDecision(true, false, false, "no locks")
+    }
 }

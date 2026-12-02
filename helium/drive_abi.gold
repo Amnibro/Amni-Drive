@@ -3,7 +3,7 @@ use ffi
 use amni-drive
 into drive_abi.amni
 lang amni
-C-ABI shared library exports for Amni-Drive's Helium + Gold native core (`libamni_drive_he.so` on Android NDK). Imports `look`, `layout`, `aap`, `gate`, `scrub`, `drum3d`, `cockpit_render`, and `drive_ui`.
+C-ABI shared library exports for Amni-Drive's Helium + Gold native core (`libamni_drive_he.so` on Android NDK). Imports `look`, `layout`, `aap`, `gate`, `scrub`, `drum3d`, `cockpit_render`, `drive_ui`, and `drive_logic`.
 Exported function `he_drive_gate` takes `drive_state`, `gate_on`, `passenger`, and `category` as 32-bit integers and returns `gate::resolve_gate` with `gate_on` nonzero and `passenger` nonzero as a 32-bit integer.
 Exported function `he_drive_haversine` takes `lat1`, `lon1`, `lat2`, and `lon2` as 64-bit floats and returns `gate::haversine_meters` as a 64-bit float.
 Exported function `he_drive_bearing` takes `lat1`, `lon1`, `lat2`, and `lon2` as 64-bit floats and returns `gate::bearing_deg` as a 32-bit float.
@@ -18,6 +18,7 @@ Exported function `he_drive_drum_step` takes `angle_deg`, `vel_deg`, and `dt` as
 Exported function `he_drive_ui_init` takes `preset_idx`, `layout_id`, `dock_mode`, and `onboarded` as 32-bit integers, calls `drive_ui::ui_init`, and returns 1 as a 32-bit integer.
 Exported function `he_drive_ui_set_insets` takes `top` and `bottom` as 32-bit integers, calls `drive_ui::ui_set_insets`, and returns 1 as a 32-bit integer.
 Exported function `he_drive_ui_set_telemetry` takes `speed_mph`, `temp_f`, `bt_on`, `playing`, `map_ok`, `wireless_on`, and `ota_avail` as 32-bit integers, calls `drive_ui::ui_set_telemetry`, and returns 1 as a 32-bit integer.
+Exported function `he_drive_ui_set_live` takes `progress_permille`, `bearing_deg`, and `flags` as 32-bit integers, calls `drive_ui::ui_set_live`, and returns 1 as a 32-bit integer.
 Exported function `he_drive_ui_set_text` takes `slot` as a 32-bit integer, `ptr` as an unsigned integer address, and `len` as a 32-bit integer, calls `drive_ui::ui_set_text` on `ffi::bytes`, and returns 1 as a 32-bit integer.
 Exported function `he_drive_ui_touch` takes `action` as a 32-bit integer and `x`, `y`, `w`, and `h` as 32-bit floats, returning `drive_ui::ui_touch`.
 Exported function `he_drive_ui_tick` takes `dt` as a 32-bit float and returns `drive_ui::ui_tick`.
@@ -25,4 +26,36 @@ Exported function `he_drive_ui_render` takes `out_ptr` as an unsigned integer ad
 Exported function `he_drive_ui_poll_action` takes no arguments and returns `drive_ui::ui_poll_action` as a 32-bit integer.
 Exported function `he_drive_ui_get_pref` takes `slot` as a 32-bit integer and returns `drive_ui::ui_get_pref` as a 32-bit integer.
 Exported function `he_drive_ui_set_prefs` takes `preset_idx`, `layout_id`, and `dock_mode` as 32-bit integers, calls `drive_ui::ui_set_prefs`, and returns 1 as a 32-bit integer.
+Exported function `he_drive_norm_deg` takes `deg` as a 32-bit float and returns `drive_logic::norm_deg`.
+Exported function `he_drive_angle_delta` takes `from_deg` and `to_deg` as 32-bit floats and returns `drive_logic::angle_delta`.
+Exported function `he_drive_cardinal_idx` takes `deg` as a 32-bit float and returns `drive_logic::cardinal_idx`.
+Exported function `he_drive_heading_step` takes `flags_in` as a 32-bit integer (bit 0 `has_held`, bit 1 `from_gps`, bit 2 `trusted`, bit 3 `has_bearing`, bit 4 `has_speed`, bit 5 `has_compass`), `held`, `bearing`, `speed`, `compass`, `enter`, `exit`, `gain`, and `jump` as 32-bit floats, and `out_ptr` as an unsigned integer address pointing to 4 bytes. Call `drive_logic::heading_step`, write `res.held` as 4 little-endian bytes to `out_ptr` via `ffi::write`, and return `res.has_held | (res.from_gps << 1) | (res.trusted << 2)` as a 32-bit integer.
+Exported function `he_drive_map_embed_overlaps` takes `w_px`, `h_px`, and `dpi` as 32-bit integers and returns `drive_logic::map_embed_overlaps`.
+Exported function `he_drive_map_embed_dpi` takes `w_px`, `h_px`, and `device_dpi` as 32-bit integers and returns `drive_logic::map_embed_dpi`.
+Exported function `he_drive_phone_tile_dpi` takes `w` and `h` as 32-bit integers and returns `drive_logic::phone_tile_dpi`.
+Exported function `he_drive_map_pane_state` takes `has_map`, `drawn`, `on_car`, and `stuck` as 32-bit integers and returns `drive_logic::map_pane_state`.
+Exported function `he_drive_real_app_mode` takes `installed`, `embed_capable`, and `engine_ready` as 32-bit integers and returns `drive_logic::real_app_mode`.
+Exported function `he_drive_narration_route` takes `car_audio` as a 32-bit integer, `types_ptr` as an unsigned integer address, and `count` as a 32-bit integer. Read `count` little-endian 32-bit integers from `ffi::bytes(types_ptr, count * 4)` when `count` is positive and `types_ptr` is nonzero into a growable array of 32-bit integers, and return `drive_logic::narration_route`.
+Exported function `he_drive_narration_verdict` takes `enabled`, `phone_ui`, `car_session`, `route`, and `ringer_mode` as 32-bit integers and returns `drive_logic::narration_verdict`.
+Exported function `he_drive_narration_focus_granted` takes `result` as a 32-bit integer and returns `drive_logic::narration_focus_granted`.
+Exported function `he_drive_narration_stop_on_focus` takes `change` as a 32-bit integer and returns `drive_logic::narration_stop_on_focus`.
+Exported function `he_drive_auto_launch_allows` takes `trigger`, `on_car`, `on_any_charger`, `on_chosen_bt`, `has_car_mac`, `mac_matches`, and `bt_class` as 32-bit integers and returns `drive_logic::auto_launch_allows`.
+Exported function `he_drive_is_car_accessory` takes `mfr_ptr` as an unsigned integer address, `mfr_len` as a 32-bit integer, `model_ptr` as an unsigned integer address, and `model_len` as a 32-bit integer, returning `drive_logic::is_car_accessory` on `ffi::bytes` slices.
+Exported function `he_drive_motion_step` takes `cur_state`, `moving_cnt`, `stopped_cnt`, `flags` (bit 0 `gear_parked`, bit 1 `has_speed`, bit 2 `has_acc`), `moving_samples`, and `stopped_samples` as 32-bit integers, plus `speed_mps`, `acc_mps`, `moving_thresh`, and `max_acc` as 32-bit floats, returning `drive_logic::motion_step`.
+Exported function `he_drive_classify_app` takes `pkg_ptr` as an unsigned integer address and `pkg_len` and `sys_cat` as 32-bit integers, returning `drive_logic::classify_app` on `ffi::bytes`.
+Exported function `he_drive_lon_to_tile_x` takes `lon` as a 64-bit float and `z` as a 32-bit integer and returns `drive_logic::lon_to_tile_x`.
+Exported function `he_drive_lat_to_tile_y` takes `lat` as a 64-bit float and `z` as a 32-bit integer and returns `drive_logic::lat_to_tile_y`.
+Exported function `he_drive_tile_x_to_lon` takes `x` as a 64-bit float and `z` as a 32-bit integer and returns `drive_logic::tile_x_to_lon`.
+Exported function `he_drive_tile_y_to_lat` takes `y` as a 64-bit float and `z` as a 32-bit integer and returns `drive_logic::tile_y_to_lat`.
+Exported function `he_drive_turn_stage` takes `dist_m` as a 64-bit float and returns `drive_logic::turn_stage`.
+Exported function `he_drive_turn_arrow_id` takes `type_ptr` as an unsigned integer address, `type_len` as a 32-bit integer, `mod_ptr` as an unsigned integer address, and `mod_len` as a 32-bit integer, returning `drive_logic::turn_arrow_id` on `ffi::bytes` slices.
+Exported function `he_drive_point_to_seg_dist_m` takes `ax`, `ay`, `bx`, and `by` as 64-bit floats and returns `drive_logic::point_to_seg_dist_m`.
+Exported function `he_drive_sanitize_name` takes `in_ptr` as an unsigned integer address, `in_len` and `max_len` as 32-bit integers, `out_ptr` as an unsigned integer address, and `out_cap` as a 32-bit integer, calls `drive_logic::sanitize_name` on `ffi::bytes`, writes up to `out_cap` bytes via `ffi::write`, and returns written byte count as a 32-bit integer.
+Exported function `he_drive_dial_wrap` takes `d` as a 32-bit float and `n` as a 32-bit integer and returns `drive_logic::dial_wrap`.
+Exported function `he_drive_media_progress_permille` takes `pos_ms`, `dur_ms`, and `elapsed_ms` as 64-bit integers, `speed` as a 32-bit float, and `playing` as a 32-bit integer, returning `drive_logic::media_progress_permille`.
+Exported function `he_drive_ui_set_flags` takes `swap_map_media`, `focus_mode`, `dock_mask`, `high_contrast`, `custom_acc`, and `embed_flags` as 32-bit integers, calls `drive_ui::ui_set_flags`, and returns 1 as a 32-bit integer.
+Exported function `he_drive_cockpit_valid_ex` takes `screen_w`, `screen_h`, and `user_scale` as 32-bit floats and `layout_id`, `dock_mode`, `swap`, `focus_mode`, and `dock_mask` as 32-bit integers, returning `layout::validate_cockpit` of `layout::compute_cockpit_ex` with `swap` nonzero and `focus_mode` nonzero.
+Exported function `he_drive_auto_night_mode` takes `source`, `car_night`, `has_car_night`, `has_lux`, and `cur_dark` as 32-bit integers and `lux` as a 32-bit float, returning `drive_logic::auto_night_mode`.
+Exported function `he_drive_car_dpi` takes `width`, `height`, `width_margin`, and `height_margin` as 32-bit integers, returning `drive_logic::car_dpi`.
+Exported function `he_drive_auto_mute_action` takes `connected`, `speakers`, `bt_a2dp`, `enabled`, `cur_vol`, and `saved_vol` as 32-bit integers, returning `drive_logic::auto_mute_action`.
 Function `main` does nothing.

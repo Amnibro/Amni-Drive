@@ -105,6 +105,7 @@ object AaAudioStreamer {
     val armed: StateFlow<Boolean> = _armed
     private val _streaming = MutableStateFlow(false)
     val streaming: StateFlow<Boolean> = _streaming
+    val carAudio: Boolean get() = _streaming.value || (_armed.value && sinkRef.get() != null)
     private val projectionRef = AtomicReference<MediaProjection?>(null)
     private val sinkRef = AtomicReference<Sink?>(null)
     private val workerRunning = AtomicBoolean(false)
@@ -119,17 +120,20 @@ object AaAudioStreamer {
         } else if (proj == null) {
             stopWorker()
         }
+        PhoneAudioMute.sync()
     }
 
     fun attachSink(sink: Sink) {
         sinkRef.set(sink)
         if (projectionRef.get() != null) ensureWorker()
+        PhoneAudioMute.sync()
     }
 
     fun detachSink(sink: Sink) {
         if (sinkRef.compareAndSet(sink, null)) {
             stopWorker()
         }
+        PhoneAudioMute.sync()
     }
 
     fun stopAll(ctx: Context? = null) {

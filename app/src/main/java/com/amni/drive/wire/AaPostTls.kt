@@ -37,6 +37,8 @@ object AaPostTls {
     const val MEDIA_STOP = 0x8002
     const val MEDIA_CONFIG = 0x8003
     const val MEDIA_ACK = 0x8004
+    const val MIC_REQUEST = 0x8005
+    const val MIC_RESPONSE = 0x8006
     const val MEDIA_VIDEO_FOCUS_REQUEST = 0x8007
     const val MEDIA_VIDEO_FOCUS_NOTIFICATION = 0x8008
     const val MEDIA_UI_CONFIG_REQUEST = 0x8009
@@ -960,9 +962,11 @@ object AaPostTls {
         var btCh = -1
         var mediaAudioCh = -1
         var speechAudioCh = -1
+        var micCh = -1
         var mediaAudioCodec = CODEC_PCM
         var speechAudioCodec = CODEC_PCM
         var mediaAudioSpec = AudioSpec(48_000, 16, 2)
+        var micSpec = AudioSpec(16_000, 16, 1)
         var sensorTypes = emptyList<Int>()
         var rxFrames = 0
         var sdSent = 0
@@ -1156,6 +1160,8 @@ object AaPostTls {
             )
             audioSinkHandle = sink
             AaAudioStreamer.attachSink(sink)
+            CarSession.speakers = true
+            PhoneAudioMute.sync()
             log("POST-TLS audio sink armed ch=$chId codec=$codecType ${spec.sampleRate}Hz/${spec.bits}b/${spec.channels}ch")
         }
 
@@ -1169,6 +1175,9 @@ object AaPostTls {
                 engine = eng
                 notes.append("proj-ok;")
                 log("POST-TLS projection started ${videoSpec.width}x${videoSpec.height} ch=$videoCh")
+                CarSession.live.value = true
+                CarSession.selfCheck()
+                PhoneAudioMute.sync()
                 codecConfigBytes.get()?.let { cfg ->
                     txEncrypted(videoCh, MEDIA_CODEC_CONFIG, cfg, control = false, tag = "CodecConfig-resend")
                 }
@@ -1284,6 +1293,13 @@ object AaPostTls {
                             log("POST-TLS speechAudioCh=$speechAudioCh codec=$speechAudioCodec")
                             openChannel(speechAudioCh, "audio-speech")
                         }
+                        val mic = chans.firstOrNull { it.kind == "avin" }
+                        if (mic != null) {
+                            micCh = mic.id
+                            micSpec = mic.audioSpec ?: AudioSpec(16_000, 16, 1)
+                            log("POST-TLS micCh=$micCh spec=${micSpec.sampleRate}Hz/${micSpec.channels}ch")
+                            openChannel(micCh, "avin")
+                        }
                     }
                     MSG_PING_REQUEST -> txEncrypted(CH_CONTROL, MSG_PING_RESPONSE, body, control = false, tag = "PingResponse", quiet = true)
                     MSG_PING_RESPONSE -> { /* keepalive confirmed */ }
@@ -1312,7 +1328,6 @@ object AaPostTls {
                 return
             }
 
-            // Channel-level control messages (ChannelOpenResponse, ChannelClose)
             when (msgId) {
                 MSG_CHANNEL_OPEN_RESPONSE -> {
                     val st = parseStatus(body)
@@ -1332,6 +1347,9 @@ object AaPostTls {
                             }
                             mediaAudioCh -> txEncrypted(mediaAudioCh, MEDIA_SETUP, AaPb.u32(1, mediaAudioCodec), control = false, tag = "MediaAudioSetup")
                             speechAudioCh -> txEncrypted(speechAudioCh, MEDIA_SETUP, AaPb.u32(1, speechAudioCodec), control = false, tag = "SpeechAudioSetup")
+                            micCh -> CarMic.attach(micSpec.sampleRate, micSpec.channels) { open ->
+                                txEncrypted(micCh, MIC_REQUEST, AaPb.cat(AaPb.bool(1, open), AaPb.bool(2, false), AaPb.bool(3, false), AaPb.u32(4, 1)), control = false, tag = "MicReq-$open")
+                            }
                         }
                     }
                     return
@@ -1469,6 +1487,9 @@ object AaPostTls {
                 speechAudioCh -> {
                     if (msgId == MEDIA_CONFIG) notes.append("scfg-ok;")
                 }
+                micCh -> {
+                    CarMic.payload(msgId, body)?.let { CarMic.onPcm(it) }
+                }
 
                 sensorCh -> when (msgId) {
                     SENSOR_START_RESPONSE -> notes.append("sens-ok;")
@@ -1500,6 +1521,7 @@ object AaPostTls {
                     }
                     parseTouchReport(body)?.let { (act, ptrs, idx) ->
                         touchCounter.incrementAndGet()
+                        val meAction = mapTouchAction(act) ?: return@let
                         val p = ptrs.getOrNull(idx) ?: ptrs.first()
                         val ts = touchSpec
                         val sx: Float
@@ -1513,18 +1535,11 @@ object AaPostTls {
                             sx = p.x
                             sy = p.y
                         }
-                        val meAction = when (act) {
-                            0 -> {
-                                touchDownTime = SystemClock.uptimeMillis()
-                                MotionEvent.ACTION_DOWN
-                            }
-                            1 -> MotionEvent.ACTION_UP
-                            2 -> MotionEvent.ACTION_MOVE
-                            5 -> MotionEvent.ACTION_DOWN
-                            6 -> MotionEvent.ACTION_UP
-                            else -> MotionEvent.ACTION_MOVE
-                        }
-                        engine?.injectTouch(sx, sy, meAction, touchDownTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis(), SystemClock.uptimeMillis())
+                        val nowUp = SystemClock.uptimeMillis()
+                        if (meAction == MotionEvent.ACTION_DOWN) touchDownTime = nowUp
+                        val downT = touchDownTime.takeIf { it > 0L } ?: nowUp
+                        engine?.injectTouch(sx, sy, meAction, downT, nowUp)
+                        if (meAction == MotionEvent.ACTION_UP || meAction == MotionEvent.ACTION_CANCEL) touchDownTime = 0L
                     }
                 }
             }
@@ -1564,10 +1579,22 @@ object AaPostTls {
                 }
             }
         } finally {
+            CarMic.detach()
+            CarSession.speakers = false
+            CarSession.live.value = false
             audioSinkHandle?.let { AaAudioStreamer.detachSink(it) }
+            PhoneAudioMute.sync()
             reassembler.clear()
             runCatching { engine?.stop() }
         }
         return Result(discovery, if (videoCh > 0) videoCh else CH_VIDEO, rxFrames, notes.toString())
+    }
+    fun mapTouchAction(act: Int): Int? = when (act) {
+        0 -> MotionEvent.ACTION_DOWN
+        1 -> MotionEvent.ACTION_UP
+        2 -> MotionEvent.ACTION_MOVE
+        3 -> MotionEvent.ACTION_CANCEL
+        5, 6 -> null
+        else -> MotionEvent.ACTION_CANCEL
     }
 }

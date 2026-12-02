@@ -1,4 +1,5 @@
 package com.amni.drive.wire
+import com.amni.drive.diag.PerfCounters
 import java.io.ByteArrayOutputStream
 object AaPb {
 fun varint(v: Long): ByteArray {
@@ -14,7 +15,10 @@ n = n ushr 7
 }
 return out.toByteArray()
 }
-fun key(field: Int, wire: Int): ByteArray = varint(((field.toLong() shl 3) or wire.toLong()))
+fun key(field: Int, wire: Int): ByteArray {
+PerfCounters.aapCodec.incrementAndGet()
+return varint(((field.toLong() shl 3) or wire.toLong()))
+}
 fun u32(field: Int, v: Int): ByteArray = key(field, 0) + varint(v.toLong() and 0xFFFFFFFFL)
 fun bool(field: Int, v: Boolean): ByteArray = u32(field, if (v) 1 else 0)
 fun bytes(field: Int, data: ByteArray): ByteArray {

@@ -126,7 +126,13 @@ class MirrorService : Service() {
 class MirrorTouch : AccessibilityService() {
     override fun onServiceConnected() { me = this }
     override fun onUnbind(i: Intent?): Boolean { me = null; return super.onUnbind(i) }
-    override fun onAccessibilityEvent(e: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        if (e == null || (e.eventType != AccessibilityEvent.TYPE_VIEW_FOCUSED && e.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) || Build.VERSION.SDK_INT < 30) return
+        val src = runCatching { e.source }.getOrNull() ?: return
+        if (!src.isEditable) return
+        val disp = runCatching { src.window?.displayId }.getOrNull() ?: return
+        if (disp != 0) CarApps.editorFocused(disp)
+    }
     override fun onInterrupt() = Unit
     fun stroke(pts: List<FloatArray>, ms: Long) { val path = Path().apply { moveTo(pts[0][0], pts[0][1]); pts.drop(1).forEach { lineTo(it[0], it[1]) } }; dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build(), null, null) }
     companion object { @Volatile var me: MirrorTouch? = null }

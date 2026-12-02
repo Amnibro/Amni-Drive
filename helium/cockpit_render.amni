@@ -382,17 +382,18 @@ fn button_label(id i32) const byte[:] {
 		4 => "VOICE",
 		5 => "3D",
 		6 => "SET",
+		7 => "SWAP",
+		8 => "FOCUS",
 		_ => "",
 	}
 }
-fn dot_label(out byte[>..]&, left const byte[:], right const byte[:]) {
-	out.append(left);
-	out.push(' ');
-	out.push(183);
-	out.push(' ');
-	out.append(right);
+fn rot_x(x f32, y f32, ca f32, sa f32) f32 {
+	x * ca - y * sa
 }
-fn draw_map_graphic(c Canvas&, cx f32, cy f32, span_w f32, span_h f32, pal Palette, shade f32, title_px f32) {
+fn rot_y(x f32, y f32, ca f32, sa f32) f32 {
+	x * sa + y * ca
+}
+fn draw_map_graphic(c Canvas&, cx f32, cy f32, span_w f32, span_h f32, pal Palette, shade f32, title_px f32, nav_line const byte[:], map_hint const byte[:], bearing_deg i32) {
 	let road = shade_color(pal.panel2, shade);
 	let acc = shade_color(pal.acc, shade);
 	let top f32 = cy - span_h * 0.28;
@@ -403,32 +404,53 @@ fn draw_map_graphic(c Canvas&, cx f32, cy f32, span_w f32, span_h f32, pal Palet
 	}
 	let s f32 = min(span_w, span_h) * 0.14;
 	let half_w f32 = max(s * 0.12, 2.0);
-	draw_line(c, cx, cy - s, cx - s * 0.7, cy + s * 0.7, half_w, acc);
-	draw_line(c, cx, cy - s, cx + s * 0.7, cy + s * 0.7, half_w, acc);
-	draw_line(c, cx - s * 0.7, cy + s * 0.7, cx, cy + s * 0.3, half_w, acc);
-	draw_line(c, cx + s * 0.7, cy + s * 0.7, cx, cy + s * 0.3, half_w, acc);
-	draw_label(c, "AMNI-MAP 3D", cx, cy - span_h * 0.38, span_w, title_px, shade_color(pal.ink, shade));
-	var heading byte[>..] = [];
-	dot_label(heading, "HEADING UP", "0.4 MI");
-	draw_label(c, heading[..], cx, cy + span_h * 0.38, span_w, title_px * 0.75, shade_color(pal.soft, shade));
+	let ang f32 = if bearing_deg >= 0 { (bearing_deg as f32) * 0.017453292 } else { 0.0 };
+	let ca f32 = cos(ang) as f32;
+	let sa f32 = sin(ang) as f32;
+	let tipx f32 = cx + rot_x(0.0, 0.0 - s, ca, sa);
+	let tipy f32 = cy + rot_y(0.0, 0.0 - s, ca, sa);
+	let lx f32 = cx + rot_x(0.0 - s * 0.7, s * 0.7, ca, sa);
+	let ly f32 = cy + rot_y(0.0 - s * 0.7, s * 0.7, ca, sa);
+	let rx f32 = cx + rot_x(s * 0.7, s * 0.7, ca, sa);
+	let ry f32 = cy + rot_y(s * 0.7, s * 0.7, ca, sa);
+	let nx f32 = cx + rot_x(0.0, s * 0.3, ca, sa);
+	let ny f32 = cy + rot_y(0.0, s * 0.3, ca, sa);
+	draw_line(c, tipx, tipy, lx, ly, half_w, acc);
+	draw_line(c, tipx, tipy, rx, ry, half_w, acc);
+	draw_line(c, lx, ly, nx, ny, half_w, acc);
+	draw_line(c, rx, ry, nx, ny, half_w, acc);
+	draw_label(c, "AMNI-MAP", cx, cy - span_h * 0.38, span_w, title_px, shade_color(pal.ink, shade));
+	let nav const byte[:] = if nav_line.len > 0 { nav_line } else { "No GPS heading yet" };
+	draw_label(c, nav, cx, cy + span_h * 0.38, span_w, title_px * 0.75, shade_color(pal.soft, shade));
+	if map_hint.len > 0 && span_h >= 110.0 {
+		draw_label(c, map_hint, cx, cy + span_h * 0.38 + title_px * 0.9, span_w, title_px * 0.75, shade_color(pal.dim, shade));
+	}
 }
-fn draw_media_content(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale) {
+fn draw_media_content(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale, app const byte[:], title const byte[:], artist const byte[:], playing bool, progress_permille i32) {
 	let k f32 = ts.button_px / 18.0;
 	let cx f32 = sr.x + sr.w * 0.5;
 	let acc = shade_color(pal.acc, shade);
 	let ink = shade_color(pal.ink, shade);
+	let soft = shade_color(pal.soft, shade);
 	let face = shade_color(pal.panel2, shade);
 	let rim = shade_color(pal.line2, shade);
 	let r f32 = clamp(min(sr.w * 0.22, sr.h * 0.17), 24.0 * k, 57.0 * k);
 	let puck_y f32 = sr.y + sr.h * 0.17;
 	fill_circle_pod(c, cx, puck_y, r, face, rim, 2.0 * k, false);
 	fill_circle_pod(c, cx, puck_y, r * 0.5, face, acc, 2.5 * k, false);
-	draw_label(c, "SPOTIFY", cx, sr.y + sr.h * 0.41, sr.w, ts.meta_px, acc);
-	draw_label(c, "NIGHT DRIVE", cx, sr.y + sr.h * 0.53, sr.w, ts.title_px, ink);
+	let app_line const byte[:] = if app.len > 0 { app } else { "NOTHING PLAYING" };
+	let title_line const byte[:] = if title.len > 0 { title } else { "Nothing playing" };
+	let artist_line const byte[:] = if title.len == 0 && artist.len == 0 { "Start music in any app and it shows here" } else { artist };
+	draw_label(c, app_line, cx, sr.y + sr.h * 0.39, sr.w, ts.meta_px, acc);
+	draw_label(c, title_line, cx, sr.y + sr.h * 0.49, sr.w, ts.title_px, ink);
+	draw_label(c, artist_line, cx, sr.y + sr.h * 0.57, sr.w, ts.meta_px, soft);
 	let bw f32 = min(sr.w * 0.78, 280.0 * k);
-	let bar_y f32 = sr.y + sr.h * 0.63;
+	let bar_y f32 = sr.y + sr.h * 0.65;
 	fill_round_rect(c, cx - bw * 0.5, bar_y, bw, 7.0 * k, 3.5 * k, face, face, 0.0);
-	fill_round_rect(c, cx - bw * 0.5, bar_y, bw * 0.58, 7.0 * k, 3.5 * k, acc, acc, 0.0);
+	if progress_permille >= 0 {
+		let frac f32 = (clamp(progress_permille, 0, 1000) as f32) / 1000.0;
+		fill_round_rect(c, cx - bw * 0.5, bar_y, bw * frac, 7.0 * k, 3.5 * k, acc, acc, 0.0);
+	}
 	let tw f32 = max(min(sr.w - 12.0 * k, 270.0 * k), 0.0);
 	let th f32 = min(clamp(sr.h * 0.17, 44.0 * k, 58.0 * k), sr.h);
 	let ty f32 = max(sr.y + sr.h - th - 4.0 * k, sr.y);
@@ -439,30 +461,31 @@ fn draw_media_content(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale) 
 	fill_round_rect(c, cx - pw * 0.5, mid - ph * 0.5, pw, ph, ph * 0.5, acc, acc, 1.0 * k);
 	let on u32 = if pal.light { 0xFFFFFFFF } else { 0xFF05070A };
 	let text_px f32 = min(ts.meta_px, th * 0.5);
+	let verb const byte[:] = if playing { "PAUSE" } else { "PLAY" };
 	draw_label(c, "<<", cx - tw * 0.34, mid, tw * 0.22, text_px, ink);
-	draw_label(c, "PLAY", cx, mid, pw - 8.0 * k, text_px, shade_color(on, shade));
+	draw_label(c, verb, cx, mid, pw - 8.0 * k, text_px, shade_color(on, shade));
 	draw_label(c, ">>", cx + tw * 0.34, mid, tw * 0.22, text_px, ink);
 }
-fn draw_speed_content(c Canvas&, r Rect, pal Palette, ts TypeScale, speed_mph i32, stacked bool) {
+fn draw_speed_content(c Canvas&, r Rect, pal Palette, ts TypeScale, speed_mph i32, speed_known bool, stacked bool) {
 	let cx f32 = if stacked { r.x + r.w * 0.42 } else { r.x + r.w * 0.5 };
 	let cy f32 = r.y + r.h * 0.5;
 	var number byte[>..] = [];
 	if stacked {
 		let big f32 = ts.telemetry_px * 1.2;
 		let small f32 = big * 0.5;
-		format(number, speed_mph);
+		if speed_known { format(number, speed_mph); } else { number.append("--"); }
 		draw_label(c, number[..], cx, cy - small * 0.5, r.w, big, pal.ink);
 		draw_label(c, "MPH", cx, cy + big * 0.5, r.w, small, pal.acc);
 	} else {
-		format(number, speed_mph, " MPH");
+		if speed_known { format(number, speed_mph, " MPH"); } else { number.append("-- MPH"); }
 		let want f32 = min(ts.telemetry_px * 0.7, r.h * 0.7);
 		draw_label(c, number[..], cx, cy, r.w - 12.0, want, pal.ink);
 	}
 }
-fn draw_weather_content(c Canvas&, r Rect, pal Palette, ts TypeScale, temp_f i32) {
+fn draw_weather_content(c Canvas&, r Rect, pal Palette, ts TypeScale, temp_f i32, temp_known bool) {
 	let cy f32 = r.y + r.h * 0.5;
 	var temp byte[>..] = [];
-	format(temp, temp_f, "F");
+	if temp_known { format(temp, temp_f, "F"); } else { temp.append("-- F"); }
 	let sun f32 = min(r.h * 0.32, r.w * 0.16);
 	let gap f32 = sun * 0.5;
 	let want f32 = min(ts.telemetry_px * 0.7, r.h * 0.7);
@@ -475,43 +498,30 @@ fn draw_weather_content(c Canvas&, r Rect, pal Palette, ts TypeScale, temp_f i32
 fn draw_apps_content(c Canvas&, r Rect, pal Palette, ts TypeScale) {
 	draw_label(c, "APPS", r.x + r.w * 0.5, r.y + r.h * 0.5, r.w - 12.0, min(ts.button_px, r.h * 0.7), pal.ink);
 }
-fn draw_clock_content(c Canvas&, r Rect, pal Palette, ts TypeScale) {
-	draw_label(c, "11:45 PM", r.x + r.w * 0.5, r.y + r.h * 0.5, r.w - 12.0, min(ts.button_px, r.h * 0.7), pal.soft);
+fn draw_clock_content(c Canvas&, r Rect, pal Palette, ts TypeScale, time_txt const byte[:]) {
+	if time_txt.len == 0 { return; }
+	draw_label(c, time_txt, r.x + r.w * 0.5, r.y + r.h * 0.5, r.w - 12.0, min(ts.button_px, r.h * 0.7), pal.soft);
 }
-fn draw_medallions(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale) {
-	draw_label(c, "VOICE & APPS", sr.x + sr.w * 0.5, sr.y + sr.h * 0.18, sr.w, ts.title_px, shade_color(pal.ink, shade));
-	let slot f32 = sr.w * 0.25;
-	let dot f32 = min(slot * 0.32, sr.h * 0.2);
-	let dot_y f32 = sr.y + sr.h * 0.54;
-	for i in 4 {
-		let mx f32 = sr.x + slot * ((i as f32) + 0.5);
-		let tint u32 = match i {
-			0 => pal.acc,
-			1 => 0xFF1DB954,
-			2 => 0xFF3B82F6,
-			_ => pal.gold,
-		};
-		let name const byte[:] = match i {
-			0 => "MAPS",
-			1 => "MUSIC",
-			2 => "PHONE",
-			_ => "VOICE",
-		};
-		fill_circle_pod(c, mx, dot_y, dot, shade_color(tint, shade), shade_color(pal.line2, shade), 2.0, false);
-		draw_label(c, name, mx, sr.y + sr.h * 0.85, slot - 4.0, ts.meta_px, shade_color(pal.soft, shade));
-	}
+fn draw_apps_panel(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale) {
+	let cx f32 = sr.x + sr.w * 0.5;
+	draw_label(c, "ALL APPS", cx, sr.y + sr.h * 0.35, sr.w, ts.title_px, shade_color(pal.ink, shade));
+	draw_label(c, "Tap an app to run it here, inside Amni-Drive", cx, sr.y + sr.h * 0.6, sr.w, ts.meta_px, shade_color(pal.soft, shade));
 }
-fn draw_telemetry_content(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale, speed_mph i32, temp_f i32) {
-	draw_label(c, "VEHICLE TELEMETRY", sr.x + sr.w * 0.5, sr.y + sr.h * 0.2, sr.w, ts.title_px, shade_color(pal.ink, shade));
+fn draw_speed_weather_panel(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale, speed_mph i32, temp_f i32, speed_known bool, temp_known bool) {
+	draw_label(c, "SPEED & WEATHER", sr.x + sr.w * 0.5, sr.y + sr.h * 0.2, sr.w, ts.title_px, shade_color(pal.ink, shade));
 	var speed byte[>..] = [];
-	format(speed, speed_mph, " MPH");
+	if speed_known { format(speed, speed_mph, " MPH"); } else { speed.append("-- MPH"); }
 	var temp byte[>..] = [];
-	format(temp, temp_f, " F");
-	let big f32 = min(ts.telemetry_px, sr.h * 0.35);
-	let gy f32 = sr.y + sr.h * 0.62;
-	let ink = shade_color(pal.ink, shade);
-	draw_label(c, speed[..], sr.x + sr.w * 0.28, gy, sr.w * 0.44, big, ink);
+	if temp_known { format(temp, temp_f, " F"); } else { temp.append("--"); }
+	let speed_sub const byte[:] = if speed_known { "PHONE GPS" } else { "WAITING FOR GPS" };
+	let temp_sub const byte[:] = if temp_known { "OUTSIDE" } else { "NO WEATHER YET" };
+	let big f32 = min(ts.telemetry_px, sr.h * 0.3);
+	let gy f32 = sr.y + sr.h * 0.55;
+	let sy f32 = sr.y + sr.h * 0.8;
+	draw_label(c, speed[..], sr.x + sr.w * 0.28, gy, sr.w * 0.44, big, shade_color(pal.ink, shade));
+	draw_label(c, speed_sub, sr.x + sr.w * 0.28, sy, sr.w * 0.44, ts.meta_px, shade_color(pal.soft, shade));
 	draw_label(c, temp[..], sr.x + sr.w * 0.72, gy, sr.w * 0.44, big, shade_color(pal.acc, shade));
+	draw_label(c, temp_sub, sr.x + sr.w * 0.72, sy, sr.w * 0.44, ts.meta_px, shade_color(pal.soft, shade));
 }
 fn draw_roller(c Canvas&, x f32, y f32, h f32, shift f32, pal Palette) {
 	fill_round_rect(c, x, y, 18.0, h, 9.0, pal.panel2, pal.line2, 1.5);
@@ -521,7 +531,7 @@ fn draw_roller(c Canvas&, x f32, y f32, h f32, shift f32, pal Palette) {
 		ty += 12.0;
 	}
 }
-fn draw_drum_3d(c Canvas&, stage Rect, pal Palette, ts TypeScale, roll_deg f32, speed_mph i32, temp_f i32) {
+fn draw_drum_3d(c Canvas&, stage Rect, pal Palette, ts TypeScale, roll_deg f32, speed_mph i32, temp_f i32, progress_permille i32, bearing_deg i32, speed_known bool, temp_known bool, playing bool, media_app const byte[:], media_title const byte[:], media_artist const byte[:], nav_line const byte[:], map_hint const byte[:]) {
 	let sw i32 = max(floor(stage.w) as i32, 0);
 	let sh i32 = max(floor(stage.h) as i32, 0);
 	var sc = new_canvas(sw, sh, pal.bg);
@@ -554,20 +564,19 @@ fn draw_drum_3d(c Canvas&, stage Rect, pal Palette, ts TypeScale, roll_deg f32, 
 		if f.vis_h >= 65.0 {
 			let sr = make_rect(x + 14.0, y + 14.0, f.vis_w - 28.0, f.vis_h - 28.0);
 			match f.app_idx {
-				0 => draw_map_graphic(sc, cx, sr.y + sr.h * 0.5, sr.w, sr.h, pal, f.shade, ts.title_px),
-				1 => draw_media_content(sc, sr, pal, f.shade, ts),
-				2 => draw_medallions(sc, sr, pal, f.shade, ts),
-				_ => draw_telemetry_content(sc, sr, pal, f.shade, ts, speed_mph, temp_f),
+				0 => draw_map_graphic(sc, cx, sr.y + sr.h * 0.5, sr.w, sr.h, pal, f.shade, ts.title_px, nav_line, map_hint, bearing_deg),
+				1 => draw_media_content(sc, sr, pal, f.shade, ts, media_app, media_title, media_artist, playing, progress_permille),
+				2 => draw_apps_panel(sc, sr, pal, f.shade, ts),
+				_ => draw_speed_weather_panel(sc, sr, pal, f.shade, ts, speed_mph, temp_f, speed_known, temp_known),
 			}
 		} else {
-			var title byte[>..] = [];
-			match f.app_idx {
-				0 => title.append("AMNI-MAP 3D"),
-				1 => dot_label(title, "SPOTIFY", "NIGHT DRIVE"),
-				2 => title.append("VOICE & APPS"),
-				_ => title.append("VEHICLE TELEMETRY"),
-			}
-			draw_label(sc, title[..], cx, f.y_center, f.vis_w - 20.0, min(ts.meta_px, max(f.vis_h * 0.6, 8.0)), shade_color(pal.ink, f.shade));
+			let title const byte[:] = match f.app_idx {
+				0 => "AMNI-MAP",
+				1 => "MEDIA",
+				2 => "ALL APPS",
+				_ => "SPEED & WEATHER",
+			};
+			draw_label(sc, title, cx, f.y_center, f.vis_w - 20.0, min(ts.meta_px, max(f.vis_h * 0.6, 8.0)), shade_color(pal.ink, f.shade * 0.7));
 		}
 	}
 	let x0 = low_bound(local_stage.x + 2.0);
@@ -617,40 +626,43 @@ fn scale_circle(src Circle, k f32) Circle {
 	out.r *= k;
 	out
 }
-fn draw_cockpit_at(w i32, h i32, preset_key const byte[:], layout_id i32, dock_mode i32, speed_mph i32, temp_f i32, active_btn i32, drum_roll_deg f32) Canvas {
+fn draw_cockpit_full(w i32, h i32, preset_key const byte[:], layout_id i32, dock_mode i32, speed_mph i32, temp_f i32, active_btn i32, drum_roll_deg f32, speed_known bool, temp_known bool, playing bool, progress_permille i32, bearing_deg i32, time_txt const byte[:], media_app const byte[:], media_title const byte[:], media_artist const byte[:], nav_line const byte[:], map_hint const byte[:], swap_map_media bool, focus_mode bool, high_contrast bool, embed_map_live bool, embed_media_live bool, dock_mask i32, custom_acc u32) Canvas {
 	let dp f32 = cockpit_dp(w, h);
 	let lw f32 = (w as f32) / dp;
 	let lh f32 = (h as f32) / dp;
-	let pal = build_palette(preset_key, 0, false);
+	let pal = build_palette(preset_key, custom_acc, high_contrast);
 	let ts0 = car_type_scale(lw, lh, 1.0);
-	let plan = compute_cockpit(lw, lh, ts0.min_hit_px, ts0.gutter_px, ts0.pad_px, layout_id, dock_mode, false);
+	let plan = compute_cockpit_ex(lw, lh, ts0.min_hit_px, ts0.gutter_px, ts0.pad_px, layout_id, dock_mode, swap_map_media, focus_mode, dock_mask);
 	let ts = ts0 * dp;
 	var c = new_canvas(w, h, pal.bg);
-	let dock = scale_rect(plan.dock_rect, dp);
-	fill_round_rect(c, dock.x, dock.y, dock.w, dock.h, 18.0 * dp, pal.panel, pal.line, 1.5 * dp);
-	let on u32 = if pal.light { 0xFFFFFFFF } else { 0xFF05070A };
-	for b in plan.buttons {
-		let br = scale_rect(b.rect, dp);
-		let active = b.id == active_btn;
-		let face u32 = if active { pal.acc } else { pal.panel2 };
-		let ink u32 = if active { on } else { pal.ink };
-		if b.id == 4 {
-			let orb f32 = min(br.w, br.h) * 0.5;
-			fill_round_rect(c, br.x, br.y, br.w, br.h, orb, face, pal.acc, 2.5 * dp);
-		} else {
-			let rim u32 = if active { pal.acc } else { pal.line };
-			fill_round_rect(c, br.x, br.y, br.w, br.h, 14.0 * dp, face, rim, 1.5 * dp);
+	if !focus_mode && plan.dock_rect.w > 1.0 && plan.dock_rect.h > 1.0 {
+		let dock = scale_rect(plan.dock_rect, dp);
+		fill_round_rect(c, dock.x, dock.y, dock.w, dock.h, 18.0 * dp, pal.panel, pal.line, 1.5 * dp);
+		let on u32 = if pal.light { 0xFFFFFFFF } else { 0xFF05070A };
+		for b in plan.buttons {
+			let br = scale_rect(b.rect, dp);
+			let active = b.id == active_btn;
+			let face u32 = if active { pal.acc } else { pal.panel2 };
+			let ink u32 = if active { on } else { pal.ink };
+			if b.id == 4 {
+				let orb f32 = min(br.w, br.h) * 0.5;
+				fill_round_rect(c, br.x, br.y, br.w, br.h, orb, face, pal.acc, 2.5 * dp);
+			} else {
+				let rim u32 = if active { pal.acc } else { pal.line };
+				fill_round_rect(c, br.x, br.y, br.w, br.h, 14.0 * dp, face, rim, 1.5 * dp);
+			}
+			draw_label(c, button_label(b.id), br.x + br.w * 0.5, br.y + br.h * 0.5, br.w - 8.0 * dp, ts.button_px * 0.82, ink);
 		}
-		draw_text_ttf(c, button_label(b.id), br.x + br.w * 0.5, br.y + br.h * 0.5, ts.button_px * 0.85, ink, true);
 	}
 	for layer in 2 {
 		for pod in plan.pods {
 			let primary = pod.kind == 0 || pod.kind == 1 || pod.kind == 6 || (pod.shape >= 4 && pod.shape <= 6);
 			if primary != (layer == 0) { continue; }
+			if !primary && focus_mode { continue; }
 			let stroke u32 = if pod.kind == 0 { pal.acc } else { pal.line2 };
 			let pr = scale_rect(pod.rect, dp);
 			if pod.kind == 6 {
-				draw_drum_3d(c, pr, pal, ts, drum_roll_deg, speed_mph, temp_f);
+				draw_drum_3d(c, pr, pal, ts, drum_roll_deg, speed_mph, temp_f, progress_permille, bearing_deg, speed_known, temp_known, playing, media_app, media_title, media_artist, nav_line, map_hint);
 				continue;
 			}
 			if !primary {
@@ -658,36 +670,51 @@ fn draw_cockpit_at(w i32, h i32, preset_key const byte[:], layout_id i32, dock_m
 			} else if pod.shape == 1 {
 				let ticks = pod.kind == 0;
 				let ring = scale_circle(pod.circle, dp);
-				fill_circle_pod(c, ring.cx, ring.cy, ring.r, pal.panel, stroke, 2.2 * dp, ticks);
+				let ring_w f32 = if focus_mode { 1.2 * dp } else { 2.2 * dp };
+				fill_circle_pod(c, ring.cx, ring.cy, ring.r, pal.panel, stroke, ring_w, ticks);
 			} else if pod.shape == 2 {
-				fill_hex_pod(c, pr.x, pr.y, pr.w, pr.h, pod.chamfer * dp, pal.panel, stroke, 2.0 * dp);
+				let hex_w f32 = if focus_mode { 1.2 * dp } else { 2.0 * dp };
+				fill_hex_pod(c, pr.x, pr.y, pr.w, pr.h, pod.chamfer * dp, pal.panel, stroke, hex_w);
 			} else if pod.shape == 3 {
 				let body u32 = if pod.kind >= 2 { pal.panel2 } else { pal.panel };
-				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, pod.chamfer * dp, body, stroke, 1.6 * dp);
+				let cap_w f32 = if focus_mode { 1.2 * dp } else { 1.6 * dp };
+				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, pod.chamfer * dp, body, stroke, cap_w);
 			} else if pod.shape >= 4 && pod.shape <= 6 {
-				fill_crescent_pod(c, pr, pod.chamfer * dp, scale_circle(pod.cutout, dp), pal.panel, pal.line2, 2.0 * dp);
+				let wing_w f32 = if focus_mode { 1.2 * dp } else { 2.0 * dp };
+				fill_crescent_pod(c, pr, pod.chamfer * dp, scale_circle(pod.cutout, dp), pal.panel, pal.line2, wing_w);
 			} else {
-				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, 22.0 * dp, pal.panel, stroke, 1.6 * dp);
+				let rect_w f32 = if focus_mode { 1.2 * dp } else { 1.6 * dp };
+				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, 22.0 * dp, pal.panel, stroke, rect_w);
 			}
 			let safe = scale_rect(pod.safe_rect, dp);
 			if pod.kind == 0 {
-				draw_map_graphic(c, safe.x + safe.w * 0.5, safe.y + safe.h * 0.5, safe.w, safe.h, pal, 1.0, ts.title_px);
+				if !embed_map_live {
+					draw_map_graphic(c, safe.x + safe.w * 0.5, safe.y + safe.h * 0.5, safe.w, safe.h, pal, 1.0, ts.title_px, nav_line, map_hint, bearing_deg);
+				}
 			} else if pod.kind == 1 {
-				draw_media_content(c, safe, pal, 1.0, ts);
+				if !embed_media_live {
+					draw_media_content(c, safe, pal, 1.0, ts, media_app, media_title, media_artist, playing, progress_permille);
+				}
 			} else if pod.kind == 2 {
 				let stacked = pod.shape == 4;
 				let area = if stacked { pr } else { safe };
-				draw_speed_content(c, area, pal, ts, speed_mph, stacked);
+				draw_speed_content(c, area, pal, ts, speed_mph, speed_known, stacked);
 			} else if pod.kind == 3 {
-				draw_weather_content(c, safe, pal, ts, temp_f);
+				draw_weather_content(c, safe, pal, ts, temp_f, temp_known);
 			} else if pod.kind == 4 {
 				draw_apps_content(c, safe, pal, ts);
 			} else if pod.kind == 5 {
-				draw_clock_content(c, safe, pal, ts);
+				draw_clock_content(c, safe, pal, ts, time_txt);
 			}
 		}
 	}
 	c
+}
+fn draw_cockpit_live(w i32, h i32, preset_key const byte[:], layout_id i32, dock_mode i32, speed_mph i32, temp_f i32, active_btn i32, drum_roll_deg f32, speed_known bool, temp_known bool, playing bool, progress_permille i32, bearing_deg i32, time_txt const byte[:], media_app const byte[:], media_title const byte[:], media_artist const byte[:], nav_line const byte[:], map_hint const byte[:]) Canvas {
+	draw_cockpit_full(w, h, preset_key, layout_id, dock_mode, speed_mph, temp_f, active_btn, drum_roll_deg, speed_known, temp_known, playing, progress_permille, bearing_deg, time_txt, media_app, media_title, media_artist, nav_line, map_hint, false, false, false, false, false, 207, 0)
+}
+fn draw_cockpit_at(w i32, h i32, preset_key const byte[:], layout_id i32, dock_mode i32, speed_mph i32, temp_f i32, active_btn i32, drum_roll_deg f32) Canvas {
+	draw_cockpit_live(w, h, preset_key, layout_id, dock_mode, speed_mph, temp_f, active_btn, drum_roll_deg, true, true, false, -1, -1, "", "", "", "", "", "")
 }
 fn draw_cockpit(w i32, h i32, preset_key const byte[:], layout_id i32, dock_mode i32, speed_mph i32, temp_f i32, active_btn i32) Canvas {
 	draw_cockpit_at(w, h, preset_key, layout_id, dock_mode, speed_mph, temp_f, active_btn, 0.0)

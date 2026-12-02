@@ -28,6 +28,28 @@ struct DriveUiState {
 	map_ok i32 = 0,
 	wireless_on i32 = 0,
 	ota_avail i32 = 0,
+	progress_permille i32 = -1,
+	bearing_deg i32 = -1,
+	live_flags i32 = 0,
+	tile_x i32 = 0,
+	tile_y i32 = 0,
+	tile_w i32 = 0,
+	tile_h i32 = 0,
+	tile_app_idx i32 = -1,
+	map_x i32 = 0,
+	map_y i32 = 0,
+	map_w i32 = 0,
+	map_h i32 = 0,
+	media_x i32 = 0,
+	media_y i32 = 0,
+	media_w i32 = 0,
+	media_h i32 = 0,
+	swap_map_media i32 = 0,
+	focus_mode i32 = 0,
+	dock_mask i32 = 191,
+	high_contrast i32 = 0,
+	embed_flags i32 = 0,
+	custom_acc u32 = 0,
 	roll_deg f32 = 0.0,
 	roll_vel f32 = 0.0,
 	dragging bool = false,
@@ -46,9 +68,12 @@ struct DriveUiState {
 	ota_txt byte[..160],
 	apps_csv byte[..2048],
 	perm_txt byte[..512],
+	nav_line byte[..160],
+	map_hint byte[..160],
+	tile_status byte[..512],
 	hits HitZone[..512],
 }
-var UI = DriveUiState { layout_id: 10, dock_mode: 1, speed_mph: 0, temp_f: 72, dirty: true, .. };
+var UI = DriveUiState { layout_id: 11, dock_mode: 1, speed_mph: 0, temp_f: 0, progress_permille: -1, bearing_deg: -1, live_flags: 0, tile_app_idx: -1, dock_mask: 191, dirty: true, .. };
 fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
 	UI.preset_idx = preset_idx;
 	UI.layout_id = layout_id;
@@ -81,6 +106,27 @@ fn ui_set_telemetry(speed_mph i32, temp_f i32, bt_on i32, playing i32, map_ok i3
 		UI.dirty = true;
 	}
 }
+fn ui_set_live(progress_permille i32, bearing_deg i32, flags i32) {
+	if UI.progress_permille != progress_permille || UI.bearing_deg != bearing_deg || UI.live_flags != flags {
+		UI.progress_permille = progress_permille;
+		UI.bearing_deg = bearing_deg;
+		UI.live_flags = flags;
+		UI.dirty = true;
+	}
+}
+fn ui_set_flags(swap_map_media i32, focus_mode i32, dock_mask i32, high_contrast i32, custom_acc i32, embed_flags i32) {
+	let mask i32 = if dock_mask == 0 { 191 } else { dock_mask };
+	let acc u32 = custom_acc as! u32;
+	if UI.swap_map_media != swap_map_media || UI.focus_mode != focus_mode || UI.dock_mask != mask || UI.high_contrast != high_contrast || UI.custom_acc != acc || UI.embed_flags != embed_flags {
+		UI.swap_map_media = swap_map_media;
+		UI.focus_mode = focus_mode;
+		UI.dock_mask = mask;
+		UI.high_contrast = high_contrast;
+		UI.custom_acc = acc;
+		UI.embed_flags = embed_flags;
+		UI.dirty = true;
+	}
+}
 fn set_buf<B>(dst B&, data const byte[:]) bool {
 	let n = min(data.len, dst.cap);
 	if dst[..] == data[..n] { return false; }
@@ -98,11 +144,30 @@ fn ui_set_text(slot i32, data const byte[:]) {
 		5 => set_buf(UI.apps_csv, data),
 		6 => set_buf(UI.set_rows, data),
 		7 => set_buf(UI.set_tabs, data),
+		8 => set_buf(UI.nav_line, data),
+		9 => set_buf(UI.map_hint, data),
+		10 => set_buf(UI.tile_status, data),
 		_ => false,
 	};
 	if changed { UI.dirty = true; }
 }
 fn ui_get_pref(slot i32) i32 {
+	if slot >= 100 {
+		let idx int = ((slot - 100) / 6) as int;
+		let field i32 = (slot - 100) % 6;
+		if idx >= 0 && idx < UI.hits.len {
+			let z = UI.hits[idx];
+			return match field {
+				0 => round(z.x as real) as i32,
+				1 => round(z.y as real) as i32,
+				2 => round(z.w as real) as i32,
+				3 => round(z.h as real) as i32,
+				4 => z.kind,
+				_ => z.arg,
+			};
+		}
+		return 0;
+	}
 	match slot {
 		0 => UI.preset_idx,
 		1 => UI.layout_id,
@@ -110,6 +175,23 @@ fn ui_get_pref(slot i32) i32 {
 		3 => UI.onboarded,
 		4 => UI.screen,
 		5 => UI.set_tab,
+		6 => UI.tile_x,
+		7 => UI.tile_y,
+		8 => UI.tile_w,
+		9 => UI.tile_h,
+		10 => UI.tile_app_idx,
+		11 => UI.hits.len as i32,
+		12 => UI.map_x,
+		13 => UI.map_y,
+		14 => UI.map_w,
+		15 => UI.map_h,
+		16 => UI.media_x,
+		17 => UI.media_y,
+		18 => UI.media_w,
+		19 => UI.media_h,
+		20 => UI.swap_map_media,
+		21 => UI.focus_mode,
+		22 => UI.dock_mask,
 		_ => 0,
 	}
 }
@@ -150,16 +232,19 @@ fn current_preset_key(out byte[>..]&) {
 fn preset_palette() Palette {
 	var key byte[>..] = [];
 	current_preset_key(key);
-	build_palette(key[..], 0, false)
+	build_palette(key[..], UI.custom_acc, UI.high_contrast != 0)
 }
 fn layout_name(lid i32) const byte[:] {
 	match lid {
+		11 => "MAP HERO",
+		12 => "THEATER",
 		10 => "3D DASH ROLLER",
 		1 => "SOLAR ORBIT",
 		0 => "TWIN CHRONO",
 		4 => "AERO HEX",
 		5 => "CAPSULE DECK",
 		7 => "TRI-COCKPIT",
+		8 => "50/50 SPLIT",
 		9 => "FULL MAP",
 		_ => "COCKPIT",
 	}
@@ -288,93 +373,110 @@ fn draw_top_nav(c Canvas&, pal Palette, title const byte[:], show_back bool) f32
 	draw_pill_btn(c, right, cy - 19.0 * s, 58.0 * s, 38.0 * s, "BT", UI.bt_on != 0, pal, 20, 0);
 	var info byte[>..] = [];
 	info.append(UI.time_txt[..]);
-	format(info, "  ", UI.temp_f, "F");
+	if (UI.live_flags & 1) != 0 { format(info, "  ", UI.temp_f, "F"); }
 	let info_w f32 = measure_ttf(info[..], 17.0 * s);
 	right -= info_w + 14.0 * s;
 	draw_text_ttf(c, info[..], right, cy, 17.0 * s, pal.soft, false);
 	draw_ui_label(c, title, 15.0 * s, cy, 21.0 * s, right - 27.0 * s, pal.ink, false);
 	top + bar_h
 }
-fn draw_media_strip(c Canvas&, pal Palette, x f32, y f32, w f32, h f32) {
+fn draw_media_strip(c Canvas&, pal Palette, x f32, y f32, w f32, h f32, show_text bool, focus bool) {
 	let s f32 = ui_dp(c.w, c.h);
-	let sh f32 = min(h, 108.0 * s);
+	let cap f32 = if !show_text { 60.0 * s } else if focus { 64.0 * s } else { 96.0 * s };
+	let sh f32 = min(h, cap);
 	let sx f32 = x + 6.0 * s;
 	let sw f32 = w - 12.0 * s;
 	let sy f32 = y + h - sh - 4.0 * s;
 	fill_round_rect(c, sx, sy, sw, sh, 14.0 * s, pal.panel, pal.line, 1.5 * s);
-	if UI.media_title.len > 0 {
-		draw_ui_label(c, UI.media_title[..], sx + 12.0 * s, sy + 18.0 * s, 18.0 * s, sw * 0.65 - 16.0 * s, pal.ink, false);
-	} else {
-		draw_ui_label(c, "Ready to Play", sx + 12.0 * s, sy + 18.0 * s, 18.0 * s, sw * 0.65 - 16.0 * s, pal.ink, false);
-	}
-	if UI.media_artist.len > 0 {
-		draw_ui_label(c, UI.media_artist[..], sx + 12.0 * s, sy + 39.0 * s, 13.5 * s, sw * 0.65 - 16.0 * s, pal.dim, false);
-	}
-	if UI.media_app.len > 0 {
-		draw_ui_label(c, UI.media_app[..], sx + sw * 0.82, sy + 19.0 * s, 13.5 * s, sw * 0.32, pal.acc, true);
-	}
 	let gap f32 = 8.0 * s;
-	let bw f32 = (sw - gap * 5.0) / 4.0;
-	let bh f32 = min(sh * 0.48, 50.0 * s);
-	let by f32 = sy + sh - bh - 8.0 * s;
+	let bw f32 = (sw - gap * 4.0) / 3.0;
+	var bh f32 = sh - 16.0 * s;
+	var by f32 = sy + 8.0 * s;
+	if show_text {
+		let tw f32 = if focus { sw - 24.0 * s } else { sw * 0.65 - 16.0 * s };
+		if UI.media_title.len > 0 {
+			draw_ui_label(c, UI.media_title[..], sx + 12.0 * s, sy + 18.0 * s, 18.0 * s, tw, pal.ink, false);
+		} else {
+			draw_ui_label(c, "Nothing playing", sx + 12.0 * s, sy + 18.0 * s, 18.0 * s, tw, pal.ink, false);
+		}
+		if !focus {
+			if UI.media_artist.len > 0 { draw_ui_label(c, UI.media_artist[..], sx + 12.0 * s, sy + 39.0 * s, 13.5 * s, tw, pal.dim, false); }
+			if UI.media_app.len > 0 { draw_ui_label(c, UI.media_app[..], sx + sw * 0.82, sy + 19.0 * s, 13.5 * s, sw * 0.32, pal.acc, true); }
+		}
+		bh = min(sh * 0.48, 50.0 * s);
+		by = sy + sh - bh - 8.0 * s;
+	}
 	let play_label const byte[:] = if UI.playing != 0 { "PAUSE" } else { "PLAY" };
 	draw_pill_btn(c, sx + gap, by, bw, bh, "PREV", false, pal, 23, 0);
 	draw_pill_btn(c, sx + gap * 2.0 + bw, by, bw, bh, play_label, true, pal, 24, 0);
 	draw_pill_btn(c, sx + gap * 3.0 + bw * 2.0, by, bw, bh, "NEXT", false, pal, 25, 0);
-	draw_pill_btn(c, sx + gap * 4.0 + bw * 3.0, by, bw, bh, "APPS", false, pal, 10, 1);
 }
 fn draw_home_screen(c Canvas&, pal Palette) {
 	let s f32 = ui_dp(c.w, c.h);
 	let top_i i32 = UI.inset_top;
 	let bot_i i32 = UI.inset_bottom;
 	let safe_h i32 = max(c.h - top_i - bot_i, 200);
+	let swap_on = UI.swap_map_media != 0;
+	let focus_on = UI.focus_mode != 0;
+	let hc_on = UI.high_contrast != 0;
+	let map_live = (UI.embed_flags & 1) != 0;
+	let media_live = (UI.embed_flags & 2) != 0;
 	var key byte[>..] = [];
 	current_preset_key(key);
-	let shot = draw_cockpit_at(c.w, safe_h, key[..], UI.layout_id, UI.dock_mode, UI.speed_mph, UI.temp_f, 0, UI.roll_deg);
+	let shot = draw_cockpit_full(c.w, safe_h, key[..], UI.layout_id, UI.dock_mode, UI.speed_mph, UI.temp_f, 0, UI.roll_deg, (UI.live_flags & 2) != 0, (UI.live_flags & 1) != 0, UI.playing != 0, UI.progress_permille, UI.bearing_deg, UI.time_txt[..], UI.media_app[..], UI.media_title[..], UI.media_artist[..], UI.nav_line[..], UI.map_hint[..], swap_on, focus_on, hc_on, map_live, media_live, UI.dock_mask, UI.custom_acc);
 	copy_canvas_at(c, shot, 0, top_i);
 	let dp f32 = cockpit_dp(c.w, safe_h);
 	let lw f32 = c.w as f32 / dp;
 	let lh f32 = safe_h as f32 / dp;
 	let ts0 = car_type_scale(lw, lh, 1.0);
-	let plan = compute_cockpit(lw, lh, ts0.min_hit_px, ts0.gutter_px, ts0.pad_px, UI.layout_id, UI.dock_mode, false);
+	let plan = compute_cockpit_ex(lw, lh, ts0.min_hit_px, ts0.gutter_px, ts0.pad_px, UI.layout_id, UI.dock_mode, swap_on, focus_on, UI.dock_mask);
 	let oy f32 = top_i as f32;
-	var mx f32 = 0.0;
-	var my f32 = 0.0;
-	var mw f32 = 0.0;
-	var mh f32 = 0.0;
-	var best f32 = 0.0;
-	for p in plan.pods {
-		if p.kind == 0 { add_hit(p.rect.x * dp, p.rect.y * dp + oy, p.rect.w * dp, p.rect.h * dp, 21, 0); }
-		let area f32 = p.rect.w * p.rect.h;
-		let wanted = if UI.layout_id == 10 { area > best } else { p.kind == 1 && area > best };
-		if wanted {
-			best = area;
-			mx = p.rect.x * dp;
-			my = p.rect.y * dp + oy;
-			mw = p.rect.w * dp;
-			mh = p.rect.h * dp;
-		}
-	}
-	for p in plan.pods {
-		if p.kind == 2 || p.kind == 3 { add_hit(p.rect.x * dp, p.rect.y * dp + oy, p.rect.w * dp, p.rect.h * dp, 20, 0); }
-	}
 	for b in plan.buttons {
-		if b.id == 1 {
-			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 21, 0);
-		} else if b.id == 2 {
-			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 24, 0);
-		} else if b.id == 3 {
-			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 10, 1);
-		} else if b.id == 4 {
-			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 22, 0);
-		} else if b.id == 5 {
-			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 15, 0);
-		} else if b.id == 6 {
-			add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, 10, 3);
+		let hk i32 = match b.id {
+			1 => 21,
+			2 => 24,
+			3 => 10,
+			4 => 22,
+			5 => 15,
+			6 => 10,
+			7 => 35,
+			8 => 36,
+			_ => 0,
+		};
+		let ha i32 = match b.id {
+			3 => 1,
+			6 => 3,
+			_ => 0,
+		};
+		if hk != 0 { add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, hk, ha); }
+	}
+	for p in plan.pods {
+		let px f32 = p.safe_rect.x * dp + 3.0 * dp;
+		let py f32 = p.safe_rect.y * dp + 3.0 * dp + oy;
+		let pw f32 = p.safe_rect.w * dp - 6.0 * dp;
+		let ph f32 = p.safe_rect.h * dp - 6.0 * dp;
+		if p.kind == 0 {
+			UI.map_x = round(px as real) as i32;
+			UI.map_y = round(py as real) as i32;
+			UI.map_w = round(pw as real) as i32;
+			UI.map_h = round(ph as real) as i32;
+			if !map_live { add_hit(px, py, pw, ph, 21, 0); }
+		} else if p.kind == 1 {
+			UI.media_x = round(px as real) as i32;
+			UI.media_y = round(py as real) as i32;
+			UI.media_w = round(pw as real) as i32;
+			UI.media_h = round(ph as real) as i32;
+			if !media_live { draw_media_strip(c, pal, px, py, pw, ph, true, focus_on); }
+		} else if p.kind == 6 {
+			if !focus_on { draw_media_strip(c, pal, px, py, pw, ph, false, false); }
+		} else if p.kind == 2 || p.kind == 3 {
+			add_hit(px, py, pw, ph, 20, 0);
 		}
 	}
-	if best > 0.0 { draw_media_strip(c, pal, mx, my, mw, mh); }
-	if UI.ota_avail != 0 {
+	if focus_on {
+		draw_pill_btn(c, 10.0 * s, c.h as f32 - bot_i as f32 - 44.0 * s, 72.0 * s, 36.0 * s, "DOCK", false, pal, 36, 0);
+	}
+	if UI.ota_avail != 0 && !focus_on {
 		let ow f32 = min(350.0 * s, c.w as f32 - 24.0 * s);
 		let ox f32 = (c.w as f32 - ow) * 0.5;
 		let uy f32 = oy + 8.0 * s;
@@ -386,21 +488,62 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 }
 fn draw_apps_screen(c Canvas&, pal Palette) {
 	let s f32 = ui_dp(c.w, c.h);
-	let nav_end f32 = draw_top_nav(c, pal, "NATIVE APPS", true);
+	let nav_end f32 = draw_top_nav(c, pal, "ALL APPS", true);
 	let sw f32 = c.w as f32;
-	draw_ui_label(c, "INSTALLED ANDROID APPS - LAUNCHES REAL NATIVE APPS (NO WEB VERSIONS)", 15.0 * s, nav_end + 18.0 * s, 14.0 * s, sw - 30.0 * s, pal.dim, false);
+	draw_ui_label(c, "Tap an app to run it here, inside Amni-Drive", 15.0 * s, nav_end + 18.0 * s, 14.0 * s, sw - 30.0 * s, pal.dim, false);
+	let n i32 = app_count();
+	if n == 0 {
+		draw_ui_label(c, "No apps found", sw * 0.5, c.h as f32 * 0.5, 21.0 * s, sw - 30.0 * s, pal.ink, true);
+		draw_ui_label(c, "No launchable apps found on this phone", sw * 0.5, c.h as f32 * 0.5 + 30.0 * s, 15.0 * s, sw - 30.0 * s, pal.soft, true);
+		return;
+	}
 	let cols i32 = if c.w >= c.h { 3 } else { 2 };
 	let gap f32 = 10.0 * s;
 	let cw f32 = (sw - 30.0 * s - gap * (cols - 1) as f32) / cols as f32;
-	let n i32 = min(app_count(), 15);
-	for i in n {
+	let limit f32 = c.h as f32 - UI.inset_bottom as f32 - 8.0 * s;
+	for i in min(n, 18) {
 		let x f32 = 15.0 * s + (cw + gap) * (i % cols) as f32;
 		let y f32 = nav_end + 38.0 * s + (64.0 * s + gap) * (i / cols) as f32;
+		if y + 64.0 * s > limit { break; }
 		fill_round_rect(c, x, y, cw, 64.0 * s, 12.0 * s, pal.panel, pal.line, 1.5 * s);
+		let icon_sz f32 = 44.0 * s;
+		let icon_x f32 = x + 10.0 * s;
+		let icon_y f32 = y + (64.0 * s - icon_sz) * 0.5;
+		fill_round_rect(c, icon_x, icon_y, icon_sz, icon_sz, 10.0 * s, pal.panel2, pal.line, 1.5 * s);
+		add_hit(icon_x, icon_y, icon_sz, icon_sz, 40, i);
 		add_hit(x, y, cw, 64.0 * s, 30, i);
 		let name = app_label_at(i);
-		draw_ui_label(c, name[..], x + 14.0 * s, y + 32.0 * s, 17.0 * s, cw - 104.0 * s, pal.ink, false);
-		draw_pill_btn(c, x + cw - 82.0 * s, y + 12.0 * s, 72.0 * s, 40.0 * s, "OPEN", true, pal, 30, i);
+		draw_ui_label(c, name[..], x + 62.0 * s, y + 32.0 * s, 16.5 * s, cw - 72.0 * s, pal.ink, false);
+	}
+}
+fn draw_tile_screen(c Canvas&, pal Palette) {
+	let s f32 = ui_dp(c.w, c.h);
+	let label = app_label_at(UI.tile_app_idx);
+	let title const byte[:] = if label.len > 0 { label[..] } else { "ALL APPS" };
+	let nav_end f32 = draw_top_nav(c, pal, title, true);
+	let cy f32 = UI.inset_top as f32 + 26.0 * s;
+	let apps_x f32 = c.w as f32 - 15.0 * s - 58.0 * s - 8.0 * s - 108.0 * s - 8.0 * s - 78.0 * s;
+	draw_pill_btn(c, apps_x, cy - 19.0 * s, 78.0 * s, 38.0 * s, "APPS", false, pal, 10, 1);
+	UI.tile_x = 0;
+	UI.tile_y = ceil(nav_end as real) as i32;
+	UI.tile_w = c.w;
+	UI.tile_h = max(c.h - UI.tile_y - UI.inset_bottom, 0);
+	if UI.tile_status.len > 0 {
+		let msg = line_field(UI.tile_status[..], 0);
+		let btn = line_field(UI.tile_status[..], 1);
+		let cw f32 = min(c.w as f32 - 30.0 * s, 460.0 * s);
+		let tw f32 = cw - 32.0 * s;
+		let mh f32 = draw_wrapped(c, msg, 0.0, 0.0, tw, 15.5 * s, 22.0 * s, pal.ink, false);
+		let extra f32 = if btn.len > 0 { 56.0 * s } else { 0.0 };
+		let ch f32 = 32.0 * s + mh + extra;
+		let card_x f32 = UI.tile_x as f32 + (UI.tile_w as f32 - cw) * 0.5;
+		let card_y f32 = UI.tile_y as f32 + (UI.tile_h as f32 - ch) * 0.5;
+		fill_round_rect(c, card_x, card_y, cw, ch, 16.0 * s, pal.panel, pal.line, 1.5 * s);
+		draw_wrapped(c, msg, card_x + 16.0 * s, card_y + 16.0 * s, tw, 15.5 * s, 22.0 * s, pal.ink, true);
+		if btn.len > 0 {
+			let bw f32 = min(cw - 32.0 * s, 220.0 * s);
+			draw_pill_btn(c, card_x + (cw - bw) * 0.5, card_y + ch - 60.0 * s, bw, 44.0 * s, btn, true, pal, 34, 0);
+		}
 	}
 }
 fn draw_look_controls(c Canvas&, pal Palette, top f32, bottom f32) {
@@ -439,11 +582,10 @@ fn draw_look_controls(c Canvas&, pal Palette, top f32, bottom f32) {
 	let layout_card_h f32 = card_pad * 2.0 + hdr_h + btn_h * 2.0 + gap;
 	fill_round_rect(c, margin, layout_card_y, ctl_w, layout_card_h, 14.0 * s, pal.panel, pal.line, 1.5 * s);
 	draw_ui_label(c, "LAYOUT", margin + card_pad, layout_card_y + card_pad + hdr_h * 0.42, 12.5 * s, inner_w, pal.acc, false);
-	let layouts i32[6] = [10, 1, 0, 4, 5, 7];
+	let layouts i32[6] = [11, 8, 10, 1, 4, 9];
 	for lid, i in layouts {
 		let label const byte[:] = match lid {
 			10 => "3D ROLLER",
-			5 => "CAPSULE",
 			_ => layout_name(lid),
 		};
 		draw_pill_btn(c, margin + card_pad + (three_w + gap) * (i % 3) as f32, layout_card_y + card_pad + hdr_h + (btn_h + gap) * (i / 3) as f32, three_w, btn_h, label, UI.layout_id == lid, pal, 13, lid);
@@ -469,7 +611,7 @@ fn draw_look_controls(c Canvas&, pal Palette, top f32, bottom f32) {
 		current_preset_key(key);
 		let iw i32 = (pw - 8.0 * s) as i32;
 		let ih i32 = (ph - 8.0 * s) as i32;
-		let preview = draw_cockpit_at(iw, ih, key[..], UI.layout_id, UI.dock_mode, 64, 72, 0, UI.roll_deg);
+		let preview = draw_cockpit_full(iw, ih, key[..], UI.layout_id, UI.dock_mode, 64, 72, 0, UI.roll_deg, true, true, false, -1, -1, "", "", "", "", "", "", UI.swap_map_media != 0, UI.focus_mode != 0, UI.high_contrast != 0, false, false, UI.dock_mask, UI.custom_acc);
 		fill_round_rect(c, px, py, pw, ph, 12.0 * s, pal.panel, pal.acc, 3.0 * s);
 		copy_canvas_at(c, preview, (px + 4.0 * s) as i32, (py + 4.0 * s) as i32);
 		if UI.layout_id == 10 { add_hit(px, py, pw, ph, 15, 0); }
@@ -508,10 +650,10 @@ fn draw_tutorial_screen(c Canvas&, pal Palette) {
 	if UI.tutorial_step == 0 {
 		draw_look_controls(c, pal, body_top, body_bot);
 	} else if UI.tutorial_step == 1 {
-		draw_info_card(c, pal, body_top, 78.0 * s, "CAR SPEAKER AUDIO (BLUETOOTH DIRECT)", "Music & nav stream straight over Bluetooth. Zero screenshare permission required.", text_w);
+		draw_info_card(c, pal, body_top, 78.0 * s, "CAR SPEAKER AUDIO (USB OR BLUETOOTH)", "Route audio over USB with auto phone mute, or stream over Bluetooth.", text_w);
 		let bt_label const byte[:] = if UI.bt_on != 0 { "BT READY" } else { "BLUETOOTH" };
 		draw_pill_btn(c, btn_x, body_top + 17.0 * s, btn_w, 44.0 * s, bt_label, UI.bt_on != 0, pal, 26, 0);
-		let map_status const byte[:] = if UI.map_ok != 0 { "INSTALLED" } else { "BUILT-IN APK READY" };
+		let map_status const byte[:] = if UI.map_ok != 0 { "INSTALLED" } else { "INSTALL FROM SITE" };
 		let map_y f32 = body_top + 86.0 * s;
 		draw_info_card(c, pal, map_y, 78.0 * s, "AMNI-MAP 3D NAVIGATION", map_status, text_w);
 		let map_label const byte[:] = if UI.map_ok != 0 { "OPEN MAP" } else { "INSTALL MAP" };
@@ -554,7 +696,7 @@ fn draw_tutorial_screen(c Canvas&, pal Palette) {
 }
 fn draw_settings_screen(c Canvas&, pal Palette) {
 	let s f32 = ui_dp(c.w, c.h);
-	let nav_end f32 = draw_top_nav(c, pal, "SETTINGS (HELIUM + GOLD)", true);
+	let nav_end f32 = draw_top_nav(c, pal, "SETTINGS", true);
 	let footer_y f32 = c.h as f32 - UI.inset_bottom as f32 - 70.0 * s;
 	let bot_y f32 = footer_y + 13.0 * s;
 	let sw f32 = c.w as f32;
@@ -562,9 +704,9 @@ fn draw_settings_screen(c Canvas&, pal Palette) {
 	draw_footer_bar(c, pal, footer_y);
 	let bw f32 = (sw - 54.0 * s) / 4.0;
 	draw_pill_btn(c, 15.0 * s, bot_y, bw, 44.0 * s, "ALL SETTINGS", false, pal, 31, 0);
-	draw_pill_btn(c, 23.0 * s + bw, bot_y, bw, 44.0 * s, "BLUETOOTH", false, pal, 26, 0);
-	draw_pill_btn(c, 31.0 * s + bw * 2.0, bot_y, bw, 44.0 * s, "TUTORIAL", false, pal, 10, 2);
-	draw_pill_btn(c, 39.0 * s + bw * 3.0, bot_y, bw, 44.0 * s, "AMNI-MAP", true, pal, 21, 0);
+	draw_pill_btn(c, 23.0 * s + bw, bot_y, bw, 44.0 * s, "SWAP SIDES", UI.swap_map_media != 0, pal, 35, 0);
+	draw_pill_btn(c, 31.0 * s + bw * 2.0, bot_y, bw, 44.0 * s, "FOCUS MODE", UI.focus_mode != 0, pal, 36, 0);
+	draw_pill_btn(c, 39.0 * s + bw * 3.0, bot_y, bw, 44.0 * s, "TUTORIAL", false, pal, 10, 2);
 }
 fn line_field(line const byte[:], idx i32) const byte[:] {
 	list_item(line, 9, idx)
@@ -760,6 +902,18 @@ fn draw_all_settings_screen(c Canvas&, pal Palette) {
 }
 fn ui_render_rgba(w i32, h i32) Canvas {
 	UI.hits.clear();
+	UI.tile_x = 0;
+	UI.tile_y = 0;
+	UI.tile_w = 0;
+	UI.tile_h = 0;
+	UI.map_x = 0;
+	UI.map_y = 0;
+	UI.map_w = 0;
+	UI.map_h = 0;
+	UI.media_x = 0;
+	UI.media_y = 0;
+	UI.media_w = 0;
+	UI.media_h = 0;
 	let pal = preset_palette();
 	var c = new_canvas(w, h, pal.bg);
 	match UI.screen {
@@ -767,7 +921,8 @@ fn ui_render_rgba(w i32, h i32) Canvas {
 		1 => draw_apps_screen(c, pal),
 		2 => draw_tutorial_screen(c, pal),
 		3 => draw_settings_screen(c, pal),
-		_ => draw_all_settings_screen(c, pal),
+		4 => draw_all_settings_screen(c, pal),
+		_ => draw_tile_screen(c, pal),
 	}
 	UI.dirty = false;
 	c
@@ -839,7 +994,12 @@ fn dispatch_hit(kind i32, arg i32) {
 		27 => emit_action(8, 0),
 		28 => emit_action(11, 0),
 		29 => emit_action(9, 0),
-		30 => emit_action(4, arg),
+		30 => {
+			UI.tile_app_idx = arg;
+			UI.screen = 5;
+			emit_action(4, arg);
+			UI.dirty = true;
+		},
 		31 => {
 			UI.screen = 4;
 			emit_action(14, UI.set_tab);
@@ -852,6 +1012,20 @@ fn dispatch_hit(kind i32, arg i32) {
 			UI.dirty = true;
 		},
 		33 => emit_action(15, arg),
+		34 => {
+			emit_action(16, 0);
+			UI.dirty = true;
+		},
+		35 => {
+			UI.swap_map_media = if UI.swap_map_media == 0 { 1 } else { 0 };
+			emit_action(17, UI.swap_map_media);
+			UI.dirty = true;
+		},
+		36 => {
+			UI.focus_mode = if UI.focus_mode == 0 { 1 } else { 0 };
+			emit_action(18, UI.focus_mode);
+			UI.dirty = true;
+		},
 		_ => { return; },
 	}
 }
@@ -895,7 +1069,7 @@ fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
 		var i = UI.hits.len - 1;
 		while i >= 0 {
 			let z = UI.hits[i];
-			if x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h {
+			if z.kind != 40 && x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h {
 				dispatch_hit(z.kind, z.arg);
 				return 1;
 			}
@@ -904,48 +1078,70 @@ fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
 	}
 	0
 }
+fn tap_kind(kind i32, w f32, h f32) bool {
+	var tx f32 = 0.0;
+	var ty f32 = 0.0;
+	var found = false;
+	for z in UI.hits {
+		if !found && z.kind == kind {
+			tx = z.x + z.w * 0.5;
+			ty = z.y + z.h * 0.5;
+			found = true;
+		}
+	}
+	if found {
+		ui_touch(0, tx, ty, w, h);
+		ui_touch(2, tx, ty, w, h);
+	}
+	found
+}
 fn main() {
 	load_font_file("/home/anmire/ai/amni-drive/helium/fonts/AtkinsonHyperlegible-Bold.ttf");
-	ui_init(0, 10, 1, 0);
-	ui_set_insets(95, 55);
+	ui_init(0, 11, 0, 1);
+	ui_set_insets(0, 0);
 	ui_set_telemetry(64, 72, 1, 1, 1, 0, 0);
+	ui_set_live(350, 90, 3);
+	ui_set_flags(0, 0, 191, 0, 0, 0);
 	ui_set_text(0, "9:58 AM");
 	ui_set_text(1, "Midnight City");
 	ui_set_text(2, "M83");
 	ui_set_text(3, "Spotify");
 	ui_set_text(4, "");
 	ui_set_text(5, "Spotify\nYouTube Music\nAmni-Map\nAudible\nApple Music\nYouTube");
-	var tutorial = ui_render_rgba(1080, 2520);
-	write_ppm(tutorial, "/tmp/amni_drive_ui_test/tutorial.ppm");
-	UI.screen = 0;
-	var home = ui_render_rgba(1080, 2520);
-	write_ppm(home, "/tmp/amni_drive_ui_test/home.ppm");
+	ui_set_text(8, "HEADING E · 64 MPH");
+	ui_set_text(9, "Tap to open Amni-Map");
+	ui_set_text(10, "Pair Amni-Drive\tPAIR NOW");
+	var ok = true;
+	let home1 = ui_render_rgba(1280, 720);
+	if ui_get_pref(12) >= ui_get_pref(16) || ui_get_pref(14) <= 0 || ui_get_pref(18) <= 0 { ok = false; }
+	if !tap_kind(35, 1280.0, 720.0) { ok = false; }
+	let home2 = ui_render_rgba(1280, 720);
+	if ui_get_pref(20) != 1 || ui_get_pref(12) <= ui_get_pref(16) { ok = false; }
+	let dock_w i32 = ui_get_pref(14) + ui_get_pref(18);
+	if !tap_kind(36, 1280.0, 720.0) { ok = false; }
+	let home3 = ui_render_rgba(1280, 720);
+	if ui_get_pref(21) != 1 || ui_get_pref(14) + ui_get_pref(18) <= dock_w { ok = false; }
+	if !tap_kind(36, 1280.0, 720.0) { ok = false; }
 	UI.screen = 1;
-	var apps = ui_render_rgba(1080, 2520);
-	write_ppm(apps, "/tmp/amni_drive_ui_test/apps.ppm");
-	ui_set_text(7, "LOOKS\nAMNI-MAP\nUPDATES\nNAV\nAUTO-START\nAMNI WIRE\nCAR / USB\nLINK\nABOUT");
-	ui_set_text(6, "H\tAPPEARANCE\nC\tTheme\tAmni Dark|Amni Light|Haven|Night Amber|OLED|High Contrast|Braid Light\t1\nT\tHigh contrast mode\tPure black and white surfaces, crisp borders, and stronger legibility for sun glare or low vision.\t1\nT\tReduce motion\tTurns off animated weather and extra motion.\t0\nB\tCar app engine\tOFF - the Shizuku helper is not running. Open it and tap Start.\tTURN ON\nI\tLocation\tGranted, waiting for a GPS fix.\t1\nN\tAuto-reroute is always on: drift 60 m off the line for 3 GPS fixes and a fresh route is pulled.\n");
-	UI.screen = 4;
-	UI.set_tab = 0;
-	var settings_all = ui_render_rgba(1080, 2520);
-	write_ppm(settings_all, "/tmp/amni_drive_ui_test/settings_all.ppm");
-	var tap_x f32 = 0.0;
-	var tap_y f32 = 0.0;
-	var found = false;
-	for z in UI.hits {
-		if !found && z.kind == 33 {
-			tap_x = z.x + z.w * 0.5;
-			tap_y = z.y + z.h * 0.5;
-			found = true;
-		}
+	let apps = ui_render_rgba(1280, 720);
+	var icon_hits = 0;
+	for k in ui_get_pref(11) {
+		if ui_get_pref(100 + k * 6 + 4) == 40 { icon_hits += 1; }
 	}
-	if found {
-		ui_touch(0, tap_x, tap_y, 1080.0, 2520.0);
-		ui_touch(2, tap_x, tap_y, 1080.0, 2520.0);
+	if icon_hits == 0 { ok = false; }
+	UI.tile_app_idx = 0;
+	UI.screen = 5;
+	let tile = ui_render_rgba(1280, 720);
+	if ui_get_pref(8) <= 0 || ui_get_pref(9) <= 0 { ok = false; }
+	ui_poll_action();
+	if tap_kind(34, 1280.0, 720.0) {
+		if (ui_poll_action() >> 16) != 16 { ok = false; }
+	} else {
+		ok = false;
 	}
-	if found && (ui_poll_action() >> 16) == 15 {
+	if ok {
 		print("drive_ui gold+helium ok");
 	} else {
-		print("drive_ui settings tap FAILED");
+		print("drive_ui checks FAILED");
 	}
 }

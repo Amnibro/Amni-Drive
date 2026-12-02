@@ -7,16 +7,13 @@ import android.graphics.PixelFormat
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.ui.platform.ViewRootForTest
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
+import com.amni.drive.helium.HeliumCore
 import com.amni.drive.wire.AmniProjectionEngine
 import java.io.File
 class CarSim : BroadcastReceiver() {
@@ -43,19 +40,25 @@ class CarSim : BroadcastReceiver() {
             reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3).apply { setOnImageAvailableListener({ r -> r.acquireLatestImage()?.use { im -> val pl = im.planes[0]; val b = Bitmap.createBitmap(pl.rowStride / pl.pixelStride, h, Bitmap.Config.ARGB_8888); b.copyPixelsFromBuffer(pl.buffer); last = Bitmap.createBitmap(b, 0, 0, w, h) } }, bg) }
             engine = AmniProjectionEngine(ctx, w, h, 160, directSurface = reader!!.surface).also { it.start() }
         }
-        private fun roots(v: View): List<ViewRootForTest> = (if (v is ViewRootForTest) listOf(v) else emptyList()) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { roots(g.getChildAt(it)) } } ?: emptyList())
-        private fun walk(n: SemanticsNode, out: StringBuilder) {
-            val c = n.config
-            val t = (c.getOrNull(SemanticsProperties.Text)?.joinToString { it.text } ?: "") + (c.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() ?: "")
-            val tag = c.getOrNull(SemanticsProperties.TestTag) ?: ""
-            val b = n.boundsInRoot
-            if (t.isNotBlank() || tag.isNotBlank() || c.contains(SemanticsActions.OnClick)) out.append("${b.left.toInt()},${b.top.toInt()},${b.right.toInt()},${b.bottom.toInt()} click=${c.contains(SemanticsActions.OnClick)} tag=$tag text=${t.replace('\n', ' ')}\n")
-            n.children.forEach { walk(it, out) }
+        private fun walkViews(v: View, out: StringBuilder) {
+            val loc = IntArray(2)
+            v.getLocationInWindow(loc)
+            out.append("${loc[0]},${loc[1]},${loc[0] + v.width},${loc[1] + v.height} vis=${v.visibility} cls=${v.javaClass.simpleName} tag=${v.tag ?: ""}\n")
+            if (v is ViewGroup) for (i in 0 until v.childCount) walkViews(v.getChildAt(i), out)
         }
-        fun tree(f: File) = android.os.Handler(android.os.Looper.getMainLooper()).post {
-            val p = engine?.let { e -> AmniProjectionEngine::class.java.getDeclaredField("presentation").apply { isAccessible = true }.get(e) as? android.app.Presentation }
+        fun tree(f: File) = Handler(Looper.getMainLooper()).post {
             val sb = StringBuilder()
-            p?.window?.decorView?.let { roots(it) }?.forEach { walk(it.semanticsOwner.unmergedRootSemanticsNode, sb) }
+            val cnt = HeliumCore.uiGetPref(11).coerceIn(0, 256)
+            for (i in 0 until cnt) {
+                val b = 100 + i * 6
+                val x = HeliumCore.uiGetPref(b)
+                val y = HeliumCore.uiGetPref(b + 1)
+                val w = HeliumCore.uiGetPref(b + 2)
+                val h = HeliumCore.uiGetPref(b + 3)
+                sb.append("hit $x,$y,${x + w},${y + h} kind=${HeliumCore.uiGetPref(b + 4)} arg=${HeliumCore.uiGetPref(b + 5)}\n")
+            }
+            val p = engine?.let { e -> AmniProjectionEngine::class.java.getDeclaredField("presentation").apply { isAccessible = true }.get(e) as? android.app.Presentation }
+            p?.window?.decorView?.let { walkViews(it, sb) }
             f.writeText(sb.toString())
         }
         fun shot(f: File) = bg.post { last?.let { b -> f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } } }
