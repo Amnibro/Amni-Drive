@@ -1,8 +1,9 @@
 package com.amni.drive.helium
 import android.content.Context
 import android.graphics.Color
-import android.graphics.PixelFormat
+import android.graphics.Outline
 import android.graphics.Rect
+import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
@@ -13,8 +14,10 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -24,6 +27,7 @@ import com.amni.drive.launcher.CarApps
 import com.amni.drive.launcher.CarEmbed
 import com.amni.drive.launcher.MapEmbedDensity
 import com.amni.drive.map.HeliumMapView
+import com.amni.drive.ui.AmniMapStudio
 import com.amni.drive.ui.AmniPalette
 import com.amni.drive.ui.AmniPreset
 import com.amni.drive.ui.AppFont
@@ -37,6 +41,23 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+private fun applyPodOutline(view: View, shape: String) {
+    val d = view.resources.displayMetrics.density
+    view.outlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(v: View, outline: Outline) {
+            val w = v.width
+            val h = v.height
+            if (w <= 0 || h <= 0) return
+            when (shape) {
+                "circle" -> outline.setOval(0, 0, w, h)
+                "capsule" -> outline.setRoundRect(0, 0, w, h, minOf(w, h) * 0.28f)
+                else -> outline.setRoundRect(0, 0, w, h, 20f * d)
+            }
+        }
+    }
+    view.clipToOutline = true
+    view.invalidateOutline()
+}
 class AppTileView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     init {
         holder.addCallback(this)
@@ -58,16 +79,25 @@ class AppTileView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
         return true
     }
 }
-class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : SurfaceView(context), SurfaceHolder.Callback {
+class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : TextureView(context), TextureView.SurfaceTextureListener {
     private var curSurface: Surface? = null
     private var curW = 0
     private var curH = 0
     private var lastDpi = 0
+    private var curShape = "rect"
+    private var lastLight = false
     var onReady: ((Boolean) -> Unit)? = null
     init {
-        setZOrderMediaOverlay(true)
-        holder.setFormat(PixelFormat.TRANSLUCENT)
-        holder.addCallback(this)
+        isOpaque = false
+        surfaceTextureListener = this
+        applyPodOutline(this, curShape)
+    }
+    fun setShape(shape: String, isLight: Boolean) {
+        lastLight = isLight
+        if (shape != curShape) {
+            curShape = shape
+            applyPodOutline(this, shape)
+        }
     }
     fun updateArea() {
         if (visibility != VISIBLE || width <= 0 || height <= 0) { if (!localPhone) CarEmbed.area(null); return }
@@ -77,7 +107,10 @@ class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : Su
             CarEmbed.area(intArrayOf(loc[0], loc[1], loc[0] + width, loc[1] + height))
         }
     }
-    private fun pushSurface(s: Surface, w: Int, h: Int) {
+    private fun pushSurface(st: SurfaceTexture, w: Int, h: Int) {
+        st.setDefaultBufferSize(w, h)
+        val old = curSurface
+        val s = Surface(st)
         curSurface = s
         curW = w
         curH = h
@@ -86,6 +119,8 @@ class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : Su
         lastDpi = dpi
         CarEmbed.attach(context, CarEmbed.MAP_PKG)
         CarEmbed.surface(s, w, h, dpi, local = localPhone)
+        AmniMapStudio.syncHostTheme(context, lastLight, curShape)
+        old?.let { if (it !== s) runCatching { it.release() } }
         updateArea()
         onReady?.invoke(true)
     }
@@ -94,23 +129,49 @@ class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : Su
         val s = curSurface
         if (s != null && s.isValid && curW > 0 && curH > 0) CarEmbed.surface(s, curW, curH, lastDpi.coerceAtLeast(160), local = localPhone)
     }
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        if (width > 0 && height > 0) pushSurface(holder.surface, width, height)
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        if (width > 0 && height > 0) pushSurface(surface, width, height)
     }
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (width > 0 && height > 0) pushSurface(holder.surface, width, height)
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        if (width > 0 && height > 0) {
+            surface.setDefaultBufferSize(width, height)
+            val s = curSurface
+            if (s != null && s.isValid) {
+                curW = width
+                curH = height
+                val dpi = MapEmbedDensity.dpi(width, height, resources.displayMetrics.densityDpi)
+                lastDpi = dpi
+                CarEmbed.surface(s, width, height, dpi, local = localPhone)
+                AmniMapStudio.syncHostTheme(context, lastLight, curShape)
+                updateArea()
+            } else pushSurface(surface, width, height)
+        }
     }
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
-        curSurface?.let { CarEmbed.release(it) }
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        curSurface?.let {
+            CarEmbed.release(it)
+            runCatching { it.release() }
+        }
         curSurface = null
         if (!localPhone) CarEmbed.area(null)
         onReady?.invoke(false)
+        return true
     }
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
+        if (changed) invalidateOutline()
         updateArea()
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (curShape == "circle" && event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val rx = width * 0.5f
+            val ry = height * 0.5f
+            val dx = event.x - rx
+            val dy = event.y - ry
+            val r = minOf(rx, ry)
+            if (dx * dx + dy * dy > r * r) return false
+        }
         if (localPhone) {
             CarEmbed.touch(event, 0f, 0f, width.toFloat(), height.toFloat())
             return true
@@ -209,6 +270,7 @@ class HeliumDashFrame(
     private var currentFont = AppFont.ATKINSON_BOLD
     private var currentPalette: AmniPalette = paletteFor(AmniPreset.AMNI_DARK, null)
     private var webModeActive = false
+    private var lastLightBars: Boolean? = null
     init {
         mapInstalled = runCatching { context.packageManager.getPackageInfo(CarEmbed.MAP_PKG, 0); true }.getOrDefault(false)
         addView(dash, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -298,6 +360,15 @@ class HeliumDashFrame(
         if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
     }
     private fun syncOverlays(snap: HeliumDriveView.LayoutSnapshot) {
+        if (lastLightBars != snap.isLight) {
+            lastLightBars = snap.isLight
+            (context as? android.app.Activity)?.window?.let { win ->
+                androidx.core.view.WindowInsetsControllerCompat(win, win.decorView).apply {
+                    isAppearanceLightStatusBars = snap.isLight
+                    isAppearanceLightNavigationBars = snap.isLight
+                }
+            }
+        }
         val fontChanged = snap.appFont != currentFont
         if (fontChanged) {
             currentFont = snap.appFont
@@ -310,10 +381,12 @@ class HeliumDashFrame(
             val mv = ensureMapView()
             place(mv, snap.mapRect)
             if (mv is HeliumMapView) {
+                applyPodOutline(mv, snap.mapShape)
                 mv.setBasemap(snap.basemap, snap.isLight)
                 mv.setAccent(snap.accentArgb)
                 mv.setLocation(app.tracker.location.value)
             } else if (mv is AmniMapSurfaceView) {
+                mv.setShape(snap.mapShape, snap.isLight)
                 mv.updateArea()
             }
             dash.setEmbedFlags(1)

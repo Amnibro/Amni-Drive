@@ -166,10 +166,15 @@ object AmniMapStudio {
     fun ensureLoaded(ctx: Context): AmniMapPrefs {
         if (!loaded) {
             val sp = ctx.applicationContext.getSharedPreferences(PREF, 0)
+            var veh = sp.getString("vehicle", "puck") ?: "puck"
+            if (!sp.getBoolean("v3_puck_migrated", false)) {
+                if (veh == "sedan" || veh.isBlank()) veh = "puck"
+                sp.edit().putString("vehicle", veh).putBoolean("v3_puck_migrated", true).apply()
+            }
             _prefs.value = AmniMapPrefs(
                 themeMode = sp.getString("themeMode", "follow") ?: "follow",
                 look = sp.getString("look", "auto") ?: "auto",
-                vehicle = sp.getString("vehicle", "puck") ?: "puck",
+                vehicle = veh,
                 paintHex = sp.getLong("paintHex", 0xFFC89B4EL),
                 perspective3d = sp.getBoolean("perspective3d", true),
                 headingUp = sp.getBoolean("headingUp", true),

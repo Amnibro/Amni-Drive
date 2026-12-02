@@ -543,11 +543,22 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 		let pw f32 = p.safe_rect.w * dp - 6.0 * dp;
 		let ph f32 = p.safe_rect.h * dp - 6.0 * dp;
 		if p.kind == 0 {
-			UI.map_x = round(px as real) as i32;
-			UI.map_y = round(py as real) as i32;
-			UI.map_w = round(pw as real) as i32;
-			UI.map_h = round(ph as real) as i32;
-			if !map_live { add_hit(px, py, pw, ph, 21, 0); }
+			var mx f32 = px;
+			var my f32 = py;
+			var mw f32 = pw;
+			var mh f32 = ph;
+			if p.shape == 1 {
+				let cr f32 = (p.circle.r - 3.0) * dp;
+				mx = p.circle.cx * dp - cr;
+				my = p.circle.cy * dp + oy - cr;
+				mw = cr * 2.0;
+				mh = cr * 2.0;
+			}
+			UI.map_x = round(mx as real) as i32;
+			UI.map_y = round(my as real) as i32;
+			UI.map_w = round(mw as real) as i32;
+			UI.map_h = round(mh as real) as i32;
+			if !map_live { add_hit(mx, my, mw, mh, 21, 0); }
 		} else if p.kind == 1 {
 			UI.media_x = round(px as real) as i32;
 			UI.media_y = round(py as real) as i32;
@@ -1496,6 +1507,10 @@ fn main() {
 	if !tap_kind(35, 1280.0, 720.0) { ok = false; }
 	let home2 = ui_render_rgba(1280, 720);
 	if ui_get_pref(20) != 1 || ui_get_pref(12) <= ui_get_pref(16) { ok = false; }
+	ui_set_prefs(0, 0, 1);
+	let home3 = ui_render_rgba(400, 800);
+	if ui_get_pref(14) <= 300 { ok = false; }
+	ui_set_prefs(0, 11, 1);
 	ui_open_settings(0);
 	let set1 = ui_render_rgba(1280, 720);
 	if !has_hit(41) || !has_hit(45) { ok = false; }

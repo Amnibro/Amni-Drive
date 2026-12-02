@@ -15,7 +15,7 @@ Phone as the brain, factory car screen as the display. No root, no ADB required,
 
 <br/>
 
-<img src="docs/screenshots/cockpit_dark.png" alt="Amni-Drive v2.1.0 Cockpit with Live Embedded Amni-Map v3.0.0" width="100%" />
+<img src="docs/screenshots/cockpit_dark.png" alt="Amni-Drive v2.1.2 Cockpit with Live Embedded Amni-Map v3.0.1" width="100%" />
 
 </div>
 
@@ -25,8 +25,8 @@ Phone as the brain, factory car screen as the display. No root, no ADB required,
 
 | Channel | Package | Notes |
 | --- | --- | --- |
-| **Direct Signed APK** | [`amni-drive.apk`](https://amni-scient.com/downloads/amni-drive.apk) | ~12 MB standalone pure Gold + Helium APK (Android 8.0+, `arm64-v8a` & `x86_64`) |
-| **Car Suite Pack (ZIP)** | [`amni-drive-suite.zip`](https://amni-scient.com/downloads/amni-drive-suite.zip) | Amni-Drive + **Amni-Map v3.0.0** + Amni-Browse in one signed bundle |
+| **Direct Signed APK** | [`amni-drive.apk`](https://amni-scient.com/downloads/amni-drive.apk) | ~13 MB standalone pure Gold + Helium APK (Android 8.0+, `arm64-v8a` & `x86_64`) |
+| **Car Suite Pack (ZIP)** | [`amni-drive-suite.zip`](https://amni-scient.com/downloads/amni-drive-suite.zip) | Amni-Drive v2.1.2 + **Amni-Map v3.0.1** + Amni-Browse in one signed bundle |
 | **Obtainium** | [Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Famni-scient.com%2Fdownloads%2Famni-drive.apk) | Automatic update tracking directly from GitHub Releases / `amni-scient.com` |
 | **GitHub Releases** | [Latest Release](https://github.com/Amnibro/Amni-Drive/releases/latest) | Signed APKs, Car Suite ZIP, and release notes |
 | **SHA-256 OTA Feed** | [`android-latest.json`](https://amni-scient.com/drive/android-latest.json) | Built-in SHA-256 verified auto-updater & companion app hub |
@@ -40,12 +40,22 @@ Phone as the brain, factory car screen as the display. No root, no ADB required,
 <table>
   <tr>
     <td width="50%">
-      <img src="docs/screenshots/cockpit_light.png" alt="Amni-Drive v2.1.0 Light Cockpit with Amni-Map v3.0.0 Precision Day" />
-      <br/><sub><b>Auto Day / Night Precision Cartography</b> — follows car headlights or phone light sensor, pairing Amni Light with Amni-Map v3.0.0 Precision Day and the Helium metallic Nav Puck.</sub>
+      <img src="docs/screenshots/cockpit_light.png" alt="Amni-Drive v2.1.2 Light Cockpit with Amni-Map v3.0.1 Precision Day" />
+      <br/><sub><b>Auto Day / Night Precision Cartography</b> — luminous porcelain day and carbon night palettes with sculpted 3D skyline architecture and the machined Helium Nav Puck.</sub>
     </td>
     <td width="50%">
       <img src="docs/screenshots/focus_mode.png" alt="Focus Mode with Floating SHOW DOCK Pill" />
       <br/><sub><b>Focus Mode & One-Tap Restore</b> — hides the controls dock for maximum live 3D road view with an always-on-top <code>SHOW DOCK</code> pill.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/portrait_dial_dark.png" alt="Solar Orbit Full-Circle Dial in Carbon Night" width="60%" />
+      <br/><sub><b>Full-Circle Oval-Clipped Solar Orbit (Night)</b> — live edge-to-edge 3D map inside the circular bezel with zero square corners and minimal circular HUD.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/portrait_dial_light.png" alt="Solar Orbit Full-Circle Dial in Porcelain Day" width="60%" />
+      <br/><sub><b>Full-Circle Oval-Clipped Solar Orbit (Day)</b> — crisp porcelain 3D skyline filling 100% of the dial with auto-synced light status bar contrast.</sub>
     </td>
   </tr>
   <tr>
