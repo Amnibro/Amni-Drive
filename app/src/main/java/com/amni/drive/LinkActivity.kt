@@ -107,7 +107,7 @@ class LinkActivity : ComponentActivity() {
         applyInsets(root)
         setContentView(root)
         frame.startHost()
-        app.tracker.start()
+        app.tracker.acquire(this)
         val h = LinkHost()
         h.status = { s -> runOnUiThread { statusView.text = s } }
         h.onClient = { ok -> runOnUiThread { statusView.text = if (ok) "LIVE" else "WAITING" } }
@@ -187,6 +187,7 @@ class LinkActivity : ComponentActivity() {
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus && huMode) applyImmersive() }
     override fun onDestroy() {
+        (application as? AmniDriveApp)?.tracker?.release(this)
         dashFrame?.destroyHost(); dashFrame = null
         host?.stop(); receiver?.stop(); discovery?.stop()
         lastFrame?.recycle(); lastFrame = null

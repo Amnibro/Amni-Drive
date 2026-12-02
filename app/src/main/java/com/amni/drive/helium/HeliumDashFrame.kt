@@ -117,12 +117,28 @@ class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : Te
         val baseDpi = resources.displayMetrics.densityDpi
         val dpi = MapEmbedDensity.dpi(w, h, baseDpi)
         lastDpi = dpi
-        CarEmbed.attach(context, CarEmbed.MAP_PKG)
-        CarEmbed.surface(s, w, h, dpi, local = localPhone)
-        AmniMapStudio.syncHostTheme(context, lastLight, curShape)
+        if (!localPhone || windowVisibility == VISIBLE) {
+            CarEmbed.attach(context, CarEmbed.MAP_PKG)
+            CarEmbed.surface(s, w, h, dpi, local = localPhone)
+            AmniMapStudio.syncHostTheme(context, lastLight, curShape)
+        }
         old?.let { if (it !== s) runCatching { it.release() } }
         updateArea()
         onReady?.invoke(true)
+    }
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (!localPhone) return
+        if (visibility != VISIBLE) {
+            curSurface?.let { CarEmbed.release(it) }
+        } else {
+            val s = curSurface
+            if (s != null && s.isValid && curW > 0 && curH > 0) {
+                CarEmbed.attach(context, CarEmbed.MAP_PKG)
+                CarEmbed.surface(s, curW, curH, lastDpi.coerceAtLeast(160), local = true)
+                AmniMapStudio.syncHostTheme(context, lastLight, curShape)
+            }
+        }
     }
     fun reattach() {
         CarEmbed.reattach(context, CarEmbed.MAP_PKG)
@@ -141,8 +157,10 @@ class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : Te
                 curH = height
                 val dpi = MapEmbedDensity.dpi(width, height, resources.displayMetrics.densityDpi)
                 lastDpi = dpi
-                CarEmbed.surface(s, width, height, dpi, local = localPhone)
-                AmniMapStudio.syncHostTheme(context, lastLight, curShape)
+                if (!localPhone || windowVisibility == VISIBLE) {
+                    CarEmbed.surface(s, width, height, dpi, local = localPhone)
+                    AmniMapStudio.syncHostTheme(context, lastLight, curShape)
+                }
                 updateArea()
             } else pushSurface(surface, width, height)
         }
@@ -441,6 +459,7 @@ class HeliumDashFrame(
         addView(this, lp)
     }.also { focusDockPill = it }
     fun startHost() {
+        if (carMode) app.tracker.acquire(this)
         dash.startHost()
         scope.launch {
             app.tracker.location.collectLatest { loc ->
@@ -470,10 +489,12 @@ class HeliumDashFrame(
         }
     }
     fun stopHost() {
+        if (carMode) app.tracker.release(this)
         webPanelView?.pauseWeb()
         dash.stopHost()
     }
     fun destroyHost() {
+        if (carMode) app.tracker.release(this)
         hideKeyboard()
         scope.cancel()
         webPanelView?.destroyWeb()

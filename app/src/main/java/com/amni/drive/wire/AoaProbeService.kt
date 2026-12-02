@@ -160,13 +160,14 @@ if (accessoryFd.get() == null) scheduleFreePoll()
 }
 ACTION_REFRESH_FGS -> {
 startCarForeground("AOA connected")
-(application as? com.amni.drive.AmniDriveApp)?.tracker?.start()
+(application as? com.amni.drive.AmniDriveApp)?.tracker?.acquire(this)
 }
 else -> { }
 }
 return START_STICKY
 }
 override fun onDestroy() {
+(application as? com.amni.drive.AmniDriveApp)?.tracker?.release(this)
 freePollActive.set(false)
 runCatching { unregisterReceiver(receiver) }
 svcScope.cancel()
@@ -468,6 +469,7 @@ scheduleFreePoll()
 }
 }
 private fun closeAccessory() {
+(application as? com.amni.drive.AmniDriveApp)?.tracker?.release(this)
 sniffThread = null
 val fd = accessoryFd.getAndSet(null)
 try { fd?.close() } catch (_: Exception) {}

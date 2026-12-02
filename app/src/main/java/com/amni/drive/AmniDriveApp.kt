@@ -55,7 +55,6 @@ class AmniDriveApp : Application() {
         CarEngine.ensure(this)
         tracker = LocationTracker(this)
         AmniMapStudio.ensureLoaded(this)
-        tracker.start()
         appScope.launch {
             var lastLocTs = 0L
             AaPostTls.carSensors.collect { sens ->

@@ -85,6 +85,12 @@ object CarEmbed {
     @Volatile var interceptHit: ((Float, Float) -> Boolean)? = null
     private var area: IntArray? = null
     private val main = Handler(Looper.getMainLooper())
+    private val idleUnbind = Runnable {
+        if (owners.isEmpty() && shown.value?.front != true && conn != null) {
+            Log.i(TAG, "no active map surfaces — unbinding DashInput")
+            unbind()
+        }
+    }
     private val ipcThread = HandlerThread("amni-embed-ipc").apply { isDaemon = true; start() }
     private val ipc = Handler(ipcThread.looper)
     private val pendingMove = AtomicReference<MotionEvent?>(null)
@@ -100,6 +106,7 @@ object CarEmbed {
     fun up(s: Shown?, displayId: Int?): Boolean = s != null && s.front && displayId != null && s.displayId == displayId
     fun on(displayId: Int?): Shown? = shown.value?.takeIf { up(it, displayId) }
     fun open(ctx: Context, entry: AppEntry, displayId: Int): Boolean {
+        main.removeCallbacks(idleUnbind)
         val cur = shown.value
         if (cur?.pkg != entry.packageName || cur.displayId != displayId || conn == null) { if (!bind(ctx.applicationContext, entry.packageName)) return false }
         shown.value = Shown(entry.packageName, entry.label, displayId, SystemClock.uptimeMillis())
@@ -116,8 +123,8 @@ object CarEmbed {
         return true
     }
     fun slot(pkg: String, label: String, displayId: Int, slot: String) { shown.value = Shown(pkg, label, displayId, SystemClock.uptimeMillis(), slot = slot); cancelActiveDrag() }
-    fun attach(ctx: Context, pkg: String) { if (conn == null) bind(ctx.applicationContext, pkg) }
-    fun reattach(ctx: Context, pkg: String) { bind(ctx.applicationContext, pkg) }
+    fun attach(ctx: Context, pkg: String) { main.removeCallbacks(idleUnbind); if (conn == null) bind(ctx.applicationContext, pkg) }
+    fun reattach(ctx: Context, pkg: String) { main.removeCallbacks(idleUnbind); bind(ctx.applicationContext, pkg) }
     fun version(ctx: Context, pkg: String): Long = runCatching { ctx.packageManager.getPackageInfo(pkg, 0).longVersionCode }.getOrDefault(0L)
     fun pinch(w: Int, h: Int, grow: Boolean) {
         val t0 = SystemClock.uptimeMillis()
@@ -131,13 +138,15 @@ object CarEmbed {
     fun full(pkg: String, displayId: Int, mirror: Boolean) { shown.value = Shown(pkg, pkg, displayId, SystemClock.uptimeMillis(), mirror = mirror) }
     fun home() { shown.value = shown.value?.copy(front = false); cancelActiveDrag() }
     fun drop(displayId: Int) { cancelActiveDrag(); shown.value = null; area = null; overlayBlocking = false; tileKeyboardBlocking = false; CarMirror.area = null; CarApps.drop(); val a = bound; unbind(); owners.values.removeAll { !it.first }; carMap.value = false; if (owners.isNotEmpty()) a?.let { bind(it, MAP_PKG) } }
-    fun surface(s: Surface?, w: Int, h: Int, dpi: Int, local: Boolean = false) { if (s != null) { owners.remove(s); owners[s] = local to Bundle().apply { putParcelable("s", s); putInt("w", w); putInt("h", h); putInt("dpi", dpi) }; pick() } }
+    fun surface(s: Surface?, w: Int, h: Int, dpi: Int, local: Boolean = false) { if (s != null) { main.removeCallbacks(idleUnbind); owners.remove(s); owners[s] = local to Bundle().apply { putParcelable("s", s); putInt("w", w); putInt("h", h); putInt("dpi", dpi) }; pick() } }
     fun release(s: Surface?) { if (s != null && owners.remove(s) != null) pick() }
     private fun current(): Bundle? = owners.values.let { v -> (v.lastOrNull { !it.first } ?: v.lastOrNull())?.second }
     private fun pick() {
         carMap.value = owners.values.any { !it.first }
         val f = current()
         if (f == null || f !== frame) { frame = f ?: Bundle().apply { putParcelable("s", null); putInt("w", 0); putInt("h", 0) }; sendFrame() }
+        main.removeCallbacks(idleUnbind)
+        if (f == null && shown.value?.front != true && conn != null) main.postDelayed(idleUnbind, 2_000L)
     }
     fun area(a: IntArray?) { if (a == null && target == 1) cancelActiveDrag(); area = a }
     private fun hit(a: IntArray?, ev: MotionEvent): Boolean = a != null && ev.x >= a[0] && ev.x < a[2] && ev.y >= a[1] && ev.y < a[3]
@@ -253,12 +262,12 @@ object CarEmbed {
                 pendingQuery?.let { q -> send(Message.obtain(null, TEXT).apply { data = Bundle(q) }); pendingQuery = null }
             }
             override fun onServiceDisconnected(name: ComponentName) { remote = null; main.post { if (shown.value?.mirror != true) shown.value = null; cancelActiveDrag() } }
-            override fun onBindingDied(name: ComponentName) { Log.w(TAG, "binding died $pkg"); main.post { if (conn === this) reattach(app, pkg) } }
+            override fun onBindingDied(name: ComponentName) { Log.w(TAG, "binding died $pkg"); main.post { if (conn === this) { if (owners.isNotEmpty() || shown.value?.front == true) reattach(app, pkg) else unbind() } } }
             override fun onNullBinding(name: ComponentName) { Log.w(TAG, "null binding $pkg") }
         }
         val ok = runCatching { app.bindService(Intent(ACTION).setPackage(pkg), c, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT or Context.BIND_INCLUDE_CAPABILITIES) }.onFailure { Log.w(TAG, "bind $pkg failed: ${it.message}") }.getOrDefault(false)
         if (ok) { conn = c; bound = app } else Log.w(TAG, "bind $pkg refused")
         return ok
     }
-    private fun unbind() { conn?.let { c -> runCatching { bound?.unbindService(c) } }; conn = null; bound = null; remote = null; frame = null }
+    private fun unbind() { main.removeCallbacks(idleUnbind); conn?.let { c -> runCatching { bound?.unbindService(c) } }; conn = null; bound = null; remote = null; frame = null }
 }

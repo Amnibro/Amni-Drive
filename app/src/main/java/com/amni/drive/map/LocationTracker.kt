@@ -155,6 +155,9 @@ class LocationTracker(context: Context) {
         }.onFailure { Log.w(TAG, "start err: ${it.message}") }
     }
 
+    private val owners = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+    fun acquire(owner: Any) { synchronized(owners) { owners.add(owner) }; start() }
+    fun release(owner: Any) { if (synchronized(owners) { owners.remove(owner); owners.isEmpty() }) stop() }
     fun stop() {
         started = false
         runCatching { if (hasGms) fusedClient.removeLocationUpdates(fusedCallback) }

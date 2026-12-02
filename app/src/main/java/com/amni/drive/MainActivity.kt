@@ -49,10 +49,12 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStart() {
         super.onStart()
+        (application as AmniDriveApp).tracker.acquire(this)
         CarApps.probe()
         CarEngine.refresh(this)
     }
     override fun onStop() {
+        (application as AmniDriveApp).tracker.release(this)
         super.onStop()
     }
     override fun onDestroy() {
