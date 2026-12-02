@@ -61,6 +61,7 @@ extern int64_t he_drive_cockpit_valid_ex(float screen_w, float screen_h, float u
 extern int32_t he_drive_auto_night_mode(int32_t source, int32_t car_night, int32_t has_car_night, int32_t has_lux, int32_t cur_dark, float lux);
 extern int32_t he_drive_car_dpi(int32_t width, int32_t height, int32_t width_margin, int32_t height_margin);
 extern int32_t he_drive_auto_mute_action(int32_t connected, int32_t speakers, int32_t bt_a2dp, int32_t enabled, int32_t cur_vol, int32_t saved_vol);
+extern int32_t he_drive_ui_set_font_scale(float scale);
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeGate(JNIEnv *env, jclass cls, jint ds, jint on, jint pass, jint cat) {
     (void)env; (void)cls;
     return he_drive_gate(ds, on, pass, cat);
@@ -373,4 +374,8 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeCarDpi(JNIEnv
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAutoMuteAction(JNIEnv *env, jclass cls, jint connected, jint speakers, jint btA2dp, jint enabled, jint curVol, jint savedVol) {
     (void)env; (void)cls;
     return he_drive_auto_mute_action(connected, speakers, btA2dp, enabled, curVol, savedVol);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiSetFontScale(JNIEnv *env, jclass cls, jfloat scale) {
+    (void)env; (void)cls;
+    return he_drive_ui_set_font_scale(scale);
 }

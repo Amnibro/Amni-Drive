@@ -24,6 +24,7 @@ import com.amni.drive.shell.ShellAngel
 import com.amni.drive.ui.AmniMapPrefs
 import com.amni.drive.ui.AmniMapStudio
 import com.amni.drive.ui.AmniPreset
+import com.amni.drive.ui.AppFont
 import com.amni.drive.ui.AppLauncherShape
 import com.amni.drive.ui.CrashReportActivity
 import com.amni.drive.ui.DashChoices
@@ -58,7 +59,7 @@ object HeliumSettings {
     const val LOOKS_TAB = 1
     private val ACCENTS = listOf(0xFF00FF9DL to "Mint", 0xFF7C5CFCL to "Violet", 0xFF5BA8FFL to "Sky", 0xFF00E5FFL to "Cyan", 0xFFFF8A3DL to "Orange", 0xFFFFD700L to "Gold", 0xFFFF5A5AL to "Red", 0xFFFF2D6FL to "Rose", 0xFF14FE17L to "Lime", 0xFFFFFFFFL to "White")
     private val UI_SCALES = listOf("COMPACT 85%" to 0.85f, "STANDARD 100%" to 1.0f, "LARGE 115%" to 1.15f, "XL 130%" to 1.30f)
-    private val FONT_SCALES = listOf("NORMAL" to 1.0f, "LARGE" to 1.15f, "XL" to 1.3f)
+    private val FONT_SCALES = listOf("COMPACT 88%" to 0.88f, "NORMAL 100%" to 1.0f, "LARGE 115%" to 1.15f, "XL 130%" to 1.30f)
     private val MAP_THEMES = listOf("follow" to "FOLLOW AMNI-DRIVE", "light" to "ALWAYS LIGHT", "dark" to "ALWAYS DARK", "sunset" to "SUNSET AUTO")
     private val VOICE_MODES = listOf("all" to "ALL TURNS & ALERTS", "alerts" to "ALERTS ONLY", "mute" to "MUTED")
     private val PATHS = listOf("AUTO" to DriveConfig.PATH_AUTO, "RIDE (A)" to DriveConfig.PATH_RIDE, "OWN (B)" to DriveConfig.PATH_OWN)
@@ -166,6 +167,9 @@ object HeliumSettings {
         r.t("Swap Map <-> Media", "Flips map and media sides in Map Hero, Split, Solar Orbit, Hex, Capsule, and every dual-pane layout.", th.swapMapMedia) { ts.setSwapMapMedia(it) }
         r.c("Layout", TileLayout.entries.map { it.label.uppercase() }, th.tileLayout.ordinal) { ts.setTileLayout(TileLayout.entries[it]) }
         r.c("Dock position", listOf("LEFT RAIL", "BOTTOM DOCK", "RIGHT RAIL"), th.dockPosition) { ts.setDockPosition(it) }
+        r.h("Font & text")
+        r.c("Font style", AppFont.entries.map { it.label }, th.appFont.ordinal) { ts.setAppFont(AppFont.entries[it]) }
+        r.c("Text size", FONT_SCALES.map { it.first }, FONT_SCALES.indexOfFirst { abs(th.fontScale - it.second) < 0.04f }) { ts.setFontScale(FONT_SCALES[it].second) }
         r.h("Customize controls dock")
         DockButtons.ALL.forEach { (bit, label) ->
             if (bit != DockButtons.SETTINGS) {
@@ -182,7 +186,6 @@ object HeliumSettings {
         r.t("High contrast", "Pure black/white surfaces and crisp borders for sun glare.", th.highContrast) { ts.setHighContrast(it) }
         r.t("Large touch targets", "Extra padding for bumpy roads or gloves.", th.largeTargets) { ts.setLargeTargets(it) }
         r.c("Car screen size", UI_SCALES.map { it.first }, UI_SCALES.indexOfFirst { abs(th.carUiScale - it.second) < 0.04f }) { ts.setCarUiScale(UI_SCALES[it].second) }
-        r.c("Text size", FONT_SCALES.map { it.first }, FONT_SCALES.indexOfFirst { abs(th.fontScale - it.second) < 0.04f }) { ts.setFontScale(FONT_SCALES[it].second) }
         r.c("Fallback map style", listOf("AUTO - MATCH THEME", "DARK", "LIGHT", "SATELLITE"), th.basemap + 1) { ts.setBasemap(it - 1) }
         r.c("App launcher shape", AppLauncherShape.entries.map { it.label.uppercase() }, th.appShape.ordinal) { ts.setAppShape(AppLauncherShape.entries[it]) }
     }

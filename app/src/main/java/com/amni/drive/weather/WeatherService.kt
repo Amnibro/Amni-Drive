@@ -16,8 +16,8 @@ data class WeatherNow(val tempF: Int, val code: Int, val windMph: Int, val humid
         95 -> Wx.THUNDER
         else -> Wx.CLOUDS
     }
-    val emoji: String get() = when (wx) { Wx.CLEAR -> "☀️"; Wx.CLOUDS -> "⛅"; Wx.FOG -> "🌫️"; Wx.RAIN -> "🌧️"; Wx.THUNDER -> "⛈️"; Wx.SNOW -> "❄️"; Wx.HAIL -> "🌨️"; Wx.NONE -> "🌡️" }
-    val label: String get() = when (wx) { Wx.CLEAR -> "Clear skies"; Wx.CLOUDS -> "Cloudy"; Wx.FOG -> "Fog"; Wx.RAIN -> "Rain"; Wx.THUNDER -> "Thunderstorm"; Wx.SNOW -> "Snow"; Wx.HAIL -> "Hail"; Wx.NONE -> "—" }
+    val emoji: String get() = when (wx) { Wx.CLEAR -> "CLR"; Wx.CLOUDS -> "CLD"; Wx.FOG -> "FOG"; Wx.RAIN -> "RN"; Wx.THUNDER -> "STM"; Wx.SNOW -> "SNW"; Wx.HAIL -> "HL"; Wx.NONE -> "--" }
+    val label: String get() = when (wx) { Wx.CLEAR -> "Clear skies"; Wx.CLOUDS -> "Cloudy"; Wx.FOG -> "Fog"; Wx.RAIN -> "Rain"; Wx.THUNDER -> "Thunderstorm"; Wx.SNOW -> "Snow"; Wx.HAIL -> "Hail"; Wx.NONE -> "-" }
 }
 object WeatherService {
     suspend fun fetch(lat: Double, lon: Double): WeatherNow? = withContext(Dispatchers.IO) {

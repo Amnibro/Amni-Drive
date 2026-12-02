@@ -1,4 +1,4 @@
-=== -7f500b71e5a4d8b8
+=== 17969f1bdd8854e9
 import look;
 import layout;
 import aap;
@@ -270,6 +270,10 @@ export fn he_drive_car_dpi(width i32, height i32, width_margin i32, height_margi
 }
 export fn he_drive_auto_mute_action(connected i32, speakers i32, bt_a2dp i32, enabled i32, cur_vol i32, saved_vol i32) i32 {
 	auto_mute_action(connected, speakers, bt_a2dp, enabled, cur_vol, saved_vol)
+}
+export fn he_drive_ui_set_font_scale(scale f32) i32 {
+	ui_set_font_scale(scale);
+	1
 }
 fn main() {
 }

@@ -2,11 +2,13 @@ package com.amni.drive.helium
 import android.content.Context
 import android.graphics.Bitmap
 import com.amni.drive.diag.PerfCounters
+import com.amni.drive.ui.AppFont
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 object HeliumCore {
     val available: Boolean = runCatching { System.loadLibrary("amni_drive_he"); true }.getOrDefault(false)
-    @Volatile private var fontLoaded = false
+    @Volatile private var loadedFontId = -1
     private val renderLock = Any()
     private val textCache = ConcurrentHashMap<Long, Float>()
     @JvmStatic private external fun nativeGate(ds: Int, on: Int, pass: Int, cat: Int): Int
@@ -63,15 +65,21 @@ object HeliumCore {
     @JvmStatic private external fun nativeAutoNightMode(source: Int, carNight: Int, hasCarNight: Int, hasLux: Int, curDark: Int, lux: Float): Int
     @JvmStatic private external fun nativeCarDpi(w: Int, h: Int, wm: Int, hm: Int): Int
     @JvmStatic private external fun nativeAutoMuteAction(connected: Int, speakers: Int, btA2dp: Int, enabled: Int, curVol: Int, savedVol: Int): Int
-    fun ensureFontLoaded(ctx: Context): Boolean = synchronized(renderLock) {
+    @JvmStatic private external fun nativeUiSetFontScale(scale: Float): Int
+    private fun readFontBytes(ctx: Context, font: AppFont): ByteArray? = runCatching {
+        when {
+            font.assetPath != null -> ctx.assets.open(font.assetPath).use { it.readBytes() }
+            font.fontRes != 0 -> ctx.resources.openRawResource(font.fontRes).use { it.readBytes() }
+            else -> listOf("/system/fonts/Roboto-Medium.ttf", "/system/fonts/Roboto-Bold.ttf", "/system/fonts/Roboto-Regular.ttf", "/system/fonts/DroidSans-Bold.ttf", "/system/fonts/NotoSans-Regular.ttf").firstNotNullOfOrNull { p -> File(p).takeIf { it.isFile && it.canRead() && it.length() > 1024L }?.readBytes() } ?: ctx.assets.open("fonts/AtkinsonHyperlegible-Regular.ttf").use { it.readBytes() }
+        }
+    }.getOrNull()
+    fun ensureFontLoaded(ctx: Context, font: AppFont = AppFont.ATKINSON_BOLD): Boolean = synchronized(renderLock) {
         if (!available) return@synchronized false
-        if (fontLoaded) return@synchronized true
-        runCatching {
-            val bytes = ctx.assets.open("fonts/AtkinsonHyperlegible-Bold.ttf").use { it.readBytes() }
-            val ok = nativeLoadFont(bytes) != 0
-            if (ok) fontLoaded = true
-            ok
-        }.getOrDefault(false)
+        if (loadedFontId == font.ordinal) return@synchronized true
+        val bytes = readFontBytes(ctx, font) ?: readFontBytes(ctx, AppFont.ATKINSON_BOLD) ?: return@synchronized false
+        val ok = runCatching { nativeLoadFont(bytes) != 0 }.getOrDefault(false)
+        if (ok) loadedFontId = font.ordinal
+        ok
     }
     fun resolveGate(driveState: Int, gateEnabled: Boolean, passengerConfirmed: Boolean, category: Int): Int? =
         if (!available) null else runCatching { nativeGate(driveState, if (gateEnabled) 1 else 0, if (passengerConfirmed) 1 else 0, category) }.getOrNull()
@@ -228,4 +236,8 @@ object HeliumCore {
         if (!available) null else runCatching { nativeCarDpi(w, h, wMargin, hMargin) }.getOrNull()
     fun autoMuteAction(connected: Boolean, speakers: Boolean, btA2dp: Boolean, enabled: Boolean, curVol: Int, savedVol: Int): Int? =
         if (!available) null else runCatching { nativeAutoMuteAction(if (connected) 1 else 0, if (speakers) 1 else 0, if (btA2dp) 1 else 0, if (enabled) 1 else 0, curVol, savedVol) }.getOrNull()
+    fun uiSetFontScale(scale: Float) {
+        if (!available) return
+        synchronized(renderLock) { runCatching { nativeUiSetFontScale(scale.coerceIn(0.85f, 1.35f)) } }
+    }
 }

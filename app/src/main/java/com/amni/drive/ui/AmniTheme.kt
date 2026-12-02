@@ -1,6 +1,8 @@
 package com.amni.drive.ui
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
+import androidx.core.content.res.ResourcesCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -9,7 +11,9 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.amni.drive.R
 import com.amni.drive.helium.HeliumCore
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 private val Context.themeStore: DataStore<Preferences> by preferencesDataStore("amni_theme")
@@ -203,6 +207,27 @@ object NightModeSource {
     const val PHONE_SENSOR = 2
     val LABELS = listOf("MANUAL", "THE CAR", "PHONE LIGHT SENSOR")
 }
+enum class AppFont(val label: String, val assetPath: String?, val fontRes: Int, val systemFallback: Boolean = false) {
+    ATKINSON_BOLD("Atkinson Bold", "fonts/AtkinsonHyperlegible-Bold.ttf", 0),
+    ATKINSON("Atkinson Clean", "fonts/AtkinsonHyperlegible-Regular.ttf", 0),
+    ARCHIVO_BOLD("Archivo Bold", null, R.font.archivo_bold),
+    ARCHIVO("Archivo Clean", null, R.font.archivo_regular),
+    SOURCE_SERIF("Source Serif", null, R.font.source_serif_semibold),
+    JETBRAINS_MONO("JetBrains Mono", "fonts/JetBrainsMono-Bold.ttf", 0),
+    SYSTEM("System Sans", null, 0, systemFallback = true);
+    companion object {
+        private val tfCache = ConcurrentHashMap<AppFont, Typeface>()
+        fun typefaceFor(ctx: Context, font: AppFont): Typeface = tfCache.computeIfAbsent(font) {
+            runCatching {
+                when {
+                    font.assetPath != null -> Typeface.createFromAsset(ctx.assets, font.assetPath)
+                    font.fontRes != 0 -> ResourcesCompat.getFont(ctx, font.fontRes) ?: Typeface.DEFAULT_BOLD
+                    else -> Typeface.SANS_SERIF
+                }
+            }.getOrDefault(Typeface.DEFAULT_BOLD)
+        }
+    }
+}
 data class UiTheme(
     val preset: AmniPreset = AmniPreset.AMNI_DARK,
     val accent: Long? = null,
@@ -211,6 +236,7 @@ data class UiTheme(
     val basemap: Int = -1,
     val tileLayout: TileLayout = TileLayout.MAP_FOCUS,
     val appShape: AppLauncherShape = AppLauncherShape.AUTO,
+    val appFont: AppFont = AppFont.ATKINSON_BOLD,
     val fontScale: Float = 1.0f,
     val highContrast: Boolean = false,
     val largeTargets: Boolean = false,
@@ -240,7 +266,8 @@ class ThemeStore(private val context: Context) {
             basemap = it[BASEMAP] ?: -1,
             tileLayout = runCatching { TileLayout.valueOf(it[LAYOUT] ?: "MAP_FOCUS") }.getOrDefault(TileLayout.MAP_FOCUS),
             appShape = runCatching { AppLauncherShape.valueOf(it[APP_SHAPE] ?: "AUTO") }.getOrDefault(AppLauncherShape.AUTO),
-            fontScale = (it[FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.4f),
+            appFont = runCatching { AppFont.valueOf(it[APP_FONT] ?: "ATKINSON_BOLD") }.getOrDefault(AppFont.ATKINSON_BOLD),
+            fontScale = (it[FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.35f),
             highContrast = it[HIGH_CONTRAST] ?: false,
             largeTargets = it[LARGE_TARGETS] ?: false,
             reduceMotion = it[REDUCE_MOTION] ?: false,
@@ -271,7 +298,8 @@ class ThemeStore(private val context: Context) {
     suspend fun setBasemap(v: Int) = context.themeStore.edit { it[BASEMAP] = v }
     suspend fun setTileLayout(v: TileLayout) = context.themeStore.edit { it[LAYOUT] = v.name }
     suspend fun setAppShape(v: AppLauncherShape) = context.themeStore.edit { it[APP_SHAPE] = v.name }
-    suspend fun setFontScale(v: Float) = context.themeStore.edit { it[FONT_SCALE] = v.coerceIn(0.85f, 1.4f) }
+    suspend fun setAppFont(v: AppFont) = context.themeStore.edit { it[APP_FONT] = v.name }
+    suspend fun setFontScale(v: Float) = context.themeStore.edit { it[FONT_SCALE] = v.coerceIn(0.85f, 1.35f) }
     suspend fun setHighContrast(v: Boolean) = context.themeStore.edit { it[HIGH_CONTRAST] = v }
     suspend fun setLargeTargets(v: Boolean) = context.themeStore.edit { it[LARGE_TARGETS] = v }
     suspend fun setReduceMotion(v: Boolean) = context.themeStore.edit { it[REDUCE_MOTION] = v }
@@ -295,6 +323,7 @@ class ThemeStore(private val context: Context) {
         private val BASEMAP = intPreferencesKey("basemap")
         private val LAYOUT = stringPreferencesKey("tile_layout")
         private val APP_SHAPE = stringPreferencesKey("app_shape_mode")
+        private val APP_FONT = stringPreferencesKey("app_font")
         private val FONT_SCALE = floatPreferencesKey("font_scale")
         private val HIGH_CONTRAST = booleanPreferencesKey("high_contrast")
         private val LARGE_TARGETS = booleanPreferencesKey("large_targets")

@@ -58,4 +58,5 @@ Exported function `he_drive_cockpit_valid_ex` takes `screen_w`, `screen_h`, and 
 Exported function `he_drive_auto_night_mode` takes `source`, `car_night`, `has_car_night`, `has_lux`, and `cur_dark` as 32-bit integers and `lux` as a 32-bit float, returning `drive_logic::auto_night_mode`.
 Exported function `he_drive_car_dpi` takes `width`, `height`, `width_margin`, and `height_margin` as 32-bit integers, returning `drive_logic::car_dpi`.
 Exported function `he_drive_auto_mute_action` takes `connected`, `speakers`, `bt_a2dp`, `enabled`, `cur_vol`, and `saved_vol` as 32-bit integers, returning `drive_logic::auto_mute_action`.
+Exported function `he_drive_ui_set_font_scale` takes `scale` as a 32-bit float, calls `drive_ui::ui_set_font_scale`, and returns 1 as a 32-bit integer.
 Function `main` does nothing.

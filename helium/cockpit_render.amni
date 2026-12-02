@@ -8,9 +8,13 @@ import drum3d;
 struct Canvas { w i32, h i32, px byte[>..] }
 var FONT_INFO = ttf::Info { .. };
 var FONT_READY = false;
+var FONT_SCALE f32 = 1.0;
+fn set_font_scale(scale f32) {
+	FONT_SCALE = clamp(scale, 0.85, 1.35);
+}
 fn load_font_bytes(data const byte[:]) bool {
 	FONT_READY = false;
-	FONT_INFO.d.clear();
+	FONT_INFO = ttf::Info { .. };
 	FONT_INFO.d.append(data);
 	let fo = ttf::font_offset(FONT_INFO.d[..], 0);
 	if fo < 0 { return false; }
@@ -631,7 +635,7 @@ fn draw_cockpit_full(w i32, h i32, preset_key const byte[:], layout_id i32, dock
 	let lw f32 = (w as f32) / dp;
 	let lh f32 = (h as f32) / dp;
 	let pal = build_palette(preset_key, custom_acc, high_contrast);
-	let ts0 = car_type_scale(lw, lh, 1.0);
+	let ts0 = car_type_scale(lw, lh, FONT_SCALE);
 	let plan = compute_cockpit_ex(lw, lh, ts0.min_hit_px, ts0.gutter_px, ts0.pad_px, layout_id, dock_mode, swap_map_media, focus_mode, dock_mask);
 	let ts = ts0 * dp;
 	var c = new_canvas(w, h, pal.bg);
@@ -734,8 +738,23 @@ fn render_preview(path const byte[:], w i32, h i32, preset_key const byte[:], la
 	var c = draw_cockpit_at(w, h, preset_key, layout_id, dock_mode, speed_mph, temp_f, active_btn, drum_roll_deg);
 	write_ppm(c, path);
 }
+fn check_font(name const byte[:]) {
+	var path byte[>..] = [];
+	path.append("/home/anmire/ai/amni-drive/app/src/main/");
+	path.append(name);
+	if !load_font_file(path[..]) { abort("font load failed"); }
+	if !(measure_ttf("AMNI-DRIVE", 20.0) > 0.0) { abort("font measure failed"); }
+}
 fn main() {
-	load_font_file("/home/anmire/ai/amni-drive/helium/fonts/AtkinsonHyperlegible-Bold.ttf");
+	check_font("assets/fonts/AtkinsonHyperlegible-Regular.ttf");
+	check_font("res/font/archivo_bold.ttf");
+	check_font("res/font/archivo_regular.ttf");
+	check_font("res/font/source_serif_semibold.ttf");
+	check_font("assets/fonts/JetBrainsMono-Bold.ttf");
+	check_font("assets/fonts/AtkinsonHyperlegible-Bold.ttf");
+	set_font_scale(1.2);
+	if abs(FONT_SCALE - 1.2) > 0.001 { abort("font scale failed"); }
+	set_font_scale(1.0);
 	render_preview("/tmp/amni_he_preview/honda_800x480_twin_chrono.ppm", 800, 480, "amni_dark", 0, 0, 65, 72, 1, 0.0);
 	render_preview("/tmp/amni_he_preview/car_1280x720_solar_orbit.ppm", 1280, 720, "amni_dark", 1, 0, 68, 72, 1, 0.0);
 	render_preview("/tmp/amni_he_preview/car_1280x720_hex_light.ppm", 1280, 720, "amni_light", 4, 0, 45, 74, 2, 0.0);

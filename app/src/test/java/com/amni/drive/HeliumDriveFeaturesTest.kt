@@ -70,9 +70,25 @@ class HeliumDriveFeaturesTest {
         val th = UiTheme()
         assertEquals(NightModeSource.CAR, th.nightModeSource)
         assertEquals(TileLayout.MAP_FOCUS, th.tileLayout)
+        assertEquals(com.amni.drive.ui.AppFont.ATKINSON_BOLD, th.appFont)
+        assertEquals(7, com.amni.drive.ui.AppFont.entries.size)
         assertTrue((th.dockMask and DockButtons.SWAP) != 0)
         assertTrue((th.dockMask and DockButtons.FOCUS) != 0)
         assertFalse(th.focusMode)
         assertFalse(th.swapMapMedia)
+    }
+    @Test
+    fun catalogsWeatherAndWidgetsUsePlainTextWithoutEmojis() {
+        fun isPlainAscii(s: String) = s.isNotEmpty() && s.all { it.code in 32..126 }
+        com.amni.drive.update.OtaUpdater.FALLBACK_CATALOG.forEach { assertTrue(it.id, isPlainAscii(it.emoji)) }
+        com.amni.drive.ui.WebAppEntry.CATALOG.forEach { assertTrue(it.id, isPlainAscii(it.emoji)) }
+        com.amni.drive.ui.DashWidget.entries.forEach { assertTrue(it.name, isPlainAscii(it.emoji)) }
+        com.amni.drive.ui.PermissionGuide.items(34).forEach { assertTrue(it.id.name, isPlainAscii(it.emoji)) }
+        listOf(0, 2, 45, 61, 71, 95, 96, 999).forEach { code ->
+            val w = com.amni.drive.weather.WeatherNow(72, code, 5, 50)
+            assertTrue("wx $code", isPlainAscii(w.emoji))
+        }
+        val parsed = com.amni.drive.update.OtaUpdater.parseCatalogJson("""{"apps":[{"id":"t","name":"Test","packageName":"com.test","emoji":"🚀","downloadUrl":"https://example.com/a.apk"}]}""")
+        assertEquals("APP", parsed.first().emoji)
     }
 }

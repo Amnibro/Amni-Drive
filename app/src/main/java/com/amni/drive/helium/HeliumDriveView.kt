@@ -32,6 +32,7 @@ import com.amni.drive.media.MediaBrowserHub
 import com.amni.drive.media.MediaSessionBridge
 import com.amni.drive.ui.AmniMapStudio
 import com.amni.drive.ui.AmniPreset
+import com.amni.drive.ui.AppFont
 import com.amni.drive.ui.DockButtons
 import com.amni.drive.ui.HeadingFilter
 import com.amni.drive.ui.NightModeSource
@@ -76,7 +77,8 @@ class HeliumDriveView(
         val isLight: Boolean,
         val basemap: Int,
         val accentArgb: Int,
-        val mapShape: String
+        val mapShape: String,
+        val appFont: AppFont = AppFont.ATKINSON_BOLD
     )
     private data class HitBox(val x: Float, val y: Float, val w: Float, val h: Float, val kind: Int, val arg: Int)
     var onLayoutSnapshot: ((LayoutSnapshot) -> Unit)? = null
@@ -212,6 +214,8 @@ class HeliumDriveView(
         activePreset = effPreset
         val lId = layoutToId(th.tileLayout)
         val dMode = th.dockPosition.coerceIn(0, 2).also { dockSeed = it }
+        HeliumCore.ensureFontLoaded(context, th.appFont)
+        HeliumCore.uiSetFontScale(th.fontScale)
         HeliumCore.uiSetPrefs(effPreset.ordinal, lId, dMode)
         pushThemeFlags()
         val pal = paletteFor(effPreset, th.accent, th.highContrast)
@@ -236,7 +240,9 @@ class HeliumDriveView(
             val lId = layoutToId(theme.tileLayout)
             val dMode = theme.dockPosition.coerceIn(0, 2).also { dockSeed = it }
             val onb = carMode || startSettingsTab >= 0 || ((cfg?.onboardingCompleted ?: false) && !forceTutorial)
+            HeliumCore.ensureFontLoaded(context, theme.appFont)
             HeliumCore.uiInit(context, activePreset.ordinal, lId, dMode, onb)
+            HeliumCore.uiSetFontScale(theme.fontScale)
             HeliumCore.uiSetInsets(insetTop, insetBottom)
             HeliumCore.uiSetText(7, HeliumSettings.tabsText())
             pushThemeFlags()
@@ -414,7 +420,7 @@ class HeliumDriveView(
         val medR = Rect(HeliumCore.uiGetPref(16), HeliumCore.uiGetPref(17), HeliumCore.uiGetPref(16) + HeliumCore.uiGetPref(18), HeliumCore.uiGetPref(17) + HeliumCore.uiGetPref(19))
         val tileR = Rect(HeliumCore.uiGetPref(6), HeliumCore.uiGetPref(7), HeliumCore.uiGetPref(6) + HeliumCore.uiGetPref(8), HeliumCore.uiGetPref(7) + HeliumCore.uiGetPref(9))
         val pal = paletteFor(activePreset, curTheme.accent, curTheme.highContrast)
-        val snap = LayoutSnapshot(scr, mapR, medR, tileR, pal.isLight, curTheme.basemap, pal.acc, curTheme.tileLayout.mapShape)
+        val snap = LayoutSnapshot(scr, mapR, medR, tileR, pal.isLight, curTheme.basemap, pal.acc, curTheme.tileLayout.mapShape, curTheme.appFont)
         if (snap != lastSnap) {
             lastSnap = snap
             main.post { onLayoutSnapshot?.invoke(snap) }

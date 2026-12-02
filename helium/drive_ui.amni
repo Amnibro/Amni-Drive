@@ -50,6 +50,7 @@ struct DriveUiState {
 	high_contrast i32 = 0,
 	embed_flags i32 = 0,
 	custom_acc u32 = 0,
+	font_scale f32 = 1.0,
 	roll_deg f32 = 0.0,
 	roll_vel f32 = 0.0,
 	dragging bool = false,
@@ -73,7 +74,7 @@ struct DriveUiState {
 	tile_status byte[..512],
 	hits HitZone[..512],
 }
-var UI = DriveUiState { layout_id: 11, dock_mode: 1, speed_mph: 0, temp_f: 0, progress_permille: -1, bearing_deg: -1, live_flags: 0, tile_app_idx: -1, dock_mask: 191, dirty: true, .. };
+var UI = DriveUiState { layout_id: 11, dock_mode: 1, speed_mph: 0, temp_f: 0, progress_permille: -1, bearing_deg: -1, live_flags: 0, tile_app_idx: -1, dock_mask: 191, font_scale: 1.0, dirty: true, .. };
 fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
 	UI.preset_idx = preset_idx;
 	UI.layout_id = layout_id;
@@ -124,6 +125,14 @@ fn ui_set_flags(swap_map_media i32, focus_mode i32, dock_mask i32, high_contrast
 		UI.high_contrast = high_contrast;
 		UI.custom_acc = acc;
 		UI.embed_flags = embed_flags;
+		UI.dirty = true;
+	}
+}
+fn ui_set_font_scale(scale f32) {
+	let clamped f32 = clamp(scale, 0.85, 1.35);
+	set_font_scale(clamped);
+	if clamped != UI.font_scale {
+		UI.font_scale = clamped;
 		UI.dirty = true;
 	}
 }
@@ -313,9 +322,10 @@ fn copy_canvas_at(dst Canvas&, src Canvas&, dx i32, dy i32) {
 	}
 }
 fn draw_ui_label(c Canvas&, text const byte[:], x f32, y f32, size f32, max_w f32, col u32, center bool) {
-	var px f32 = size;
-	let tw f32 = measure_ttf(text, px);
-	if tw > max_w && tw > 0.0 { px = px * max(max_w, 1.0) / tw; }
+	let scaled_sz f32 = size * UI.font_scale;
+	var px f32 = scaled_sz;
+	let tw f32 = measure_ttf(text, scaled_sz);
+	if tw > max_w && tw > 0.0 { px = scaled_sz * max(max_w, 1.0) / tw; }
 	draw_text_ttf(c, text, x, y, px, col, center);
 }
 fn draw_pill_btn(c Canvas&, x f32, y f32, w f32, h f32, label const byte[:], active bool, pal Palette, hit_kind i32, hit_arg i32) {
@@ -747,6 +757,8 @@ fn parse_int(text const byte[:]) i32 {
 	if neg { -v } else { v }
 }
 fn draw_wrapped(c Canvas&, text const byte[:], x f32, y f32, max_w f32, size f32, line_h f32, col u32, draw bool) f32 {
+	let scaled_sz f32 = size * UI.font_scale;
+	let scaled_lh f32 = line_h * UI.font_scale;
 	var line byte[>..] = [];
 	var lines i32 = 0;
 	var start = 0;
@@ -757,8 +769,8 @@ fn draw_wrapped(c Canvas&, text const byte[:], x f32, y f32, max_w f32, size f32
 			let keep = line.len;
 			if keep > 0 { line.push(' '); }
 			line.append(word);
-			if keep > 0 && measure_ttf(line[..], size) > max_w {
-				if draw { draw_text_ttf(c, line[..keep], x, y + line_h * (lines as f32 + 0.5), size, col, false); }
+			if keep > 0 && measure_ttf(line[..], scaled_sz) > max_w {
+				if draw { draw_text_ttf(c, line[..keep], x, y + scaled_lh * (lines as f32 + 0.5), scaled_sz, col, false); }
 				lines += 1;
 				line.clear();
 				line.append(word);
@@ -767,10 +779,10 @@ fn draw_wrapped(c Canvas&, text const byte[:], x f32, y f32, max_w f32, size f32
 		start = i + 1;
 	}
 	if line.len > 0 {
-		if draw { draw_text_ttf(c, line[..], x, y + line_h * (lines as f32 + 0.5), size, col, false); }
+		if draw { draw_text_ttf(c, line[..], x, y + scaled_lh * (lines as f32 + 0.5), scaled_sz, col, false); }
 		lines += 1;
 	}
-	line_h * lines as f32
+	scaled_lh * lines as f32
 }
 fn draw_switch(c Canvas&, x f32, y f32, s f32, on bool, pal Palette) {
 	let fill u32 = if on { pal.acc } else { pal.panel2 };

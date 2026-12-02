@@ -11,6 +11,7 @@ import com.amni.drive.DriveController
 import com.amni.drive.launcher.CarApps
 import com.amni.drive.launcher.CarEmbed
 import com.amni.drive.map.HeliumMapView
+import com.amni.drive.ui.AppFont
 import com.amni.drive.ui.voicePlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,7 @@ class HeliumDashFrame(
     private var keyboardView: CarKeyboardView? = null
     private var mapInstalled = false
     private var lastKbPulse = 0L
+    private var currentFont = AppFont.ATKINSON_BOLD
     init {
         mapInstalled = runCatching { context.packageManager.getPackageInfo(CarEmbed.MAP_PKG, 0); true }.getOrDefault(false)
         addView(dash, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -87,6 +89,7 @@ class HeliumDashFrame(
             keyboardView = v
             addView(v, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         }
+        kb.applyTypeface(AppFont.typefaceFor(context, currentFont))
         kb.resetText()
         kb.visibility = View.VISIBLE
         kb.bringToFront()
@@ -108,6 +111,10 @@ class HeliumDashFrame(
         if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
     }
     private fun syncOverlays(snap: HeliumDriveView.LayoutSnapshot) {
+        if (snap.appFont != currentFont) {
+            currentFont = snap.appFont
+            keyboardView?.applyTypeface(AppFont.typefaceFor(context, currentFont))
+        }
         val showMap = snap.screen == 0 && snap.mapRect.width() > 40 && snap.mapRect.height() > 40
         if (showMap) {
             val mv = ensureMapView()

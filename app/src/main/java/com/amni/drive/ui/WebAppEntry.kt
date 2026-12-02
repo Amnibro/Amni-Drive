@@ -26,19 +26,19 @@ data class WebAppEntry(val id: String, val label: String, val emoji: String, val
     }
     companion object {
         val CATALOG = listOf(
-            WebAppEntry("youtube", "YouTube", "▶", "https://m.youtube.com", "youtube"),
-            WebAppEntry("ytmusic", "YT Music", "♪", "https://music.youtube.com", "youtube.music"),
-            WebAppEntry("spotify", "Spotify Web", "♫", "https://open.spotify.com", "spotify"),
-            WebAppEntry("netflix", "Netflix", "▶", "https://www.netflix.com/browse", "netflix", desktop = true),
-            WebAppEntry("twitch", "Twitch", "▶", "https://m.twitch.tv", "twitch"),
-            WebAppEntry("plex", "Plex", "▶", "https://app.plex.tv/desktop", "plex"),
-            WebAppEntry("soundcloud", "SoundCloud", "♪", "https://m.soundcloud.com", "soundcloud"),
-            WebAppEntry("radio", "Radio Garden", "♪", "https://radio.garden", "radio"),
-            WebAppEntry("amni-weather", "Amni-Weather", "☀", "https://amni-scient.com/weather/", "weather"),
-            WebAppEntry("amni-chat", "Amni-Chat Web", "●", "https://chat.amni-scient.com", "amniscient.chat"),
-            WebAppEntry("amni-learn", "Amni-Learn", "★", "https://amni-scient.com/learn/", "amnilearn"),
-            WebAppEntry("ace", "Ace Hardware", "★", "https://www.acehardware.com", "acehardware"),
-            WebAppEntry("google", "Web Search", "◎", "https://www.google.com", "chrome")
+            WebAppEntry("youtube", "YouTube", "YT", "https://m.youtube.com", "youtube"),
+            WebAppEntry("ytmusic", "YT Music", "YM", "https://music.youtube.com", "youtube.music"),
+            WebAppEntry("spotify", "Spotify Web", "SP", "https://open.spotify.com", "spotify"),
+            WebAppEntry("netflix", "Netflix", "NF", "https://www.netflix.com/browse", "netflix", desktop = true),
+            WebAppEntry("twitch", "Twitch", "TW", "https://m.twitch.tv", "twitch"),
+            WebAppEntry("plex", "Plex", "PX", "https://app.plex.tv/desktop", "plex"),
+            WebAppEntry("soundcloud", "SoundCloud", "SC", "https://m.soundcloud.com", "soundcloud"),
+            WebAppEntry("radio", "Radio Garden", "RD", "https://radio.garden", "radio"),
+            WebAppEntry("amni-weather", "Amni-Weather", "WX", "https://amni-scient.com/weather/", "weather"),
+            WebAppEntry("amni-chat", "Amni-Chat Web", "CH", "https://chat.amni-scient.com", "amniscient.chat"),
+            WebAppEntry("amni-learn", "Amni-Learn", "LN", "https://amni-scient.com/learn/", "amnilearn"),
+            WebAppEntry("ace", "Ace Hardware", "AC", "https://www.acehardware.com", "acehardware"),
+            WebAppEntry("google", "Web Search", "WW", "https://www.google.com", "chrome")
         )
         fun matchPackage(pkg: String): WebAppEntry? {
             val low = pkg.lowercase()

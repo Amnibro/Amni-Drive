@@ -19,6 +19,7 @@ class CarKeyboardView(
 ) : LinearLayout(context) {
     private val previewView: TextView
     private val buf = StringBuilder()
+    private val keyViews = ArrayList<TextView>()
     private val rows = listOf("1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM")
     init {
         orientation = VERTICAL
@@ -56,6 +57,10 @@ class CarKeyboardView(
     }
     fun resetText(t: String = "") { buf.clear(); buf.append(t); updatePreview() }
     fun currentText(): String = buf.toString()
+    fun applyTypeface(tf: Typeface) {
+        previewView.typeface = tf
+        keyViews.forEach { it.typeface = tf }
+    }
     private fun updatePreview() { previewView.text = buf.toString() }
     private fun keyBtn(lbl: String, bg: Int, fg: Int, act: () -> Unit): TextView = TextView(context).apply {
         text = lbl
@@ -65,6 +70,7 @@ class CarKeyboardView(
         gravity = Gravity.CENTER
         background = pillBg(bg, 0xFF3A4556.toInt())
         setOnClickListener { act() }
+        keyViews += this
     }
     private fun btnParams(w: Int) = LayoutParams(w, dp(38)).apply { marginStart = dp(6) }
     private fun pillBg(fill: Int, stroke: Int) = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(fill); setStroke(dp(1), stroke) }
