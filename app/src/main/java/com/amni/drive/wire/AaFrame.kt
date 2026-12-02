@@ -1,4 +1,5 @@
 package com.amni.drive.wire
+import com.amni.drive.helium.HeliumCore
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -17,6 +18,7 @@ object AaFrameCodec {
 const val MAGIC = 0x41415752
 const val VERSION = 1
 fun encode(frame: AaFrame): ByteArray {
+HeliumCore.aaFrameEncode(frame.channel, frame.flags, frame.payload)?.let { return it }
 val bos = ByteArrayOutputStream(16 + frame.payload.size)
 val dos = DataOutputStream(bos)
 dos.writeInt(MAGIC)
@@ -34,15 +36,26 @@ out.flush()
 }
 fun read(inp: InputStream): AaFrame? {
 val dis = DataInputStream(inp)
-val magic = try { dis.readInt() } catch (_: Exception) { return null }
-if (magic != MAGIC) return null
-val ver = dis.readUnsignedByte()
-if (ver != VERSION) return null
-val channel = dis.readUnsignedByte()
-val flags = dis.readUnsignedByte()
-dis.readByte()
-val len = dis.readInt()
+val hdr = ByteArray(12)
+try { dis.readFully(hdr) } catch (_: Exception) { return null }
+val packed = HeliumCore.aaFrameDecodeHdr(hdr)
+val channel: Int
+val flags: Int
+val len: Int
+if (packed != null) {
+if (packed < 0L) return null
+channel = ((packed ushr 40) and 0xFFL).toInt()
+flags = ((packed ushr 32) and 0xFFL).toInt()
+len = (packed and 0xFFFFFFFFL).toInt()
+} else {
+val h = DataInputStream(ByteArrayInputStream(hdr))
+if (h.readInt() != MAGIC || h.readUnsignedByte() != VERSION) return null
+channel = h.readUnsignedByte()
+flags = h.readUnsignedByte()
+h.readByte()
+len = h.readInt()
 if (len < 0 || len > 16_000_000) return null
+}
 val payload = ByteArray(len)
 if (len > 0) dis.readFully(payload)
 return AaFrame(channel, flags, payload)
@@ -59,6 +72,7 @@ val flags = AaFrameFlags.FIRST or AaFrameFlags.LAST or if (keyframe) 0x10 else 0
 return AaFrame(AaChannels.VIDEO_SINK, flags, payload)
 }
 fun inputTouch(action: Int, x: Float, y: Float, pointerId: Int = 0): AaFrame {
+HeliumCore.aaTouchEncode(action, x, y, pointerId)?.let { return AaFrame(AaChannels.INPUT_SOURCE, 0, it) }
 val bos = ByteArrayOutputStream(16)
 val dos = DataOutputStream(bos)
 dos.writeInt(action)

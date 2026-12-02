@@ -1,57 +1,51 @@
 # Contributing to Amni-Drive
 
-Thanks for helping build an open Android Auto replacement.
+Thank you for helping build an open, fast, Gold + Helium Android Auto replacement.
 
-## Project goal
+## How to Contribute
 
-**Replace Android Auto** with Amni-Drive on the phone↔car wire (AOA/USB and wireless), while keeping:
+1. Fork the repository and branch from `master`.
+2. Write native logic and UI in Gold (`.gold` under `helium/`), which compiles to Helium (`.amni` + `.gold.lock`) and links into `libamni_drive_he.so`. Keep Kotlin thin (Android OS services, USB/TLS/MediaCodec/SurfaceView bridges).
+3. Add or update unit tests under `app/src/test/`. Host unit tests run directly against the compiled native Linux `libamni_drive_he.so`.
+4. Update `changelog.md` and `architecture_map.md` for user-visible or architectural changes.
+5. Open a pull request describing what changed, how it was tested, and vehicle/phone models when applicable.
 
-- Amni Link (full UI to Android head units / tablets)
-- Native launcher mode
-- Official Car App Library path as a soft fallback
+## Building From Source
 
-## How to contribute
-
-1. Fork / branch from `main`.
-2. Keep Kotlin style consistent with existing modules (`wire/`, `link/`, `aa/`, `ui/`).
-3. Add or update unit tests for pure logic (frames, session, gate, routing helpers).
-4. Update `changelog.md` and `architecture_map.md` for user-visible changes.
-5. Open a PR with: what changed, how to test, car/phone models if relevant.
-
-## Development setup
+Requirements: **JDK 17+**, **Android SDK 36**, **Android NDK**, and **Gradle 8+**.
 
 ```bash
-# Requires Android SDK 34+, JDK 17+
-export JAVA_HOME=...   # Android Studio JBR works
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+# 1. (Optional) Rebuild native Gold + Helium shared libraries (arm64-v8a, x86_64, Linux host)
+bash scripts/build_helium_android.sh
+
+# 2. Run unit tests (executes native host libamni_drive_he.so) and assemble debug APK
+gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+# Output: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-On Windows without the wrapper jar:
+For a signed release build (requires `keystore.properties` or `~/.config/amni/signing/android/amni-drive.properties`):
 
-```powershell
-$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-gradle -p . :app:testDebugUnitTest :app:assembleDebug
+```bash
+gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon
+# Output: app/build/outputs/apk/release/app-release.apk
 ```
 
-## Live car debugging
+## Live Car Debugging
 
-With wireless ADB to a phone plugged into a car:
+When testing USB AOA or Wireless AA on a phone connected to a vehicle head unit:
 
-```powershell
+```bash
 adb devices
-adb shell dumpsys usb | findstr ACCESSORY
-adb logcat -s CAR.GH:* GH.ConnLoggerV2:* GH.WifiBluetoothRcvr:*
+adb shell dumpsys usb | grep -i ACCESSORY
+adb logcat -s Amni.Aoa:* Amni.PostTls:* Amni.WirelessAa:* Amni.Proj:*
 ```
 
-See `docs/research/05_live_aa_session_capture.md` for a real Niro capture.
+See [docs/research/05_live_aa_session_capture.md](docs/research/05_live_aa_session_capture.md) for protocol capture notes.
 
-## Scope rules
+## Scope & Safety Rules
 
-- Prefer public reverse-engineering references (aasdk lineage) over closed dumps of Google binaries.
-- Do not commit secrets, keystores, personal logs with phone numbers, or proprietary OEM firmware.
-- Personal safety: distraction gate defaults stay on for driver-facing full apps.
-- Experimental AA wire work must stay clearly labeled until it works end-to-end.
-
-## Code of conduct
-
-Be kind. No harassment. Technical disagreement is fine; personal attacks are not.
+- Prefer public open-source protocol documentation (`aasdk` / `openauto` lineage) over proprietary binary dumps.
+- Never bypass DRM (`FLAG_SECURE` / Widevine) or strip content protection.
+- Never commit keystores, credentials, private IPs, or personal logs.
+- Keep distraction-gate safety defaults enabled for driver-facing full apps.
+- Follow the [Apache 2.0 License](LICENSE) and [Security Policy](SECURITY.md).

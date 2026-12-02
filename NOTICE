@@ -1,5 +1,5 @@
 Amni-Drive
-Copyright 2026 Amni-Drive contributors
+Copyright 2026 Amni-Scient / Amni-Drive contributors
 
 This product is an independent open-source project. It is not affiliated with,
 endorsed by, or sponsored by Google LLC, Alphabet Inc., or any vehicle OEM.
@@ -16,5 +16,5 @@ claiming code reuse unless vendored separately):
   - mossyhub/openautolink documentation
   - Community protocol notes and live device captures
 
-Map tiles and routing depend on third-party services with their own terms:
-  OpenStreetMap, CARTO, Esri, OSRM, Photon/Nominatim, Open-Meteo.
+Map tiles, routing, and weather depend on third-party services with their own terms:
+  OpenStreetMap contributors, Esri World Imagery, OSRM, Photon/Nominatim, Open-Meteo.

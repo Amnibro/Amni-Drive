@@ -41,6 +41,7 @@ object WirelessAaProto {
     data class WifiVersion(val major: Int, val minor: Int)
 
     fun encodeFrame(msgId: Int, payload: ByteArray = ByteArray(0)): ByteArray {
+        com.amni.drive.helium.HeliumCore.waaEncodeFrame(msgId, payload)?.let { return it }
         val len = payload.size
         val out = ByteArray(4 + len)
         out[0] = ((len ushr 8) and 0xFF).toByte()
@@ -50,11 +51,11 @@ object WirelessAaProto {
         if (len > 0) System.arraycopy(payload, 0, out, 4, len)
         return out
     }
-
     fun readFrame(inp: InputStream): Frame? {
         val hdr = readExact(inp, 4) ?: return null
-        val len = ((hdr[0].toInt() and 0xFF) shl 8) or (hdr[1].toInt() and 0xFF)
-        val msgId = ((hdr[2].toInt() and 0xFF) shl 8) or (hdr[3].toInt() and 0xFF)
+        val packed = com.amni.drive.helium.HeliumCore.waaDecodeHdr(hdr)
+        val len = if (packed != null && packed >= 0L) (packed and 0xFFFFL).toInt() else (((hdr[0].toInt() and 0xFF) shl 8) or (hdr[1].toInt() and 0xFF))
+        val msgId = if (packed != null && packed >= 0L) ((packed ushr 32) and 0xFFFFL).toInt() else (((hdr[2].toInt() and 0xFF) shl 8) or (hdr[3].toInt() and 0xFF))
         if (len < 0 || len > 65_535) return null
         val body = if (len > 0) (readExact(inp, len) ?: return null) else ByteArray(0)
         return Frame(msgId, body)

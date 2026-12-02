@@ -1,0 +1,248 @@
+import aap;
+fn put_u16_be(out byte[>..]&, v i32) {
+	out.push(((v >> 8) & 255) as! byte);
+	out.push((v & 255) as! byte);
+}
+fn put_u32_be(out byte[>..]&, v i32) {
+	out.push(((v >> 24) & 255) as! byte);
+	out.push(((v >> 16) & 255) as! byte);
+	out.push(((v >> 8) & 255) as! byte);
+	out.push((v & 255) as! byte);
+}
+fn put_f32_be(out byte[>..]&, v f32) {
+	var x f32[1] = [v];
+	let bb = bytes_of(x);
+	out.push(bb[3]);
+	out.push(bb[2]);
+	out.push(bb[1]);
+	out.push(bb[0]);
+}
+fn get_u16_be(b const byte[:], off i32) i32 {
+	let o = off as int;
+	((b[o] as i32) << 8) | (b[o + 1] as i32)
+}
+fn get_u32_be(b const byte[:], off i32) i32 {
+	let o = off as int;
+	let r = ((b[o] as u32) << 24) | ((b[o + 1] as u32) << 16) | ((b[o + 2] as u32) << 8) | (b[o + 3] as u32);
+	r as! i32
+}
+fn aa_frame_encode(channel i32, flags i32, payload const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	put_u32_be(out, 0x41415752);
+	out.push(1);
+	out.push((channel & 255) as! byte);
+	out.push((flags & 255) as! byte);
+	out.push(0);
+	put_u32_be(out, payload.len as! i32);
+	out.append(payload);
+	out
+}
+fn aa_frame_decode_hdr(data const byte[:]) int {
+	if data.len < 12 { return -1; }
+	if get_u32_be(data, 0) != 0x41415752 { return -1; }
+	if data[4] != 1 { return -1; }
+	let len = get_u32_be(data, 8);
+	if len < 0 || len > 16000000 { return -1; }
+	((data[5] as int) << 40) | ((data[6] as int) << 32) | (len as int)
+}
+fn aa_touch_encode(action i32, x f32, y f32, ptr_id i32) byte[>..] {
+	var out byte[>..] = [];
+	put_u32_be(out, action);
+	put_f32_be(out, x);
+	put_f32_be(out, y);
+	put_u32_be(out, ptr_id);
+	out
+}
+fn aap_frame_flags(bulk i32, encrypted i32, control i32) i32 {
+	var r i32 = if bulk != 0 { 3 } else { 1 };
+	if encrypted != 0 { r = r | 8; }
+	if control != 0 { r = r | 4; }
+	r
+}
+fn aap_capped_version(major i32, minor i32) i32 {
+	var ma i32 = 1;
+	var mi i32 = 7;
+	if major < 1 || (major == 1 && minor <= 7) {
+		ma = major;
+		mi = minor;
+	}
+	(ma << 16) | mi
+}
+fn aap_encode_msg(channel i32, flags i32, msg_id i32, body const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	out.push((channel & 255) as! byte);
+	out.push((flags & 255) as! byte);
+	put_u16_be(out, 2 + (body.len as! i32));
+	put_u16_be(out, msg_id);
+	out.append(body);
+	out
+}
+fn aap_parse_hdr(data const byte[:], offset i32) int {
+	if offset < 0 { return -1; }
+	let off = offset as int;
+	let rem = data.len - off;
+	if rem < 4 { return -1; }
+	let channel = data[off] as int;
+	let flags = data[off + 1] as int;
+	let size = ((data[off + 2] as int) << 8) | (data[off + 3] as int);
+	let frag = flags & 3;
+	let hl = if frag == 1 { 8 } else { 4 };
+	if size > 1000000 || rem < hl + size { return -1; }
+	(channel << 48) | (flags << 40) | (hl << 32) | size
+}
+fn aap_map_touch_action(act i32) i32 {
+	match act {
+		0 => 0,
+		1 => 1,
+		2 => 2,
+		5 => 5,
+		6 => 6,
+		_ => -1,
+	}
+}
+fn aap_parse_media_ack(body const byte[:]) i32 {
+	var ack i32 = 0;
+	var off i32 = 0;
+	loop {
+		let f = pb_next_field(body, off);
+		if f.field_num == 2 && f.wire_type == 0 { ack = f.varint_value as! i32; }
+		if f.next_off < 0 { break; }
+		off = f.next_off;
+	}
+	max(ack, 1)
+}
+fn aap_parse_first_varint1(body const byte[:]) i32 {
+	var off i32 = 0;
+	loop {
+		let f = pb_next_field(body, off);
+		if f.field_num == 1 && f.wire_type == 0 { return f.varint_value as! i32; }
+		if f.next_off < 0 { break; }
+		off = f.next_off;
+	}
+	-1
+}
+fn aap_select_video_cfg(widths const i32[:], heights const i32[:], fps_arr const i32[:]) i32 {
+	let n = min(min(widths.len, heights.len), fps_arr.len);
+	var best = 0;
+	var best_score = -1;
+	for i in n {
+		let w = widths[i] as int;
+		let h = heights[i] as int;
+		let fps = fps_arr[i] as int;
+		var score = w * h;
+		if w == 1920 && h == 1080 {
+			score += 5000000;
+		} else if w == 1920 && h == 720 {
+			score += 4000000;
+		} else if w == 1280 && h == 720 {
+			score += 3000000;
+		} else if w >= 800 && h >= 480 {
+			score += 2000000;
+		}
+		if fps >= 30 && fps <= 60 { score += fps * 1000; }
+		if score > best_score {
+			best_score = score;
+			best = i;
+		}
+	}
+	best as i32
+}
+fn aap_pb_u32(field u32, val uint, out byte[>..]&) {
+	pb_put_tag(field, 0, out);
+	pb_put_varint(val, out);
+}
+fn aap_build_channel_open(channel_id i32, priority i32) byte[>..] {
+	var out byte[>..] = [];
+	aap_pb_u32(1, priority as! uint, out);
+	aap_pb_u32(2, channel_id as! uint, out);
+	out
+}
+fn aap_build_sensor_start(sensor_type i32, period_ms i32) byte[>..] {
+	var out byte[>..] = [];
+	aap_pb_u32(1, sensor_type as! uint, out);
+	aap_pb_u32(2, period_ms as! uint, out);
+	out
+}
+fn aap_build_bt_pairing(status i32, already_paired i32) byte[>..] {
+	var out byte[>..] = [];
+	aap_pb_u32(1, status as! uint, out);
+	let ap uint = if already_paired != 0 { 1 } else { 0 };
+	aap_pb_u32(2, ap, out);
+	out
+}
+fn aap_build_service_discovery(name const byte[:], brand const byte[:], label const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	pb_put_bytes(4, name, out);
+	pb_put_bytes(5, brand, out);
+	pb_put_bytes(6, label, out);
+	out
+}
+fn waa_encode_frame(msg_id i32, payload const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	put_u16_be(out, payload.len as! i32);
+	put_u16_be(out, msg_id);
+	out.append(payload);
+	out
+}
+fn waa_decode_hdr(data const byte[:]) int {
+	if data.len < 4 { return -1; }
+	let len = get_u16_be(data, 0);
+	let id = get_u16_be(data, 2);
+	((id as int) << 32) | (len as int)
+}
+fn link_encode_frame(msg_type i32, payload const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	put_u32_be(out, 0x414D4E49);
+	out.push(2);
+	out.push((msg_type & 255) as! byte);
+	out.push(0);
+	put_u32_be(out, payload.len as! i32);
+	out.append(payload);
+	out
+}
+fn link_decode_hdr(data const byte[:]) int {
+	if data.len < 11 { return -1; }
+	if get_u32_be(data, 0) != 0x414D4E49 { return -1; }
+	if data[4] != 2 { return -1; }
+	let len = get_u32_be(data, 7);
+	if len < 0 || len > 8000000 { return -1; }
+	((data[5] as int) << 32) | (len as int)
+}
+fn aa_session_next_state(cur i32, ev i32) i32 {
+	match ev {
+		0 => if cur == 0 || cur == 5 || cur == 6 { 1 } else { cur },
+		1 => if cur == 0 || cur == 1 { 2 } else { cur },
+		2 => 3,
+		3 => if cur == 3 || cur == 4 { 4 } else { cur },
+		4, 6 => 6,
+		5 => 5,
+		_ => cur,
+	}
+}
+fn main() {
+	var ok = true;
+	let f = aa_frame_encode(7, 3, "abc");
+	if f.len != 15 { ok = false; }
+	if aa_frame_decode_hdr(f) != ((7 << 40) | (3 << 32) | 3) { ok = false; }
+	if aap_capped_version(1, 9) != ((1 << 16) | 7) { ok = false; }
+	let m = aap_encode_msg(2, 3, 5, "hello");
+	if aap_parse_hdr(m, 0) != ((2 << 48) | (3 << 40) | (4 << 32) | 7) { ok = false; }
+	var b byte[>..] = [];
+	aap_pb_u32(2, 4, b);
+	if aap_parse_media_ack(b) != 4 { ok = false; }
+	let co = aap_build_channel_open(9, 3);
+	if aap_parse_first_varint1(co) != 3 { ok = false; }
+	if aap_parse_media_ack(co) != 9 { ok = false; }
+	let w = waa_encode_frame(0x1234, "xy");
+	if waa_decode_hdr(w) != ((0x1234 << 32) | 2) { ok = false; }
+	let l = link_encode_frame(5, "xyz");
+	if link_decode_hdr(l) != ((5 << 32) | 3) { ok = false; }
+	if aa_session_next_state(0, 0) != 1 { ok = false; }
+	if aa_session_next_state(1, 1) != 2 { ok = false; }
+	if aa_session_next_state(2, 2) != 3 { ok = false; }
+	if aa_session_next_state(3, 3) != 4 { ok = false; }
+	if aa_session_next_state(4, 4) != 6 { ok = false; }
+	if aa_session_next_state(4, 5) != 5 { ok = false; }
+	if aa_session_next_state(5, 0) != 1 { ok = false; }
+	if ok { print("wire_codec gold+helium ok"); } else { print("wire_codec FAILED"); }
+}

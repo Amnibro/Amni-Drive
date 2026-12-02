@@ -1,0 +1,196 @@
+import drive_logic;
+import gate;
+import math;
+fn non_space(s const byte[:]) bool {
+	for b in s {
+		if b != ' ' && b != '\t' && b != '\n' && b != '\r' { return true; }
+	}
+	false
+}
+fn add_road(out byte[>..]&, road const byte[:], has_road bool) {
+	if has_road {
+		out.append(" onto ");
+		out.append(road);
+	}
+}
+fn pick_mod(modifier const byte[:], has_mod bool, dflt const byte[:]) const byte[:] {
+	if has_mod { modifier } else { dflt }
+}
+fn turn_phrase(step_type const byte[:], modifier const byte[:], road_name const byte[:]) byte[>..] {
+	let has_road = non_space(road_name);
+	let has_mod = non_space(modifier);
+	var out byte[>..] = [];
+	if step_type == "arrive" {
+		out.append("You have arrived");
+	} else if step_type == "depart" {
+		out.append("Head ");
+		out.append(pick_mod(modifier, has_mod, "out"));
+		add_road(out, road_name, has_road);
+	} else if step_type == "roundabout" || step_type == "rotary" || step_type == "roundabout turn" {
+		out.append("Take the roundabout");
+		add_road(out, road_name, has_road);
+	} else if step_type == "merge" {
+		out.append("Merge ");
+		out.append(pick_mod(modifier, has_mod, "ahead"));
+		add_road(out, road_name, has_road);
+	} else if step_type == "off ramp" || step_type == "on ramp" {
+		out.append("Take the ramp ");
+		out.append(pick_mod(modifier, has_mod, "ahead"));
+		add_road(out, road_name, has_road);
+	} else if step_type == "fork" {
+		out.append("Keep ");
+		out.append(pick_mod(modifier, has_mod, "ahead"));
+		out.append(" at the fork");
+		add_road(out, road_name, has_road);
+	} else if step_type == "end of road" {
+		out.append("Turn ");
+		out.append(pick_mod(modifier, has_mod, "ahead"));
+		add_road(out, road_name, has_road);
+	} else if step_type == "continue" {
+		if !has_mod || modifier == "straight" {
+			out.append("Continue straight");
+			add_road(out, road_name, has_road);
+		} else {
+			out.append("Turn ");
+			out.append(modifier);
+			add_road(out, road_name, has_road);
+		}
+	} else if step_type == "new name" {
+		out.append("Continue");
+		add_road(out, road_name, has_road);
+	} else if contains_ci(modifier, "uturn") {
+		out.append("Make a U-turn");
+	} else if !has_mod {
+		out.append("Continue");
+		add_road(out, road_name, has_road);
+	} else {
+		out.append("Turn ");
+		out.append(modifier);
+		add_road(out, road_name, has_road);
+	}
+	out
+}
+fn dist_text(meters real) byte[>..] {
+	var out byte[>..] = [];
+	let feet = meters * 3.28084;
+	if feet < 900.0 {
+		var n = (round(feet / 50.0) as int) * 50;
+		if n < 50 { n = 50; }
+		format(out, n, " ft");
+	} else {
+		var tenths = floor(meters / 1609.34 * 10.0 + 0.5) as int;
+		if tenths < 1 { tenths = 1; }
+		format(out, tenths / 10, ".", tenths % 10, " mi");
+	}
+	out
+}
+fn dist_spoken(meters real) byte[>..] {
+	var out byte[>..] = [];
+	let feet = meters * 3.28084;
+	if feet < 900.0 {
+		var n = (round(feet / 50.0) as int) * 50;
+		if n < 50 { n = 50; }
+		format(out, "In ", n, " feet");
+	} else if meters < 2100.0 {
+		out.append("In a quarter mile");
+	} else if meters < 3300.0 {
+		out.append("In one mile");
+	} else {
+		var miles = round(meters / 1609.34) as int;
+		if miles < 2 { miles = 2; }
+		format(out, "In ", miles, " miles");
+	}
+	out
+}
+fn polyline_dist_m(coords const real[:], point_count i32, lat real, lon real) real {
+	let n = point_count as int;
+	if n <= 0 || coords.len < 2 * n { return 1e18; }
+	if n == 1 { return haversine_meters(lat, lon, coords[0], coords[1]); }
+	let mlat = 111320.0;
+	let mlon = 111320.0 * cos(lat * PI / 180.0);
+	var best = 1e18;
+	for i in n - 1 {
+		let ax = (coords[2 * i + 1] - lon) * mlon;
+		let ay = (coords[2 * i] - lat) * mlat;
+		let bx = (coords[2 * i + 3] - lon) * mlon;
+		let by = (coords[2 * i + 2] - lat) * mlat;
+		let d = point_to_seg_dist_m(ax, ay, bx, by);
+		if d < best { best = d; }
+	}
+	best
+}
+fn is_drm_streaming_pkg(pkg const byte[:]) i32 {
+	let toks = ["netflix", "disney", "hulu", "wbd.stream", "hbo", "primevideo", "amazon.avod", "peacock", "paramount", "cbs.ott", "apple.atve", "crunchyroll", "starz", "showtime", "discoveryplus", "espn", "youtube", "twitch", "plex", "tubi", "pluto"];
+	for t in toks {
+		if contains_ci(pkg, t) { return 1; }
+	}
+	0
+}
+fn web_app_id_for_pkg(pkg const byte[:]) i32 {
+	if contains_ci(pkg, "youtube.music") { return 1; }
+	if contains_ci(pkg, "youtube") { return 0; }
+	if contains_ci(pkg, "spotify") { return 2; }
+	if contains_ci(pkg, "netflix") { return 3; }
+	if contains_ci(pkg, "disney") { return 4; }
+	if contains_ci(pkg, "primevideo") || contains_ci(pkg, "amazon.avod") { return 5; }
+	if contains_ci(pkg, "wbd.stream") || contains_ci(pkg, "hbo") { return 6; }
+	if contains_ci(pkg, "hulu") { return 7; }
+	if contains_ci(pkg, "twitch") { return 8; }
+	if contains_ci(pkg, "plex") { return 9; }
+	if contains_ci(pkg, "tubi") { return 10; }
+	if contains_ci(pkg, "pluto") { return 11; }
+	if contains_ci(pkg, "soundcloud") { return 12; }
+	if contains_ci(pkg, "radio") { return 13; }
+	if contains_ci(pkg, "weather") { return 14; }
+	if contains_ci(pkg, "amniscient.chat") { return 15; }
+	-1
+}
+fn clean_chrome_ua(raw const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	var i = 0;
+	while i < raw.len {
+		let rest = raw[i..];
+		if starts_with(rest, "; wv") {
+			i += 4;
+		} else if starts_with(rest, "Version/") {
+			i += 8;
+			while i < raw.len && raw[i] != ' ' { i++; }
+			if i < raw.len { i++; }
+		} else {
+			out.push(raw[i]);
+			i++;
+		}
+	}
+	out
+}
+fn settings_query_match(query const byte[:], hay const byte[:]) i32 {
+	for tok in words(query) {
+		if !contains_ci(hay, tok) { return 0; }
+	}
+	1
+}
+fn main() {
+	var ok = true;
+	let a = turn_phrase("arrive", "", "");
+	let b = turn_phrase("turn", "left", "Main St");
+	if a != "You have arrived" { ok = false; }
+	if b != "Turn left onto Main St" { ok = false; }
+	let d1 = dist_text(100.0);
+	let d2 = dist_text(1609.34);
+	if d1 != "350 ft" { ok = false; }
+	if d2 != "1.0 mi" { ok = false; }
+	let sp = dist_spoken(1800.0);
+	if sp != "In a quarter mile" { ok = false; }
+	let coords real[4] = [0.0, 0.0, 0.0, 0.002];
+	let pd = polyline_dist_m(coords, 2, 0.0, 0.001);
+	if pd > 1.0 { ok = false; }
+	if is_drm_streaming_pkg("com.netflix.mediaclient") != 1 { ok = false; }
+	if is_drm_streaming_pkg("com.spotify.music") != 0 { ok = false; }
+	if web_app_id_for_pkg("com.netflix.mediaclient") != 3 { ok = false; }
+	if web_app_id_for_pkg("com.google.android.apps.youtube.music") != 1 { ok = false; }
+	let ua = clean_chrome_ua("Mozilla/5.0 (Linux; Android 12; wv) Version/4.0 Chrome/100");
+	if ua != "Mozilla/5.0 (Linux; Android 12) Chrome/100" { ok = false; }
+	if settings_query_match("night car", "Car night mode") != 1 { ok = false; }
+	if settings_query_match("night wifi", "Car night mode") != 0 { ok = false; }
+	if ok { print("nav_engine gold+helium ok"); } else { print("nav_engine FAILED"); }
+}

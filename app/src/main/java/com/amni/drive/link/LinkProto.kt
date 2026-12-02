@@ -25,6 +25,7 @@ const val TOUCH_MOVE = 1
 const val TOUCH_UP = 2
 const val TOUCH_CANCEL = 3
 fun write(out: OutputStream, type: Byte, payload: ByteArray = ByteArray(0)) {
+com.amni.drive.helium.HeliumCore.linkEncodeFrame(type.toInt() and 0xFF, payload)?.let { out.write(it); out.flush(); return }
 val dos = DataOutputStream(out)
 dos.writeInt(MAGIC)
 dos.writeByte(VERSION)
@@ -36,14 +37,23 @@ dos.flush()
 }
 fun read(inp: InputStream): Pair<Byte, ByteArray>? {
 val dis = DataInputStream(inp)
-val magic = try { dis.readInt() } catch (_: Exception) { return null }
-if (magic != MAGIC) return null
-val ver = dis.readUnsignedByte()
-if (ver != VERSION) return null
-val type = dis.readByte()
-dis.readByte()
-val len = dis.readInt()
+val hdr = ByteArray(11)
+try { dis.readFully(hdr) } catch (_: Exception) { return null }
+val packed = com.amni.drive.helium.HeliumCore.linkDecodeHdr(hdr)
+val type: Byte
+val len: Int
+if (packed != null) {
+if (packed < 0L) return null
+type = ((packed ushr 32) and 0xFFL).toByte()
+len = (packed and 0xFFFFFFFFL).toInt()
+} else {
+val h = DataInputStream(ByteArrayInputStream(hdr))
+if (h.readInt() != MAGIC || h.readUnsignedByte() != VERSION) return null
+type = h.readByte()
+h.readByte()
+len = h.readInt()
 if (len < 0 || len > 8_000_000) return null
+}
 val payload = ByteArray(len)
 if (len > 0) dis.readFully(payload)
 return type to payload
@@ -70,6 +80,7 @@ val dis = DataInputStream(ByteArrayInputStream(p))
 return intArrayOf(dis.readInt(), dis.readInt(), dis.readInt(), dis.readInt())
 }
 fun touchPayload(action: Int, x: Float, y: Float, pointerId: Int = 0): ByteArray {
+com.amni.drive.helium.HeliumCore.aaTouchEncode(action, x, y, pointerId)?.let { return it }
 val bos = ByteArrayOutputStream()
 val dos = DataOutputStream(bos)
 dos.writeInt(action); dos.writeFloat(x); dos.writeFloat(y); dos.writeInt(pointerId)

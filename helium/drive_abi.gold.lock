@@ -1,4 +1,4 @@
-=== 17969f1bdd8854e9
+=== -594dd583dd5a61fc
 import look;
 import layout;
 import aap;
@@ -8,6 +8,8 @@ import drum3d;
 import cockpit_render;
 import drive_ui;
 import drive_logic;
+import wire_codec;
+import nav_engine;
 import ffi;
 export fn he_drive_gate(drive_state i32, gate_on i32, passenger i32, category i32) i32 {
 	resolve_gate(drive_state, gate_on != 0, passenger != 0, category)
@@ -150,6 +152,18 @@ export fn he_drive_ui_set_prefs(preset_idx i32, layout_id i32, dock_mode i32) i3
 	ui_set_prefs(preset_idx, layout_id, dock_mode);
 	1
 }
+export fn he_drive_ui_open_settings(tab i32) i32 {
+	ui_open_settings(tab)
+}
+export fn he_drive_ui_open_tile(app_idx i32) i32 {
+	ui_open_tile(app_idx)
+}
+export fn he_drive_ui_get_search(out_ptr uint, out_cap i32) i32 {
+	let s = ui_get_search();
+	let n = min(s.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, s[..n]);
+	n as i32
+}
 export fn he_drive_norm_deg(deg f32) f32 {
 	norm_deg(deg)
 }
@@ -274,6 +288,170 @@ export fn he_drive_auto_mute_action(connected i32, speakers i32, bt_a2dp i32, en
 export fn he_drive_ui_set_font_scale(scale f32) i32 {
 	ui_set_font_scale(scale);
 	1
+}
+export fn he_drive_aa_frame_encode(channel i32, flags i32, in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let input = ffi::bytes(in_ptr, in_len);
+	let res = aa_frame_encode(channel, flags, input[..]);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_aa_frame_decode_hdr(in_ptr uint, in_len i32) int {
+	let input = ffi::bytes(in_ptr, in_len);
+	aa_frame_decode_hdr(input[..])
+}
+export fn he_drive_aa_touch_encode(action i32, x f32, y f32, ptr_id i32, out_ptr uint, out_cap i32) i32 {
+	let res = aa_touch_encode(action, x, y, ptr_id);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_aap_frame_flags(bulk i32, encrypted i32, control i32) i32 {
+	aap_frame_flags(bulk, encrypted, control)
+}
+export fn he_drive_aap_capped_version(major i32, minor i32) i32 {
+	aap_capped_version(major, minor)
+}
+export fn he_drive_aap_encode_msg(channel i32, flags i32, msg_id i32, in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let input = ffi::bytes(in_ptr, in_len);
+	let res = aap_encode_msg(channel, flags, msg_id, input[..]);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_aap_parse_hdr(in_ptr uint, in_len i32, offset i32) int {
+	let input = ffi::bytes(in_ptr, in_len);
+	aap_parse_hdr(input[..], offset)
+}
+export fn he_drive_aap_map_touch_action(act i32) i32 {
+	aap_map_touch_action(act)
+}
+export fn he_drive_aap_parse_media_ack(in_ptr uint, in_len i32) i32 {
+	let input = ffi::bytes(in_ptr, in_len);
+	aap_parse_media_ack(input[..])
+}
+export fn he_drive_aap_parse_first_varint1(in_ptr uint, in_len i32) i32 {
+	let input = ffi::bytes(in_ptr, in_len);
+	aap_parse_first_varint1(input[..])
+}
+export fn he_drive_aap_select_video_cfg(w_ptr uint, h_ptr uint, fps_ptr uint, count i32) i32 {
+	var widths i32[>..] = [];
+	var heights i32[>..] = [];
+	var fps_arr i32[>..] = [];
+	if count > 0 && w_ptr != 0 && h_ptr != 0 && fps_ptr != 0 {
+		let cnt = count as int;
+		let rw = ffi::bytes(w_ptr, cnt * 4);
+		let rh = ffi::bytes(h_ptr, cnt * 4);
+		let rf = ffi::bytes(fps_ptr, cnt * 4);
+		for i in cnt {
+			let k = i * 4;
+			let a u32 = (rw[k] as u32) | ((rw[k + 1] as u32) << 8) | ((rw[k + 2] as u32) << 16) | ((rw[k + 3] as u32) << 24);
+			let b u32 = (rh[k] as u32) | ((rh[k + 1] as u32) << 8) | ((rh[k + 2] as u32) << 16) | ((rh[k + 3] as u32) << 24);
+			let c u32 = (rf[k] as u32) | ((rf[k + 1] as u32) << 8) | ((rf[k + 2] as u32) << 16) | ((rf[k + 3] as u32) << 24);
+			widths.push(a as! i32);
+			heights.push(b as! i32);
+			fps_arr.push(c as! i32);
+		}
+	}
+	aap_select_video_cfg(widths[..], heights[..], fps_arr[..])
+}
+export fn he_drive_aap_build_channel_open(channel_id i32, priority i32, out_ptr uint, out_cap i32) i32 {
+	let res = aap_build_channel_open(channel_id, priority);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_aap_build_sensor_start(sensor_type i32, period_ms i32, out_ptr uint, out_cap i32) i32 {
+	let res = aap_build_sensor_start(sensor_type, period_ms);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_aap_build_bt_pairing(status i32, already_paired i32, out_ptr uint, out_cap i32) i32 {
+	let res = aap_build_bt_pairing(status, already_paired);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_waa_encode_frame(msg_id i32, in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let input = ffi::bytes(in_ptr, in_len);
+	let res = waa_encode_frame(msg_id, input[..]);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_waa_decode_hdr(in_ptr uint, in_len i32) int {
+	let input = ffi::bytes(in_ptr, in_len);
+	waa_decode_hdr(input[..])
+}
+export fn he_drive_link_encode_frame(msg_type i32, in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let input = ffi::bytes(in_ptr, in_len);
+	let res = link_encode_frame(msg_type, input[..]);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_link_decode_hdr(in_ptr uint, in_len i32) int {
+	let input = ffi::bytes(in_ptr, in_len);
+	link_decode_hdr(input[..])
+}
+export fn he_drive_aa_session_next_state(cur i32, ev i32) i32 {
+	aa_session_next_state(cur, ev)
+}
+export fn he_drive_turn_phrase(type_ptr uint, type_len i32, mod_ptr uint, mod_len i32, road_ptr uint, road_len i32, out_ptr uint, out_cap i32) i32 {
+	let st = ffi::bytes(type_ptr, type_len);
+	let md = ffi::bytes(mod_ptr, mod_len);
+	let rd = ffi::bytes(road_ptr, road_len);
+	let res = turn_phrase(st[..], md[..], rd[..]);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_dist_text(meters real, out_ptr uint, out_cap i32) i32 {
+	let res = dist_text(meters);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_dist_spoken(meters real, out_ptr uint, out_cap i32) i32 {
+	let res = dist_spoken(meters);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_polyline_dist_m(coords_ptr uint, point_count i32, lat real, lon real) real {
+	var coords real[>..] = [];
+	if point_count > 0 && coords_ptr != 0 {
+		let cnt = (point_count as int) * 2;
+		let raw = ffi::bytes(coords_ptr, (point_count as int) * 8);
+		for i in cnt {
+			let k = i * 4;
+			let v u32 = (raw[k] as u32) | ((raw[k + 1] as u32) << 8) | ((raw[k + 2] as u32) << 16) | ((raw[k + 3] as u32) << 24);
+			let s i32 = v as! i32;
+			coords.push((s as real) / 1000000.0);
+		}
+	}
+	polyline_dist_m(coords[..], point_count, lat, lon)
+}
+export fn he_drive_is_drm_streaming_pkg(pkg_ptr uint, pkg_len i32) i32 {
+	let pkg = ffi::bytes(pkg_ptr, pkg_len);
+	is_drm_streaming_pkg(pkg[..])
+}
+export fn he_drive_web_app_id_for_pkg(pkg_ptr uint, pkg_len i32) i32 {
+	let pkg = ffi::bytes(pkg_ptr, pkg_len);
+	web_app_id_for_pkg(pkg[..])
+}
+export fn he_drive_clean_chrome_ua(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let input = ffi::bytes(in_ptr, in_len);
+	let res = clean_chrome_ua(input[..]);
+	let n = min(res.len, max(out_cap as int, 0));
+	ffi::write(out_ptr, res[..n]);
+	n as i32
+}
+export fn he_drive_settings_query_match(q_ptr uint, q_len i32, hay_ptr uint, hay_len i32) i32 {
+	let q = ffi::bytes(q_ptr, q_len);
+	let hay = ffi::bytes(hay_ptr, hay_len);
+	settings_query_match(q[..], hay[..])
 }
 fn main() {
 }

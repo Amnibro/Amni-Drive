@@ -21,12 +21,19 @@ private set
 var videoWidth: Int = 1920
 var videoHeight: Int = 720
 var videoFps: Int = 30
-fun onTransportUp() {
-state = when (state) {
-AaSessionState.IDLE, AaSessionState.CLOSED, AaSessionState.ERROR -> AaSessionState.TRANSPORT_UP
+private fun stepState(ev: Int) {
+com.amni.drive.helium.HeliumCore.aaSessionNextState(state.ordinal, ev)?.let { ord -> AaSessionState.entries.getOrNull(ord)?.let { state = it; return } }
+state = when (ev) {
+0 -> if (state == AaSessionState.IDLE || state == AaSessionState.CLOSED || state == AaSessionState.ERROR) AaSessionState.TRANSPORT_UP else state
+1 -> if (state == AaSessionState.TRANSPORT_UP || state == AaSessionState.IDLE) AaSessionState.HELLO_SENT else state
+2 -> AaSessionState.HELLO_OK
+3 -> if (state == AaSessionState.HELLO_OK || state == AaSessionState.STREAMING) AaSessionState.STREAMING else state
+4, 6 -> AaSessionState.CLOSED
+5 -> AaSessionState.ERROR
 else -> state
 }
 }
+fun onTransportUp() { stepState(0) }
 fun buildHello(): AaFrame {
 val body = byteArrayOf(
 protocolVersion.toByte(),
@@ -55,20 +62,20 @@ if (peerMin > protocolVersion) {
 fail("peer min $peerMin > us $protocolVersion")
 listOf(AaFrameCodec.control(AaControlType.ERROR, "version".toByteArray()))
 } else {
-state = AaSessionState.HELLO_OK
+stepState(2)
 listOf(AaFrameCodec.control(AaControlType.HELLO_ACK, byteArrayOf(protocolVersion.toByte())))
 }
 }
 AaControlType.HELLO_ACK.toInt() and 0xFF -> {
 if (body.isNotEmpty()) peerVersion = body[0].toInt() and 0xFF
-state = AaSessionState.HELLO_OK
+stepState(2)
 emptyList()
 }
 AaControlType.PING.toInt() and 0xFF -> listOf(AaFrameCodec.control(AaControlType.PONG, body))
 AaControlType.PONG.toInt() and 0xFF -> emptyList()
 AaControlType.KEYFRAME_REQ.toInt() and 0xFF -> emptyList()
 AaControlType.BYE.toInt() and 0xFF -> {
-state = AaSessionState.CLOSED
+stepState(4)
 emptyList()
 }
 AaControlType.ERROR.toInt() and 0xFF -> {
@@ -78,18 +85,12 @@ emptyList()
 else -> emptyList()
 }
 }
-fun markStreaming() {
-if (state == AaSessionState.HELLO_OK || state == AaSessionState.STREAMING) state = AaSessionState.STREAMING
-}
-fun markHelloSent() {
-if (state == AaSessionState.TRANSPORT_UP || state == AaSessionState.IDLE) state = AaSessionState.HELLO_SENT
-}
+fun markStreaming() { stepState(3) }
+fun markHelloSent() { stepState(1) }
 fun fail(msg: String) {
 lastError = msg
-state = AaSessionState.ERROR
+stepState(5)
 }
-fun close() {
-state = AaSessionState.CLOSED
-}
+fun close() { stepState(6) }
 fun canStream(): Boolean = state == AaSessionState.HELLO_OK || state == AaSessionState.STREAMING
 }

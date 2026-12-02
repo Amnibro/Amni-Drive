@@ -1,67 +1,135 @@
+<div align="center">
+
 # Amni-Drive
 
-**Open-source Android Auto replacement** — phone as the brain, factory car screen as the display. Zero ADB, zero root, no account, built-in OTA auto-updates, and packaged Amni companion apps.
+**Open-source USB & Wireless Android Auto replacement — powered by Gold + Helium.**
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Website](https://img.shields.io/badge/Website-amni--scient.com%2Famni--drive-00D48A.svg)](https://amni-scient.com/amni-drive)
-[![Latest Release](https://img.shields.io/github/v/release/Amnibro/Amni-Drive?color=00D48A)](https://github.com/Amnibro/Amni-Drive/releases/latest)
+Phone as the brain, factory car screen as the display. No root, no ADB required, no account, SHA-256 verified OTA updates, and a slim ~12 MB pure native cockpit.
 
-## Download
+[![Version](https://img.shields.io/github/v/release/Amnibro/Amni-Drive?label=Release&color=00D48A&style=for-the-badge)](https://github.com/Amnibro/Amni-Drive/releases/latest)
+[![Engine](https://img.shields.io/badge/Core-Gold%20%2B%20Helium-111827?style=for-the-badge&logoColor=00D48A)](helium/)
+[![Platform](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-1F2937?style=for-the-badge)](https://amni-scient.com/amni-drive)
+[![License](https://img.shields.io/badge/License-Apache%202.0-00D48A?style=for-the-badge)](LICENSE)
 
-- **Official page & OTA info:** https://amni-scient.com/amni-drive
-- **Direct signed APK:** https://amni-scient.com/downloads/amni-drive.apk
-- **Car Suite Pack (ZIP — Amni-Drive + Amni-Map Car Edition + Amni-Browse):** https://amni-scient.com/downloads/amni-drive-suite.zip
-- **GitHub Releases:** https://github.com/Amnibro/Amni-Drive/releases/latest
+[Website](https://amni-scient.com/amni-drive) · [Download APK](https://amni-scient.com/downloads/amni-drive.apk) · [Car Suite ZIP](https://amni-scient.com/downloads/amni-drive-suite.zip) · [Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Famni-scient.com%2Fdownloads%2Famni-drive.apk) · [Architecture](architecture_map.md) · [Roadmap](ROADMAP.md)
 
-| Mode | What it does |
-|---|---|
-| **Amni Wire (USB & Wireless)** | Phone-side Android Auto host (AOA USB **and** Wireless AA Bluetooth RFCOMM + TCP `:5277` + AAP + TLS + hardware H.264 + optional AAP PCM audio + Sensor/BT channels) projecting the full Amni-Drive cockpit directly onto factory car head units — touch, steering-wheel keys, rotary dial, portrait/ultrawide screens, and 20 FPS frame pacing. |
-| **Amni Link** | Full custom UI stream over Wi-Fi / LAN to any Android head unit or tablet. |
-| **Native Launcher** | Full-screen car home screen for aftermarket Android head units. |
-| **Car App Library** | Soft navigation mode inside stock Android Auto when needed. |
+<br/>
 
-> Not affiliated with Google. Not certified. Experimental. Use safely and obey local driving laws — the motion distraction gate is enabled by default for driver-facing full apps.
+<img src="docs/screenshots/cockpit_dark.png" alt="Amni-Drive v2.1.0 Cockpit with Live Embedded Amni-Map v3.0.0" width="100%" />
 
-## Highlights
+</div>
 
-- **Broad OEM & Screen Compatibility (v1.12.0+):** Wired USB AOA **and** Wireless Android Auto (BT RFCOMM Wi-Fi AP auto-join + dual-mode TCP `:5277` for wireless head units and AAWireless/MA1 dongles), multi-frame AAP RX reassembly (>16 KB discovery messages on VW/Audi MIB, Ford SYNC 4, GM), Sensor & Bluetooth channel handshakes, optional AAP PCM car-speaker audio (for head units that mute Bluetooth during AA), and native portrait display layouts (Subaru 11.6", Ram 12", Ford vertical `1080×1920`).
-- **Resizable & Full-Screen Cockpit Layouts:** Switch live between Tri-Cockpit, 50/50 Split, Center Orb (circular map + side widgets), Map Hero, Theater, Horizon, and Full Map. Drag tile dividers to resize live, tap **⤢** on any tile for full screen, and choose **Left Rail** or **Bottom-Center Dock**.
-- **Drag-Edit Widgets:** Long-press any widget card to drag-reorder or swipe-remove (Weather, Trip/Speed, Clock, Compass, Quick Media, Quick Apps, Gate, Vehicle).
-- **Live Embedded Amni-Map:** Renders **Amni-Map v2.12.0+** natively inside the map tile over a shared surface (`DashInput`) with 3D vehicle puck, voice guidance, offline areas, and parked GPS drift stabilization.
-- **Media Box & Synced Web Sign-Ins:** Run YouTube, Spotify Web, Netflix, Amni-Weather, Amni-Chat Web, Amni-Learn, and more inside the car display with a built-in car touch keyboard and persistent phone-synced login cookies.
-- **Built-in SHA-256 OTA Auto-Updater & Amni Apps Hub:** Checks [`/drive/android-latest.json`](https://amni-scient.com/drive/android-latest.json) and [`/drive/apps-catalog.json`](https://amni-scient.com/drive/apps-catalog.json) every 6 hours, verifies SHA-256 checksums before invoking Android's installer, and installs/updates companion Amni-Scient apps (**Amni-Map**, **Amni-Browse**, **Amni-Haven**, **Amni-Chat**, **Amni-Type**, **Amni-Price**, **HedgeDoc**) in one tap from **Settings → OTA & AMNI APPS**.
+---
 
-## Zero-ADB Setup
+## Get It
 
-1. Install **Amni-Drive** (and **Amni-Map** from the Car Suite Pack ZIP or inside **Settings → OTA & AMNI APPS**).
-2. Open **Settings → ADVANCED → AMNI WIRE → Open Android Auto App Info** and disable or clear defaults on stock Android Auto so Amni-Drive can claim the car USB accessory.
-3. *(Optional)* Open **Car Web Sign-Ins** in **AMNI WIRE** to sign into YouTube, Spotify Web, or Netflix once on your phone — cookies stay on-device and sync automatically to the car Media tile.
-4. Plug your phone into your car's Android Auto USB port and tap **Always open Amni-Drive**.
+| Channel | Package | Notes |
+| --- | --- | --- |
+| **Direct Signed APK** | [`amni-drive.apk`](https://amni-scient.com/downloads/amni-drive.apk) | ~12 MB standalone pure Gold + Helium APK (Android 8.0+, `arm64-v8a` & `x86_64`) |
+| **Car Suite Pack (ZIP)** | [`amni-drive-suite.zip`](https://amni-scient.com/downloads/amni-drive-suite.zip) | Amni-Drive + **Amni-Map v3.0.0** + Amni-Browse in one signed bundle |
+| **Obtainium** | [Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Famni-scient.com%2Fdownloads%2Famni-drive.apk) | Automatic update tracking directly from GitHub Releases / `amni-scient.com` |
+| **GitHub Releases** | [Latest Release](https://github.com/Amnibro/Amni-Drive/releases/latest) | Signed APKs, Car Suite ZIP, and release notes |
+| **SHA-256 OTA Feed** | [`android-latest.json`](https://amni-scient.com/drive/android-latest.json) | Built-in SHA-256 verified auto-updater & companion app hub |
+
+> **Safety & Independence:** Independent open-source project by Amni-Scient. Not affiliated with or certified by Google LLC or any vehicle OEM. Obey local driving laws — driver-facing safety gating stays enabled by default.
+
+---
+
+## Visual Tour
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/cockpit_light.png" alt="Amni-Drive v2.1.0 Light Cockpit with Amni-Map v3.0.0 Precision Day" />
+      <br/><sub><b>Auto Day / Night Precision Cartography</b> — follows car headlights or phone light sensor, pairing Amni Light with Amni-Map v3.0.0 Precision Day and the Helium metallic Nav Puck.</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/focus_mode.png" alt="Focus Mode with Floating SHOW DOCK Pill" />
+      <br/><sub><b>Focus Mode & One-Tap Restore</b> — hides the controls dock for maximum live 3D road view with an always-on-top <code>SHOW DOCK</code> pill.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/settings_theme_dropdown.png" alt="Unified Settings Studio with 39-Theme Preview Dropdown" />
+      <br/><sub><b>Unified Settings Studio & 39-Theme Preview Dropdown</b> — miniature live cockpit swatches, category filters, and real-time side-by-side preview.</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/settings_search.png" alt="Live Cross-Tab Settings Search with Helium Touch Keyboard" />
+      <br/><sub><b>Instant Cross-Tab Search</b> — native Helium touch keyboard and one-tap topic chips filtering every setting across all tabs.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/drm_web_media.png" alt="DRM-Safe In-Panel W3C EME Media Browser running Netflix" />
+      <br/><sub><b>DRM-Safe W3C EME Media Browser</b> — standard hardware-accelerated browser with shared cookies, desktop toggle, and honest <code>PHONE + CAR AUDIO</code> fallback instead of black-screen capture.</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/drm_youtube.png" alt="In-Panel Web Media Browser running YouTube" />
+      <br/><sub><b>16+ One-Tap Streaming Services</b> — switch cleanly between YouTube, YT Music, Spotify Web, Netflix, Disney+, Prime Video, Max, Hulu, Twitch, Plex, Tubi, and Pluto TV.</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## What Makes Amni-Drive Different
+
+### Pure Gold + Helium Native Core (`libamni_drive_he.so`)
+Amni-Drive removes Jetpack Compose, MapLibre, and AndroidX Car App Library overhead from the launcher APK. Its renderer, 13 cockpit layouts, 39 themes, typography scaling, 3D dash roller physics, AAP/Wireless AA/Amni Link wire framing, session FSM, turn phrasing, polyline math, DRM package routing, log scrubber, and settings search all compile from **Gold** (`helium/*.gold`) to native **Helium** C-ABI libraries.
+
+### Four Connection Modes
+| Mode | Transport | Best For |
+| --- | --- | --- |
+| **Amni Wire (USB)** | USB AOA + TLS + AAP + hardware H.264 + optional USB PCM audio | Stock factory Android Auto head units |
+| **Amni Wire (Wireless)** | BT RFCOMM Wi-Fi AP bootstrap + TCP `:5277` | Wireless OEM head units & AAWireless / MA1 dongles |
+| **Amni Link** | LAN TCP `:17321` / video `:17322` (`_amni-link._tcp`) | Aftermarket Android head units & mounted tablets |
+| **Native Launcher** | Fullscreen Android `HOME` launcher | Dedicated Android dashboards & phone mounts |
+
+### Driver-First Cockpit Features
+- **Auto Light / Dark Mode:** Follow your **car head unit's headlight/night signal**, your **phone's ambient light sensor** (with anti-flicker hysteresis), or pick manually from **39 live themes**.
+- **Unified Settings Studio:** One integrated screen with a **39-Theme Preview Dropdown** (live miniature cockpit swatches), **live cross-tab Search**, 7 bundled fonts (Atkinson Hyperlegible, Archivo, JetBrains Mono, Source Serif, System), and 4 live text scales.
+- **Customizable Controls Dock & Focus Mode:** Show or hide individual dock buttons, place **1-tap Swap Map ↔ Media** right on the dock, switch Left Rail / Bottom Dock / Right Rail, or enter **Focus Mode** to hide the dock completely.
+- **USB Car Audio + Auto Phone Mute:** Stream app audio over USB without Bluetooth and automatically silence phone media volume on connect (restoring your prior volume on disconnect).
+- **DRM-Safe In-Panel Media Browser:** Runs YouTube, YT Music, Spotify Web, Netflix, Disney+, Prime Video, Max, Hulu, Twitch, Plex, Tubi, and Pluto TV inside an in-panel hardware-accelerated **W3C EME** browser (`RESOURCE_PROTECTED_MEDIA_ID`) with shared `WebLoginActivity` cookies instead of black-screen VirtualDisplay capture — never bypasses DRM or strips `FLAG_SECURE`, and offers one-tap **Phone + Car Audio** fallback when an L1/HDCP-only stream blocks non-HDCP displays.
+- **Live Companion Amni-Map v3.0.0:** Installs in one tap from **Settings → APPS**, rendering live inside the map pod with **Helium Precision Day & Night** styles, a **Helium metallic 3D-shaded Nav Puck**, compact frosted controls, and offline maps.
+
+---
+
+## Quick Setup (Zero ADB)
+
+1. Install **Amni-Drive** (and **Amni-Map v3.0.0** via the Car Suite ZIP or **Settings → APPS**).
+2. In **Settings → WIRE**, tap **Android Auto App Info** and disable or clear defaults on stock Android Auto so Amni-Drive can claim USB directly.
+3. *(Optional)* In **Settings → APPS**, tap **Sign in on phone (DRM shared cookies)** once for your streaming services — cookies stay strictly on-device.
+4. Plug your phone into your car's Android Auto USB port (or start Wireless AA) and tap **Always open Amni-Drive**.
+
+---
 
 ## Build From Source
 
+Requirements: **JDK 17+**, **Android SDK 36**, **Android NDK**, and **Gradle 8+**.
+
 ```bash
-# JDK 17+, Android SDK 35+
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+# Optional: rebuild native Gold + Helium shared libraries (arm64-v8a, x86_64, Linux host)
+bash scripts/build_helium_android.sh
+
+# Run full unit-test suite (executes native host libamni_drive_he.so) and assemble debug APK
+gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
 # Output: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Signed release build (requires `~/.config/amni/signing/android/amni-drive.properties` or your own keystore):
+Signed release APK (uses `keystore.properties` or `~/.config/amni/signing/android/amni-drive.properties`):
 
 ```bash
-./gradlew :app:testDebugUnitTest :app:assembleRelease
+gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon
 # Output: app/build/outputs/apk/release/app-release.apk
 ```
 
-See [`architecture_map.md`](architecture_map.md), [`ROADMAP.md`](ROADMAP.md), [`changelog.md`](changelog.md), and [`docs/research/`](docs/research/) for protocol notes and architecture details.
+---
 
-## Open Source
+## Documentation & Open Source
 
-- License: **Apache License 2.0** ([LICENSE](LICENSE), [NOTICE](NOTICE))
-- Privacy Policy: https://amni-scient.com/privacy-drive
-- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
-- Security: [SECURITY.md](SECURITY.md)
-
-Wire-protocol design draws on public reverse-engineering (aasdk / OpenAuto / community documentation). See [NOTICE](NOTICE) for trademarks and third-party services (OSM, CARTO, Esri, OSRM, Open-Meteo).
-
-PRs welcome.
+- **Architecture:** [architecture_map.md](architecture_map.md)
+- **Protocol Research:** [docs/research/](docs/research/)
+- **Roadmap:** [ROADMAP.md](ROADMAP.md) · **Changelog:** [changelog.md](changelog.md)
+- **License:** [Apache License 2.0](LICENSE) · [NOTICE](NOTICE) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
+- **Privacy Policy:** https://amni-scient.com/privacy-drive

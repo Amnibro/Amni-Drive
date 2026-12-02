@@ -1,5 +1,4 @@
 package com.amni.drive.helium
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.role.RoleManager
@@ -55,8 +54,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 object HeliumSettings {
-    val TABS = listOf("SETUP", "LOOK", "APPS", "MAP", "WIRE", "ABOUT")
-    const val LOOKS_TAB = 1
+    val TABS = listOf("LOOK", "SETUP", "APPS", "MAP", "WIRE", "ABOUT")
+    const val LOOKS_TAB = 0
+    @Volatile var onOpenWebApp: ((WebAppEntry) -> Unit)? = null
     private val ACCENTS = listOf(0xFF00FF9DL to "Mint", 0xFF7C5CFCL to "Violet", 0xFF5BA8FFL to "Sky", 0xFF00E5FFL to "Cyan", 0xFFFF8A3DL to "Orange", 0xFFFFD700L to "Gold", 0xFFFF5A5AL to "Red", 0xFFFF2D6FL to "Rose", 0xFF14FE17L to "Lime", 0xFFFFFFFFL to "White")
     private val UI_SCALES = listOf("COMPACT 85%" to 0.85f, "STANDARD 100%" to 1.0f, "LARGE 115%" to 1.15f, "XL 130%" to 1.30f)
     private val FONT_SCALES = listOf("COMPACT 88%" to 0.88f, "NORMAL 100%" to 1.0f, "LARGE 115%" to 1.15f, "XL 130%" to 1.30f)
@@ -70,10 +70,18 @@ object HeliumSettings {
     @Volatile private var lastProbe = 0L
     @Volatile private var trackerKicked = false
     fun clean(s: String) = buildString { s.forEach { ch -> append(ASCII[ch] ?: if (ch.code in 32..126) ch.toString() else if (ch == '\t' || ch == '\n') " " else "") } }.replace(Regex(" {2,}"), " ").trim()
-    private class Rows {
-        val text = StringBuilder()
-        val taps = mutableListOf<suspend (Int) -> Unit>()
-        fun add(kind: String, fields: List<String>, tap: suspend (Int) -> Unit = {}) { text.append(kind); fields.forEach { text.append('\t').append(clean(it)) }; text.append('\n'); taps += tap }
+    fun queryMatches(query: String, hay: String): Boolean {
+        val q = query.trim()
+        if (q.isEmpty()) return true
+        HeliumCore.settingsQueryMatch(q, hay)?.let { return it }
+        val low = hay.lowercase()
+        return q.lowercase().split(Regex("\\s+")).all { tok -> tok.isEmpty() || low.contains(tok) }
+    }
+    private data class Entry(val kind: String, val fields: List<String>, val tap: suspend (Int) -> Unit, val tabTag: String)
+    private class Rows(private val tabTag: String = "") {
+        val entries = mutableListOf<Entry>()
+        fun add(kind: String, fields: List<String>, tap: suspend (Int) -> Unit = {}) { entries += Entry(kind, fields.map(::clean), tap, tabTag) }
+        fun d(t: String, sub: String) = add("D", listOf(t, sub))
         fun h(t: String) = add("H", listOf(t.uppercase()))
         fun n(t: String) = add("N", listOf(t))
         fun i(t: String, d: String, ok: Boolean?) = add("I", listOf(t, d, ok?.let { if (it) "1" else "0" } ?: "-"))
@@ -82,9 +90,11 @@ object HeliumSettings {
         fun c(t: String, opts: List<String>, sel: Int, f: suspend (Int) -> Unit) = add("C", listOf(t, opts.take(63).joinToString("|") { clean(it).replace('|', '/') }, "$sel")) { if (it in opts.indices) f(it) }
     }
     fun tabsText() = TABS.joinToString("\n")
+    fun themeNamesText() = AmniPreset.entries.joinToString("\n") { it.label }
     fun tabIndexFor(name: String?): Int = when (name?.uppercase()) {
-        "LOOK", "LOOKS" -> 1
-        "APPS", "UPDATES" -> 2
+        "LOOK", "LOOKS", "THEME", "THEMES" -> 0
+        "SETUP", "GENERAL" -> 1
+        "APPS", "UPDATES", "MEDIA", "DRM" -> 2
         "MAP", "AMNI-MAP", "NAV" -> 3
         "WIRE", "AMNI WIRE", "CAR / USB", "LINK" -> 4
         "ABOUT" -> 5
@@ -95,26 +105,69 @@ object HeliumSettings {
         if (tab == 2 || tab == 5) bg.launch { OtaUpdater.refreshInstalled(ctx); if (OtaUpdater.state.value.lastCheckedMs == 0L) OtaUpdater.checkForUpdates(ctx, quiet = true) }
         if (tab == 3) AmniMapStudio.ensureLoaded(ctx)
     }
-    suspend fun build(ctx: Context, tab: Int): String {
+    private fun emitEntries(entries: List<Entry>): String {
+        val sb = StringBuilder()
+        val handlers = ArrayList<suspend (Int) -> Unit>(entries.size)
+        entries.forEach { e ->
+            sb.append(e.kind)
+            e.fields.forEach { sb.append('\t').append(it) }
+            sb.append('\n')
+            handlers += e.tap
+        }
+        taps = handlers
+        return sb.toString()
+    }
+    suspend fun build(ctx: Context, tab: Int, query: String = ""): String {
         val a = ctx.applicationContext as AmniDriveApp
-        val r = Rows()
+        val q = query.trim()
+        if (q.isNotEmpty()) return buildSearch(ctx, a, q)
+        val r = Rows(TABS.getOrElse(tab) { "LOOK" })
         msg?.let { r.i("Status", it, null) }
         when (tab) {
-            0 -> setup(r, ctx, a)
-            1 -> look(r, a)
+            0 -> look(r, a)
+            1 -> setup(r, ctx, a)
             2 -> apps(r, ctx)
             3 -> map(r, a)
             4 -> wire(r, ctx, a)
             else -> about(r, ctx)
         }
-        taps = r.taps
-        return r.text.toString()
+        return emitEntries(r.entries)
+    }
+    private suspend fun buildSearch(ctx: Context, a: AmniDriveApp, query: String): String {
+        val all = Rows()
+        val themeMatch = queryMatches(query, "theme color dark light appearance preset") || AmniPreset.entries.any { queryMatches(query, it.label) }
+        if (themeMatch) {
+            all.h("Themes (39 live previews)")
+            all.d("Theme Studio", "Matching themes shown below")
+        }
+        val sections = listOf(
+            "LOOK" to Rows("LOOK").also { look(it, a) },
+            "SETUP" to Rows("SETUP").also { setup(it, ctx, a) },
+            "APPS" to Rows("APPS").also { apps(it, ctx) },
+            "MAP" to Rows("MAP").also { map(it, a) },
+            "WIRE" to Rows("WIRE").also { wire(it, ctx, a) },
+            "ABOUT" to Rows("ABOUT").also { about(it, ctx) }
+        )
+        var matchedCount = if (themeMatch) 1 else 0
+        sections.forEach { (secName, rows) ->
+            val hits = rows.entries.filter { e ->
+                e.kind != "H" && e.kind != "D" && queryMatches(query, "$secName ${e.fields.joinToString(" ")}")
+            }
+            if (hits.isNotEmpty()) {
+                all.h("$secName (${hits.size})")
+                all.entries.addAll(hits)
+                matchedCount += hits.size
+            }
+        }
+        if (matchedCount == 0) {
+            all.n("No settings matched \"$query\". Try theme, font, night, focus, dock, swap, map, drm, audio, or usb.")
+        }
+        return emitEntries(all.entries)
     }
     suspend fun tap(packed: Int) { taps.getOrNull(packed / 64)?.invoke(packed % 64) }
     private fun open(ctx: Context, i: Intent) = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
     private fun appInfo(ctx: Context, pkg: String) = open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
     private fun perm(ctx: Context, perms: Array<String>) { (ctx as? Activity)?.let { ActivityCompat.requestPermissions(it, perms, 7) } ?: appInfo(ctx, ctx.packageName) }
-    private fun overlayOk(ctx: Context) = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)
     @SuppressLint("MissingPermission")
     private suspend fun setup(r: Rows, ctx: Context, a: AmniDriveApp) {
         val now = System.currentTimeMillis()
@@ -159,11 +212,12 @@ object HeliumSettings {
     private suspend fun look(r: Rows, a: AmniDriveApp) {
         val th = a.themeStore.theme.first()
         val ts = a.themeStore
-        r.h("Automatic light & dark mode")
+        r.h("Theme studio (39 themes)")
+        r.d("Theme Studio", "Expand for live visual theme previews")
         r.c("Night mode from", NightModeSource.LABELS, th.nightModeSource) { ts.setNightModeSource(it) }
-        r.n("The car follows your head unit's headlights/night signal. Phone light sensor uses ambient lux with anti-flicker hysteresis.")
+        r.n("The car follows your head unit's night signal. Phone light sensor uses ambient lux with hysteresis.")
         r.h("Focus & layout")
-        r.t("Focus mode", "Hides the controls dock and trims card clutter for maximum map and media room. Tap the small DOCK pill anytime to restore.", th.focusMode) { ts.setFocusMode(it) }
+        r.t("Focus mode", "Hides the controls dock and trims card clutter for maximum map and media room. Tap DOCK anytime to restore.", th.focusMode) { ts.setFocusMode(it) }
         r.t("Swap Map <-> Media", "Flips map and media sides in Map Hero, Split, Solar Orbit, Hex, Capsule, and every dual-pane layout.", th.swapMapMedia) { ts.setSwapMapMedia(it) }
         r.c("Layout", TileLayout.entries.map { it.label.uppercase() }, th.tileLayout.ordinal) { ts.setTileLayout(TileLayout.entries[it]) }
         r.c("Dock position", listOf("LEFT RAIL", "BOTTOM DOCK", "RIGHT RAIL"), th.dockPosition) { ts.setDockPosition(it) }
@@ -180,8 +234,7 @@ object HeliumSettings {
                 }
             }
         }
-        r.h("Theme & colors")
-        r.c("Theme (${AmniPreset.entries.size})", AmniPreset.entries.map { it.label }, if (th.accent == null) th.preset.ordinal else -1) { ts.setPreset(AmniPreset.entries[it]) }
+        r.h("Colors & display")
         r.c("Custom accent", ACCENTS.map { it.second }, ACCENTS.indexOfFirst { it.first == th.accent }) { ACCENTS[it].first.let { c -> ts.setAccent(if (th.accent == c) null else c) } }
         r.t("High contrast", "Pure black/white surfaces and crisp borders for sun glare.", th.highContrast) { ts.setHighContrast(it) }
         r.t("Large touch targets", "Extra padding for bumpy roads or gloves.", th.largeTargets) { ts.setLargeTargets(it) }
@@ -190,6 +243,10 @@ object HeliumSettings {
         r.c("App launcher shape", AppLauncherShape.entries.map { it.label.uppercase() }, th.appShape.ordinal) { ts.setAppShape(AppLauncherShape.entries[it]) }
     }
     private fun apps(r: Rows, ctx: Context) {
+        r.h("DRM-safe in-panel media browser")
+        r.c("DRM-safe streaming browser (EME)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> onOpenWebApp?.invoke(WebAppEntry.CATALOG[i]) }
+        r.n("Runs Netflix, Disney+, Prime Video, Max, Hulu, YouTube, Twitch, Plex, Tubi, Pluto, and Spotify Web inside Amni-Drive's W3C EME browser instead of black-screen display capture.")
+        r.c("Sign in on phone (DRM shared cookies)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> WebAppEntry.CATALOG[i].let { WebLoginActivity.open(ctx, it.url, it.label) } }
         val st = CarEngine.step.value
         val on = st == CarEngine.Step.RUNNING
         r.h("Car app engine")
@@ -215,8 +272,6 @@ object HeliumSettings {
                 }
             }
         }
-        r.h("Car web sign-ins")
-        r.c("Sign in on phone", WebAppEntry.CATALOG.map { it.label }, -1) { i -> WebAppEntry.CATALOG[i].let { WebLoginActivity.open(ctx, it.url, it.label) } }
     }
     private suspend fun map(r: Rows, a: AmniDriveApp) {
         val th = a.themeStore.theme.first()

@@ -172,6 +172,7 @@ clean[idx]
 }
 }
 private fun haversineM(a: RoutePoint, b: RoutePoint): Double {
+com.amni.drive.helium.HeliumCore.haversineMeters(a.lat, a.lon, b.lat, b.lon)?.let { return it }
 val r = 6371000.0
 val dLat = Math.toRadians(b.lat - a.lat)
 val dLon = Math.toRadians(b.lon - a.lon)

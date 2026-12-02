@@ -8,6 +8,7 @@
 .externalNativeBuild/
 .cxx/
 local.properties
+keystore.properties
 app/build/
 *.apk
 *.aab
@@ -16,7 +17,9 @@ app/build/
 !debug.keystore
 backups/*.bak
 *.log
+*_err.txt
+ui_*.xml
+CLAUDE.md
 .kotlin/
 *.hprof
-
 docs/captures/

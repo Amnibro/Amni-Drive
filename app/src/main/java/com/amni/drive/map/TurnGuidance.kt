@@ -37,6 +37,7 @@ object TurnGuidance {
         }
     }
     fun phrase(type: String, modifier: String, name: String): String {
+        HeliumCore.turnPhrase(type, modifier, name)?.let { return it }
         val road = if (name.isBlank()) "" else " onto $name"
         return when (type) {
             "arrive" -> "You have arrived"
@@ -56,10 +57,12 @@ object TurnGuidance {
         }
     }
     fun distText(m: Double): String {
+        HeliumCore.distText(m)?.let { return it }
         val ft = m * 3.28084
         return if (ft < 900) "${((ft / 50).roundToInt() * 50).coerceAtLeast(50)} ft" else "%.1f mi".format(m / 1609.34)
     }
     fun distSpoken(m: Double): String {
+        HeliumCore.distSpoken(m)?.let { return it }
         val ft = m * 3.28084
         return when {
             ft < 900 -> "In ${((ft / 50).roundToInt() * 50).coerceAtLeast(50)} feet"
@@ -97,6 +100,9 @@ object TurnGuidance {
     fun distToRouteM(points: List<RoutePoint>, lat: Double, lon: Double): Double {
         if (points.isEmpty()) return Double.MAX_VALUE
         if (points.size == 1) return haversineM(lat, lon, points[0].lat, points[0].lon)
+        val coords = DoubleArray(points.size * 2)
+        for (i in points.indices) { coords[i * 2] = points[i].lat; coords[i * 2 + 1] = points[i].lon }
+        HeliumCore.polylineDistM(coords, points.size, lat, lon)?.let { return it }
         val mPerLat = 111320.0
         val mPerLon = 111320.0 * cos(Math.toRadians(lat))
         var best = Double.MAX_VALUE

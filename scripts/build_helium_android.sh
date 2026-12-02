@@ -23,4 +23,10 @@ build_abi() {
 }
 build_abi "arm64-v8a" "aarch64-linux-android26-clang"
 build_abi "x86_64" "x86_64-linux-android26-clang"
-echo "Helium Android NDK libraries built OK"
+JAVA_INC="$(dirname "$(dirname "$(readlink -f "$(which javac)")")")/include"
+mkdir -p "$ROOT/app/build/helium-host"
+cc -shared -fPIC -O2 -fwrapv -w -Dmain=amni_he_stub_main -I"$STAGE" -I"$JAVA_INC" -I"$JAVA_INC/linux" \
+    "$STAGE/drive_abi.c" "$STAGE/amni_drive_jni.c" \
+    -lm -ldl -o "$ROOT/app/build/helium-host/libamni_drive_he.so"
+ls -lh "$ROOT/app/build/helium-host/libamni_drive_he.so"
+echo "Helium Android + Host libraries built OK"

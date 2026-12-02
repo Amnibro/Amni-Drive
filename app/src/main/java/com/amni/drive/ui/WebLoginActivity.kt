@@ -23,13 +23,14 @@ import androidx.activity.ComponentActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.amni.drive.helium.HeliumCore
 import kotlinx.coroutines.flow.MutableStateFlow
 class WebLoginActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_URL = "url"
         private const val EXTRA_LABEL = "label"
         val syncPulse = MutableStateFlow(0L)
-        fun cleanChromeUserAgent(raw: String): String = raw.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
+        fun cleanChromeUserAgent(raw: String): String = HeliumCore.cleanChromeUa(raw) ?: raw.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
         fun desktopUserAgent(raw: String): String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ${Regex("Chrome/[\\d.]+").find(raw)?.value ?: "Chrome/131.0.0.0"} Safari/537.36"
         fun open(ctx: Context, url: String, label: String): Boolean {
             val appCtx = ctx.applicationContext

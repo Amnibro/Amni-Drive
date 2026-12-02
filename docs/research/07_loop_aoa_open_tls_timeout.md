@@ -1,7 +1,7 @@
 # Loop capture — AOA OPEN + TLS NEED_UNWRAP timeout (2026-07-11)
 
 ## Device
-- Phone: SM-F966U (wireless ADB `192.168.0.96`)
+- Phone: SM-F966U (wireless ADB `<redacted-lan-ip>`)
 - HU: factory AA accessory (Kia path, model=Android Auto)
 - APK: com.amni.drive **1.3.10** / versionCode **23** (debug)
 

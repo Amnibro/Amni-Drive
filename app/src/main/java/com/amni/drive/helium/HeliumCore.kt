@@ -7,7 +7,18 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 object HeliumCore {
-    val available: Boolean = runCatching { System.loadLibrary("amni_drive_he"); true }.getOrDefault(false)
+    val available: Boolean = runCatching { System.loadLibrary("amni_drive_he"); true }.getOrElse {
+        val src = listOf("build/helium-host/libamni_drive_he.so", "app/build/helium-host/libamni_drive_he.so").map(::File).firstOrNull { it.exists() }
+        if (src == null) false
+        else runCatching { System.load(src.absolutePath); true }.getOrElse {
+            runCatching {
+                val tmp = File.createTempFile("amni_drive_he_", ".so").apply { deleteOnExit() }
+                src.copyTo(tmp, overwrite = true)
+                System.load(tmp.absolutePath)
+                true
+            }.getOrDefault(false)
+        }
+    }
     @Volatile private var loadedFontId = -1
     private val renderLock = Any()
     private val textCache = ConcurrentHashMap<Long, Float>()
@@ -33,6 +44,9 @@ object HeliumCore {
     @JvmStatic private external fun nativeUiPollAction(): Int
     @JvmStatic private external fun nativeUiGetPref(slot: Int): Int
     @JvmStatic private external fun nativeUiSetPrefs(presetIdx: Int, layoutId: Int, dockMode: Int): Int
+    @JvmStatic private external fun nativeUiOpenSettings(tab: Int): Int
+    @JvmStatic private external fun nativeUiOpenTile(appIdx: Int): Int
+    @JvmStatic private external fun nativeUiGetSearch(): ByteArray?
     @JvmStatic private external fun nativeNormDeg(deg: Float): Float
     @JvmStatic private external fun nativeAngleDelta(fromDeg: Float, toDeg: Float): Float
     @JvmStatic private external fun nativeCardinalIdx(deg: Float): Int
@@ -66,6 +80,33 @@ object HeliumCore {
     @JvmStatic private external fun nativeCarDpi(w: Int, h: Int, wm: Int, hm: Int): Int
     @JvmStatic private external fun nativeAutoMuteAction(connected: Int, speakers: Int, btA2dp: Int, enabled: Int, curVol: Int, savedVol: Int): Int
     @JvmStatic private external fun nativeUiSetFontScale(scale: Float): Int
+    @JvmStatic private external fun nativeAaFrameEncode(channel: Int, flags: Int, payload: ByteArray): ByteArray?
+    @JvmStatic private external fun nativeAaFrameDecodeHdr(data: ByteArray): Long
+    @JvmStatic private external fun nativeAaTouchEncode(action: Int, x: Float, y: Float, ptrId: Int): ByteArray?
+    @JvmStatic private external fun nativeAapFrameFlags(bulk: Int, encrypted: Int, control: Int): Int
+    @JvmStatic private external fun nativeAapCappedVersion(major: Int, minor: Int): Int
+    @JvmStatic private external fun nativeAapEncodeMsg(channel: Int, flags: Int, msgId: Int, body: ByteArray): ByteArray?
+    @JvmStatic private external fun nativeAapParseHdr(data: ByteArray, offset: Int): Long
+    @JvmStatic private external fun nativeAapMapTouchAction(act: Int): Int
+    @JvmStatic private external fun nativeAapParseMediaAck(body: ByteArray): Int
+    @JvmStatic private external fun nativeAapParseFirstVarint1(body: ByteArray): Int
+    @JvmStatic private external fun nativeAapSelectVideoCfg(widths: IntArray, heights: IntArray, fps: IntArray): Int
+    @JvmStatic private external fun nativeAapBuildChannelOpen(channelId: Int, priority: Int): ByteArray?
+    @JvmStatic private external fun nativeAapBuildSensorStart(sensorType: Int, periodMs: Int): ByteArray?
+    @JvmStatic private external fun nativeAapBuildBtPairing(status: Int, alreadyPaired: Int): ByteArray?
+    @JvmStatic private external fun nativeWaaEncodeFrame(msgId: Int, payload: ByteArray): ByteArray?
+    @JvmStatic private external fun nativeWaaDecodeHdr(data: ByteArray): Long
+    @JvmStatic private external fun nativeLinkEncodeFrame(msgType: Int, payload: ByteArray): ByteArray?
+    @JvmStatic private external fun nativeLinkDecodeHdr(data: ByteArray): Long
+    @JvmStatic private external fun nativeAaSessionNextState(cur: Int, ev: Int): Int
+    @JvmStatic private external fun nativeTurnPhrase(stepType: ByteArray, modifier: ByteArray, road: ByteArray): ByteArray?
+    @JvmStatic private external fun nativeDistText(meters: Double): ByteArray?
+    @JvmStatic private external fun nativeDistSpoken(meters: Double): ByteArray?
+    @JvmStatic private external fun nativePolylineDistM(coordsE6: IntArray, pointCount: Int, lat: Double, lon: Double): Double
+    @JvmStatic private external fun nativeIsDrmStreamingPkg(pkg: ByteArray): Int
+    @JvmStatic private external fun nativeWebAppIdForPkg(pkg: ByteArray): Int
+    @JvmStatic private external fun nativeCleanChromeUa(raw: ByteArray): ByteArray?
+    @JvmStatic private external fun nativeSettingsQueryMatch(query: ByteArray, hay: ByteArray): Int
     private fun readFontBytes(ctx: Context, font: AppFont): ByteArray? = runCatching {
         when {
             font.assetPath != null -> ctx.assets.open(font.assetPath).use { it.readBytes() }
@@ -135,7 +176,7 @@ object HeliumCore {
     }
     fun uiInit(ctx: Context, presetIdx: Int, layoutId: Int, dockMode: Int, onboarded: Boolean): Int = synchronized(renderLock) {
         if (!available) return@synchronized 0
-        ensureFontLoaded(ctx)
+        if (loadedFontId < 0) ensureFontLoaded(ctx)
         runCatching { nativeUiInit(presetIdx, layoutId, dockMode, if (onboarded) 1 else 0) }.getOrDefault(0)
     }
     fun uiSetInsets(top: Int, bottom: Int): Int = synchronized(renderLock) {
@@ -240,4 +281,70 @@ object HeliumCore {
         if (!available) return
         synchronized(renderLock) { runCatching { nativeUiSetFontScale(scale.coerceIn(0.85f, 1.35f)) } }
     }
+    fun uiOpenSettings(tab: Int): Int = synchronized(renderLock) {
+        if (!available) 0 else runCatching { nativeUiOpenSettings(tab) }.getOrDefault(0)
+    }
+    fun uiOpenTile(appIdx: Int): Int = synchronized(renderLock) {
+        if (!available) 0 else runCatching { nativeUiOpenTile(appIdx) }.getOrDefault(0)
+    }
+    fun uiGetSearch(): String = synchronized(renderLock) {
+        if (!available) "" else runCatching { nativeUiGetSearch()?.let { String(it, Charsets.UTF_8) } ?: "" }.getOrDefault("")
+    }
+    fun aaFrameEncode(channel: Int, flags: Int, payload: ByteArray): ByteArray? =
+        if (!available) null else runCatching { nativeAaFrameEncode(channel, flags, payload) }.getOrNull()
+    fun aaFrameDecodeHdr(data: ByteArray): Long? =
+        if (!available) null else runCatching { nativeAaFrameDecodeHdr(data) }.getOrNull()
+    fun aaTouchEncode(action: Int, x: Float, y: Float, ptrId: Int): ByteArray? =
+        if (!available) null else runCatching { nativeAaTouchEncode(action, x, y, ptrId) }.getOrNull()
+    fun aapFrameFlags(bulk: Boolean, encrypted: Boolean, control: Boolean): Int? =
+        if (!available) null else runCatching { nativeAapFrameFlags(if (bulk) 1 else 0, if (encrypted) 1 else 0, if (control) 1 else 0) }.getOrNull()
+    fun aapCappedVersion(major: Int, minor: Int): Int? =
+        if (!available) null else runCatching { nativeAapCappedVersion(major, minor) }.getOrNull()
+    fun aapEncodeMsg(channel: Int, flags: Int, msgId: Int, body: ByteArray): ByteArray? =
+        if (!available) null else runCatching { nativeAapEncodeMsg(channel, flags, msgId, body) }.getOrNull()
+    fun aapParseHdr(data: ByteArray, offset: Int): Long? =
+        if (!available) null else runCatching { nativeAapParseHdr(data, offset) }.getOrNull()
+    fun aapMapTouchAction(act: Int): Int? =
+        if (!available) null else runCatching { nativeAapMapTouchAction(act) }.getOrNull()
+    fun aapParseMediaAck(body: ByteArray): Int? =
+        if (!available) null else runCatching { nativeAapParseMediaAck(body) }.getOrNull()
+    fun aapParseFirstVarint1(body: ByteArray): Int? =
+        if (!available) null else runCatching { nativeAapParseFirstVarint1(body) }.getOrNull()
+    fun aapSelectVideoCfg(widths: IntArray, heights: IntArray, fps: IntArray): Int? =
+        if (!available) null else runCatching { nativeAapSelectVideoCfg(widths, heights, fps) }.getOrNull()
+    fun aapBuildChannelOpen(channelId: Int, priority: Int): ByteArray? =
+        if (!available) null else runCatching { nativeAapBuildChannelOpen(channelId, priority) }.getOrNull()
+    fun aapBuildSensorStart(sensorType: Int, periodMs: Int): ByteArray? =
+        if (!available) null else runCatching { nativeAapBuildSensorStart(sensorType, periodMs) }.getOrNull()
+    fun aapBuildBtPairing(status: Int, alreadyPaired: Boolean): ByteArray? =
+        if (!available) null else runCatching { nativeAapBuildBtPairing(status, if (alreadyPaired) 1 else 0) }.getOrNull()
+    fun waaEncodeFrame(msgId: Int, payload: ByteArray): ByteArray? =
+        if (!available) null else runCatching { nativeWaaEncodeFrame(msgId, payload) }.getOrNull()
+    fun waaDecodeHdr(data: ByteArray): Long? =
+        if (!available) null else runCatching { nativeWaaDecodeHdr(data) }.getOrNull()
+    fun linkEncodeFrame(msgType: Int, payload: ByteArray): ByteArray? =
+        if (!available) null else runCatching { nativeLinkEncodeFrame(msgType, payload) }.getOrNull()
+    fun linkDecodeHdr(data: ByteArray): Long? =
+        if (!available) null else runCatching { nativeLinkDecodeHdr(data) }.getOrNull()
+    fun aaSessionNextState(cur: Int, ev: Int): Int? =
+        if (!available) null else runCatching { nativeAaSessionNextState(cur, ev) }.getOrNull()
+    fun turnPhrase(stepType: String, modifier: String, road: String): String? =
+        if (!available) null else runCatching { nativeTurnPhrase(stepType.toByteArray(Charsets.UTF_8), modifier.toByteArray(Charsets.UTF_8), road.toByteArray(Charsets.UTF_8))?.let { String(it, Charsets.UTF_8) } }.getOrNull()
+    fun distText(meters: Double): String? =
+        if (!available) null else runCatching { nativeDistText(meters)?.let { String(it, Charsets.UTF_8) } }.getOrNull()
+    fun distSpoken(meters: Double): String? =
+        if (!available) null else runCatching { nativeDistSpoken(meters)?.let { String(it, Charsets.UTF_8) } }.getOrNull()
+    fun polylineDistM(coords: DoubleArray, pointCount: Int, lat: Double, lon: Double): Double? {
+        if (!available || pointCount <= 0 || coords.size < pointCount * 2) return null
+        val e6 = IntArray(pointCount * 2) { i -> kotlin.math.round(coords[i] * 1_000_000.0).toInt() }
+        return runCatching { nativePolylineDistM(e6, pointCount, lat, lon) }.getOrNull()
+    }
+    fun isDrmStreamingPkg(pkg: String): Boolean? =
+        if (!available) null else runCatching { nativeIsDrmStreamingPkg(pkg.toByteArray(Charsets.UTF_8)) != 0 }.getOrNull()
+    fun webAppIdForPkg(pkg: String): Int? =
+        if (!available) null else runCatching { nativeWebAppIdForPkg(pkg.toByteArray(Charsets.UTF_8)) }.getOrNull()
+    fun cleanChromeUa(raw: String): String? =
+        if (!available) null else runCatching { nativeCleanChromeUa(raw.toByteArray(Charsets.UTF_8))?.let { String(it, Charsets.UTF_8) } }.getOrNull()
+    fun settingsQueryMatch(query: String, hay: String): Boolean? =
+        if (!available) null else runCatching { nativeSettingsQueryMatch(query.toByteArray(Charsets.UTF_8), hay.toByteArray(Charsets.UTF_8)) != 0 }.getOrNull()
 }

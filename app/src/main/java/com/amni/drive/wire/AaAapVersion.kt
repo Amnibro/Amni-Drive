@@ -1,4 +1,5 @@
 package com.amni.drive.wire
+import com.amni.drive.helium.HeliumCore
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -25,6 +26,7 @@ val PROBE_MINORS = intArrayOf(1, 4, 5, 6, 7)
 data class Parsed(val channel: Int, val flags: Int, val msgId: Int, val payload: ByteArray, val frameLen: Int = 4 + 2 + payload.size)
 data class NegotiateResult(val ok: Boolean, val sslBodies: List<ByteArray> = emptyList())
 fun frameFlags(bulk: Boolean = true, encrypted: Boolean = false, control: Boolean = false): Int {
+HeliumCore.aapFrameFlags(bulk, encrypted, control)?.let { return it }
 val ft = if (bulk) FRAME_BULK else FRAME_FIRST
 val enc = if (encrypted) ENC_ENCRYPTED else ENC_PLAIN
 val mt = if (control) TYPE_CONTROL else TYPE_SPECIFIC
@@ -41,14 +43,17 @@ System.arraycopy(payload, 0, out, 4, size)
 return out
 }
 fun encodeMessage(channel: Int, msgId: Int, body: ByteArray = ByteArray(0), flags: Int = frameFlags()): ByteArray {
+HeliumCore.aapEncodeMsg(channel, flags, msgId, body)?.let { return it }
 val payload = ByteArray(2 + body.size)
 payload[0] = ((msgId ushr 8) and 0xFF).toByte()
 payload[1] = (msgId and 0xFF).toByte()
 System.arraycopy(body, 0, payload, 2, body.size)
 return encodeFrame(channel, flags, payload)
 }
-fun cappedVersionReply(major: Int, minor: Int): Pair<Int, Int> =
-if (major < 1 || (major == 1 && minor <= 7)) major to minor else 1 to 7
+fun cappedVersionReply(major: Int, minor: Int): Pair<Int, Int> {
+HeliumCore.aapCappedVersion(major, minor)?.let { return ((it ushr 16) and 0xFFFF) to (it and 0xFFFF) }
+return if (major < 1 || (major == 1 && minor <= 7)) major to minor else 1 to 7
+}
 fun versionResponse(major: Int = MAJOR, minor: Int = MINOR, status: Int = STATUS_OK): ByteArray {
 val body = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
 body.putShort(major.toShort())
@@ -65,14 +70,26 @@ return encodeMessage(CHANNEL_CONTROL, MSG_VERSION_REQUEST, body.array())
 fun sslHandshakeFrame(tlsRecord: ByteArray): ByteArray =
 encodeMessage(CHANNEL_CONTROL, MSG_SSL_HANDSHAKE, tlsRecord)
 fun tryParse(bytes: ByteArray, offset: Int = 0): Parsed? {
+val packed = HeliumCore.aapParseHdr(bytes, offset)
+val channel: Int
+val flags: Int
+val hdrLen: Int
+val size: Int
+if (packed != null) {
+if (packed < 0L) return null
+channel = ((packed ushr 48) and 0xFFL).toInt()
+flags = ((packed ushr 40) and 0xFFL).toInt()
+hdrLen = ((packed ushr 32) and 0xFFL).toInt()
+size = (packed and 0xFFFFFFFFL).toInt()
+} else {
 if (bytes.size - offset < 4) return null
-val channel = bytes[offset].toInt() and 0xFF
-val flags = bytes[offset + 1].toInt() and 0xFF
-val size = ((bytes[offset + 2].toInt() and 0xFF) shl 8) or (bytes[offset + 3].toInt() and 0xFF)
+channel = bytes[offset].toInt() and 0xFF
+flags = bytes[offset + 1].toInt() and 0xFF
+size = ((bytes[offset + 2].toInt() and 0xFF) shl 8) or (bytes[offset + 3].toInt() and 0xFF)
+hdrLen = if ((flags and 3) == FRAME_FIRST) 8 else 4
+if (size < 0 || size > 1_000_000 || bytes.size - offset < hdrLen + size) return null
+}
 val fragType = flags and 3
-val hdrLen = if (fragType == FRAME_FIRST) 8 else 4
-if (size < 0 || size > 1_000_000) return null
-if (bytes.size - offset < hdrLen + size) return null
 val payload = bytes.copyOfRange(offset + hdrLen, offset + hdrLen + size)
 val hasMsgId = fragType == FRAME_BULK || fragType == FRAME_FIRST
 if (hasMsgId && payload.size < 2) return null

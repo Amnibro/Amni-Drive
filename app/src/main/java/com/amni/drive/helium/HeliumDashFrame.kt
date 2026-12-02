@@ -1,17 +1,25 @@
 package com.amni.drive.helium
 import android.content.Context
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.TextView
 import com.amni.drive.AmniDriveApp
 import com.amni.drive.DriveController
 import com.amni.drive.launcher.CarApps
 import com.amni.drive.launcher.CarEmbed
 import com.amni.drive.map.HeliumMapView
+import com.amni.drive.ui.AmniPalette
+import com.amni.drive.ui.AmniPreset
 import com.amni.drive.ui.AppFont
+import com.amni.drive.ui.WebAppEntry
+import com.amni.drive.ui.WebLoginActivity
+import com.amni.drive.ui.paletteFor
 import com.amni.drive.ui.voicePlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,18 +41,34 @@ class HeliumDashFrame(
     private var amniMapView: AmniMapSurfaceView? = null
     private var fallbackMapView: HeliumMapView? = null
     private var tileView: AppTileView? = null
+    private var webPanelView: CarWebPanelView? = null
     private var keyboardView: CarKeyboardView? = null
+    private var focusDockPill: TextView? = null
     private var mapInstalled = false
     private var lastKbPulse = 0L
+    private var lastCookiePulse = 0L
     private var currentFont = AppFont.ATKINSON_BOLD
+    private var currentPalette: AmniPalette = paletteFor(AmniPreset.AMNI_DARK, null)
+    private var webModeActive = false
     init {
         mapInstalled = runCatching { context.packageManager.getPackageInfo(CarEmbed.MAP_PKG, 0); true }.getOrDefault(false)
         addView(dash, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         dash.onLayoutSnapshot = { snap -> syncOverlays(snap) }
         dash.onTileOpen = { entry ->
+            webModeActive = false
+            webPanelView?.let { it.pauseWeb(); it.visibility = View.GONE }
             val tv = ensureTileView()
             CarApps.open(context, CarApps.TILE, entry.packageName)
             tv.visibility = View.VISIBLE
+        }
+        dash.onWebOpen = { entry, sourcePkg ->
+            webModeActive = true
+            tileView?.visibility = View.GONE
+            val wv = ensureWebPanelView()
+            wv.applyStyle(currentPalette, AppFont.typefaceFor(context, currentFont))
+            wv.openEntry(entry, sourcePkg)
+            wv.resumeWeb()
+            wv.visibility = View.VISIBLE
         }
     }
     private fun ensureMapView(): View {
@@ -64,6 +88,10 @@ class HeliumDashFrame(
     }
     private fun ensureTileView(): AppTileView = tileView ?: AppTileView(context).also { v ->
         tileView = v
+        addView(v, LayoutParams(0, 0))
+    }
+    private fun ensureWebPanelView(): CarWebPanelView = webPanelView ?: CarWebPanelView(context, carMode).also { v ->
+        webPanelView = v
         addView(v, LayoutParams(0, 0))
     }
     private fun showKeyboard(forTile: Boolean) {
@@ -111,10 +139,13 @@ class HeliumDashFrame(
         if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
     }
     private fun syncOverlays(snap: HeliumDriveView.LayoutSnapshot) {
-        if (snap.appFont != currentFont) {
+        val fontChanged = snap.appFont != currentFont
+        if (fontChanged) {
             currentFont = snap.appFont
             keyboardView?.applyTypeface(AppFont.typefaceFor(context, currentFont))
         }
+        currentPalette = snap.palette
+        if (webPanelView != null) webPanelView?.applyStyle(currentPalette, AppFont.typefaceFor(context, currentFont))
         val showMap = snap.screen == 0 && snap.mapRect.width() > 40 && snap.mapRect.height() > 40
         if (showMap) {
             val mv = ensureMapView()
@@ -132,10 +163,51 @@ class HeliumDashFrame(
             fallbackMapView?.visibility = View.GONE
             dash.setEmbedFlags(0)
         }
-        val showTile = snap.screen == 5 && snap.tileRect.width() > 40 && snap.tileRect.height() > 40 && CarApps.ready.value
-        if (showTile) place(ensureTileView(), snap.tileRect) else tileView?.visibility = View.GONE
+        val tileAreaOk = snap.screen == 5 && snap.tileRect.width() > 40 && snap.tileRect.height() > 40
+        if (tileAreaOk && webModeActive) {
+            tileView?.visibility = View.GONE
+            val wv = ensureWebPanelView()
+            place(wv, snap.tileRect)
+            wv.resumeWeb()
+        } else {
+            webPanelView?.let { if (it.visibility == View.VISIBLE) { it.pauseWeb(); it.visibility = View.GONE } }
+            if (snap.screen != 5) webModeActive = false
+            val showTile = tileAreaOk && CarApps.ready.value
+            if (showTile) place(ensureTileView(), snap.tileRect) else tileView?.visibility = View.GONE
+        }
+        val showFocusPill = snap.screen == 0 && snap.focusMode
+        if (showFocusPill) {
+            val pill = ensureFocusDockPill()
+            val d = resources.displayMetrics.density
+            pill.typeface = AppFont.typefaceFor(context, currentFont)
+            pill.setTextColor(snap.palette.ink)
+            pill.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 20f * d
+                setColor((snap.palette.panel and 0x00FFFFFF) or 0xEB000000.toInt())
+                setStroke((1.5f * d).toInt().coerceAtLeast(1), snap.palette.acc)
+            }
+            pill.visibility = View.VISIBLE
+            pill.bringToFront()
+        } else {
+            focusDockPill?.visibility = View.GONE
+        }
         keyboardView?.takeIf { it.visibility == View.VISIBLE }?.bringToFront()
     }
+    private fun ensureFocusDockPill(): TextView = focusDockPill ?: TextView(context).apply {
+        val d = resources.displayMetrics.density
+        text = "SHOW DOCK"
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
+        gravity = Gravity.CENTER
+        elevation = 16f * d
+        setOnClickListener { dash.exitFocusMode() }
+        val lp = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+            topMargin = (38 * d).toInt()
+            rightMargin = (26 * d).toInt()
+        }
+        addView(this, lp)
+    }.also { focusDockPill = it }
     fun startHost() {
         dash.startHost()
         scope.launch {
@@ -143,6 +215,14 @@ class HeliumDashFrame(
                 if (loc != null) {
                     if (mapInstalled) CarEmbed.sendLocation(loc)
                     fallbackMapView?.setLocation(loc)
+                }
+            }
+        }
+        scope.launch {
+            WebLoginActivity.syncPulse.collectLatest { ts ->
+                if (ts > 0L && ts != lastCookiePulse) {
+                    lastCookiePulse = ts
+                    if (webModeActive) webPanelView?.reloadCookies()
                 }
             }
         }
@@ -157,10 +237,15 @@ class HeliumDashFrame(
             }
         }
     }
-    fun stopHost() { dash.stopHost() }
+    fun stopHost() {
+        webPanelView?.pauseWeb()
+        dash.stopHost()
+    }
     fun destroyHost() {
         hideKeyboard()
         scope.cancel()
+        webPanelView?.destroyWeb()
+        webPanelView = null
         fallbackMapView?.destroy()
         dash.destroyHost()
     }

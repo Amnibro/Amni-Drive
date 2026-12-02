@@ -166,6 +166,7 @@ object AaPostTls {
 
     /** Parses AAP MediaAck (0x8004): field 1 = session_id, field 2 = ack count (defaults to 1). */
     fun parseMediaAckCount(body: ByteArray): Int {
+        com.amni.drive.helium.HeliumCore.aapParseMediaAck(body)?.let { return it }
         val pos = intArrayOf(0)
         var ack = 0
         while (pos[0] < body.size) {
@@ -179,9 +180,7 @@ object AaPostTls {
         }
         return ack.coerceAtLeast(1)
     }
-
     fun authCompleteBody(): ByteArray = AaPb.u32(1, STATUS_OK)
-
     fun serviceDiscoveryRequestBody(
         name: String = "Android Auto",
         brand: String = "Google",
@@ -191,15 +190,12 @@ object AaPostTls {
         AaPb.str(5, brand),
         AaPb.str(6, label)
     )
-
     fun channelOpenRequestBody(channelId: Int, priority: Int = 0): ByteArray =
-        AaPb.cat(AaPb.u32(1, priority), AaPb.u32(2, channelId))
-
+        com.amni.drive.helium.HeliumCore.aapBuildChannelOpen(channelId, priority) ?: AaPb.cat(AaPb.u32(1, priority), AaPb.u32(2, channelId))
     fun sensorStartRequestBody(sensorType: Int, minUpdatePeriodMs: Long = 0L): ByteArray =
-        AaPb.cat(AaPb.u32(1, sensorType), AaPb.u32(2, minUpdatePeriodMs.toInt()))
-
+        com.amni.drive.helium.HeliumCore.aapBuildSensorStart(sensorType, minUpdatePeriodMs.toInt()) ?: AaPb.cat(AaPb.u32(1, sensorType), AaPb.u32(2, minUpdatePeriodMs.toInt()))
     fun btPairingResponseBody(status: Int = STATUS_OK, alreadyPaired: Boolean = true): ByteArray =
-        AaPb.cat(AaPb.u32(1, status), AaPb.bool(2, alreadyPaired))
+        com.amni.drive.helium.HeliumCore.aapBuildBtPairing(status, alreadyPaired) ?: AaPb.cat(AaPb.u32(1, status), AaPb.bool(2, alreadyPaired))
 
     /**
      * Stateful AAP incoming frame parser & multi-frame reassembler.

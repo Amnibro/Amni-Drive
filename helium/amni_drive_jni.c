@@ -62,6 +62,36 @@ extern int32_t he_drive_auto_night_mode(int32_t source, int32_t car_night, int32
 extern int32_t he_drive_car_dpi(int32_t width, int32_t height, int32_t width_margin, int32_t height_margin);
 extern int32_t he_drive_auto_mute_action(int32_t connected, int32_t speakers, int32_t bt_a2dp, int32_t enabled, int32_t cur_vol, int32_t saved_vol);
 extern int32_t he_drive_ui_set_font_scale(float scale);
+extern int32_t he_drive_ui_open_settings(int32_t tab);
+extern int32_t he_drive_ui_open_tile(int32_t app_idx);
+extern int32_t he_drive_ui_get_search(uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_aa_frame_encode(int32_t channel, int32_t flags, uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
+extern int64_t he_drive_aa_frame_decode_hdr(uint64_t in_ptr, int32_t in_len);
+extern int32_t he_drive_aa_touch_encode(int32_t action, float x, float y, int32_t ptr_id, uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_aap_frame_flags(int32_t bulk, int32_t encrypted, int32_t control);
+extern int32_t he_drive_aap_capped_version(int32_t major, int32_t minor);
+extern int32_t he_drive_aap_encode_msg(int32_t channel, int32_t flags, int32_t msg_id, uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
+extern int64_t he_drive_aap_parse_hdr(uint64_t in_ptr, int32_t in_len, int32_t offset);
+extern int32_t he_drive_aap_map_touch_action(int32_t act);
+extern int32_t he_drive_aap_parse_media_ack(uint64_t in_ptr, int32_t in_len);
+extern int32_t he_drive_aap_parse_first_varint1(uint64_t in_ptr, int32_t in_len);
+extern int32_t he_drive_aap_select_video_cfg(uint64_t w_ptr, uint64_t h_ptr, uint64_t fps_ptr, int32_t count);
+extern int32_t he_drive_aap_build_channel_open(int32_t channel_id, int32_t priority, uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_aap_build_sensor_start(int32_t sensor_type, int32_t period_ms, uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_aap_build_bt_pairing(int32_t status, int32_t already_paired, uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_waa_encode_frame(int32_t msg_id, uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
+extern int64_t he_drive_waa_decode_hdr(uint64_t in_ptr, int32_t in_len);
+extern int32_t he_drive_link_encode_frame(int32_t msg_type, uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
+extern int64_t he_drive_link_decode_hdr(uint64_t in_ptr, int32_t in_len);
+extern int32_t he_drive_aa_session_next_state(int32_t cur, int32_t ev);
+extern int32_t he_drive_turn_phrase(uint64_t type_ptr, int32_t type_len, uint64_t mod_ptr, int32_t mod_len, uint64_t road_ptr, int32_t road_len, uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_dist_text(double meters, uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_dist_spoken(double meters, uint64_t out_ptr, int32_t out_cap);
+extern double he_drive_polyline_dist_m(uint64_t coords_ptr, int32_t point_count, double lat, double lon);
+extern int32_t he_drive_is_drm_streaming_pkg(uint64_t pkg_ptr, int32_t pkg_len);
+extern int32_t he_drive_web_app_id_for_pkg(uint64_t pkg_ptr, int32_t pkg_len);
+extern int32_t he_drive_clean_chrome_ua(uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_settings_query_match(uint64_t q_ptr, int32_t q_len, uint64_t hay_ptr, int32_t hay_len);
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeGate(JNIEnv *env, jclass cls, jint ds, jint on, jint pass, jint cat) {
     (void)env; (void)cls;
     return he_drive_gate(ds, on, pass, cat);
@@ -378,4 +408,295 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAutoMuteActio
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiSetFontScale(JNIEnv *env, jclass cls, jfloat scale) {
     (void)env; (void)cls;
     return he_drive_ui_set_font_scale(scale);
+}
+static jbyteArray mk_jbytes(JNIEnv *env, const uint8_t *buf, int32_t n) {
+    if (n < 0) n = 0;
+    jbyteArray res = (*env)->NewByteArray(env, n);
+    if (res && n > 0) (*env)->SetByteArrayRegion(env, res, 0, n, (const jbyte *)buf);
+    return res;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiOpenSettings(JNIEnv *env, jclass cls, jint tab) {
+    (void)env; (void)cls;
+    return he_drive_ui_open_settings(tab);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiOpenTile(JNIEnv *env, jclass cls, jint appIdx) {
+    (void)env; (void)cls;
+    return he_drive_ui_open_tile(appIdx);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiGetSearch(JNIEnv *env, jclass cls) {
+    (void)cls;
+    uint8_t dst[256];
+    int32_t n = he_drive_ui_get_search((uint64_t)(uintptr_t)dst, (int32_t)sizeof(dst));
+    if (n > (int32_t)sizeof(dst)) n = (int32_t)sizeof(dst);
+    return mk_jbytes(env, dst, n);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAaFrameEncode(JNIEnv *env, jclass cls, jint ch, jint fl, jbyteArray payload) {
+    (void)cls;
+    jsize n = payload ? (*env)->GetArrayLength(env, payload) : 0;
+    jbyte *src = (payload && n > 0) ? (*env)->GetByteArrayElements(env, payload, NULL) : NULL;
+    int32_t cap = (int32_t)n + 32;
+    uint8_t *dst = (uint8_t *)malloc((size_t)cap);
+    if (!dst) { if (src) (*env)->ReleaseByteArrayElements(env, payload, src, JNI_ABORT); return NULL; }
+    int32_t out_n = he_drive_aa_frame_encode(ch, fl, (uint64_t)(uintptr_t)src, (int32_t)n, (uint64_t)(uintptr_t)dst, cap);
+    if (src) (*env)->ReleaseByteArrayElements(env, payload, src, JNI_ABORT);
+    if (out_n > cap) out_n = cap;
+    jbyteArray res = mk_jbytes(env, dst, out_n);
+    free(dst);
+    return res;
+}
+JNIEXPORT jlong JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAaFrameDecodeHdr(JNIEnv *env, jclass cls, jbyteArray data) {
+    (void)cls;
+    if (!data) return -1LL;
+    jsize n = (*env)->GetArrayLength(env, data);
+    jbyte *src = (*env)->GetByteArrayElements(env, data, NULL);
+    if (!src) return -1LL;
+    int64_t r = he_drive_aa_frame_decode_hdr((uint64_t)(uintptr_t)src, (int32_t)n);
+    (*env)->ReleaseByteArrayElements(env, data, src, JNI_ABORT);
+    return (jlong)r;
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAaTouchEncode(JNIEnv *env, jclass cls, jint act, jfloat x, jfloat y, jint ptrId) {
+    (void)cls;
+    uint8_t dst[32];
+    int32_t n = he_drive_aa_touch_encode(act, x, y, ptrId, (uint64_t)(uintptr_t)dst, (int32_t)sizeof(dst));
+    if (n > (int32_t)sizeof(dst)) n = (int32_t)sizeof(dst);
+    return mk_jbytes(env, dst, n);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapFrameFlags(JNIEnv *env, jclass cls, jint bulk, jint enc, jint ctrl) {
+    (void)env; (void)cls;
+    return he_drive_aap_frame_flags(bulk, enc, ctrl);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapCappedVersion(JNIEnv *env, jclass cls, jint major, jint minor) {
+    (void)env; (void)cls;
+    return he_drive_aap_capped_version(major, minor);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapEncodeMsg(JNIEnv *env, jclass cls, jint ch, jint fl, jint msgId, jbyteArray body) {
+    (void)cls;
+    jsize n = body ? (*env)->GetArrayLength(env, body) : 0;
+    jbyte *src = (body && n > 0) ? (*env)->GetByteArrayElements(env, body, NULL) : NULL;
+    int32_t cap = (int32_t)n + 32;
+    uint8_t *dst = (uint8_t *)malloc((size_t)cap);
+    if (!dst) { if (src) (*env)->ReleaseByteArrayElements(env, body, src, JNI_ABORT); return NULL; }
+    int32_t out_n = he_drive_aap_encode_msg(ch, fl, msgId, (uint64_t)(uintptr_t)src, (int32_t)n, (uint64_t)(uintptr_t)dst, cap);
+    if (src) (*env)->ReleaseByteArrayElements(env, body, src, JNI_ABORT);
+    if (out_n > cap) out_n = cap;
+    jbyteArray res = mk_jbytes(env, dst, out_n);
+    free(dst);
+    return res;
+}
+JNIEXPORT jlong JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapParseHdr(JNIEnv *env, jclass cls, jbyteArray data, jint offset) {
+    (void)cls;
+    if (!data) return -1LL;
+    jsize n = (*env)->GetArrayLength(env, data);
+    jbyte *src = (*env)->GetByteArrayElements(env, data, NULL);
+    if (!src) return -1LL;
+    int64_t r = he_drive_aap_parse_hdr((uint64_t)(uintptr_t)src, (int32_t)n, offset);
+    (*env)->ReleaseByteArrayElements(env, data, src, JNI_ABORT);
+    return (jlong)r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapMapTouchAction(JNIEnv *env, jclass cls, jint act) {
+    (void)env; (void)cls;
+    return he_drive_aap_map_touch_action(act);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapParseMediaAck(JNIEnv *env, jclass cls, jbyteArray body) {
+    (void)cls;
+    if (!body) return 1;
+    jsize n = (*env)->GetArrayLength(env, body);
+    jbyte *src = (*env)->GetByteArrayElements(env, body, NULL);
+    if (!src) return 1;
+    int32_t r = he_drive_aap_parse_media_ack((uint64_t)(uintptr_t)src, (int32_t)n);
+    (*env)->ReleaseByteArrayElements(env, body, src, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapParseFirstVarint1(JNIEnv *env, jclass cls, jbyteArray body) {
+    (void)cls;
+    if (!body) return -1;
+    jsize n = (*env)->GetArrayLength(env, body);
+    jbyte *src = (*env)->GetByteArrayElements(env, body, NULL);
+    if (!src) return -1;
+    int32_t r = he_drive_aap_parse_first_varint1((uint64_t)(uintptr_t)src, (int32_t)n);
+    (*env)->ReleaseByteArrayElements(env, body, src, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapSelectVideoCfg(JNIEnv *env, jclass cls, jintArray ws, jintArray hs, jintArray fps) {
+    (void)cls;
+    if (!ws || !hs || !fps) return 0;
+    jsize n1 = (*env)->GetArrayLength(env, ws);
+    jsize n2 = (*env)->GetArrayLength(env, hs);
+    jsize n3 = (*env)->GetArrayLength(env, fps);
+    jsize n = n1 < n2 ? n1 : n2;
+    if (n3 < n) n = n3;
+    if (n <= 0) return 0;
+    jint *p1 = (*env)->GetIntArrayElements(env, ws, NULL);
+    jint *p2 = (*env)->GetIntArrayElements(env, hs, NULL);
+    jint *p3 = (*env)->GetIntArrayElements(env, fps, NULL);
+    int32_t r = (p1 && p2 && p3) ? he_drive_aap_select_video_cfg((uint64_t)(uintptr_t)p1, (uint64_t)(uintptr_t)p2, (uint64_t)(uintptr_t)p3, (int32_t)n) : 0;
+    if (p1) (*env)->ReleaseIntArrayElements(env, ws, p1, JNI_ABORT);
+    if (p2) (*env)->ReleaseIntArrayElements(env, hs, p2, JNI_ABORT);
+    if (p3) (*env)->ReleaseIntArrayElements(env, fps, p3, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapBuildChannelOpen(JNIEnv *env, jclass cls, jint chId, jint prio) {
+    (void)cls;
+    uint8_t dst[64];
+    int32_t n = he_drive_aap_build_channel_open(chId, prio, (uint64_t)(uintptr_t)dst, (int32_t)sizeof(dst));
+    if (n > (int32_t)sizeof(dst)) n = (int32_t)sizeof(dst);
+    return mk_jbytes(env, dst, n);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapBuildSensorStart(JNIEnv *env, jclass cls, jint st, jint periodMs) {
+    (void)cls;
+    uint8_t dst[64];
+    int32_t n = he_drive_aap_build_sensor_start(st, periodMs, (uint64_t)(uintptr_t)dst, (int32_t)sizeof(dst));
+    if (n > (int32_t)sizeof(dst)) n = (int32_t)sizeof(dst);
+    return mk_jbytes(env, dst, n);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapBuildBtPairing(JNIEnv *env, jclass cls, jint status, jint paired) {
+    (void)cls;
+    uint8_t dst[64];
+    int32_t n = he_drive_aap_build_bt_pairing(status, paired, (uint64_t)(uintptr_t)dst, (int32_t)sizeof(dst));
+    if (n > (int32_t)sizeof(dst)) n = (int32_t)sizeof(dst);
+    return mk_jbytes(env, dst, n);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeWaaEncodeFrame(JNIEnv *env, jclass cls, jint msgId, jbyteArray payload) {
+    (void)cls;
+    jsize n = payload ? (*env)->GetArrayLength(env, payload) : 0;
+    jbyte *src = (payload && n > 0) ? (*env)->GetByteArrayElements(env, payload, NULL) : NULL;
+    int32_t cap = (int32_t)n + 16;
+    uint8_t *dst = (uint8_t *)malloc((size_t)cap);
+    if (!dst) { if (src) (*env)->ReleaseByteArrayElements(env, payload, src, JNI_ABORT); return NULL; }
+    int32_t out_n = he_drive_waa_encode_frame(msgId, (uint64_t)(uintptr_t)src, (int32_t)n, (uint64_t)(uintptr_t)dst, cap);
+    if (src) (*env)->ReleaseByteArrayElements(env, payload, src, JNI_ABORT);
+    if (out_n > cap) out_n = cap;
+    jbyteArray res = mk_jbytes(env, dst, out_n);
+    free(dst);
+    return res;
+}
+JNIEXPORT jlong JNICALL Java_com_amni_drive_helium_HeliumCore_nativeWaaDecodeHdr(JNIEnv *env, jclass cls, jbyteArray data) {
+    (void)cls;
+    if (!data) return -1LL;
+    jsize n = (*env)->GetArrayLength(env, data);
+    jbyte *src = (*env)->GetByteArrayElements(env, data, NULL);
+    if (!src) return -1LL;
+    int64_t r = he_drive_waa_decode_hdr((uint64_t)(uintptr_t)src, (int32_t)n);
+    (*env)->ReleaseByteArrayElements(env, data, src, JNI_ABORT);
+    return (jlong)r;
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeLinkEncodeFrame(JNIEnv *env, jclass cls, jint msgType, jbyteArray payload) {
+    (void)cls;
+    jsize n = payload ? (*env)->GetArrayLength(env, payload) : 0;
+    jbyte *src = (payload && n > 0) ? (*env)->GetByteArrayElements(env, payload, NULL) : NULL;
+    int32_t cap = (int32_t)n + 32;
+    uint8_t *dst = (uint8_t *)malloc((size_t)cap);
+    if (!dst) { if (src) (*env)->ReleaseByteArrayElements(env, payload, src, JNI_ABORT); return NULL; }
+    int32_t out_n = he_drive_link_encode_frame(msgType, (uint64_t)(uintptr_t)src, (int32_t)n, (uint64_t)(uintptr_t)dst, cap);
+    if (src) (*env)->ReleaseByteArrayElements(env, payload, src, JNI_ABORT);
+    if (out_n > cap) out_n = cap;
+    jbyteArray res = mk_jbytes(env, dst, out_n);
+    free(dst);
+    return res;
+}
+JNIEXPORT jlong JNICALL Java_com_amni_drive_helium_HeliumCore_nativeLinkDecodeHdr(JNIEnv *env, jclass cls, jbyteArray data) {
+    (void)cls;
+    if (!data) return -1LL;
+    jsize n = (*env)->GetArrayLength(env, data);
+    jbyte *src = (*env)->GetByteArrayElements(env, data, NULL);
+    if (!src) return -1LL;
+    int64_t r = he_drive_link_decode_hdr((uint64_t)(uintptr_t)src, (int32_t)n);
+    (*env)->ReleaseByteArrayElements(env, data, src, JNI_ABORT);
+    return (jlong)r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAaSessionNextState(JNIEnv *env, jclass cls, jint cur, jint ev) {
+    (void)env; (void)cls;
+    return he_drive_aa_session_next_state(cur, ev);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeTurnPhrase(JNIEnv *env, jclass cls, jbyteArray st, jbyteArray mod, jbyteArray road) {
+    (void)cls;
+    jsize n1 = st ? (*env)->GetArrayLength(env, st) : 0;
+    jsize n2 = mod ? (*env)->GetArrayLength(env, mod) : 0;
+    jsize n3 = road ? (*env)->GetArrayLength(env, road) : 0;
+    jbyte *p1 = (st && n1 > 0) ? (*env)->GetByteArrayElements(env, st, NULL) : NULL;
+    jbyte *p2 = (mod && n2 > 0) ? (*env)->GetByteArrayElements(env, mod, NULL) : NULL;
+    jbyte *p3 = (road && n3 > 0) ? (*env)->GetByteArrayElements(env, road, NULL) : NULL;
+    int32_t cap = (int32_t)(n1 + n2 + n3) + 128;
+    uint8_t *dst = (uint8_t *)malloc((size_t)cap);
+    int32_t out_n = dst ? he_drive_turn_phrase((uint64_t)(uintptr_t)p1, (int32_t)n1, (uint64_t)(uintptr_t)p2, (int32_t)n2, (uint64_t)(uintptr_t)p3, (int32_t)n3, (uint64_t)(uintptr_t)dst, cap) : 0;
+    if (p1) (*env)->ReleaseByteArrayElements(env, st, p1, JNI_ABORT);
+    if (p2) (*env)->ReleaseByteArrayElements(env, mod, p2, JNI_ABORT);
+    if (p3) (*env)->ReleaseByteArrayElements(env, road, p3, JNI_ABORT);
+    if (!dst) return NULL;
+    if (out_n > cap) out_n = cap;
+    jbyteArray res = mk_jbytes(env, dst, out_n);
+    free(dst);
+    return res;
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeDistText(JNIEnv *env, jclass cls, jdouble meters) {
+    (void)cls;
+    uint8_t dst[64];
+    int32_t n = he_drive_dist_text(meters, (uint64_t)(uintptr_t)dst, (int32_t)sizeof(dst));
+    if (n > (int32_t)sizeof(dst)) n = (int32_t)sizeof(dst);
+    return mk_jbytes(env, dst, n);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeDistSpoken(JNIEnv *env, jclass cls, jdouble meters) {
+    (void)cls;
+    uint8_t dst[64];
+    int32_t n = he_drive_dist_spoken(meters, (uint64_t)(uintptr_t)dst, (int32_t)sizeof(dst));
+    if (n > (int32_t)sizeof(dst)) n = (int32_t)sizeof(dst);
+    return mk_jbytes(env, dst, n);
+}
+JNIEXPORT jdouble JNICALL Java_com_amni_drive_helium_HeliumCore_nativePolylineDistM(JNIEnv *env, jclass cls, jintArray coords, jint pointCount, jdouble lat, jdouble lon) {
+    (void)cls;
+    if (!coords || pointCount <= 0) return 1e18;
+    jsize n = (*env)->GetArrayLength(env, coords);
+    if (n < pointCount * 2) return 1e18;
+    jint *ptr = (*env)->GetIntArrayElements(env, coords, NULL);
+    if (!ptr) return 1e18;
+    double r = he_drive_polyline_dist_m((uint64_t)(uintptr_t)ptr, pointCount, lat, lon);
+    (*env)->ReleaseIntArrayElements(env, coords, ptr, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeIsDrmStreamingPkg(JNIEnv *env, jclass cls, jbyteArray pkg) {
+    (void)cls;
+    if (!pkg) return 0;
+    jsize n = (*env)->GetArrayLength(env, pkg);
+    jbyte *p = (*env)->GetByteArrayElements(env, pkg, NULL);
+    if (!p) return 0;
+    int32_t r = he_drive_is_drm_streaming_pkg((uint64_t)(uintptr_t)p, (int32_t)n);
+    (*env)->ReleaseByteArrayElements(env, pkg, p, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeWebAppIdForPkg(JNIEnv *env, jclass cls, jbyteArray pkg) {
+    (void)cls;
+    if (!pkg) return -1;
+    jsize n = (*env)->GetArrayLength(env, pkg);
+    jbyte *p = (*env)->GetByteArrayElements(env, pkg, NULL);
+    if (!p) return -1;
+    int32_t r = he_drive_web_app_id_for_pkg((uint64_t)(uintptr_t)p, (int32_t)n);
+    (*env)->ReleaseByteArrayElements(env, pkg, p, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeCleanChromeUa(JNIEnv *env, jclass cls, jbyteArray raw) {
+    (void)cls;
+    if (!raw) return NULL;
+    jsize n = (*env)->GetArrayLength(env, raw);
+    jbyte *src = (*env)->GetByteArrayElements(env, raw, NULL);
+    if (!src) return NULL;
+    int32_t cap = (int32_t)n + 64;
+    uint8_t *dst = (uint8_t *)malloc((size_t)cap);
+    if (!dst) { (*env)->ReleaseByteArrayElements(env, raw, src, JNI_ABORT); return NULL; }
+    int32_t out_n = he_drive_clean_chrome_ua((uint64_t)(uintptr_t)src, (int32_t)n, (uint64_t)(uintptr_t)dst, cap);
+    (*env)->ReleaseByteArrayElements(env, raw, src, JNI_ABORT);
+    if (out_n > cap) out_n = cap;
+    jbyteArray res = mk_jbytes(env, dst, out_n);
+    free(dst);
+    return res;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeSettingsQueryMatch(JNIEnv *env, jclass cls, jbyteArray query, jbyteArray hay) {
+    (void)cls;
+    jsize n1 = query ? (*env)->GetArrayLength(env, query) : 0;
+    jsize n2 = hay ? (*env)->GetArrayLength(env, hay) : 0;
+    jbyte *p1 = (query && n1 > 0) ? (*env)->GetByteArrayElements(env, query, NULL) : NULL;
+    jbyte *p2 = (hay && n2 > 0) ? (*env)->GetByteArrayElements(env, hay, NULL) : NULL;
+    int32_t r = he_drive_settings_query_match((uint64_t)(uintptr_t)p1, (int32_t)n1, (uint64_t)(uintptr_t)p2, (int32_t)n2);
+    if (p1) (*env)->ReleaseByteArrayElements(env, query, p1, JNI_ABORT);
+    if (p2) (*env)->ReleaseByteArrayElements(env, hay, p2, JNI_ABORT);
+    return r;
 }

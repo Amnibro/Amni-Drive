@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class AmniMapPrefs(
     val themeMode: String = "follow",
     val look: String = "auto",
-    val vehicle: String = "sedan",
+    val vehicle: String = "puck",
     val paintHex: Long = 0xFFC89B4EL,
     val perspective3d: Boolean = true,
     val headingUp: Boolean = true,
@@ -48,8 +48,8 @@ data class AmniMapPrefs(
 }
 object AmniMapStudio {
     private const val PREF = "amni_map_studio"
-    val LOOKS = listOf("auto" to "Auto", "night" to "Night", "citrus" to "Street", "cotton" to "Ink", "forest" to "Topo", "sat" to "Satellite", "gold" to "Amni Gold", "neon" to "Neon", "blueprint" to "Blueprint", "paper" to "Paper", "contrast" to "Contrast")
-    val VEHICLES = listOf("sedan" to "Sedan", "race" to "Racer", "family" to "SUV", "pickup" to "Pickup", "ev" to "EV Hatch", "minivan" to "Van", "classic" to "Classic", "suv" to "Luxury SUV", "hatch" to "Hot Hatch", "formula" to "Formula", "future" to "Future", "moto" to "Moto", "taxi" to "Taxi", "police" to "Police", "monster" to "Monster", "speeder" to "Speeder", "rover" to "Rover")
+    val LOOKS = listOf("auto" to "Precision Auto", "night" to "Precision Night", "obsidian" to "Obsidian HUD", "alpine" to "Alpine", "alpenglow" to "Alpenglow", "citrus" to "Street", "cotton" to "Ink", "forest" to "Topo", "sat" to "Satellite", "gold" to "Amni Gold", "neon" to "Neon", "blueprint" to "Blueprint", "paper" to "Paper", "contrast" to "Contrast")
+    val VEHICLES = listOf("puck" to "Precision Puck", "aero" to "Amni Aero", "sedan" to "Sedan", "race" to "Racer", "family" to "SUV", "pickup" to "Pickup", "ev" to "EV Hatch", "minivan" to "Van", "classic" to "Classic", "suv" to "Luxury SUV", "hatch" to "Hot Hatch", "formula" to "Formula", "future" to "Future", "moto" to "Moto", "taxi" to "Taxi", "police" to "Police", "monster" to "Monster", "speeder" to "Speeder", "rover" to "Rover")
     val PAINTS = listOf(0xFFD7261EL to "Red", 0xFFC89B4EL to "Gold", 0xFF1B2A4AL to "Midnight", 0xFFEDEFF2L to "White", 0xFF3A3F47L to "Graphite", 0xFF1F4D3AL to "Green", 0xFF1AA3A8L to "Teal", 0xFFF28C28L to "Sunset", 0xFF2456C9L to "Blue", 0xFF6B2D6BL to "Plum", 0xFF9BD13AL to "Lime", 0xFFE75A9AL to "Pink")
     private val _prefs = MutableStateFlow(AmniMapPrefs())
     val prefs: StateFlow<AmniMapPrefs> = _prefs.asStateFlow()
@@ -61,7 +61,7 @@ object AmniMapStudio {
             _prefs.value = AmniMapPrefs(
                 themeMode = sp.getString("themeMode", "follow") ?: "follow",
                 look = sp.getString("look", "auto") ?: "auto",
-                vehicle = sp.getString("vehicle", "sedan") ?: "sedan",
+                vehicle = sp.getString("vehicle", "puck") ?: "puck",
                 paintHex = sp.getLong("paintHex", 0xFFC89B4EL),
                 perspective3d = sp.getBoolean("perspective3d", true),
                 headingUp = sp.getBoolean("headingUp", true),
