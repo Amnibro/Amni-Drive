@@ -1,10 +1,15 @@
 package com.amni.drive.launcher
 import android.content.ComponentName
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.location.Location
+import android.net.Uri
+import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -12,6 +17,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
@@ -20,8 +26,30 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
+import com.amni.drive.helium.HeliumCore
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.MutableStateFlow
+object MapEmbedDensity {
+    const val WIDE_DP = 600f
+    const val CLEAR_DP = 624f
+    const val MIN_SCALE = 0.7f
+    fun overlaps(wPx: Int, hPx: Int, dpi: Int): Boolean = HeliumCore.mapEmbedOverlaps(wPx, hPx, dpi) ?: false
+    fun dpi(wPx: Int, hPx: Int, deviceDpi: Int): Int = HeliumCore.mapEmbedDpi(wPx, hPx, deviceDpi) ?: deviceDpi
+}
+class TileSurfaceProvider : ContentProvider() {
+    override fun onCreate(): Boolean = true
+    override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? = null
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, s: String?, a: Array<out String>?): Int = 0
+    override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?): Int = 0
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        val uid = Binder.getCallingUid()
+        if ((uid != 2000 && uid != Process.myUid()) || method != "surface" || arg == null) return null
+        val s = CarApps.offered(arg) ?: return null
+        return Bundle().apply { putParcelable("surface", s) }
+    }
+}
 object CarEmbed {
     const val ACTION = "com.amniscient.DASH_INPUT"
     const val MAP_PKG = "com.amniscient.map"

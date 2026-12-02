@@ -290,42 +290,72 @@ object HeliumCore {
     fun uiGetSearch(): String = synchronized(renderLock) {
         if (!available) "" else runCatching { nativeUiGetSearch()?.let { String(it, Charsets.UTF_8) } ?: "" }.getOrDefault("")
     }
-    fun aaFrameEncode(channel: Int, flags: Int, payload: ByteArray): ByteArray? =
-        if (!available) null else runCatching { nativeAaFrameEncode(channel, flags, payload) }.getOrNull()
-    fun aaFrameDecodeHdr(data: ByteArray): Long? =
-        if (!available) null else runCatching { nativeAaFrameDecodeHdr(data) }.getOrNull()
-    fun aaTouchEncode(action: Int, x: Float, y: Float, ptrId: Int): ByteArray? =
-        if (!available) null else runCatching { nativeAaTouchEncode(action, x, y, ptrId) }.getOrNull()
+    fun aaFrameEncode(channel: Int, flags: Int, payload: ByteArray): ByteArray? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeAaFrameEncode(channel, flags, payload) }.getOrNull()
+    }
+    fun aaFrameDecodeHdr(data: ByteArray): Long? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeAaFrameDecodeHdr(data) }.getOrNull()
+    }
+    fun aaTouchEncode(action: Int, x: Float, y: Float, ptrId: Int): ByteArray? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeAaTouchEncode(action, x, y, ptrId) }.getOrNull()
+    }
     fun aapFrameFlags(bulk: Boolean, encrypted: Boolean, control: Boolean): Int? =
         if (!available) null else runCatching { nativeAapFrameFlags(if (bulk) 1 else 0, if (encrypted) 1 else 0, if (control) 1 else 0) }.getOrNull()
     fun aapCappedVersion(major: Int, minor: Int): Int? =
         if (!available) null else runCatching { nativeAapCappedVersion(major, minor) }.getOrNull()
-    fun aapEncodeMsg(channel: Int, flags: Int, msgId: Int, body: ByteArray): ByteArray? =
-        if (!available) null else runCatching { nativeAapEncodeMsg(channel, flags, msgId, body) }.getOrNull()
-    fun aapParseHdr(data: ByteArray, offset: Int): Long? =
-        if (!available) null else runCatching { nativeAapParseHdr(data, offset) }.getOrNull()
-    fun aapMapTouchAction(act: Int): Int? =
-        if (!available) null else runCatching { nativeAapMapTouchAction(act) }.getOrNull()
-    fun aapParseMediaAck(body: ByteArray): Int? =
-        if (!available) null else runCatching { nativeAapParseMediaAck(body) }.getOrNull()
-    fun aapParseFirstVarint1(body: ByteArray): Int? =
-        if (!available) null else runCatching { nativeAapParseFirstVarint1(body) }.getOrNull()
+    fun aapEncodeMsg(channel: Int, flags: Int, msgId: Int, body: ByteArray): ByteArray? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeAapEncodeMsg(channel, flags, msgId, body) }.getOrNull()
+    }
+    fun aapParseHdr(data: ByteArray, offset: Int): Long? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeAapParseHdr(data, offset) }.getOrNull()
+    }
+    fun aapMapTouchAction(act: Int): Int? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeAapMapTouchAction(act) }.getOrNull()
+    }
+    fun aapParseMediaAck(body: ByteArray): Int? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeAapParseMediaAck(body) }.getOrNull()
+    }
+    fun aapParseFirstVarint1(body: ByteArray): Int? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeAapParseFirstVarint1(body) }.getOrNull()
+    }
     fun aapSelectVideoCfg(widths: IntArray, heights: IntArray, fps: IntArray): Int? =
         if (!available) null else runCatching { nativeAapSelectVideoCfg(widths, heights, fps) }.getOrNull()
-    fun aapBuildChannelOpen(channelId: Int, priority: Int): ByteArray? =
-        if (!available) null else runCatching { nativeAapBuildChannelOpen(channelId, priority) }.getOrNull()
-    fun aapBuildSensorStart(sensorType: Int, periodMs: Int): ByteArray? =
-        if (!available) null else runCatching { nativeAapBuildSensorStart(sensorType, periodMs) }.getOrNull()
-    fun aapBuildBtPairing(status: Int, alreadyPaired: Boolean): ByteArray? =
-        if (!available) null else runCatching { nativeAapBuildBtPairing(status, if (alreadyPaired) 1 else 0) }.getOrNull()
-    fun waaEncodeFrame(msgId: Int, payload: ByteArray): ByteArray? =
-        if (!available) null else runCatching { nativeWaaEncodeFrame(msgId, payload) }.getOrNull()
-    fun waaDecodeHdr(data: ByteArray): Long? =
-        if (!available) null else runCatching { nativeWaaDecodeHdr(data) }.getOrNull()
-    fun linkEncodeFrame(msgType: Int, payload: ByteArray): ByteArray? =
-        if (!available) null else runCatching { nativeLinkEncodeFrame(msgType, payload) }.getOrNull()
-    fun linkDecodeHdr(data: ByteArray): Long? =
-        if (!available) null else runCatching { nativeLinkDecodeHdr(data) }.getOrNull()
+    fun aapBuildChannelOpen(channelId: Int, priority: Int): ByteArray? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeAapBuildChannelOpen(channelId, priority) }.getOrNull()
+    }
+    fun aapBuildSensorStart(sensorType: Int, periodMs: Int): ByteArray? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeAapBuildSensorStart(sensorType, periodMs) }.getOrNull()
+    }
+    fun aapBuildBtPairing(status: Int, alreadyPaired: Boolean): ByteArray? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeAapBuildBtPairing(status, if (alreadyPaired) 1 else 0) }.getOrNull()
+    }
+    fun waaEncodeFrame(msgId: Int, payload: ByteArray): ByteArray? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeWaaEncodeFrame(msgId, payload) }.getOrNull()
+    }
+    fun waaDecodeHdr(data: ByteArray): Long? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeWaaDecodeHdr(data) }.getOrNull()
+    }
+    fun linkEncodeFrame(msgType: Int, payload: ByteArray): ByteArray? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeLinkEncodeFrame(msgType, payload) }.getOrNull()
+    }
+    fun linkDecodeHdr(data: ByteArray): Long? {
+        PerfCounters.aapCodec.incrementAndGet()
+        return if (!available) null else runCatching { nativeLinkDecodeHdr(data) }.getOrNull()
+    }
     fun aaSessionNextState(cur: Int, ev: Int): Int? =
         if (!available) null else runCatching { nativeAaSessionNextState(cur, ev) }.getOrNull()
     fun turnPhrase(stepType: String, modifier: String, road: String): String? =

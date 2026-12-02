@@ -200,8 +200,8 @@ class AmniProjectionEngine(
     fun attachAoaWireSink(out: OutputStream) {
         setFrameSink { nalu, key ->
             try {
-                val frame = AaFrameCodec.video(nalu, key)
-                synchronized(out) { AaFrameCodec.write(out, frame) }
+                val raw = HeliumCore.aaFrameEncode(3, 3 or (if (key) 0x10 else 0), nalu) ?: return@setFrameSink
+                synchronized(out) { out.write(raw); out.flush() }
             } catch (e: Exception) { onLog("wire write fail: ${e.message}") }
         }
     }

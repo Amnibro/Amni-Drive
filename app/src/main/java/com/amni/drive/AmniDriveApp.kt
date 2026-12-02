@@ -1,8 +1,6 @@
 package com.amni.drive
-import android.app.Activity
 import android.app.Application
 import android.os.Build
-import android.os.Bundle
 import com.amni.drive.auto.CarConnectionService
 import com.amni.drive.config.ConfigStore
 import com.amni.drive.diag.CrashReporter
@@ -10,23 +8,19 @@ import com.amni.drive.diag.PerfCounters
 import com.amni.drive.launcher.CarApps
 import com.amni.drive.launcher.CarEngine
 import com.amni.drive.launcher.CarMirror
-import com.amni.drive.map.CustomPlaces
 import com.amni.drive.map.LocationTracker
-import com.amni.drive.map.NarrationSession
-import com.amni.drive.map.ReportStore
 import com.amni.drive.map.TileStore
 import com.amni.drive.media.MediaSessionBridge
 import com.amni.drive.ui.AmniMapStudio
 import com.amni.drive.ui.ThemeStore
 import com.amni.drive.update.OtaUpdater
-import com.amni.drive.wire.AaAudioStreamer
 import com.amni.drive.wire.AaCertStore
 import com.amni.drive.wire.AaPostTls
 import com.amni.drive.wire.AaSessionWatchService
 import com.amni.drive.wire.CarLink
 import com.amni.drive.wire.CarSession
 import com.amni.drive.wire.MeshDevBridgeService
-import com.amni.drive.wire.ProjectionHostService
+import com.amni.drive.wire.PhoneAudioMute
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,8 +31,6 @@ class AmniDriveApp : Application() {
     lateinit var themeStore: ThemeStore
         private set
     lateinit var tileStore: TileStore
-        private set
-    lateinit var reportStore: ReportStore
         private set
     lateinit var tracker: LocationTracker
         private set
@@ -53,24 +45,12 @@ class AmniDriveApp : Application() {
         PerfCounters.init(this)
         CrashReporter.install(this)
         CrashReporter.breadcrumb("App", "onCreate v${BuildConfig.VERSION_NAME}")
-        NarrationSession.ownStackLive = { ProjectionHostService.active?.isRunning() == true }
-        NarrationSession.carAudioRouted = { AaAudioStreamer.carAudio }
-        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
-            override fun onActivityCreated(a: Activity, b: Bundle?) {}
-            override fun onActivityDestroyed(a: Activity) {}
-            override fun onActivityPaused(a: Activity) {}
-            override fun onActivityResumed(a: Activity) {}
-            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
-            override fun onActivityStarted(a: Activity) { NarrationSession.activityStarted() }
-            override fun onActivityStopped(a: Activity) { NarrationSession.activityStopped() }
-        })
         configStore = ConfigStore(this)
         themeStore = ThemeStore(this)
         tileStore = TileStore(this)
-        reportStore = ReportStore(this)
         CarEngine.init(this)
         CarSession.app = this
-        com.amni.drive.wire.PhoneAudioMute.init(this)
+        PhoneAudioMute.init(this)
         CarMirror.setup(this)
         CarEngine.ensure(this)
         tracker = LocationTracker(this)
@@ -87,7 +67,6 @@ class AmniDriveApp : Application() {
             }
         }
         CarApps.probe()
-        CustomPlaces.init(this)
         appScope.launch(Dispatchers.IO) { runCatching { AaCertStore.ensureReady(this@AmniDriveApp) } }
         appScope.launch(Dispatchers.IO) { runCatching { OtaUpdater.checkIfDue(this@AmniDriveApp) } }
         appScope.launch { runCatching { configStore.applyGateOffDefaultOnce() } }

@@ -2,9 +2,9 @@ package com.amni.drive
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.view.MotionEvent
+import com.amni.drive.helium.HeliumCore
 import com.amni.drive.helium.HeliumLive
 import com.amni.drive.launcher.MapEmbedDensity
-import com.amni.drive.map.NarrationPolicy
 import com.amni.drive.ui.DockButtons
 import com.amni.drive.ui.NightModeSource
 import com.amni.drive.ui.TileLayout
@@ -38,13 +38,13 @@ class HeliumDriveFeaturesTest {
     }
     @Test
     fun narrationPolicyGuardsRingerAndRoutes() {
-        assertEquals(NarrationPolicy.Route.CAR, NarrationPolicy.routeFor(true, listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)))
-        assertEquals(NarrationPolicy.Route.EXTERNAL, NarrationPolicy.routeFor(false, listOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)))
-        assertEquals(NarrationPolicy.Route.SPEAKER, NarrationPolicy.routeFor(false, listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)))
-        assertEquals(NarrationPolicy.Verdict.SPEAK, NarrationPolicy.verdict(true, true, false, NarrationPolicy.Route.CAR, AudioManager.RINGER_MODE_SILENT))
-        assertEquals(NarrationPolicy.Verdict.RINGER_SILENCED, NarrationPolicy.verdict(true, true, false, NarrationPolicy.Route.SPEAKER, AudioManager.RINGER_MODE_SILENT))
-        assertEquals(NarrationPolicy.Verdict.NO_SESSION, NarrationPolicy.verdict(true, false, false, NarrationPolicy.Route.CAR, AudioManager.RINGER_MODE_NORMAL))
-        assertEquals(NarrationPolicy.Verdict.VOICE_OFF, NarrationPolicy.verdict(false, true, true, NarrationPolicy.Route.CAR, AudioManager.RINGER_MODE_NORMAL))
+        assertEquals(0, HeliumCore.narrationRoute(true, intArrayOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)))
+        assertEquals(1, HeliumCore.narrationRoute(false, intArrayOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)))
+        assertEquals(2, HeliumCore.narrationRoute(false, intArrayOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)))
+        assertEquals(0, HeliumCore.narrationVerdict(true, true, false, 0, AudioManager.RINGER_MODE_SILENT))
+        assertEquals(3, HeliumCore.narrationVerdict(true, true, false, 2, AudioManager.RINGER_MODE_SILENT))
+        assertEquals(2, HeliumCore.narrationVerdict(true, false, false, 0, AudioManager.RINGER_MODE_NORMAL))
+        assertEquals(1, HeliumCore.narrationVerdict(false, true, true, 0, AudioManager.RINGER_MODE_NORMAL))
     }
     @Test
     fun mapEmbedDensityAndHeliumLiveStrings() {

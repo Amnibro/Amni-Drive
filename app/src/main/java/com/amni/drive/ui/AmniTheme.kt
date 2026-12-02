@@ -1,5 +1,6 @@
 package com.amni.drive.ui
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
 import androidx.core.content.res.ResourcesCompat
@@ -15,7 +16,37 @@ import com.amni.drive.R
 import com.amni.drive.helium.HeliumCore
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+object DashChoices {
+    val changed = MutableStateFlow(0)
+    private fun sp(ctx: Context): SharedPreferences = ctx.applicationContext.getSharedPreferences("amni_dash_choices", Context.MODE_PRIVATE)
+    fun mediaPkg(ctx: Context): String? = sp(ctx).getString("media_pkg", null)
+    fun setMediaPkg(ctx: Context, pkg: String?) {
+        sp(ctx).edit().putString("media_pkg", pkg).apply()
+        changed.value++
+    }
+    fun mapBuiltIn(ctx: Context): Boolean = sp(ctx).getBoolean("map_builtin", false)
+    fun setMapBuiltIn(ctx: Context, v: Boolean) {
+        sp(ctx).edit().putBoolean("map_builtin", v).apply()
+        changed.value++
+    }
+}
+class HeadingFilter(var held: Float? = null, private val enter: Float = 2.7f, private val exit: Float = 1.7f, private val gain: Float = 0.37f, private val jump: Float = 77f) {
+    var fromGps = false
+        private set
+    private var trusted = held != null
+    fun update(bearing: Float?, speed: Float?, compass: Float?): Float? {
+        HeliumCore.headingStep(held, fromGps, trusted, bearing, speed, compass, enter, exit, gain, jump)?.let {
+            held = it.held; fromGps = it.fromGps; trusted = it.trusted; return held
+        }
+        return held
+    }
+    companion object {
+        fun delta(a: Float, b: Float) = HeliumCore.angleDelta(a, b) ?: 0f
+        fun norm(a: Float) = HeliumCore.normDeg(a) ?: 0f
+    }
+}
 private val Context.themeStore: DataStore<Preferences> by preferencesDataStore("amni_theme")
 enum class AmniPreset(val label: String, val bgHex: Long, val accent: Long, val light: Boolean) {
     AMNI_DARK("Amni", 0xFF0A0A0A, 0xFF00FF9D, false),

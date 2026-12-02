@@ -1,6 +1,7 @@
 package com.amni.drive.map
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -8,8 +9,12 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.location.Location
+import android.util.LruCache
 import android.view.MotionEvent
 import android.view.View
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
@@ -19,7 +24,43 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+class TileStore(context: Context) {
+    private val mem = LruCache<String, Bitmap>(48)
+    private val dir = File(context.cacheDir, "tiles").apply { mkdirs() }
+    suspend fun prefetch(basemap: Int, lat: Double, lon: Double, onProgress: (Int, Int) -> Unit) = withContext(Dispatchers.IO) {
+        val plan = mutableListOf<Triple<Int, Int, Int>>()
+        listOf(11 to 1, 12 to 2, 13 to 3, 14 to 4, 15 to 5, 16 to 5).forEach { (z, r) ->
+            val cx = GeoMath.lonToTileX(lon, z).toInt()
+            val cy = GeoMath.latToTileY(lat, z).toInt()
+            for (x in cx - r..cx + r) for (y in cy - r..cy + r) plan.add(Triple(z, x, y))
+        }
+        var done = 0
+        plan.forEach { (z, x, y) -> tile(basemap, z, x, y); done++; onProgress(done, plan.size) }
+    }
+    suspend fun tile(basemap: Int, z: Int, x: Int, y: Int): Bitmap? = withContext(Dispatchers.IO) {
+        val src = if (basemap == 2) 2 else 0
+        val key = "osm2_${src}_${z}_${x}_$y"
+        mem.get(key)?.let { return@withContext it }
+        val f = File(dir, "$key.png")
+        if (f.exists()) runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull()?.let { mem.put(key, it); return@withContext it }
+        val url = when (basemap) {
+            2 -> "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
+            else -> "https://tile.openstreetmap.org/$z/$x/$y.png"
+        }
+        runCatching {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.setRequestProperty("User-Agent", "Amni-Drive/2.0 (https://amni-scient.com)")
+            c.connectTimeout = 8000
+            c.readTimeout = 8000
+            val bmp = c.inputStream.use { BitmapFactory.decodeStream(it) }
+            if (bmp != null) { mem.put(key, bmp); runCatching { f.outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.PNG, 90, o) } } }
+            bmp
+        }.getOrNull()
+    }
+}
 data class MapCamera(val lat: Double, val lon: Double, val zoom: Double = 15.0, val northUp: Boolean = false, val tilt: Boolean = true)
+data class RoutePoint(val lat: Double, val lon: Double)
 class HeliumMapView(context: Context, private val tileStore: TileStore) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val darkFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(

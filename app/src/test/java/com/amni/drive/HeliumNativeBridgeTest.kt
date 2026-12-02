@@ -1,17 +1,19 @@
 package com.amni.drive
+import com.amni.drive.diag.LogScrubber
+import com.amni.drive.diag.PerfCounters
+import com.amni.drive.gate.AppCategory
+import com.amni.drive.gate.DriveState
+import com.amni.drive.gate.GateInput
+import com.amni.drive.gate.GateManager
+import com.amni.drive.gate.GatePolicy
 import com.amni.drive.helium.HeliumCore
 import com.amni.drive.helium.HeliumSettings
 import com.amni.drive.link.LinkProto
-import com.amni.drive.map.RoutePoint
-import com.amni.drive.map.TurnGuidance
+import com.amni.drive.map.GeoMath
 import com.amni.drive.ui.WebAppEntry
 import com.amni.drive.ui.WebLoginActivity
 import com.amni.drive.wire.AaAapVersion
-import com.amni.drive.wire.AaFrame
-import com.amni.drive.wire.AaFrameCodec
 import com.amni.drive.wire.AaPb
-import com.amni.drive.wire.AaSession
-import com.amni.drive.wire.AaSessionState
 import com.amni.drive.wire.WirelessAaProto
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -25,13 +27,15 @@ import org.junit.Test
 class HeliumNativeBridgeTest {
     @Test fun nativeHostLibraryLoadsAndRunsWireCodecs() {
         assertTrue("libamni_drive_he.so host library must load", HeliumCore.available)
+        val aapBefore = PerfCounters.aapCodec.get()
         val payload = "hello-car".toByteArray()
-        val encoded = AaFrameCodec.encode(AaFrame(3, 5, payload))
-        val decoded = AaFrameCodec.decode(encoded)
-        assertNotNull(decoded)
-        assertEquals(3, decoded!!.channel)
-        assertEquals(5, decoded.flags)
-        assertTrue(payload.contentEquals(decoded.payload))
+        val encoded = HeliumCore.aaFrameEncode(3, 5, payload)
+        assertNotNull(encoded)
+        val hdr = HeliumCore.aaFrameDecodeHdr(encoded!!)
+        assertNotNull(hdr)
+        assertEquals(3, (hdr!! ushr 40).toInt() and 0xFF)
+        assertEquals(5, (hdr ushr 32).toInt() and 0xFF)
+        assertEquals(payload.size, (hdr and 0xFFFFFFFFL).toInt())
         val aapMsg = AaAapVersion.encodeMessage(0, 0x0001, byteArrayOf(0, 1, 0, 7))
         val parsed = AaAapVersion.tryParse(aapMsg, 0)
         assertNotNull(parsed)
@@ -52,22 +56,26 @@ class HeliumNativeBridgeTest {
         assertNotNull(linkRead)
         assertEquals(LinkProto.PING, linkRead!!.first)
         assertTrue(payload.contentEquals(linkRead.second))
-        val sess = AaSession()
-        sess.onTransportUp()
-        assertEquals(AaSessionState.TRANSPORT_UP, sess.state)
-        sess.markHelloSent()
-        assertEquals(AaSessionState.HELLO_SENT, sess.state)
-        sess.close()
-        assertEquals(AaSessionState.CLOSED, sess.state)
+        assertEquals(1, HeliumCore.aaSessionNextState(0, 0))
+        assertEquals(2, HeliumCore.aaSessionNextState(1, 1))
+        assertEquals(6, HeliumCore.aaSessionNextState(2, 4))
+        assertTrue("PerfCounters.aapCodec must track native wire/AAP calls", PerfCounters.aapCodec.get() > aapBefore)
     }
     @Test fun nativeNavEngineDrmRoutingAndSearchWork() {
         assertTrue(HeliumCore.available)
-        assertEquals("You have arrived", TurnGuidance.phrase("arrive", "", ""))
-        assertEquals("Turn left onto Main St", TurnGuidance.phrase("turn", "left", "Main St"))
-        assertEquals("350 ft", TurnGuidance.distText(100.0))
-        assertEquals("1.0 mi", TurnGuidance.distText(1609.34))
-        assertEquals("In a quarter mile", TurnGuidance.distSpoken(1800.0))
-        val routeDist = TurnGuidance.distToRouteM(listOf(RoutePoint(42.65, -73.75), RoutePoint(42.66, -73.75)), 42.655, -73.75)
+        val scrubBefore = PerfCounters.scrub.get()
+        val geoBefore = PerfCounters.geoGate.get()
+        LogScrubber.scrub("token=abc123456789")
+        GeoMath.haversineM(42.65, -73.75, 42.66, -73.75)
+        GateManager.decide(GateInput(AppCategory.NAV, GatePolicy.GATED, DriveState.MOVING, true, false))
+        assertTrue(PerfCounters.scrub.get() > scrubBefore)
+        assertTrue(PerfCounters.geoGate.get() >= geoBefore + 2)
+        assertEquals("You have arrived", HeliumCore.turnPhrase("arrive", "", ""))
+        assertEquals("Turn left onto Main St", HeliumCore.turnPhrase("turn", "left", "Main St"))
+        assertEquals("350 ft", HeliumCore.distText(100.0))
+        assertEquals("1.0 mi", HeliumCore.distText(1609.34))
+        assertEquals("In a quarter mile", HeliumCore.distSpoken(1800.0))
+        val routeDist = HeliumCore.polylineDistM(doubleArrayOf(42.65, -73.75, 42.66, -73.75), 2, 42.655, -73.75)!!
         assertTrue("midpoint on route must be near 0m", routeDist < 2.0)
         assertEquals(true, HeliumCore.isDrmStreamingPkg("com.netflix.mediaclient"))
         assertEquals(true, HeliumCore.isDrmStreamingPkg("com.disney.disneyplus"))

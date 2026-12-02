@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import com.amni.drive.map.LocationTracker
-import com.amni.drive.map.NarrationSession
 import java.io.File
 import java.io.FileOutputStream
 class ProjectionHostService : Service() {
@@ -26,7 +25,7 @@ class ProjectionHostService : Service() {
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> { engine?.stop(); engine = null; update("Projection stopped"); NarrationSession.changed(); stopSelf() }
+            ACTION_STOP -> { engine?.stop(); engine = null; update("Projection stopped"); stopSelf() }
             else -> startProjection()
         }
         return START_STICKY
@@ -35,14 +34,13 @@ class ProjectionHostService : Service() {
         if (engine?.isRunning() == true) { update("Projection already live"); return }
         val eng = AmniProjectionEngine(applicationContext)
         eng.onLog = { Log.i(TAG, it); appendLog(it) }
-        if (eng.start()) { engine = eng; update("FULL UI projecting"); active = eng; NarrationSession.changed() }
+        if (eng.start()) { engine = eng; update("FULL UI projecting"); active = eng }
         else { update("Projection failed"); stopSelf() }
     }
     override fun onDestroy() {
         engine?.stop()
         if (active === engine) active = null
         engine = null
-        NarrationSession.changed()
         super.onDestroy()
     }
     private fun ensureChannel() {

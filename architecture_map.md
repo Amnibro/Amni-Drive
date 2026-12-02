@@ -1,11 +1,11 @@
 # Amni-Drive — Architecture Map
 
-**Version:** `v2.1.0` (build 125) · **Companion:** Amni-Map `v3.0.0` (build 43)
+**Version:** `v2.1.1` (build 126) · **Companion:** Amni-Map `v3.0.0` (build 43)
 **License:** Apache 2.0 · **Website:** https://amni-scient.com/amni-drive
 
 ## 1. High-Level Overview
 
-Amni-Drive is a fast, open-source Android Auto replacement built on a **native Gold + Helium core** (`libamni_drive_he.so`) with a thin Kotlin Android OS bridge. It eliminates Jetpack Compose, MapLibre, and AndroidX Car App Library overhead inside the launcher (~12 MB APK) while projecting the full cockpit directly onto factory head units over USB AOA or Wireless Android Auto.
+Amni-Drive is a fast, open-source Android Auto replacement built on a **native Gold + Helium core** (`libamni_drive_he.so`) with a lean 51-file Kotlin Android OS bridge (pruned from 112 files). It eliminates Jetpack Compose, MapLibre, and AndroidX Car App Library overhead inside the launcher (~12 MB APK) while projecting the full cockpit directly onto factory head units over USB AOA or Wireless Android Auto.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -29,20 +29,22 @@ Amni-Drive is a fast, open-source Android Auto replacement built on a **native G
 │   ├── scrub.gold          PII/token/IP log scrubber                     │
 │   └── drive_abi.gold      C-ABI exports + amni_drive_jni.c JNI bridge   │
 │                                                                         │
-│  Thin Kotlin Android OS Layer (app/src/main/java/com/amni/drive/)       │
+│  Lean Kotlin Android OS Layer (51 files in app/src/main/java/)          │
 │   ├── helium/             HeliumCore JNI, HeliumDriveView (SurfaceView),│
 │   │                       HeliumDashFrame, HeliumSettings,              │
-│   │                       CarWebPanelView (W3C EME DRM-safe browser),   │
-│   │                       AmniMapSurfaceView, CarKeyboardView           │
+│   │                       CarWebPanelView (W3C EME DRM-safe browser)    │
 │   ├── wire/               AoaProbeService, AoaSslSession, AaPostTls,    │
 │   │                       WirelessAaService, AmniProjectionEngine,      │
-│   │                       AaAudioStreamer, PhoneAudioMute, AaCertStore  │
-│   ├── link/               LinkHost, LinkReceiver, H264Encoder, LinkProto│
-│   ├── launcher/           CarApps, CarEmbed, CarEngine, RealApps        │
-│   ├── map/                HeliumMapView (OSM fallback), TurnGuidance,   │
-│   │                       OsrmRouting, LocationTracker, Geocoder        │
-│   ├── media/              MediaSessionBridge, MediaBrowserHub           │
-│   ├── gate/               GateManager, MotionClassifier, GpsMotion      │
+│   │                       AaAudioStreamer, CarAudioControl, AoaIo,      │
+│   │                       AaPb, AaAapVersion, AaCertStore               │
+│   ├── link/               LinkTransport, H264Encoder                    │
+│   ├── launcher/           AppCatalog, CarApps, CarEmbed, CarEngine,     │
+│   │                       CarMirror                                     │
+│   ├── map/                HeliumMapView (OSM fallback), LocationTracker,│
+│   │                       GeoMath                                       │
+│   ├── diag/               PerfCounters, LogScrubber, CrashReporter      │
+│   ├── media/              MediaSessionBridge                            │
+│   ├── gate/               GateManager, speed/MotionEngine               │
 │   └── update/             OtaUpdater (SHA-256 verified OTA & Hub)       │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
