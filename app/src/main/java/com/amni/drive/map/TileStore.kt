@@ -22,18 +22,18 @@ class TileStore(context: Context) {
         plan.forEach { (z, x, y) -> tile(basemap, z, x, y); done++; onProgress(done, plan.size) }
     }
     suspend fun tile(basemap: Int, z: Int, x: Int, y: Int): Bitmap? = withContext(Dispatchers.IO) {
-        val key = "${basemap}_${z}_${x}_$y"
+        val src = if (basemap == 2) 2 else 0
+        val key = "osm2_${src}_${z}_${x}_$y"
         mem.get(key)?.let { return@withContext it }
         val f = File(dir, "$key.png")
         if (f.exists()) runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull()?.let { mem.put(key, it); return@withContext it }
         val url = when (basemap) {
             2 -> "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
-            1 -> "https://basemaps.cartocdn.com/light_all/$z/$x/$y@2x.png"
-            else -> "https://basemaps.cartocdn.com/dark_all/$z/$x/$y@2x.png"
+            else -> "https://tile.openstreetmap.org/$z/$x/$y.png"
         }
         runCatching {
             val c = URL(url).openConnection() as HttpURLConnection
-            c.setRequestProperty("User-Agent", "AmniDrive/0.6 (anthonymr7@gmail.com)")
+            c.setRequestProperty("User-Agent", "Amni-Drive/2.0 (https://amni-scient.com)")
             c.connectTimeout = 8000
             c.readTimeout = 8000
             val bmp = c.inputStream.use { BitmapFactory.decodeStream(it) }

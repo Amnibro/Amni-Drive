@@ -1,4 +1,4 @@
-=== -51143e04852752ab
+=== -30bc6c01f395b68a
 import math;
 import look;
 import layout;
@@ -477,7 +477,22 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 			UI.media_y = round(py as real) as i32;
 			UI.media_w = round(pw as real) as i32;
 			UI.media_h = round(ph as real) as i32;
-			if !media_live { draw_media_strip(c, pal, px, py, pw, ph, true, focus_on); }
+			if !media_live {
+				fill_round_rect(c, px, py + ph * 0.75, pw, ph * 0.25, 0.0, pal.panel, pal.panel, 0.0);
+				let bar_h f32 = 58.0 * s;
+				let bar_x f32 = px + 6.0 * s;
+				let bar_w f32 = pw - 12.0 * s;
+				let bar_y f32 = py + ph - bar_h - 8.0 * s;
+				fill_round_rect(c, bar_x, bar_y, bar_w, bar_h, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+				let tgap f32 = 8.0 * s;
+				let tbw f32 = (bar_w - tgap * 4.0) / 3.0;
+				let tbh f32 = bar_h - 16.0 * s;
+				let tby f32 = bar_y + 8.0 * s;
+				let play_label const byte[:] = if UI.playing != 0 { "PAUSE" } else { "PLAY" };
+				draw_pill_btn(c, bar_x + tgap, tby, tbw, tbh, "PREV", false, pal, 23, 0);
+				draw_pill_btn(c, bar_x + tgap * 2.0 + tbw, tby, tbw, tbh, play_label, true, pal, 24, 0);
+				draw_pill_btn(c, bar_x + tgap * 3.0 + tbw * 2.0, tby, tbw, tbh, "NEXT", false, pal, 25, 0);
+			}
 		} else if p.kind == 6 {
 			if !focus_on { draw_media_strip(c, pal, px, py, pw, ph, false, false); }
 		} else if p.kind == 2 || p.kind == 3 {
@@ -485,7 +500,7 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 		}
 	}
 	if focus_on {
-		draw_pill_btn(c, 10.0 * s, c.h as f32 - bot_i as f32 - 44.0 * s, 72.0 * s, 36.0 * s, "DOCK", false, pal, 36, 0);
+		draw_pill_btn(c, 14.0 * s, top_i as f32 + 12.0 * s, 78.0 * s, 38.0 * s, "DOCK", false, pal, 36, 0);
 	}
 	if UI.ota_avail != 0 && !focus_on {
 		let ow f32 = min(350.0 * s, c.w as f32 - 24.0 * s);

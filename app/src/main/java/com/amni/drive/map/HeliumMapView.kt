@@ -2,6 +2,8 @@ package com.amni.drive.map
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -20,7 +22,14 @@ import kotlinx.coroutines.launch
 data class MapCamera(val lat: Double, val lon: Double, val zoom: Double = 15.0, val northUp: Boolean = false, val tilt: Boolean = true)
 class HeliumMapView(context: Context, private val tileStore: TileStore) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val darkFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
+        -0.88f, 0f, 0f, 0f, 232f,
+        0f, -0.84f, 0f, 0f, 228f,
+        0f, 0f, -0.78f, 0f, 234f,
+        0f, 0f, 0f, 1f, 0f
+    )))
     private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val clipPath = Path()
     private val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 10f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = 0xFF00E5FF.toInt() }
     private val puckFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0xFF00FF9D.toInt() }
     private val puckRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f; color = 0xFFFFFFFF.toInt() }
@@ -62,7 +71,12 @@ class HeliumMapView(context: Context, private val tileStore: TileStore) : View(c
         val w = width
         val h = height
         if (w <= 0 || h <= 0) return
+        canvas.save()
+        clipPath.reset()
+        clipPath.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), 28f, 28f, Path.Direction.CW)
+        canvas.clipPath(clipPath)
         canvas.drawColor(if (basemap == 1) 0xFFEAECEF.toInt() else 0xFF0E131A.toInt())
+        tilePaint.colorFilter = if (basemap == 0) darkFilter else null
         val tilePx = 256f
         val cxTile = GeoMath.lonToTileX(centerLon, zoom)
         val cyTile = GeoMath.latToTileY(centerLat, zoom)
@@ -112,16 +126,17 @@ class HeliumMapView(context: Context, private val tileStore: TileStore) : View(c
         }
         val b = min(w, h).coerceIn(200, 800) * 0.085f
         val sz = b.coerceIn(44f, 64f)
-        val pad = 12f
+        val pad = 16f
         val rx = w - pad - sz
         btnZoomIn.set(rx, pad, rx + sz, pad + sz)
         btnZoomOut.set(rx, pad + sz + 8f, rx + sz, pad + sz * 2f + 8f)
         btnCenter.set(rx, pad + (sz + 8f) * 2f, rx + sz, pad + sz * 3f + 16f)
-        textPaint.textSize = sz * 0.52f
-        listOf(btnZoomIn to "+", btnZoomOut to "-", btnCenter to "◎").forEach { (r, lbl) ->
+        textPaint.textSize = sz * 0.50f
+        listOf(btnZoomIn to "+", btnZoomOut to "-", btnCenter to "C").forEach { (r, lbl) ->
             canvas.drawRoundRect(r, 12f, 12f, badgePaint)
             canvas.drawText(lbl, r.centerX(), r.centerY() + textPaint.textSize * 0.35f, textPaint)
         }
+        canvas.restore()
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
