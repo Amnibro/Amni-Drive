@@ -258,6 +258,7 @@ object HeliumSettings {
         if (audioPkgs.isNotEmpty()) {
             r.c("Preferred music app", audioPkgs.map { it.second }, audioPkgs.indexOfFirst { it.first == curMedia }) { i -> DashChoices.setMediaPkg(ctx, audioPkgs[i].first) }
         } else r.n("Install Spotify, YouTube Music, or any music app and it will show here.")
+        r.t("Auto-play on car connect", "Starts your preferred music app when the car connects, or resumes the last one you played.", DashChoices.autoPlay(ctx)) { DashChoices.setAutoPlay(ctx, it) }
         r.h("Amni companion apps")
         val o = OtaUpdater.state.value
         o.apps.ifEmpty { OtaUpdater.FALLBACK_CATALOG.map { OtaUpdater.CompanionAppStatus(it, false, 0L, null) } }.forEach { appSt ->

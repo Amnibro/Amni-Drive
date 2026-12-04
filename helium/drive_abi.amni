@@ -141,6 +141,23 @@ export fn he_drive_ui_render(out_ptr uint, w i32, h i32) i32 {
 	ffi::write(out_ptr, canvas.px[..]);
 	canvas.px.len as i32
 }
+export fn he_drive_ui_render_inset(out_ptr uint, w i32, h i32, top i32, bottom i32) i32 {
+	let canvas = ui_render_inset(w, h, top, bottom);
+	ffi::write(out_ptr, canvas.px[..]);
+	canvas.px.len as i32
+}
+export fn he_drive_ui_set_art(ptr uint, w i32, h i32) i32 {
+	let ok = ptr != 0 && w > 0 && h > 0 && w <= 1024 && h <= 1024;
+	let data = ffi::bytes(ptr, if ok { w * h * 4 } else { 0 });
+	ui_set_art(if ok { w } else { 0 }, if ok { h } else { 0 }, data[..]);
+	1
+}
+export fn he_drive_media_key_action(keycode i32) i32 {
+	media_key_action(keycode)
+}
+export fn he_drive_auto_play_decide(enabled i32, has_pkg i32, playing i32, since_s i32) i32 {
+	auto_play_decide(enabled, has_pkg, playing, since_s)
+}
 export fn he_drive_ui_poll_action() i32 {
 	ui_poll_action()
 }

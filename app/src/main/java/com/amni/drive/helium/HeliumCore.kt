@@ -78,6 +78,10 @@ object HeliumCore {
     @JvmStatic private external fun nativeCockpitValidEx(w: Float, h: Float, s: Float, lid: Int, dock: Int, swap: Int, focus: Int, dockMask: Int): Int
     @JvmStatic private external fun nativeAutoNightMode(source: Int, carNight: Int, hasCarNight: Int, hasLux: Int, curDark: Int, lux: Float): Int
     @JvmStatic private external fun nativeCarDpi(w: Int, h: Int, wm: Int, hm: Int): Int
+    @JvmStatic private external fun nativeUiRenderInset(outDirect: ByteBuffer, w: Int, h: Int, top: Int, bottom: Int): Int
+    @JvmStatic private external fun nativeUiSetArt(buf: ByteBuffer?, w: Int, h: Int): Int
+    @JvmStatic private external fun nativeMediaKeyAction(keycode: Int): Int
+    @JvmStatic private external fun nativeAutoPlayDecide(enabled: Int, hasPkg: Int, playing: Int, sinceS: Int): Int
     @JvmStatic private external fun nativeAutoMuteAction(connected: Int, speakers: Int, btA2dp: Int, enabled: Int, curVol: Int, savedVol: Int): Int
     @JvmStatic private external fun nativeUiSetFontScale(scale: Float): Int
     @JvmStatic private external fun nativeAaFrameEncode(channel: Int, flags: Int, payload: ByteArray): ByteArray?
@@ -273,6 +277,16 @@ object HeliumCore {
         if (!available) null else runCatching { nativeCockpitValidEx(w, h, scale, layoutId, dockMode, if (swap) 1 else 0, if (focus) 1 else 0, dockMask) }.getOrNull()
     fun autoNightMode(source: Int, carNight: Boolean?, lux: Float?, curDark: Boolean): Int? =
         if (!available) null else runCatching { nativeAutoNightMode(source, if (carNight == true) 1 else 0, if (carNight != null) 1 else 0, if (lux != null) 1 else 0, if (curDark) 1 else 0, lux ?: 0f) }.getOrNull()
+    fun uiRenderInset(outDirect: ByteBuffer, w: Int, h: Int, top: Int, bottom: Int): Int = synchronized(renderLock) {
+        PerfCounters.layoutRender.incrementAndGet()
+        if (!available || !outDirect.isDirect) 0 else runCatching { nativeUiRenderInset(outDirect, w, h, top, bottom) }.getOrDefault(0)
+    }
+    fun uiSetArt(buf: ByteBuffer?, w: Int, h: Int): Int = synchronized(renderLock) {
+        if (!available || (buf != null && !buf.isDirect)) 0 else runCatching { nativeUiSetArt(buf, w, h) }.getOrDefault(0)
+    }
+    fun mediaKeyAction(keycode: Int): Int = if (!available) 0 else runCatching { nativeMediaKeyAction(keycode) }.getOrDefault(0)
+    fun autoPlayDecide(enabled: Boolean, hasPkg: Boolean, playing: Boolean, sinceS: Int): Int =
+        if (!available) 0 else runCatching { nativeAutoPlayDecide(if (enabled) 1 else 0, if (hasPkg) 1 else 0, if (playing) 1 else 0, sinceS) }.getOrDefault(0)
     fun carDpi(w: Int, h: Int, wMargin: Int = 0, hMargin: Int = 0): Int? =
         if (!available) null else runCatching { nativeCarDpi(w, h, wMargin, hMargin) }.getOrNull()
     fun autoMuteAction(connected: Boolean, speakers: Boolean, btA2dp: Boolean, enabled: Boolean, curVol: Int, savedVol: Int): Int? =

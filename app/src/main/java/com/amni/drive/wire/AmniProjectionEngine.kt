@@ -21,6 +21,8 @@ import com.amni.drive.helium.HeliumCore
 import com.amni.drive.helium.HeliumDashFrame
 import com.amni.drive.launcher.CarEmbed
 import com.amni.drive.link.H264Encoder
+import com.amni.drive.media.MediaBrowserHub
+import com.amni.drive.media.MediaSessionBridge
 import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -75,7 +77,9 @@ class AmniProjectionEngine(
             dispatchTouchNow(x, y, action, downTime, eventTime)
         }
     }
+    fun onLive() = MediaBrowserHub.autoPlayOnConnect(context)
     fun dispatchKey(keyCode: Int, down: Boolean) {
+        if (MediaSessionBridge.mediaKey(context, keyCode, down)) return
         mainHandler.post {
             val root = presentation?.window?.decorView ?: return@post
             val displayId = virtualDisplay?.display?.displayId ?: -1

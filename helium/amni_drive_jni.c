@@ -26,6 +26,10 @@ extern int32_t he_drive_ui_set_text(int32_t slot, uint64_t ptr, int32_t len);
 extern int32_t he_drive_ui_touch(int32_t action, float x, float y, float w, float h);
 extern int32_t he_drive_ui_tick(float dt);
 extern int32_t he_drive_ui_render(uint64_t out_ptr, int32_t w, int32_t h);
+extern int32_t he_drive_ui_render_inset(uint64_t out_ptr, int32_t w, int32_t h, int32_t top, int32_t bottom);
+extern int32_t he_drive_ui_set_art(uint64_t ptr, int32_t w, int32_t h);
+extern int32_t he_drive_media_key_action(int32_t keycode);
+extern int32_t he_drive_auto_play_decide(int32_t enabled, int32_t has_pkg, int32_t playing, int32_t since_s);
 extern int32_t he_drive_ui_poll_action(void);
 extern int32_t he_drive_ui_get_pref(int32_t slot);
 extern int32_t he_drive_ui_set_prefs(int32_t preset_idx, int32_t layout_id, int32_t dock_mode);
@@ -699,4 +703,26 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeSettingsQuery
     if (p1) (*env)->ReleaseByteArrayElements(env, query, p1, JNI_ABORT);
     if (p2) (*env)->ReleaseByteArrayElements(env, hay, p2, JNI_ABORT);
     return r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiRenderInset(JNIEnv *env, jclass cls, jobject directBuf, jint w, jint h, jint top, jint bottom) {
+    (void)cls;
+    void *ptr = (*env)->GetDirectBufferAddress(env, directBuf);
+    jlong cap = (*env)->GetDirectBufferCapacity(env, directBuf);
+    if (!ptr || w <= 0 || h <= 0 || cap < (jlong)w * (jlong)h * 4LL) return 0;
+    return he_drive_ui_render_inset((uint64_t)(uintptr_t)ptr, w, h, top, bottom);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiSetArt(JNIEnv *env, jclass cls, jobject directBuf, jint w, jint h) {
+    (void)cls;
+    void *ptr = directBuf ? (*env)->GetDirectBufferAddress(env, directBuf) : NULL;
+    jlong cap = directBuf ? (*env)->GetDirectBufferCapacity(env, directBuf) : 0;
+    if (!ptr || w <= 0 || h <= 0 || cap < (jlong)w * (jlong)h * 4LL) return he_drive_ui_set_art(0, 0, 0);
+    return he_drive_ui_set_art((uint64_t)(uintptr_t)ptr, w, h);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeMediaKeyAction(JNIEnv *env, jclass cls, jint keycode) {
+    (void)env; (void)cls;
+    return he_drive_media_key_action(keycode);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAutoPlayDecide(JNIEnv *env, jclass cls, jint enabled, jint hasPkg, jint playing, jint sinceS) {
+    (void)env; (void)cls;
+    return he_drive_auto_play_decide(enabled, hasPkg, playing, sinceS);
 }

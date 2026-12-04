@@ -122,6 +122,8 @@ class HeliumDriveView(
     private var renderW = 0
     private var renderH = 0
     private var insetTop = 0
+    private var lastArtSrc: Bitmap? = null
+    private val artPx = 128
     private var insetBottom = 0
     private var pixelBuf: ByteBuffer? = null
     private var frameBmp: Bitmap? = null
@@ -382,6 +384,18 @@ class HeliumDriveView(
         val st = CarEngine.step.value
         HeliumCore.uiSetText(10, "${app.label}: ${st.hint}\t${st.button}")
     }
+    private fun pushArt(src: Bitmap?) {
+        if (src === lastArtSrc) return
+        lastArtSrc = src
+        val b = src?.takeIf { !it.isRecycled }?.let { s0 -> runCatching { val sw = if (s0.config == Bitmap.Config.ARGB_8888) s0 else s0.copy(Bitmap.Config.ARGB_8888, false); Bitmap.createScaledBitmap(sw, artPx, artPx, true).also { if (sw !== s0 && sw !== it) sw.recycle() } }.getOrNull() }
+        if (b == null) { HeliumCore.uiSetArt(null, 0, 0); dirty = true; return }
+        val buf = ByteBuffer.allocateDirect(artPx * artPx * 4)
+        b.copyPixelsToBuffer(buf)
+        if (b !== src) b.recycle()
+        buf.rewind()
+        HeliumCore.uiSetArt(buf, artPx, artPx)
+        dirty = true
+    }
     private fun syncTelemetry() {
         val app = context.applicationContext as AmniDriveApp
         val loc = app.tracker.location.value
@@ -402,6 +416,8 @@ class HeliumDriveView(
         HeliumCore.uiSetText(1, np?.title?.takeIf { it.isNotBlank() } ?: "")
         HeliumCore.uiSetText(2, np?.artist?.takeIf { it.isNotBlank() } ?: "")
         HeliumCore.uiSetText(3, np?.appLabel?.takeIf { it.isNotBlank() } ?: "")
+        HeliumCore.uiSetText(13, np?.album?.takeIf { it.isNotBlank() } ?: "")
+        pushArt(np?.art)
         HeliumCore.uiSetText(8, HeliumLive.navLine(loc != null, heading, if (speedKnown) mph else null))
         HeliumCore.uiSetText(9, if (!mapOk) "Tap to install Amni-Map" else if (!carMode && CarEmbed.carMap.value) "Map is on the car screen" else "Tap to open Amni-Map")
         val otaTxt = when {
@@ -466,7 +482,7 @@ class HeliumDriveView(
             if (dirty && renderW > 0 && renderH > 0) {
                 val buf = pixelBuf
                 val bmp = frameBmp
-                if (buf != null && bmp != null && HeliumCore.uiRender(buf, renderW, renderH) >= renderW * renderH * 4) {
+                if (buf != null && bmp != null && HeliumCore.uiRenderInset(buf, renderW, renderH, if (carMode) 0 else insetTop, if (carMode) 0 else insetBottom) >= renderW * renderH * 4) {
                     buf.rewind()
                     bmp.copyPixelsFromBuffer(buf)
                     collectHitsAndRects()

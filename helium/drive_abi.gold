@@ -23,6 +23,10 @@ Exported function `he_drive_ui_set_text` takes `slot` as a 32-bit integer, `ptr`
 Exported function `he_drive_ui_touch` takes `action` as a 32-bit integer and `x`, `y`, `w`, and `h` as 32-bit floats, returning `drive_ui::ui_touch`.
 Exported function `he_drive_ui_tick` takes `dt` as a 32-bit float and returns `drive_ui::ui_tick`.
 Exported function `he_drive_ui_render` takes `out_ptr` as an unsigned integer address and `w` and `h` as 32-bit integers, calls `drive_ui::ui_render_rgba`, writes `canvas.px` via `ffi::write`, and returns the byte count written as a 32-bit integer.
+Exported function `he_drive_ui_render_inset` takes `out_ptr` as an unsigned integer address and `w`, `h`, `top`, and `bottom` as 32-bit integers, calls `drive_ui::ui_render_inset`, writes `canvas.px` via `ffi::write`, and returns the byte count written as a 32-bit integer.
+Exported function `he_drive_ui_set_art` takes `ptr` as an unsigned integer address and `w` and `h` as 32-bit integers; when `ptr` is nonzero and `w` and `h` are each from 1 to 1024 it reads `w * h * 4` RGBA bytes via `ffi::bytes` and calls `drive_ui::ui_set_art` with them, otherwise calls it with 0, 0, and an empty slice to clear the art, and returns 1.
+Exported function `he_drive_media_key_action` takes `keycode` as a 32-bit integer and returns `drive_logic::media_key_action`.
+Exported function `he_drive_auto_play_decide` takes `enabled`, `has_pkg`, `playing`, and `since_s` as 32-bit integers and returns `drive_logic::auto_play_decide`.
 Exported function `he_drive_ui_poll_action` takes no arguments and returns `drive_ui::ui_poll_action` as a 32-bit integer.
 Exported function `he_drive_ui_get_pref` takes `slot` as a 32-bit integer and returns `drive_ui::ui_get_pref` as a 32-bit integer.
 Exported function `he_drive_ui_set_prefs` takes `preset_idx`, `layout_id`, and `dock_mode` as 32-bit integers, calls `drive_ui::ui_set_prefs`, and returns 1 as a 32-bit integer.

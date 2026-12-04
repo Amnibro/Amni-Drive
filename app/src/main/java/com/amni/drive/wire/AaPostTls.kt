@@ -766,7 +766,7 @@ object AaPostTls {
     }
 
     fun keyBindingRequestBody(keycodes: List<Int>): ByteArray {
-        val list = if (keycodes.isNotEmpty()) keycodes else listOf(3, 4, 19, 20, 21, 22, 23, 66, 85, 87, 88, 260, 261)
+        val list = if (keycodes.isNotEmpty()) keycodes else listOf(3, 4, 19, 20, 21, 22, 23, 66, 79, 85, 86, 87, 88, 89, 90, 126, 127, 260, 261)
         val out = ByteArrayOutputStream()
         for (code in list.distinct()) {
             out.write(AaPb.u32(1, code))
@@ -1174,6 +1174,7 @@ object AaPostTls {
                 CarSession.live.value = true
                 CarSession.selfCheck()
                 PhoneAudioMute.sync()
+                eng.onLive()
                 codecConfigBytes.get()?.let { cfg ->
                     txEncrypted(videoCh, MEDIA_CODEC_CONFIG, cfg, control = false, tag = "CodecConfig-resend")
                 }

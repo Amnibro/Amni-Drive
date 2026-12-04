@@ -1,4 +1,4 @@
-=== 35cafafc956d4b18
+=== 2ee04f605789189f
 import math;
 import look;
 import layout;
@@ -73,6 +73,7 @@ struct DriveUiState {
 	time_txt byte[..32],
 	media_title byte[..160],
 	media_artist byte[..160],
+	media_album byte[..160],
 	media_app byte[..64],
 	ota_txt byte[..160],
 	apps_csv byte[..2048],
@@ -156,6 +157,13 @@ fn set_buf<B>(dst B&, data const byte[:]) bool {
 	dst.append(data[..n]);
 	true
 }
+fn set_album_slot(data const byte[:]) bool {
+	let a = set_buf(UI.media_album, data);
+	set_media_album(data) || a
+}
+fn ui_set_art(w i32, h i32, data const byte[:]) {
+	if set_album_art(w, h, data) { UI.dirty = true; }
+}
 fn ui_set_text(slot i32, data const byte[:]) {
 	let changed = match slot {
 		0 => set_buf(UI.time_txt, data),
@@ -171,6 +179,7 @@ fn ui_set_text(slot i32, data const byte[:]) {
 		10 => set_buf(UI.tile_status, data),
 		11 => set_buf(UI.theme_names, data),
 		12 => set_buf(UI.search_query, data),
+		13 => set_album_slot(data),
 		_ => false,
 	};
 	if changed { UI.dirty = true; }
@@ -489,7 +498,10 @@ fn draw_media_strip(c Canvas&, pal Palette, x f32, y f32, w f32, h f32, show_tex
 			draw_ui_label(c, "Nothing playing", sx + 12.0 * s, sy + 18.0 * s, 18.0 * s, tw, pal.ink, false);
 		}
 		if !focus {
-			if UI.media_artist.len > 0 { draw_ui_label(c, UI.media_artist[..], sx + 12.0 * s, sy + 39.0 * s, 13.5 * s, tw, pal.dim, false); }
+			var sub byte[>..] = [];
+			sub.append(UI.media_artist[..]);
+			if UI.media_album.len > 0 && UI.media_title.len > 0 { if sub.len > 0 { sub.append(" - "); } sub.append(UI.media_album[..]); }
+			if sub.len > 0 { draw_ui_label(c, sub[..], sx + 12.0 * s, sy + 39.0 * s, 13.5 * s, tw, pal.dim, false); }
 			if UI.media_app.len > 0 { draw_ui_label(c, UI.media_app[..], sx + sw * 0.82, sy + 19.0 * s, 13.5 * s, sw * 0.32, pal.acc, true); }
 		}
 		bh = min(sh * 0.48, 50.0 * s);
@@ -1223,6 +1235,11 @@ fn draw_settings_studio(c Canvas&, pal Palette) {
 		}
 		fill_round_rect(c, 0.0, nav_end + 81.0 * s, left_w, 1.5 * s, 0.0, pal.line, pal.line, 0.0);
 	}
+}
+fn ui_render_inset(w i32, h i32, top i32, bottom i32) Canvas {
+	UI.inset_top = max(top, 0);
+	UI.inset_bottom = max(bottom, 0);
+	ui_render_rgba(w, h)
 }
 fn ui_render_rgba(w i32, h i32) Canvas {
 	UI.hits.clear();

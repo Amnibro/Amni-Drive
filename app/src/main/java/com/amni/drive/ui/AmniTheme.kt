@@ -26,6 +26,11 @@ object DashChoices {
         sp(ctx).edit().putString("media_pkg", pkg).apply()
         changed.value++
     }
+    fun autoPlay(ctx: Context): Boolean = sp(ctx).getBoolean("auto_play", true)
+    fun setAutoPlay(ctx: Context, v: Boolean) {
+        sp(ctx).edit().putBoolean("auto_play", v).apply()
+        changed.value++
+    }
     fun mapBuiltIn(ctx: Context): Boolean = sp(ctx).getBoolean("map_builtin", false)
     fun setMapBuiltIn(ctx: Context, v: Boolean) {
         sp(ctx).edit().putBoolean("map_builtin", v).apply()

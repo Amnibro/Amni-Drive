@@ -21,6 +21,7 @@ import android.util.Log
 import android.view.KeyEvent
 import androidx.core.app.NotificationManagerCompat
 import com.amni.drive.helium.HeliumCore
+import com.amni.drive.ui.DashChoices
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -95,6 +96,18 @@ object MediaBrowserHub {
         }
         if (pkg.contains("spotify", true) && keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) runCatching { ctx.sendBroadcast(Intent("com.spotify.mobile.android.ui.widget.PLAY").setPackage(pkg).addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)) }
     }
+    private var lastAutoPlay = 0L
+    fun autoPlayOnConnect(ctx: Context) {
+        val app = ctx.applicationContext
+        MediaSessionBridge.ensureStarted(app)
+        Handler(Looper.getMainLooper()).postDelayed({
+            val pkg = DashChoices.mediaPkg(app)?.takeIf { p -> runCatching { app.packageManager.getPackageInfo(p, 0); true }.getOrDefault(false) }
+            val since = if (lastAutoPlay == 0L) -1 else ((SystemClock.elapsedRealtime() - lastAutoPlay) / 1000L).toInt()
+            val act = HeliumCore.autoPlayDecide(DashChoices.autoPlay(app), pkg != null, MediaSessionBridge.nowPlaying.value?.playing == true, since)
+            if (act != 0) lastAutoPlay = SystemClock.elapsedRealtime()
+            if (act == 1 && pkg != null) wakeAndPlay(app, pkg) else if (act == 2) dispatchGlobalPlay(app)
+        }, 2700L)
+    }
     private fun dispatchGlobalPlay(ctx: Context) {
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val t = SystemClock.uptimeMillis()
@@ -126,7 +139,7 @@ class AmniNotifListener : NotificationListenerService() {
     }
     companion object { private val MSG_PKGS = listOf("messaging", ".mms", "whatsapp", "telegram", "signal", "messenger", "amni.chat") }
 }
-data class NowPlaying(val pkg: String, val appLabel: String, val title: String, val artist: String, val art: Bitmap?, val playing: Boolean)
+data class NowPlaying(val pkg: String, val appLabel: String, val title: String, val artist: String, val art: Bitmap?, val playing: Boolean, val album: String = "")
 object MediaSessionBridge {
     private const val TAG = "Amni.MediaBridge"
     private val _nowPlaying = MutableStateFlow<NowPlaying?>(null)
@@ -178,7 +191,8 @@ object MediaSessionBridge {
             md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "",
             md?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: "",
             md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON),
-            c.playbackState?.state == PlaybackState.STATE_PLAYING
+            c.playbackState?.state == PlaybackState.STATE_PLAYING,
+            md?.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
         )
     }
     fun progressPermille(): Int {
@@ -199,4 +213,10 @@ object MediaSessionBridge {
     fun next(pkg: String? = null): Boolean = findController(pkg)?.let { it.transportControls.skipToNext(); true } ?: false
     fun prev(pkg: String? = null): Boolean = findController(pkg)?.let { it.transportControls.skipToPrevious(); true } ?: false
     fun play(): Boolean = controller?.let { it.transportControls.play(); true } ?: false
+    fun mediaKey(ctx: Context, keyCode: Int, down: Boolean): Boolean {
+        if (HeliumCore.mediaKeyAction(keyCode) == 0) return false
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val t = SystemClock.uptimeMillis()
+        return runCatching { am.dispatchMediaKeyEvent(KeyEvent(t, t, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, keyCode, 0)); true }.getOrDefault(false)
+    }
 }

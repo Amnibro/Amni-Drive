@@ -1,4 +1,4 @@
-=== 5dcfce43cba3a087
+=== -7231ec5d0dfde47e
 import math;
 extern fn fmod(x real, y real) real;
 extern fn atan(x real) real;
@@ -280,6 +280,24 @@ fn auto_mute_action(connected i32, speakers i32, bt_a2dp i32, enabled i32, cur_v
 	if saved_vol >= 0 && (connected == 0 || speakers == 0 || bt_a2dp != 0 || enabled == 0) { return 2; }
 	0
 }
+fn media_key_action(keycode i32) i32 {
+	match keycode {
+		79 => 1,
+		85 => 1,
+		126 => 2,
+		127 => 3,
+		87 => 4,
+		88 => 5,
+		86 => 7,
+		90 => 8,
+		89 => 9,
+		_ => 0,
+	}
+}
+fn auto_play_decide(enabled i32, has_pkg i32, playing i32, since_s i32) i32 {
+	if enabled == 0 || playing != 0 || (since_s >= 0 && since_s < 77) { return 0; }
+	if has_pkg != 0 { 1 } else { 2 }
+}
 fn main() {
 	var ok = true;
 	fn chk(c bool) { if !c { ok = false; } }
@@ -329,6 +347,18 @@ fn main() {
 	let nm = sanitize_name("  Anthony\t\n  Bro  ", 24);
 	chk(nm == "Anthony Bro");
 	chk(dial_wrap(3.0, 4) == -1.0);
+	chk(media_key_action(85) == 1);
+	chk(media_key_action(126) == 2);
+	chk(media_key_action(127) == 3);
+	chk(media_key_action(87) == 4);
+	chk(media_key_action(88) == 5);
+	chk(media_key_action(66) == 0);
+	chk(auto_play_decide(1, 1, 0, -1) == 1);
+	chk(auto_play_decide(1, 0, 0, -1) == 2);
+	chk(auto_play_decide(1, 1, 1, -1) == 0);
+	chk(auto_play_decide(0, 1, 0, -1) == 0);
+	chk(auto_play_decide(1, 1, 0, 30) == 0);
+	chk(auto_play_decide(1, 1, 0, 77) == 1);
 	chk(media_progress_permille(30000, 100000, 5000, 1.0, 1) == 350);
 	chk(auto_night_mode(0, 0, 0, 0, 0, 0.0) == -1);
 	chk(auto_night_mode(1, 1, 1, 0, 0, 0.0) == 1);
