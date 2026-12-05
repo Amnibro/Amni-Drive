@@ -62,6 +62,6 @@ if [ "${UPLOAD:-0}" = "1" ]; then
   if "$GH" release view "v${VER_NAME}" --repo Amnibro/Amni-Drive >/dev/null 2>&1; then
     "$GH" release upload "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --clobber
   else
-    "$GH" release create "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --title "Amni-Drive v${VER_NAME} (build ${VER_CODE})" --latest --notes "Amni-Drive v2.1.3 (build 128) + Amni-Map v3.0.1 (build 44): fixes car-screen top/bottom margins when phone is portrait or rotated (per-surface insets in Gold+Helium), routes steering-wheel media keys (play/pause/skip/seek) to the active media session over USB without Bluetooth, renders album art and album title in the media pod, and adds auto-play on car connect with a new Settings > APPS toggle."
+    "$GH" release create "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --title "Amni-Drive v${VER_NAME} (build ${VER_CODE})" --latest --notes "Amni-Drive v2.1.4 (build 129) + Amni-Map v3.0.1 (build 44). Steering-wheel play, pause, next and previous now go to the music app that is actually playing. Music pauses when the car or Bluetooth drops, with a 4-second wait so a quick reconnect does not pause it. Now-playing text is larger and follows the Look text-size setting. I also dropped the word engine from the settings."
   fi
 fi
