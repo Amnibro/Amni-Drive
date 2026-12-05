@@ -43,7 +43,7 @@ fn presets() Preset[>..] {
 	fill_preset_cache();
 	copy(preset_cache)
 }
-=== -659919aeafab2c1c
+=== 593bbd1581dfa180
 import math;
 fn find_preset(key const byte[:]) Preset {
 	fill_preset_cache();
@@ -204,10 +204,10 @@ fn car_type_scale(screen_w f32, screen_h f32, user_scale f32) TypeScale {
 	let base f32 = clamp(ratio, ratio_lo, ratio_hi) * clamp(user_scale, user_lo, user_hi);
 	TypeScale {
 		telemetry_px: scaled_px(42.0, base, 34.0, 62.0),
-		title_px: scaled_px(22.0, base, 18.0, 32.0),
+		title_px: scaled_px(26.0, base, 22.0, 57.0),
 		button_px: scaled_px(18.0, base, 16.0, 26.0),
 		body_px: scaled_px(16.0, base, 15.0, 22.0),
-		meta_px: scaled_px(14.0, base, 13.5, 19.0),
+		meta_px: scaled_px(18.0, base, 16.0, 40.0),
 		min_hit_px: scaled_px(62.0, base, 56.0, 88.0),
 		gutter_px: scaled_px(12.0, base, 10.0, 18.0),
 		pad_px: scaled_px(14.0, base, 10.0, 22.0),
