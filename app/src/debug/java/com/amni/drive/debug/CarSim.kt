@@ -16,6 +16,7 @@ import android.view.ViewGroup
 import com.amni.drive.helium.HeliumCore
 import com.amni.drive.wire.AmniProjectionEngine
 import java.io.File
+import kotlinx.coroutines.launch
 class CarSim : BroadcastReceiver() {
     override fun onReceive(ctx: Context, i: Intent) {
         val x = i.getFloatExtra("x", 0f)
@@ -26,6 +27,9 @@ class CarSim : BroadcastReceiver() {
             "drag" -> SystemClock.uptimeMillis().let { t -> val x2 = i.getFloatExtra("x2", x); val y2 = i.getFloatExtra("y2", y); engine?.injectTouch(x, y, MotionEvent.ACTION_DOWN, t, t); (1..7).forEach { k -> engine?.injectTouch(x + (x2 - x) * k / 7f, y + (y2 - y) * k / 7f, MotionEvent.ACTION_MOVE, t, t + k * 27L) }; engine?.injectTouch(x2, y2, MotionEvent.ACTION_UP, t, t + 217) }
             "shot" -> shot(File(ctx.getExternalFilesDir(null), i.getStringExtra("name") ?: "carsim.png"))
             "tree" -> tree(File(ctx.getExternalFilesDir(null), "tree.txt"))
+            "key" -> engine?.dispatchKey(i.getIntExtra("code", 0), i.getBooleanExtra("down", true))
+            "layout" -> kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) { (ctx.applicationContext as com.amni.drive.AmniDriveApp).themeStore.setTileLayout(com.amni.drive.ui.TileLayout.valueOf(i.getStringExtra("name") ?: "MAP_FOCUS")) }
+            "fontscale" -> kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) { (ctx.applicationContext as com.amni.drive.AmniDriveApp).themeStore.setFontScale(i.getFloatExtra("scale", 1f)) }
             "stop" -> { engine?.stop(); engine = null; reader?.close(); reader = null }
         }
         Log.i("Amni.CarSim", "${i.getStringExtra("cmd")} $x,$y")

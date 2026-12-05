@@ -94,3 +94,15 @@ Exported function `he_drive_web_app_id_for_pkg` takes `pkg_ptr` as an unsigned i
 Exported function `he_drive_clean_chrome_ua` takes `in_ptr` as an unsigned integer address, `in_len` as a 32-bit integer, `out_ptr` as an unsigned integer address, and `out_cap` as a 32-bit integer, calls `nav_engine::clean_chrome_ua` on `ffi::bytes`, writes up to `out_cap` bytes via `ffi::write`, and returns written byte count.
 Exported function `he_drive_settings_query_match` takes `q_ptr` as an unsigned integer address, `q_len` as a 32-bit integer, `hay_ptr` as an unsigned integer address, and `hay_len` as a 32-bit integer, returning `nav_engine::settings_query_match` on `ffi::bytes` slices.
 Function `main` does nothing.
+
+```amni
+export fn he_drive_media_pick(chosen i32, count i32, playing_mask i32) i32 {
+	media_pick(chosen, count, playing_mask)
+}
+export fn he_drive_media_resolve(action i32, playing i32) i32 {
+	media_resolve(action, playing)
+}
+export fn he_drive_disconnect_pause(kind i32, major_class i32) i32 {
+	disconnect_pause(kind, major_class)
+}
+```

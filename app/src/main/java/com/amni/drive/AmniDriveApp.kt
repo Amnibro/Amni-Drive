@@ -50,6 +50,7 @@ class AmniDriveApp : Application() {
         tileStore = TileStore(this)
         CarEngine.init(this)
         CarSession.app = this
+        com.amni.drive.media.CarDisconnectPause.install(this)
         PhoneAudioMute.init(this)
         CarMirror.setup(this)
         CarEngine.ensure(this)

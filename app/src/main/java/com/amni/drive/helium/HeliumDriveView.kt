@@ -592,7 +592,7 @@ class HeliumDriveView(
                 val launch = context.packageManager.getLaunchIntentForPackage(entry.packageName)
                 if (!carMode && launch != null && RealApps.openOnPhone(context, launch)) return
                 refreshTileStatus()
-                if (!carMode) Toast.makeText(context, "${entry.label} needs car app engine", Toast.LENGTH_SHORT).show()
+                if (!carMode) Toast.makeText(context, "${entry.label} needs one-time setup in Settings", Toast.LENGTH_SHORT).show()
             }
         }
         dirty = true

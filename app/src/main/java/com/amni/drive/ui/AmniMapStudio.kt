@@ -39,8 +39,8 @@ object PermissionGuide {
         add(Item(Id.MIC, "M", "Microphone", "Voice destination and song search from the car screen.", true))
         add(Item(Id.OVERLAY, "O", "Display over other apps", "Lets Amni-Drive come up on its own when you plug in with the phone locked.", false))
         add(Item(Id.MEDIA_ACCESS, "A", "Media & notification access", "Reads and controls what Spotify, YouTube Music and others are playing.", false))
-        add(Item(Id.ENGINE, "E", "Real apps on the car screen", "Needs the car app engine so Spotify and other installed apps run as real apps.", true))
-        add(Item(Id.ACCESSIBILITY, "T", "Touch for shared screen", "Only used if you choose screen sharing instead of the engine.", true))
+        add(Item(Id.ENGINE, "E", "Real apps on the car screen", "One-time setup so Spotify and other installed apps open inside the car windows.", true))
+        add(Item(Id.ACCESSIBILITY, "T", "Touch for shared screen", "Only used if you choose screen sharing instead of real apps.", true))
         add(Item(Id.INSTALL, "U", "Install updates", "Lets Amni-Drive install signed updates and Amni companion apps.", true))
         add(Item(Id.BATTERY, "P", "Keep running in background", "Stops battery saver from killing the car link mid-drive.", true))
     }

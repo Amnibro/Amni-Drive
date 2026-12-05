@@ -30,6 +30,9 @@ extern int32_t he_drive_ui_render_inset(uint64_t out_ptr, int32_t w, int32_t h, 
 extern int32_t he_drive_ui_set_art(uint64_t ptr, int32_t w, int32_t h);
 extern int32_t he_drive_media_key_action(int32_t keycode);
 extern int32_t he_drive_auto_play_decide(int32_t enabled, int32_t has_pkg, int32_t playing, int32_t since_s);
+extern int32_t he_drive_media_pick(int32_t chosen, int32_t count, int32_t playing_mask);
+extern int32_t he_drive_media_resolve(int32_t action, int32_t playing);
+extern int32_t he_drive_disconnect_pause(int32_t kind, int32_t major_class);
 extern int32_t he_drive_ui_poll_action(void);
 extern int32_t he_drive_ui_get_pref(int32_t slot);
 extern int32_t he_drive_ui_set_prefs(int32_t preset_idx, int32_t layout_id, int32_t dock_mode);
@@ -725,4 +728,16 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeMediaKeyActio
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAutoPlayDecide(JNIEnv *env, jclass cls, jint enabled, jint hasPkg, jint playing, jint sinceS) {
     (void)env; (void)cls;
     return he_drive_auto_play_decide(enabled, hasPkg, playing, sinceS);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeMediaPick(JNIEnv *env, jclass cls, jint chosen, jint count, jint playingMask) {
+    (void)env; (void)cls;
+    return he_drive_media_pick(chosen, count, playingMask);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeMediaResolve(JNIEnv *env, jclass cls, jint action, jint playing) {
+    (void)env; (void)cls;
+    return he_drive_media_resolve(action, playing);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeDisconnectPause(JNIEnv *env, jclass cls, jint kind, jint majorClass) {
+    (void)env; (void)cls;
+    return he_drive_disconnect_pause(kind, majorClass);
 }

@@ -472,8 +472,51 @@ fn draw_album_art(c Canvas&, cx f32, cy f32, r f32, shade f32) bool {
 	}
 	true
 }
+fn draw_media_compact(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale, k f32, app const byte[:], title const byte[:], artist const byte[:], progress_permille i32) {
+	let cx f32 = sr.x + sr.w * 0.5;
+	let acc = shade_color(pal.acc, shade);
+	let ink = shade_color(pal.ink, shade);
+	let soft = shade_color(pal.soft, shade);
+	let face = shade_color(pal.panel2, shade);
+	let album const byte[:] = MEDIA_X.album[..];
+	let app_line const byte[:] = if app.len > 0 { app } else { "NOTHING PLAYING" };
+	let title_line const byte[:] = if title.len > 0 { title } else { "Nothing playing" };
+	var sub byte[>..] = [];
+	if title.len == 0 && artist.len == 0 { sub.append("Start music in any app"); } else { sub.append(artist); }
+	if album.len > 0 && title.len > 0 {
+		var full byte[>..] = [];
+		full.append(artist);
+		if artist.len > 0 { full.append(" - "); }
+		full.append(album);
+		if measure_ttf(full[..], ts.meta_px) <= sr.w { sub.clear(); sub.append(full[..]); }
+	}
+	let ah f32 = ts.meta_px * 1.25;
+	let th f32 = ts.title_px * 1.25;
+	let avail f32 = sr.h * 0.66;
+	let show_app = avail >= ah * 2.0 + th;
+	let total f32 = th + ah + (if show_app { ah } else { 0.0 });
+	var y f32 = sr.y + max((avail - total) * 0.5, 0.0);
+	if show_app {
+		draw_label(c, app_line, cx, y + ah * 0.5, sr.w, ts.meta_px, acc);
+		y += ah;
+	}
+	draw_label(c, title_line, cx, y + th * 0.5, sr.w, ts.title_px, ink);
+	y += th;
+	draw_label(c, sub[..], cx, y + ah * 0.5, sr.w, ts.meta_px, soft);
+	let bw f32 = min(sr.w * 0.6, 280.0 * k);
+	let bar_y f32 = sr.y + sr.h * 0.675;
+	fill_round_rect(c, cx - bw * 0.5, bar_y, bw, 3.0 * k, 1.5 * k, face, face, 0.0);
+	if progress_permille >= 0 {
+		let frac f32 = (clamp(progress_permille, 0, 1000) as f32) / 1000.0;
+		fill_round_rect(c, cx - bw * 0.5, bar_y, bw * frac, 3.0 * k, 1.5 * k, acc, acc, 0.0);
+	}
+}
 fn draw_media_content(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale, app const byte[:], title const byte[:], artist const byte[:], playing bool, progress_permille i32) {
 	let k f32 = ts.button_px / 18.0;
+	if sr.h < ts.title_px * 1.5 + ts.meta_px * 3.0 + 96.0 * k {
+		draw_media_compact(c, sr, pal, shade, ts, k, app, title, artist, progress_permille);
+		return;
+	}
 	let cx f32 = sr.x + sr.w * 0.5;
 	let acc = shade_color(pal.acc, shade);
 	let ink = shade_color(pal.ink, shade);

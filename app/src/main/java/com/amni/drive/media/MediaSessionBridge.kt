@@ -213,10 +213,6 @@ object MediaSessionBridge {
     fun next(pkg: String? = null): Boolean = findController(pkg)?.let { it.transportControls.skipToNext(); true } ?: false
     fun prev(pkg: String? = null): Boolean = findController(pkg)?.let { it.transportControls.skipToPrevious(); true } ?: false
     fun play(): Boolean = controller?.let { it.transportControls.play(); true } ?: false
-    fun mediaKey(ctx: Context, keyCode: Int, down: Boolean): Boolean {
-        if (HeliumCore.mediaKeyAction(keyCode) == 0) return false
-        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
-        val t = SystemClock.uptimeMillis()
-        return runCatching { am.dispatchMediaKeyEvent(KeyEvent(t, t, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, keyCode, 0)); true }.getOrDefault(false)
-    }
+    fun controllers(): List<MediaController> = activeControllers
+    fun mediaKey(ctx: Context, keyCode: Int, down: Boolean): Boolean = CarMediaControl.onKey(ctx, keyCode, down)
 }

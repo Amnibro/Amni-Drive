@@ -249,8 +249,8 @@ object HeliumSettings {
         r.c("Sign in on phone (DRM shared cookies)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> WebAppEntry.CATALOG[i].let { WebLoginActivity.open(ctx, it.url, it.label) } }
         val st = CarEngine.step.value
         val on = st == CarEngine.Step.RUNNING
-        r.h("Car app engine")
-        r.b("Embedded apps engine", (if (on) "ON. " else "OFF. ") + st.hint, st.button) { CarEngine.turnOn(ctx) }
+        r.h("Apps on the car screen")
+        r.b("Open apps inside car windows", (if (on) "ON. " else "OFF. ") + st.hint, st.button) { CarEngine.turnOn(ctx) }
         if (!on) r.n("From a computer you can also run: ${ShellAngel.COMMAND}")
         r.h("Default media app")
         val curMedia = DashChoices.mediaPkg(ctx)

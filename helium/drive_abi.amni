@@ -471,3 +471,12 @@ export fn he_drive_settings_query_match(q_ptr uint, q_len i32, hay_ptr uint, hay
 }
 fn main() {
 }
+export fn he_drive_media_pick(chosen i32, count i32, playing_mask i32) i32 {
+	media_pick(chosen, count, playing_mask)
+}
+export fn he_drive_media_resolve(action i32, playing i32) i32 {
+	media_resolve(action, playing)
+}
+export fn he_drive_disconnect_pause(kind i32, major_class i32) i32 {
+	disconnect_pause(kind, major_class)
+}

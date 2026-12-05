@@ -82,6 +82,9 @@ object HeliumCore {
     @JvmStatic private external fun nativeUiSetArt(buf: ByteBuffer?, w: Int, h: Int): Int
     @JvmStatic private external fun nativeMediaKeyAction(keycode: Int): Int
     @JvmStatic private external fun nativeAutoPlayDecide(enabled: Int, hasPkg: Int, playing: Int, sinceS: Int): Int
+    @JvmStatic private external fun nativeMediaPick(chosen: Int, count: Int, playingMask: Int): Int
+    @JvmStatic private external fun nativeMediaResolve(action: Int, playing: Int): Int
+    @JvmStatic private external fun nativeDisconnectPause(kind: Int, majorClass: Int): Int
     @JvmStatic private external fun nativeAutoMuteAction(connected: Int, speakers: Int, btA2dp: Int, enabled: Int, curVol: Int, savedVol: Int): Int
     @JvmStatic private external fun nativeUiSetFontScale(scale: Float): Int
     @JvmStatic private external fun nativeAaFrameEncode(channel: Int, flags: Int, payload: ByteArray): ByteArray?
@@ -285,6 +288,9 @@ object HeliumCore {
         if (!available || (buf != null && !buf.isDirect)) 0 else runCatching { nativeUiSetArt(buf, w, h) }.getOrDefault(0)
     }
     fun mediaKeyAction(keycode: Int): Int = if (!available) 0 else runCatching { nativeMediaKeyAction(keycode) }.getOrDefault(0)
+    fun mediaPick(chosen: Int, count: Int, playingMask: Int): Int = if (!available) -1 else runCatching { nativeMediaPick(chosen, count, playingMask) }.getOrDefault(-1)
+    fun mediaResolve(action: Int, playing: Boolean): Int = if (!available) 0 else runCatching { nativeMediaResolve(action, if (playing) 1 else 0) }.getOrDefault(0)
+    fun disconnectPause(kind: Int, majorClass: Int): Boolean = if (!available) false else runCatching { nativeDisconnectPause(kind, majorClass) != 0 }.getOrDefault(false)
     fun autoPlayDecide(enabled: Boolean, hasPkg: Boolean, playing: Boolean, sinceS: Int): Int =
         if (!available) 0 else runCatching { nativeAutoPlayDecide(if (enabled) 1 else 0, if (hasPkg) 1 else 0, if (playing) 1 else 0, sinceS) }.getOrDefault(0)
     fun carDpi(w: Int, h: Int, wMargin: Int = 0, hMargin: Int = 0): Int? =

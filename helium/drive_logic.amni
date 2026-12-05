@@ -371,3 +371,23 @@ fn main() {
 	chk(auto_mute_action(0, 1, 0, 1, 0, 10) == 2);
 	if ok { print("drive_logic gold+helium ok"); } else { print("drive_logic FAILED"); }
 }
+fn media_pick(chosen i32, count i32, playing_mask i32) i32 {
+	if count <= 0 { return -1; }
+	if chosen >= 0 && chosen < count && (playing_mask == 0 || ((playing_mask >> chosen) & 1) != 0) { return chosen; }
+	for i in count {
+		if ((playing_mask >> i) & 1) != 0 { return i; }
+	}
+	0
+}
+fn media_resolve(action i32, playing i32) i32 {
+	if action == 1 { if playing != 0 { 3 } else { 2 } } else { action }
+}
+fn disconnect_pause(kind i32, major_class i32) i32 {
+	match kind {
+		1 => 1,
+		2 => 1,
+		3 => if major_class == 1024 { 1 } else { 0 },
+		4 => 1,
+		_ => 0,
+	}
+}

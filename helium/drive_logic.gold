@@ -52,3 +52,26 @@ Function `auto_mute_action` takes `connected`, `speakers`, `bt_a2dp`, `enabled`,
 Function `media_key_action` takes an Android `keycode` as a 32-bit integer and returns the media transport action: 1 toggle play or pause (79 headset hook, 85 play-pause), 2 play (126), 3 pause (127), 4 next (87), 5 previous (88), 7 stop (86), 8 fast forward (90), 9 rewind (89), else 0 for a non-media key.
 Function `auto_play_decide` takes `enabled`, `has_pkg`, `playing`, and `since_s` (seconds since the last auto-play attempt, negative when never) as 32-bit integers and returns 0 (do nothing) when `enabled` is 0, `playing` is nonzero, or `since_s` is from 0 to 76; otherwise returns 1 (wake and play the preferred music app) when `has_pkg` is nonzero, else 2 (resume the last media session with a play key).
 Function `main` exercises every function in `drive_logic` with concrete assertions (`norm_deg` of -10.0 equals 350.0, `angle_delta` from 350.0 to 10.0 equals 20.0, `cardinal_idx` of 90.0 equals 2 and of 359.0 equals 0, `map_embed_overlaps` of 800 by 480 at 240 equals 1, `phone_tile_dpi` of 1080 by 2000 equals 420, `map_pane_state` for all 5 states, `real_app_mode` for all 4 modes, `narration_route` and `narration_verdict` cases, `auto_launch_allows` and `is_car_accessory` of `"Android"` and `"Android Auto"` equals 1, `motion_step` parked, moving, idling, and unknown, `classify_app` of `"com.spotify.music"` with -1 equals 4 and of `"com.netflix.mediaclient"` with -1 equals 0, `tile_x_to_lon` of `lon_to_tile_x` of -84.388 at zoom 12 round-trips within 0.0001, `turn_stage` of 50.0 equals 2, `turn_arrow_id` of `"arrive"` and `""` equals 0, `point_to_seg_dist_m` of 0.0, 10.0, 20.0, 10.0 is within 0.001 of 10.0, `sanitize_name` of `"  Anthony\t\n  Bro  "` with max 24 equals `"Anthony Bro"`, `dial_wrap` of 3.0 and 4 equals -1.0, `media_progress_permille` of 30000, 100000, 5000, 1.0, 1 equals 350, `auto_night_mode` for manual returns -1, car night returns 1, sensor at 10.0 lux from light returns 1, sensor at 50.0 lux stays in current mode, sensor at 100.0 lux from dark returns 0, `car_dpi` of 1920, 1080, 0, 360 equals 278, `auto_mute_action` returns 1 on USB audio connect with volume 10 and saved -1, 0 while already muted, and 2 on disconnect, `media_key_action` of 85, 126, 127, 87, 88 equals 1, 2, 3, 4, 5 and of 66 equals 0, `auto_play_decide` of 1, 1, 0, -1 equals 1, of 1, 0, 0, -1 equals 2, of 1, 1, 1, -1 equals 0, of 0, 1, 0, -1 equals 0, of 1, 1, 0, 30 equals 0, and of 1, 1, 0, 77 equals 1) and prints `"drive_logic gold+helium ok"` on pass or `"drive_logic FAILED"` on failure.
+
+```amni
+fn media_pick(chosen i32, count i32, playing_mask i32) i32 {
+	if count <= 0 { return -1; }
+	if chosen >= 0 && chosen < count && (playing_mask == 0 || ((playing_mask >> chosen) & 1) != 0) { return chosen; }
+	for i in count {
+		if ((playing_mask >> i) & 1) != 0 { return i; }
+	}
+	0
+}
+fn media_resolve(action i32, playing i32) i32 {
+	if action == 1 { if playing != 0 { 3 } else { 2 } } else { action }
+}
+fn disconnect_pause(kind i32, major_class i32) i32 {
+	match kind {
+		1 => 1,
+		2 => 1,
+		3 => if major_class == 1024 { 1 } else { 0 },
+		4 => 1,
+		_ => 0,
+	}
+}
+```
