@@ -515,22 +515,25 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 	let s f32 = ui_dp(c.w, c.h);
 	let top_i i32 = UI.inset_top;
 	let bot_i i32 = UI.inset_bottom;
-	let safe_h i32 = max(c.h - top_i - bot_i, 200);
 	let swap_on = UI.swap_map_media != 0;
 	let focus_on = UI.focus_mode != 0;
+	let ota_on = UI.ota_avail != 0 && !focus_on;
+	let band i32 = if ota_on { round((56.0 * s) as real) as i32 } else { 0 };
+	let cock_y i32 = top_i + band;
+	let safe_h i32 = max(c.h - cock_y - bot_i, 200);
 	let hc_on = UI.high_contrast != 0;
 	let map_live = (UI.embed_flags & 1) != 0;
 	let media_live = (UI.embed_flags & 2) != 0;
 	var key byte[>..] = [];
 	current_preset_key(key);
 	let shot = draw_cockpit_full(c.w, safe_h, key[..], UI.layout_id, UI.dock_mode, UI.speed_mph, UI.temp_f, 0, UI.roll_deg, (UI.live_flags & 2) != 0, (UI.live_flags & 1) != 0, UI.playing != 0, UI.progress_permille, UI.bearing_deg, UI.time_txt[..], UI.media_app[..], UI.media_title[..], UI.media_artist[..], UI.nav_line[..], UI.map_hint[..], swap_on, focus_on, hc_on, map_live, media_live, UI.dock_mask, UI.custom_acc);
-	copy_canvas_at(c, shot, 0, top_i);
+	copy_canvas_at(c, shot, 0, cock_y);
 	let dp f32 = cockpit_dp(c.w, safe_h);
 	let lw f32 = c.w as f32 / dp;
 	let lh f32 = safe_h as f32 / dp;
 	let ts0 = car_type_scale(lw, lh, 1.0);
 	let plan = compute_cockpit_ex(lw, lh, ts0.min_hit_px, ts0.gutter_px, ts0.pad_px, UI.layout_id, UI.dock_mode, swap_on, focus_on, UI.dock_mask);
-	let oy f32 = top_i as f32;
+	let oy f32 = cock_y as f32;
 	for b in plan.buttons {
 		let hk i32 = match b.id {
 			1 => 21,
@@ -608,10 +611,10 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 	if focus_on {
 		draw_pill_btn(c, 14.0 * s, top_i as f32 + 12.0 * s, 78.0 * s, 38.0 * s, "DOCK", false, pal, 36, 0);
 	}
-	if UI.ota_avail != 0 && !focus_on {
+	if ota_on {
 		let ow f32 = min(350.0 * s, c.w as f32 - 24.0 * s);
 		let ox f32 = (c.w as f32 - ow) * 0.5;
-		let uy f32 = oy + 8.0 * s;
+		let uy f32 = top_i as f32 + 8.0 * s;
 		fill_round_rect(c, ox, uy, ow, 40.0 * s, 20.0 * s, pal.gold, pal.gold, 1.0);
 		let ink u32 = if pal.light { 0xFFFFFFFF } else { 0xFF06090F };
 		draw_ui_label(c, "UPDATE READY - TAP TO INSTALL", ox + ow * 0.5, uy + 20.0 * s, 15.0 * s, ow - 20.0 * s, ink, true);

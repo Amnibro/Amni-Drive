@@ -410,7 +410,7 @@ class HeliumDriveView(
         val wirelessOn = WirelessAaService.state.value.running
         val ota = OtaUpdater.state.value
         val tf = tempF
-        HeliumCore.uiSetTelemetry(mph, tf ?: 0, btOn, np?.playing == true, mapOk, wirelessOn, ota.hasActionableBanner)
+        HeliumCore.uiSetTelemetry(mph, tf ?: 0, btOn, np?.playing == true, mapOk, wirelessOn, com.amni.drive.update.OtaBannerHook.actionable(ota.hasActionableBanner))
         HeliumCore.uiSetLive(MediaSessionBridge.progressPermille(), heading?.roundToInt() ?: -1, tf != null, speedKnown)
         HeliumCore.uiSetText(0, timeFmt.format(Date()))
         HeliumCore.uiSetText(1, np?.title?.takeIf { it.isNotBlank() } ?: "")

@@ -30,6 +30,7 @@ class CarSim : BroadcastReceiver() {
             "key" -> engine?.dispatchKey(i.getIntExtra("code", 0), i.getBooleanExtra("down", true))
             "layout" -> kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) { (ctx.applicationContext as com.amni.drive.AmniDriveApp).themeStore.setTileLayout(com.amni.drive.ui.TileLayout.valueOf(i.getStringExtra("name") ?: "MAP_FOCUS")) }
             "fontscale" -> kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) { (ctx.applicationContext as com.amni.drive.AmniDriveApp).themeStore.setFontScale(i.getFloatExtra("scale", 1f)) }
+            "ota" -> com.amni.drive.update.OtaBannerHook.forceAvailable = i.getBooleanExtra("on", true)
             "stop" -> { engine?.stop(); engine = null; reader?.close(); reader = null }
         }
         Log.i("Amni.CarSim", "${i.getStringExtra("cmd")} $x,$y")
