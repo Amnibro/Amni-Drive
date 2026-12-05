@@ -99,6 +99,8 @@ extern int32_t he_drive_is_drm_streaming_pkg(uint64_t pkg_ptr, int32_t pkg_len);
 extern int32_t he_drive_web_app_id_for_pkg(uint64_t pkg_ptr, int32_t pkg_len);
 extern int32_t he_drive_clean_chrome_ua(uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
 extern int32_t he_drive_settings_query_match(uint64_t q_ptr, int32_t q_len, uint64_t hay_ptr, int32_t hay_len);
+extern int32_t he_drive_ui_select(int32_t slot);
+extern int32_t he_drive_ui_open_tutorial(void);
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeGate(JNIEnv *env, jclass cls, jint ds, jint on, jint pass, jint cat) {
     (void)env; (void)cls;
     return he_drive_gate(ds, on, pass, cat);
@@ -740,4 +742,12 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeMediaResolve(
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeDisconnectPause(JNIEnv *env, jclass cls, jint kind, jint majorClass) {
     (void)env; (void)cls;
     return he_drive_disconnect_pause(kind, majorClass);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiSelect(JNIEnv *env, jclass cls, jint slot) {
+    (void)env; (void)cls;
+    return he_drive_ui_select(slot);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiOpenTutorial(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return he_drive_ui_open_tutorial();
 }

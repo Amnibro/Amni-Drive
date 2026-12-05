@@ -26,7 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 class TileStore(context: Context) {
-    private val mem = LruCache<String, Bitmap>(48)
+    private val mem = LruCache<String, Bitmap>(255)
     private val dir = File(context.cacheDir, "tiles").apply { mkdirs() }
     suspend fun prefetch(basemap: Int, lat: Double, lon: Double, onProgress: (Int, Int) -> Unit) = withContext(Dispatchers.IO) {
         val plan = mutableListOf<Triple<Int, Int, Int>>()
@@ -62,6 +62,7 @@ class TileStore(context: Context) {
 data class MapCamera(val lat: Double, val lon: Double, val zoom: Double = 15.0, val northUp: Boolean = false, val tilt: Boolean = true)
 data class RoutePoint(val lat: Double, val lon: Double)
 class HeliumMapView(context: Context, private val tileStore: TileStore) : View(context) {
+    var passThroughHit: ((Float, Float) -> Boolean)? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val darkFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
         -0.88f, 0f, 0f, 0f, 232f,
@@ -76,7 +77,7 @@ class HeliumMapView(context: Context, private val tileStore: TileStore) : View(c
     private val puckRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f; color = 0xFFFFFFFF.toInt() }
     private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0xCC10141B.toInt() }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 30f; isFakeBoldText = true; textAlign = Paint.Align.CENTER }
-    private val cache = HashMap<String, Bitmap>()
+    private val cache = LruCache<String, Bitmap>(255)
     private val inflight = HashSet<String>()
     private var centerLat = 33.7490
     private var centerLon = -84.3880
@@ -95,7 +96,7 @@ class HeliumMapView(context: Context, private val tileStore: TileStore) : View(c
     private val btnCenter = RectF()
     fun setBasemap(mode: Int, isLight: Boolean) {
         val eff = when (mode) { 1 -> 1; 2 -> 2; 0 -> 0; else -> if (isLight) 1 else 0 }
-        if (eff != basemap) { basemap = eff; cache.clear(); inflight.clear(); invalidate() }
+        if (eff != basemap) { basemap = eff; cache.evictAll(); inflight.clear(); invalidate() }
     }
     fun setAccent(argb: Int) { routePaint.color = argb; puckFill.color = argb; invalidate() }
     fun setLocation(loc: Location?) {
@@ -107,7 +108,7 @@ class HeliumMapView(context: Context, private val tileStore: TileStore) : View(c
         invalidate()
     }
     fun setRoute(pts: List<RoutePoint>) { routePts = pts; invalidate() }
-    fun destroy() { scope.cancel(); cache.clear(); inflight.clear() }
+    fun destroy() { scope.cancel(); cache.evictAll(); inflight.clear() }
     override fun onDraw(canvas: Canvas) {
         val w = width
         val h = height
@@ -130,7 +131,7 @@ class HeliumMapView(context: Context, private val tileStore: TileStore) : View(c
             val wx = ((tx % maxT) + maxT) % maxT
             for (ty in minTy..maxTy) {
                 val key = "${basemap}_${zoom}_${wx}_$ty"
-                val bmp = cache[key]
+                val bmp = cache.get(key)
                 val left = (w * 0.5 + (tx - cxTile) * tilePx).toFloat()
                 val top = (h * 0.5 + (ty - cyTile) * tilePx).toFloat()
                 if (bmp != null && !bmp.isRecycled) canvas.drawBitmap(bmp, null, RectF(left, top, left + tilePx, top + tilePx), tilePaint)
@@ -138,7 +139,7 @@ class HeliumMapView(context: Context, private val tileStore: TileStore) : View(c
                     scope.launch {
                         val loaded = tileStore.tile(basemap, zoom, wx, ty)
                         inflight.remove(key)
-                        if (loaded != null) { if (cache.size > 48) cache.clear(); cache[key] = loaded; invalidate() }
+                        if (loaded != null) { cache.put(key, loaded); invalidate() }
                     }
                 }
             }
@@ -181,7 +182,13 @@ class HeliumMapView(context: Context, private val tileStore: TileStore) : View(c
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { lastX = event.x; lastY = event.y; dragging = false; return true }
+            MotionEvent.ACTION_DOWN -> {
+                if (!btnZoomIn.contains(event.x, event.y) && !btnZoomOut.contains(event.x, event.y) && !btnCenter.contains(event.x, event.y) && passThroughHit?.invoke(left + event.x, top + event.y) == true) return false
+                lastX = event.x
+                lastY = event.y
+                dragging = false
+                return true
+            }
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.x - lastX
                 val dy = event.y - lastY

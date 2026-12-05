@@ -114,6 +114,12 @@ object HeliumCore {
     @JvmStatic private external fun nativeWebAppIdForPkg(pkg: ByteArray): Int
     @JvmStatic private external fun nativeCleanChromeUa(raw: ByteArray): ByteArray?
     @JvmStatic private external fun nativeSettingsQueryMatch(query: ByteArray, hay: ByteArray): Int
+    @JvmStatic private external fun nativeUiSelect(slot: Int): Int
+    @JvmStatic private external fun nativeUiOpenTutorial(): Int
+    fun <T> withUiSlot(uiSlot: Int, block: () -> T): T = synchronized(renderLock) {
+        if (available) runCatching { nativeUiSelect(uiSlot) }
+        block()
+    }
     private fun readFontBytes(ctx: Context, font: AppFont): ByteArray? = runCatching {
         when {
             font.assetPath != null -> ctx.assets.open(font.assetPath).use { it.readBytes() }
@@ -181,46 +187,54 @@ object HeliumCore {
         if (kotlin.math.abs(target - ang) < 0.08f && kotlin.math.abs(vel) < 0.4f) { ang = target; vel = 0f }
         return DrumStepResult(ang, vel, ((Math.round(ang / 46f) % 4) + 4) % 4)
     }
-    fun uiInit(ctx: Context, presetIdx: Int, layoutId: Int, dockMode: Int, onboarded: Boolean): Int = synchronized(renderLock) {
-        if (!available) return@synchronized 0
+    fun uiSelect(uiSlot: Int): Int = synchronized(renderLock) {
+        if (!available) 0 else runCatching { nativeUiSelect(uiSlot) }.getOrDefault(0)
+    }
+    fun uiInitHeadless(presetIdx: Int, layoutId: Int, dockMode: Int, onboarded: Boolean, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
+        if (!available) 0 else runCatching { nativeUiInit(presetIdx, layoutId, dockMode, if (onboarded) 1 else 0) }.getOrDefault(0)
+    }
+    fun uiInit(ctx: Context, presetIdx: Int, layoutId: Int, dockMode: Int, onboarded: Boolean, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
+        if (!available) return@withUiSlot 0
         if (loadedFontId < 0) ensureFontLoaded(ctx)
         runCatching { nativeUiInit(presetIdx, layoutId, dockMode, if (onboarded) 1 else 0) }.getOrDefault(0)
     }
-    fun uiSetInsets(top: Int, bottom: Int): Int = synchronized(renderLock) {
+    fun uiSetInsets(top: Int, bottom: Int, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         if (!available) 0 else runCatching { nativeUiSetInsets(top, bottom) }.getOrDefault(0)
     }
-    fun uiSetTelemetry(speedMph: Int, tempF: Int, btOn: Boolean, playing: Boolean, mapOk: Boolean, wirelessOn: Boolean, otaAvail: Boolean): Int = synchronized(renderLock) {
-        if (!available) 0 else runCatching { nativeUiSetTelemetry(speedMph, tempF, if (btOn) 1 else 0, if (playing) 1 else 0, if (mapOk) 1 else 0, if (wirelessOn) 1 else 0, if (otaAvail) 1 else 0) }.getOrDefault(0)
+    fun uiSetTelemetry(speedMph: Int, tempF: Int, btOn: Boolean, playing: Boolean, mapOk: Boolean, wirelessOn: Boolean, otaAvail: Boolean, uiSlot: Int = 0): Int =
+        uiSetTelemetryState(speedMph, tempF, btOn, playing, mapOk, wirelessOn, if (otaAvail) 1 else 0, uiSlot)
+    fun uiSetTelemetryState(speedMph: Int, tempF: Int, btOn: Boolean, playing: Boolean, mapOk: Boolean, wirelessOn: Boolean, otaState: Int, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
+        if (!available) 0 else runCatching { nativeUiSetTelemetry(speedMph, tempF, if (btOn) 1 else 0, if (playing) 1 else 0, if (mapOk) 1 else 0, if (wirelessOn) 1 else 0, otaState) }.getOrDefault(0)
     }
-    fun uiSetLive(progressPermille: Int, bearingDeg: Int, tempKnown: Boolean, speedKnown: Boolean): Int = synchronized(renderLock) {
+    fun uiSetLive(progressPermille: Int, bearingDeg: Int, tempKnown: Boolean, speedKnown: Boolean, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         if (!available) 0 else runCatching { nativeUiSetLive(progressPermille, bearingDeg, (if (tempKnown) 1 else 0) or (if (speedKnown) 2 else 0)) }.getOrDefault(0)
     }
     fun latin1(text: String): ByteArray {
         val clean = text.replace('\u2019', '\'').replace('\u2018', '\'').replace('\u201C', '"').replace('\u201D', '"').replace('\u2013', '-').replace('\u2014', '-').replace("\u2026", "...").replace('\u2022', '\u00B7')
         return ByteArray(clean.length) { i -> val c = clean[i]; if (c.code in 1..255) c.code.toByte() else '?'.code.toByte() }
     }
-    fun uiSetText(slot: Int, text: String): Int = synchronized(renderLock) {
+    fun uiSetText(slot: Int, text: String, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         if (!available) 0 else runCatching { nativeUiSetText(slot, latin1(text)) }.getOrDefault(0)
     }
-    fun uiTouch(action: Int, x: Float, y: Float, w: Float, h: Float): Int = synchronized(renderLock) {
+    fun uiTouch(action: Int, x: Float, y: Float, w: Float, h: Float, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         if (!available) 0 else runCatching { nativeUiTouch(action, x, y, w, h) }.getOrDefault(0)
     }
-    fun uiTick(dt: Float): Int = synchronized(renderLock) {
+    fun uiTick(dt: Float, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         PerfCounters.layoutRender.incrementAndGet()
         PerfCounters.maybeFlush()
         if (!available) 0 else runCatching { nativeUiTick(dt) }.getOrDefault(0)
     }
-    fun uiRender(outDirect: ByteBuffer, w: Int, h: Int): Int = synchronized(renderLock) {
+    fun uiRender(outDirect: ByteBuffer, w: Int, h: Int, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         PerfCounters.layoutRender.incrementAndGet()
         if (!available || !outDirect.isDirect) 0 else runCatching { nativeUiRender(outDirect, w, h) }.getOrDefault(0)
     }
-    fun uiPollAction(): Int = synchronized(renderLock) {
+    fun uiPollAction(uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         if (!available) 0 else runCatching { nativeUiPollAction() }.getOrDefault(0)
     }
-    fun uiSetPrefs(presetIdx: Int, layoutId: Int, dockMode: Int) {
-        synchronized(renderLock) { if (available) runCatching { nativeUiSetPrefs(presetIdx, layoutId, dockMode) } }
+    fun uiSetPrefs(presetIdx: Int, layoutId: Int, dockMode: Int, uiSlot: Int = 0) {
+        withUiSlot(uiSlot) { if (available) runCatching { nativeUiSetPrefs(presetIdx, layoutId, dockMode) } }
     }
-    fun uiGetPref(slot: Int): Int = synchronized(renderLock) {
+    fun uiGetPref(slot: Int, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         if (!available) 0 else runCatching { nativeUiGetPref(slot) }.getOrDefault(0)
     }
     fun normDeg(deg: Float): Float? = if (!available) null else runCatching { nativeNormDeg(deg) }.getOrNull()
@@ -272,19 +286,19 @@ object HeliumCore {
     fun dialWrap(d: Float, n: Int): Float? = if (!available) null else runCatching { nativeDialWrap(d, n) }.getOrNull()
     fun mediaProgressPermille(posMs: Long, durMs: Long, elapsedMs: Long, speed: Float, playing: Boolean): Int? =
         if (!available) null else runCatching { nativeMediaProgressPermille(posMs, durMs, elapsedMs, speed, if (playing) 1 else 0) }.getOrNull()
-    fun uiSetFlags(swap: Boolean, focus: Boolean, dockMask: Int, highContrast: Boolean, customAcc: Int, embedFlags: Int) {
+    fun uiSetFlags(swap: Boolean, focus: Boolean, dockMask: Int, highContrast: Boolean, customAcc: Int, embedFlags: Int, uiSlot: Int = 0) {
         if (!available) return
-        synchronized(renderLock) { runCatching { nativeUiSetFlags(if (swap) 1 else 0, if (focus) 1 else 0, dockMask, if (highContrast) 1 else 0, customAcc, embedFlags) } }
+        withUiSlot(uiSlot) { runCatching { nativeUiSetFlags(if (swap) 1 else 0, if (focus) 1 else 0, dockMask, if (highContrast) 1 else 0, customAcc, embedFlags) } }
     }
     fun cockpitValidEx(w: Float, h: Float, scale: Float, layoutId: Int, dockMode: Int, swap: Boolean, focus: Boolean, dockMask: Int): Int? =
         if (!available) null else runCatching { nativeCockpitValidEx(w, h, scale, layoutId, dockMode, if (swap) 1 else 0, if (focus) 1 else 0, dockMask) }.getOrNull()
     fun autoNightMode(source: Int, carNight: Boolean?, lux: Float?, curDark: Boolean): Int? =
         if (!available) null else runCatching { nativeAutoNightMode(source, if (carNight == true) 1 else 0, if (carNight != null) 1 else 0, if (lux != null) 1 else 0, if (curDark) 1 else 0, lux ?: 0f) }.getOrNull()
-    fun uiRenderInset(outDirect: ByteBuffer, w: Int, h: Int, top: Int, bottom: Int): Int = synchronized(renderLock) {
+    fun uiRenderInset(outDirect: ByteBuffer, w: Int, h: Int, top: Int, bottom: Int, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         PerfCounters.layoutRender.incrementAndGet()
         if (!available || !outDirect.isDirect) 0 else runCatching { nativeUiRenderInset(outDirect, w, h, top, bottom) }.getOrDefault(0)
     }
-    fun uiSetArt(buf: ByteBuffer?, w: Int, h: Int): Int = synchronized(renderLock) {
+    fun uiSetArt(buf: ByteBuffer?, w: Int, h: Int, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         if (!available || (buf != null && !buf.isDirect)) 0 else runCatching { nativeUiSetArt(buf, w, h) }.getOrDefault(0)
     }
     fun mediaKeyAction(keycode: Int): Int = if (!available) 0 else runCatching { nativeMediaKeyAction(keycode) }.getOrDefault(0)
@@ -297,17 +311,20 @@ object HeliumCore {
         if (!available) null else runCatching { nativeCarDpi(w, h, wMargin, hMargin) }.getOrNull()
     fun autoMuteAction(connected: Boolean, speakers: Boolean, btA2dp: Boolean, enabled: Boolean, curVol: Int, savedVol: Int): Int? =
         if (!available) null else runCatching { nativeAutoMuteAction(if (connected) 1 else 0, if (speakers) 1 else 0, if (btA2dp) 1 else 0, if (enabled) 1 else 0, curVol, savedVol) }.getOrNull()
-    fun uiSetFontScale(scale: Float) {
+    fun uiSetFontScale(scale: Float, uiSlot: Int = 0) {
         if (!available) return
-        synchronized(renderLock) { runCatching { nativeUiSetFontScale(scale.coerceIn(0.85f, 1.35f)) } }
+        withUiSlot(uiSlot) { runCatching { nativeUiSetFontScale(scale.coerceIn(0.85f, 1.35f)) } }
     }
-    fun uiOpenSettings(tab: Int): Int = synchronized(renderLock) {
+    fun uiOpenSettings(tab: Int, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         if (!available) 0 else runCatching { nativeUiOpenSettings(tab) }.getOrDefault(0)
     }
-    fun uiOpenTile(appIdx: Int): Int = synchronized(renderLock) {
+    fun uiOpenTile(appIdx: Int, uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
         if (!available) 0 else runCatching { nativeUiOpenTile(appIdx) }.getOrDefault(0)
     }
-    fun uiGetSearch(): String = synchronized(renderLock) {
+    fun uiOpenTutorial(uiSlot: Int = 0): Int = withUiSlot(uiSlot) {
+        if (!available) 0 else runCatching { nativeUiOpenTutorial() }.getOrDefault(0)
+    }
+    fun uiGetSearch(uiSlot: Int = 0): String = withUiSlot(uiSlot) {
         if (!available) "" else runCatching { nativeUiGetSearch()?.let { String(it, Charsets.UTF_8) } ?: "" }.getOrDefault("")
     }
     fun aaFrameEncode(channel: Int, flags: Int, payload: ByteArray): ByteArray? {

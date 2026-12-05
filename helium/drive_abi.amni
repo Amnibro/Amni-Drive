@@ -480,3 +480,9 @@ export fn he_drive_media_resolve(action i32, playing i32) i32 {
 export fn he_drive_disconnect_pause(kind i32, major_class i32) i32 {
 	disconnect_pause(kind, major_class)
 }
+export fn he_drive_ui_select(slot i32) i32 {
+	ui_select(slot)
+}
+export fn he_drive_ui_open_tutorial() i32 {
+	ui_open_tutorial()
+}

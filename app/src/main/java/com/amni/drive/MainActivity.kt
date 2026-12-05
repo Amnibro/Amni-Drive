@@ -47,6 +47,19 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(this, CrashReportActivity::class.java).putExtra(CrashReportActivity.EXTRA_PATH, crash.absolutePath).putExtra(CrashReportActivity.EXTRA_CRASH, true))
         }
     }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        when {
+            intent.getBooleanExtra(EXTRA_TUTORIAL, false) -> frame?.dash?.openTutorial()
+            intent.getBooleanExtra(EXTRA_OPEN_OTA, false) -> frame?.dash?.openAllSettingsTab(HeliumSettings.tabIndexFor("ABOUT"))
+            intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) -> frame?.dash?.openAllSettingsTab(HeliumSettings.tabIndexFor(intent.getStringExtra(EXTRA_TAB)))
+        }
+        if (intent.action == ACTION_OWN_STACK) {
+            AoaProbeService.claim(this)
+            ProjectionHostService.start(this)
+        }
+    }
     override fun onStart() {
         super.onStart()
         (application as AmniDriveApp).tracker.acquire(this)

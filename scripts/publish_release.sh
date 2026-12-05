@@ -62,6 +62,6 @@ if [ "${UPLOAD:-0}" = "1" ]; then
   if "$GH" release view "v${VER_NAME}" --repo Amnibro/Amni-Drive >/dev/null 2>&1; then
     "$GH" release upload "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --clobber
   else
-    "$GH" release create "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --title "Amni-Drive v${VER_NAME} (build ${VER_CODE})" --latest --notes "Amni-Drive v2.1.4 (build 129) + Amni-Map v3.0.1 (build 44). Steering-wheel play, pause, next and previous now go to the music app that is actually playing. Music pauses when the car or Bluetooth drops, with a 4-second wait so a quick reconnect does not pause it. Now-playing text is larger and follows the Look text-size setting. I also dropped the word engine from the settings."
+    "$GH" release create "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --title "Amni-Drive v${VER_NAME} (build ${VER_CODE})" --latest --notes "Amni-Drive v2.1.6 (build 131) + Amni-Map v3.0.1 (build 44). Fixed fallback map black-screen flickering, isolated Phone and Car native UI state so buttons never break or freeze across displays, removed the 4-second Car projection startup stall, and restored the interactive Tutorial button in portrait/landscape Settings Studio, SETUP/ABOUT tabs, and Settings Search."
   fi
 fi

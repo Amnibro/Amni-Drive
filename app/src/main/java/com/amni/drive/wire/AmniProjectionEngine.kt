@@ -138,9 +138,8 @@ class AmniProjectionEngine(
             val display = vd.display ?: throw IllegalStateException("no virtual display")
             onLog("VirtualDisplay id=${display.displayId} ${width}x$height@$fps dpi=$carDpi margins=${widthMargin}x${heightMargin}")
             val app = context.applicationContext as AmniDriveApp
-            val latch = CountDownLatch(1)
             var uiErr: Throwable? = null
-            mainHandler.post {
+            val buildPresentation = {
                 try {
                     val controller = DriveController(context, app.configStore)
                     val padX = (widthMargin / 2).coerceAtLeast(0)
@@ -162,9 +161,15 @@ class AmniProjectionEngine(
                 } catch (t: Throwable) {
                     uiErr = t
                     onLog("Presentation fail: ${t.message}")
-                } finally { latch.countDown() }
+                }
             }
-            latch.await(4, TimeUnit.SECONDS)
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                buildPresentation()
+            } else {
+                val latch = CountDownLatch(1)
+                mainHandler.post { try { buildPresentation() } finally { latch.countDown() } }
+                latch.await(4, TimeUnit.SECONDS)
+            }
             uiErr?.let { throw it }
             if (directSurface == null) {
                 drainThread = Thread({

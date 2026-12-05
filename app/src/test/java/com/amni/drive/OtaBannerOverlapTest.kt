@@ -38,7 +38,7 @@ class OtaBannerOverlapTest {
                     HeliumCore.uiSetFlags(false, false, 191, false, 0, 3)
                     HeliumCore.uiSetText(1, "Midnight City")
                     assertTrue(HeliumCore.uiRender(buf, w, h) == w * h * 4)
-                    val dir = java.io.File("/home/anmire/ai/tidus-fix1613/check215").also { it.mkdirs() }
+                    val dir = java.io.File("build/ota-check").also { it.mkdirs() }
                     if (dock == 1 && name in setOf("car", "phone", "square")) {
                         val shot = ByteArray(w * h * 4)
                         buf.rewind()

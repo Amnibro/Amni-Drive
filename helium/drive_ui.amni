@@ -83,6 +83,23 @@ struct DriveUiState {
 	hits HitZone[..512],
 }
 var UI = DriveUiState { layout_id: 11, dock_mode: 1, speed_mph: 0, temp_f: 0, progress_permille: -1, bearing_deg: -1, live_flags: 0, tile_app_idx: -1, dock_mask: 191, font_scale: 1.0, search_kbd: 1, dirty: true, .. };
+var UI_SLOTS DriveUiState[8] = [DriveUiState { layout_id: 11, dock_mode: 1, speed_mph: 0, temp_f: 0, progress_permille: -1, bearing_deg: -1, live_flags: 0, tile_app_idx: -1, dock_mask: 191, font_scale: 1.0, search_kbd: 1, dirty: true, .. }; 8];
+var UI_SLOT i32 = 0;
+fn ui_select(slot i32) i32 {
+	let idx i32 = clamp(slot, 0, 7);
+	if idx != UI_SLOT {
+		UI_SLOTS[UI_SLOT as int] = UI;
+		UI = UI_SLOTS[idx as int];
+		UI_SLOT = idx;
+	}
+	UI_SLOT
+}
+fn ui_open_tutorial() i32 {
+	UI.screen = 2;
+	UI.tutorial_step = 0;
+	UI.dirty = true;
+	1
+}
 fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
 	UI.preset_idx = preset_idx;
 	UI.layout_id = layout_id;
@@ -617,7 +634,8 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 		let uy f32 = top_i as f32 + 8.0 * s;
 		fill_round_rect(c, ox, uy, ow, 40.0 * s, 20.0 * s, pal.gold, pal.gold, 1.0);
 		let ink u32 = if pal.light { 0xFFFFFFFF } else { 0xFF06090F };
-		draw_ui_label(c, "UPDATE READY - TAP TO INSTALL", ox + ow * 0.5, uy + 20.0 * s, 15.0 * s, ow - 20.0 * s, ink, true);
+		let ota_label const byte[:] = if UI.ota_avail == 2 && UI.ota_txt.len > 0 { UI.ota_txt[..] } else { "UPDATE READY - TAP TO INSTALL" };
+		draw_ui_label(c, ota_label, ox + ow * 0.5, uy + 20.0 * s, 15.0 * s, ow - 20.0 * s, ink, true);
 		add_hit(ox, uy, ow, 40.0 * s, 28, 0);
 	}
 }
@@ -722,7 +740,7 @@ fn draw_live_preview_box(c Canvas&, pal Palette, ax f32, ay f32, aw f32, ah f32,
 		draw_pill_btn(c, ax, gy, bw, 36.0 * s, "SWAP SIDES", UI.swap_map_media != 0, pal, 35, 0);
 		draw_pill_btn(c, ax + bw + gap, gy, bw, 36.0 * s, "FOCUS MODE", UI.focus_mode != 0, pal, 36, 0);
 		draw_pill_btn(c, ax, gy + 36.0 * s + gap, bw, 36.0 * s, "CYCLE DOCK", false, pal, 14, (UI.dock_mode + 1) % 3);
-		draw_pill_btn(c, ax + bw + gap, gy + 36.0 * s + gap, bw, 36.0 * s, "SETUP GUIDE", false, pal, 10, 2);
+		draw_pill_btn(c, ax + bw + gap, gy + 36.0 * s + gap, bw, 36.0 * s, "TUTORIAL", false, pal, 17, 0);
 	}
 }
 fn draw_look_controls(c Canvas&, pal Palette, top f32, bottom f32) {
@@ -1184,10 +1202,19 @@ fn draw_settings_studio(c Canvas&, pal Palette) {
 	let kbd_h f32 = if UI.search_open != 0 && UI.search_kbd != 0 { 128.0 * s } else { 0.0 };
 	let list_bot f32 = sh - bot_i - kbd_h;
 	let mini = !landscape && UI.search_open == 0;
-	if mini { list_top += 126.0 * s; }
+	if mini { list_top += 155.0 * s; }
 	draw_settings_rows_in(c, pal, 0.0, left_w, list_top, list_bot);
 	fill_round_rect(c, 0.0, 0.0, left_w, list_top, 0.0, pal.bg, pal.bg, 0.0);
-	if mini { draw_live_preview_box(c, pal, margin, nav_end + 48.0 * s, sw - margin * 2.0, 120.0 * s, false); }
+	if mini {
+		draw_live_preview_box(c, pal, margin, nav_end + 48.0 * s, sw - margin * 2.0, 105.0 * s, false);
+		let qgap f32 = 7.0 * s;
+		let qw f32 = (sw - margin * 2.0 - qgap * 2.0) / 3.0;
+		let qy f32 = nav_end + 158.0 * s;
+		draw_pill_btn(c, margin, qy, qw, 38.0 * s, "SWAP SIDES", UI.swap_map_media != 0, pal, 35, 0);
+		draw_pill_btn(c, margin + qw + qgap, qy, qw, 38.0 * s, "FOCUS MODE", UI.focus_mode != 0, pal, 36, 0);
+		draw_pill_btn(c, margin + (qw + qgap) * 2.0, qy, qw, 38.0 * s, "TUTORIAL", false, pal, 17, 0);
+		fill_round_rect(c, 0.0, list_top - 1.5 * s, left_w, 1.5 * s, 0.0, pal.line, pal.line, 0.0);
+	}
 	if UI.search_open != 0 && UI.search_kbd != 0 { draw_search_keyboard(c, pal, 0.0, list_bot, left_w, kbd_h + bot_i); }
 	if landscape {
 		fill_round_rect(c, left_w, nav_end, sw - left_w, sh - nav_end, 0.0, pal.bg, pal.bg, 0.0);
@@ -1251,6 +1278,8 @@ fn ui_render_inset(w i32, h i32, top i32, bottom i32) Canvas {
 	ui_render_rgba(w, h)
 }
 fn ui_render_rgba(w i32, h i32) Canvas {
+	set_font_scale(UI.font_scale);
+	set_media_album(UI.media_album[..]);
 	UI.hits.clear();
 	UI.tile_x = 0;
 	UI.tile_y = 0;
@@ -1511,6 +1540,7 @@ fn has_hit(kind i32) bool {
 }
 fn main() {
 	load_font_file("/home/anmire/ai/amni-drive/helium/fonts/AtkinsonHyperlegible-Bold.ttf");
+	ui_select(0);
 	ui_init(0, 11, 1, 1);
 	ui_set_insets(0, 0);
 	ui_set_telemetry(64, 72, 1, 1, 1, 0, 0);
@@ -1540,7 +1570,7 @@ fn main() {
 	ui_set_prefs(0, 11, 1);
 	ui_open_settings(0);
 	let set1 = ui_render_rgba(1280, 720);
-	if !has_hit(41) || !has_hit(45) { ok = false; }
+	if !has_hit(41) || !has_hit(45) || !has_hit(17) { ok = false; }
 	if !tap_kind(45, 1280.0, 720.0) { ok = false; }
 	let set2 = ui_render_rgba(1280, 720);
 	if ui_get_pref(23) != 1 || !has_hit(12) { ok = false; }
@@ -1550,6 +1580,16 @@ fn main() {
 	if !tap_kind(42, 1280.0, 720.0) { ok = false; }
 	let set4 = ui_render_rgba(1280, 720);
 	if ui_get_search().len == 0 { ok = false; }
+	ui_open_settings(0);
+	let set5 = ui_render_rgba(400, 800);
+	if !has_hit(17) { ok = false; }
+	if !tap_kind(17, 400.0, 800.0) || ui_get_pref(4) != 2 { ok = false; }
+	ui_select(1);
+	ui_init(0, 11, 1, 1);
+	let car1 = ui_render_rgba(1920, 720);
+	if ui_get_pref(4) != 0 { ok = false; }
+	ui_select(0);
+	if ui_get_pref(4) != 2 { ok = false; }
 	if ok {
 		print("drive_ui gold+helium ok");
 	} else {

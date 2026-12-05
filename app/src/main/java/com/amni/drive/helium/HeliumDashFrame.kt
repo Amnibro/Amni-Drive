@@ -87,6 +87,7 @@ class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : Te
     private var curShape = "rect"
     private var lastLight = false
     var onReady: ((Boolean) -> Unit)? = null
+    var passThroughHit: ((Float, Float) -> Boolean)? = null
     init {
         isOpaque = false
         surfaceTextureListener = this
@@ -117,7 +118,7 @@ class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : Te
         val baseDpi = resources.displayMetrics.densityDpi
         val dpi = MapEmbedDensity.dpi(w, h, baseDpi)
         lastDpi = dpi
-        if (!localPhone || windowVisibility == VISIBLE) {
+        if (!localPhone || (windowVisibility == VISIBLE && visibility == VISIBLE)) {
             CarEmbed.attach(context, CarEmbed.MAP_PKG)
             CarEmbed.surface(s, w, h, dpi, local = localPhone)
             AmniMapStudio.syncHostTheme(context, lastLight, curShape)
@@ -126,12 +127,26 @@ class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : Te
         updateArea()
         onReady?.invoke(true)
     }
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (!localPhone || changedView !== this) return
+        if (visibility != VISIBLE) {
+            curSurface?.let { CarEmbed.release(it) }
+        } else if (windowVisibility == VISIBLE) {
+            val s = curSurface
+            if (s != null && s.isValid && curW > 0 && curH > 0) {
+                CarEmbed.attach(context, CarEmbed.MAP_PKG)
+                CarEmbed.surface(s, curW, curH, lastDpi.coerceAtLeast(160), local = true)
+                AmniMapStudio.syncHostTheme(context, lastLight, curShape)
+            }
+        }
+    }
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
         if (!localPhone) return
         if (visibility != VISIBLE) {
             curSurface?.let { CarEmbed.release(it) }
-        } else {
+        } else if (this.visibility == VISIBLE) {
             val s = curSurface
             if (s != null && s.isValid && curW > 0 && curH > 0) {
                 CarEmbed.attach(context, CarEmbed.MAP_PKG)
@@ -157,7 +172,7 @@ class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : Te
                 curH = height
                 val dpi = MapEmbedDensity.dpi(width, height, resources.displayMetrics.densityDpi)
                 lastDpi = dpi
-                if (!localPhone || windowVisibility == VISIBLE) {
+                if (!localPhone || (windowVisibility == VISIBLE && visibility == VISIBLE)) {
                     CarEmbed.surface(s, width, height, dpi, local = localPhone)
                     AmniMapStudio.syncHostTheme(context, lastLight, curShape)
                 }
@@ -182,13 +197,16 @@ class AmniMapSurfaceView(context: Context, private val localPhone: Boolean) : Te
         updateArea()
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (curShape == "circle" && event.actionMasked == MotionEvent.ACTION_DOWN) {
-            val rx = width * 0.5f
-            val ry = height * 0.5f
-            val dx = event.x - rx
-            val dy = event.y - ry
-            val r = minOf(rx, ry)
-            if (dx * dx + dy * dy > r * r) return false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (curShape == "circle") {
+                val rx = width * 0.5f
+                val ry = height * 0.5f
+                val dx = event.x - rx
+                val dy = event.y - ry
+                val r = minOf(rx, ry)
+                if (dx * dx + dy * dy > r * r) return false
+            }
+            if (passThroughHit?.invoke(left + event.x, top + event.y) == true) return false
         }
         if (localPhone) {
             CarEmbed.touch(event, 0f, 0f, width.toFloat(), height.toFloat())
@@ -289,10 +307,11 @@ class HeliumDashFrame(
     private var currentPalette: AmniPalette = paletteFor(AmniPreset.AMNI_DARK, null)
     private var webModeActive = false
     private var lastLightBars: Boolean? = null
+    private var lastOverlaySnap: HeliumDriveView.LayoutSnapshot? = null
     init {
         mapInstalled = runCatching { context.packageManager.getPackageInfo(CarEmbed.MAP_PKG, 0); true }.getOrDefault(false)
         addView(dash, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        dash.onLayoutSnapshot = { snap -> syncOverlays(snap) }
+        dash.onLayoutSnapshot = { snap -> lastOverlaySnap = snap; syncOverlays(snap) }
         dash.onTileOpen = { entry ->
             webModeActive = false
             webPanelView?.let { it.pauseWeb(); it.visibility = View.GONE }
@@ -315,12 +334,14 @@ class HeliumDashFrame(
         if (useAmniMap) {
             fallbackMapView?.visibility = View.GONE
             return amniMapView ?: AmniMapSurfaceView(context, localPhone = !carMode).also { v ->
+                v.passThroughHit = { px, py -> dash.hasUiButtonAt(px, py) }
                 amniMapView = v
                 addView(v, LayoutParams(0, 0))
             }
         }
         amniMapView?.visibility = View.GONE
         return fallbackMapView ?: HeliumMapView(context, app.tileStore).also { v ->
+            v.passThroughHit = { px, py -> dash.hasUiButtonAt(px, py) }
             fallbackMapView = v
             addView(v, LayoutParams(0, 0))
         }
@@ -485,6 +506,10 @@ class HeliumDashFrame(
             }
             scope.launch {
                 CarApps.editor.collectLatest { ed -> if (ed != null) showKeyboard(forTile = true) }
+            }
+        } else {
+            scope.launch {
+                CarEmbed.carMap.collectLatest { lastOverlaySnap?.let { s -> syncOverlays(s) } }
             }
         }
     }

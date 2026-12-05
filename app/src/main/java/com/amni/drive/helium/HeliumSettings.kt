@@ -47,6 +47,7 @@ import com.amni.drive.wire.MeshDevBridgeService
 import com.amni.drive.wire.PhoneAudioMute
 import com.amni.drive.wire.ProjectionHostService
 import com.amni.drive.wire.WirelessAaService
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,9 +67,20 @@ object HeliumSettings {
     private val ASCII = mapOf('→' to "->", '←' to "<-", '↔' to "<->", '✓' to "OK", '·' to "-", '—' to "-", '–' to "-", '“' to "\"", '”' to "\"", '’' to "'", '‘' to "'", '…' to "...", '°' to " deg", '±' to "+/-")
     private val bg = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     @Volatile var msg: String? = null
-    @Volatile private var taps: List<suspend (Int) -> Unit> = emptyList()
+    private val tapsBySlot = ConcurrentHashMap<Int, List<suspend (Int) -> Unit>>()
+    private val webOpeners = ConcurrentHashMap<Int, (WebAppEntry) -> Unit>()
+    private val tutorialOpeners = ConcurrentHashMap<Int, () -> Unit>()
     @Volatile private var lastProbe = 0L
     @Volatile private var trackerKicked = false
+    fun registerSlot(slot: Int, onWeb: (WebAppEntry) -> Unit, onTutorial: () -> Unit) {
+        webOpeners[slot] = onWeb
+        tutorialOpeners[slot] = onTutorial
+    }
+    fun unregisterSlot(slot: Int) {
+        tapsBySlot.remove(slot)
+        webOpeners.remove(slot)
+        tutorialOpeners.remove(slot)
+    }
     fun clean(s: String) = buildString { s.forEach { ch -> append(ASCII[ch] ?: if (ch.code in 32..126) ch.toString() else if (ch == '\t' || ch == '\n') " " else "") } }.replace(Regex(" {2,}"), " ").trim()
     fun queryMatches(query: String, hay: String): Boolean {
         val q = query.trim()
@@ -93,7 +105,7 @@ object HeliumSettings {
     fun themeNamesText() = AmniPreset.entries.joinToString("\n") { it.label }
     fun tabIndexFor(name: String?): Int = when (name?.uppercase()) {
         "LOOK", "LOOKS", "THEME", "THEMES" -> 0
-        "SETUP", "GENERAL" -> 1
+        "SETUP", "GENERAL", "TUTORIAL" -> 1
         "APPS", "UPDATES", "MEDIA", "DRM" -> 2
         "MAP", "AMNI-MAP", "NAV" -> 3
         "WIRE", "AMNI WIRE", "CAR / USB", "LINK" -> 4
@@ -105,7 +117,7 @@ object HeliumSettings {
         if (tab == 2 || tab == 5) bg.launch { OtaUpdater.refreshInstalled(ctx); if (OtaUpdater.state.value.lastCheckedMs == 0L) OtaUpdater.checkForUpdates(ctx, quiet = true) }
         if (tab == 3) AmniMapStudio.ensureLoaded(ctx)
     }
-    private fun emitEntries(entries: List<Entry>): String {
+    private fun emitEntries(entries: List<Entry>, slot: Int): String {
         val sb = StringBuilder()
         val handlers = ArrayList<suspend (Int) -> Unit>(entries.size)
         entries.forEach { e ->
@@ -114,26 +126,26 @@ object HeliumSettings {
             sb.append('\n')
             handlers += e.tap
         }
-        taps = handlers
+        tapsBySlot[slot] = handlers
         return sb.toString()
     }
-    suspend fun build(ctx: Context, tab: Int, query: String = ""): String {
+    suspend fun build(ctx: Context, tab: Int, query: String = "", slot: Int = 0): String {
         val a = ctx.applicationContext as AmniDriveApp
         val q = query.trim()
-        if (q.isNotEmpty()) return buildSearch(ctx, a, q)
+        if (q.isNotEmpty()) return buildSearch(ctx, a, q, slot)
         val r = Rows(TABS.getOrElse(tab) { "LOOK" })
         msg?.let { r.i("Status", it, null) }
         when (tab) {
             0 -> look(r, a)
-            1 -> setup(r, ctx, a)
-            2 -> apps(r, ctx)
+            1 -> setup(r, ctx, a, slot)
+            2 -> apps(r, ctx, slot)
             3 -> map(r, a)
             4 -> wire(r, ctx, a)
-            else -> about(r, ctx)
+            else -> about(r, ctx, slot)
         }
-        return emitEntries(r.entries)
+        return emitEntries(r.entries, slot)
     }
-    private suspend fun buildSearch(ctx: Context, a: AmniDriveApp, query: String): String {
+    private suspend fun buildSearch(ctx: Context, a: AmniDriveApp, query: String, slot: Int): String {
         val all = Rows()
         val themeMatch = queryMatches(query, "theme color dark light appearance preset") || AmniPreset.entries.any { queryMatches(query, it.label) }
         if (themeMatch) {
@@ -142,11 +154,11 @@ object HeliumSettings {
         }
         val sections = listOf(
             "LOOK" to Rows("LOOK").also { look(it, a) },
-            "SETUP" to Rows("SETUP").also { setup(it, ctx, a) },
-            "APPS" to Rows("APPS").also { apps(it, ctx) },
+            "SETUP" to Rows("SETUP").also { setup(it, ctx, a, slot) },
+            "APPS" to Rows("APPS").also { apps(it, ctx, slot) },
             "MAP" to Rows("MAP").also { map(it, a) },
             "WIRE" to Rows("WIRE").also { wire(it, ctx, a) },
-            "ABOUT" to Rows("ABOUT").also { about(it, ctx) }
+            "ABOUT" to Rows("ABOUT").also { about(it, ctx, slot) }
         )
         var matchedCount = if (themeMatch) 1 else 0
         sections.forEach { (secName, rows) ->
@@ -160,20 +172,25 @@ object HeliumSettings {
             }
         }
         if (matchedCount == 0) {
-            all.n("No settings matched \"$query\". Try theme, font, night, focus, dock, swap, map, drm, audio, or usb.")
+            all.n("No settings matched \"$query\". Try tutorial, theme, font, night, focus, dock, swap, map, drm, audio, or usb.")
         }
-        return emitEntries(all.entries)
+        return emitEntries(all.entries, slot)
     }
-    suspend fun tap(packed: Int) { taps.getOrNull(packed / 64)?.invoke(packed % 64) }
+    suspend fun tap(packed: Int, slot: Int = 0) { tapsBySlot[slot]?.getOrNull(packed / 64)?.invoke(packed % 64) }
     private fun open(ctx: Context, i: Intent) = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    private fun triggerTutorial(ctx: Context, slot: Int) {
+        tutorialOpeners[slot]?.invoke() ?: open(ctx, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TUTORIAL, true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    }
     private fun appInfo(ctx: Context, pkg: String) = open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
     private fun perm(ctx: Context, perms: Array<String>) { (ctx as? Activity)?.let { ActivityCompat.requestPermissions(it, perms, 7) } ?: appInfo(ctx, ctx.packageName) }
     @SuppressLint("MissingPermission")
-    private suspend fun setup(r: Rows, ctx: Context, a: AmniDriveApp) {
+    private suspend fun setup(r: Rows, ctx: Context, a: AmniDriveApp, slot: Int) {
         val now = System.currentTimeMillis()
         if (now - lastProbe > 2300L) { lastProbe = now; CarApps.probe(); CarEngine.refresh(ctx) }
         val cfg = a.configStore.config.first()
         val cs = a.configStore
+        r.h("Setup tutorial")
+        r.b("Interactive tutorial & setup guide", "Walk through layout, theme, audio, and car connection steps.", "TUTORIAL") { triggerTutorial(ctx, slot) }
         r.h("Car audio & focus")
         r.t("Auto-mute phone on USB car audio", "Sets phone media volume to 0 when USB car audio connects and restores your previous volume on disconnect.", cfg.autoMutePhoneOnCarAudio) { v -> cs.setAutoMutePhoneOnCarAudio(v); PhoneAudioMute.sync(ctx) }
         r.t("Voice guidance", "Spoken turn-by-turn directions. Music ducks while it speaks.", cfg.voiceNav) { cs.setVoiceNav(it) }
@@ -242,9 +259,9 @@ object HeliumSettings {
         r.c("Fallback map style", listOf("AUTO - MATCH THEME", "DARK", "LIGHT", "SATELLITE"), th.basemap + 1) { ts.setBasemap(it - 1) }
         r.c("App launcher shape", AppLauncherShape.entries.map { it.label.uppercase() }, th.appShape.ordinal) { ts.setAppShape(AppLauncherShape.entries[it]) }
     }
-    private fun apps(r: Rows, ctx: Context) {
+    private fun apps(r: Rows, ctx: Context, slot: Int) {
         r.h("DRM-safe in-panel media browser")
-        r.c("DRM-safe streaming browser (EME)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> onOpenWebApp?.invoke(WebAppEntry.CATALOG[i]) }
+        r.c("DRM-safe streaming browser (EME)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> (webOpeners[slot] ?: onOpenWebApp)?.invoke(WebAppEntry.CATALOG[i]) }
         r.n("Runs Netflix, Disney+, Prime Video, Max, Hulu, YouTube, Twitch, Plex, Tubi, Pluto, and Spotify Web inside Amni-Drive's W3C EME browser instead of black-screen display capture.")
         r.c("Sign in on phone (DRM shared cookies)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> WebAppEntry.CATALOG[i].let { WebLoginActivity.open(ctx, it.url, it.label) } }
         val st = CarEngine.step.value
@@ -330,7 +347,7 @@ object HeliumSettings {
         r.b("Start dev bridge", "HTTP port ${MeshDevBridgeService.PORT}.", "START") { MeshDevBridgeService.start(ctx) }
         r.b("Stop dev bridge", "", "STOP") { MeshDevBridgeService.stop(ctx) }
     }
-    private fun about(r: Rows, ctx: Context) {
+    private fun about(r: Rows, ctx: Context, slot: Int) {
         val o = OtaUpdater.state.value
         val rel = o.selfRelease
         r.h("About & updates")
@@ -341,7 +358,7 @@ object HeliumSettings {
         r.b("Check for updates", "", if (o.checking) "CHECKING..." else "CHECK NOW") { if (!OtaUpdater.state.value.checking) bg.launch { OtaUpdater.checkForUpdates(ctx, quiet = false) } }
         if (o.pendingInstallApkPath != null) r.b("Finish install", "Tap to finish APK install.", "FINISH") { OtaUpdater.resumePendingInstall(ctx) }
         r.t("Auto-check updates", "Checks amni-scient.com every 6 hours with SHA-256 verification.", o.autoCheckEnabled) { OtaUpdater.setAutoCheckEnabled(ctx, it) }
-        r.b("Setup guide", "Walk through setup again.", "OPEN") { open(ctx, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TUTORIAL, true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)) }
+        r.b("Setup guide & tutorial", "Walk through the setup tutorial again.", "TUTORIAL") { triggerTutorial(ctx, slot) }
         r.b("Report a bug", "Sends a scrubbed log with personal data removed.", "REPORT") { CrashReportActivity.openBugReporter(ctx) }
         r.b("Set as default launcher", "For dedicated Android head units or tablets.", "SET") { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && (ctx.getSystemService(Context.ROLE_SERVICE) as RoleManager).isRoleAvailable(RoleManager.ROLE_HOME)) open(ctx, (ctx.getSystemService(Context.ROLE_SERVICE) as RoleManager).createRequestRoleIntent(RoleManager.ROLE_HOME)) else open(ctx, Intent(Settings.ACTION_HOME_SETTINGS)) }
         r.b("Website", OtaUpdater.SITE_URL, "OPEN") { open(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(OtaUpdater.SITE_URL))) }

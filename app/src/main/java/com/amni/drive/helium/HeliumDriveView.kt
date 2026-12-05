@@ -98,6 +98,21 @@ class HeliumDriveView(
         val focusMode: Boolean = false
     )
     private data class HitBox(val x: Float, val y: Float, val w: Float, val h: Float, val kind: Int, val arg: Int)
+    companion object {
+        private val slotLock = Any()
+        private val usedSlots = BooleanArray(8)
+        private fun allocSlot(car: Boolean): Int = synchronized(slotLock) {
+            if (car && !usedSlots[1]) { usedSlots[1] = true; return@synchronized 1 }
+            if (!car && !usedSlots[0]) { usedSlots[0] = true; return@synchronized 0 }
+            val idx = (2..7).firstOrNull { !usedSlots[it] } ?: (0..7).firstOrNull { !usedSlots[it] } ?: if (car) 1 else 0
+            usedSlots[idx] = true
+            idx
+        }
+        private fun freeSlot(slot: Int) = synchronized(slotLock) {
+            if (slot in 0..7) usedSlots[slot] = false
+        }
+    }
+    val uiSlot: Int = allocSlot(carMode)
     var onLayoutSnapshot: ((LayoutSnapshot) -> Unit)? = null
     var onTileOpen: ((AppEntry) -> Unit)? = null
     var onWebOpen: ((WebAppEntry, String?) -> Unit)? = null
@@ -151,7 +166,7 @@ class HeliumDriveView(
                 if (sys.top != insetTop || sys.bottom != insetBottom) {
                     insetTop = sys.top
                     insetBottom = sys.bottom
-                    HeliumCore.uiSetInsets(insetTop, insetBottom)
+                    HeliumCore.uiSetInsets(insetTop, insetBottom, uiSlot)
                     dirty = true
                 }
                 insets
@@ -164,6 +179,12 @@ class HeliumDriveView(
             if (initialized) pushThemeFlags()
             dirty = true
         }
+    }
+    fun hasUiButtonAt(px: Float, py: Float): Boolean {
+        if (width <= 0 || height <= 0 || renderW <= 0 || renderH <= 0) return false
+        val hx = px * renderW.toFloat() / width.toFloat()
+        val hy = py * renderH.toFloat() / height.toFloat()
+        return hitBoxes.any { b -> b.kind != 21 && b.kind != 40 && hx >= b.x && hx <= b.x + b.w && hy >= b.y && hy <= b.y + b.h }
     }
     private fun layoutToId(t: TileLayout?): Int = when (t) {
         TileLayout.TWIN_CHRONO -> 0
@@ -235,8 +256,8 @@ class HeliumDriveView(
         val lId = layoutToId(th.tileLayout)
         val dMode = th.dockPosition.coerceIn(0, 2).also { dockSeed = it }
         HeliumCore.ensureFontLoaded(context, th.appFont)
-        HeliumCore.uiSetFontScale(th.fontScale)
-        HeliumCore.uiSetPrefs(effPreset.ordinal, lId, dMode)
+        HeliumCore.uiSetFontScale(th.fontScale, uiSlot)
+        HeliumCore.uiSetPrefs(effPreset.ordinal, lId, dMode, uiSlot)
         pushThemeFlags()
         val pal = paletteFor(effPreset, th.accent, th.highContrast)
         AmniMapStudio.syncHostTheme(context, pal.isLight, th.tileLayout.mapShape, if (th.basemap == 2) "sat" else null)
@@ -244,13 +265,14 @@ class HeliumDriveView(
     }
     private fun pushThemeFlags() {
         val th = curTheme
-        HeliumCore.uiSetFlags(th.swapMapMedia, th.focusMode, th.dockMask.takeIf { it != 0 } ?: DockButtons.DEFAULT_MASK, th.highContrast, th.accent?.toInt() ?: 0, embedFlags)
+        HeliumCore.uiSetFlags(th.swapMapMedia, th.focusMode, th.dockMask.takeIf { it != 0 } ?: DockButtons.DEFAULT_MASK, th.highContrast, th.accent?.toInt() ?: 0, embedFlags, uiSlot)
     }
     fun startHost() {
         val app = context.applicationContext as AmniDriveApp
         MediaSessionBridge.start(context)
+        HeliumSettings.registerSlot(uiSlot, onWeb = { entry -> openWebEntry(entry, null) }, onTutorial = { openTutorial() })
         if (carMode) {
-            CarEmbed.interceptHit = { x, y -> hitBoxes.any { b -> b.kind != 40 && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h } }
+            CarEmbed.interceptHit = { x, y -> hitBoxes.any { b -> b.kind != 21 && b.kind != 40 && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h } }
         }
         scope.launch {
             val theme = runCatching { app.themeStore.theme.first() }.getOrNull() ?: UiTheme()
@@ -261,12 +283,11 @@ class HeliumDriveView(
             val dMode = theme.dockPosition.coerceIn(0, 2).also { dockSeed = it }
             val onb = carMode || startSettingsTab >= 0 || ((cfg?.onboardingCompleted ?: false) && !forceTutorial)
             HeliumCore.ensureFontLoaded(context, theme.appFont)
-            HeliumCore.uiInit(context, activePreset.ordinal, lId, dMode, onb)
-            HeliumCore.uiSetFontScale(theme.fontScale)
-            HeliumCore.uiSetInsets(insetTop, insetBottom)
-            HeliumCore.uiSetText(7, HeliumSettings.tabsText())
-            HeliumCore.uiSetText(11, HeliumSettings.themeNamesText())
-            HeliumSettings.onOpenWebApp = { entry -> openWebEntry(entry, null) }
+            HeliumCore.uiInit(context, activePreset.ordinal, lId, dMode, onb, uiSlot)
+            HeliumCore.uiSetFontScale(theme.fontScale, uiSlot)
+            HeliumCore.uiSetInsets(insetTop, insetBottom, uiSlot)
+            HeliumCore.uiSetText(7, HeliumSettings.tabsText(), uiSlot)
+            HeliumCore.uiSetText(11, HeliumSettings.themeNamesText(), uiSlot)
             pushThemeFlags()
             initialized = true
             syncLightSensor(theme.nightModeSource == NightModeSource.PHONE_SENSOR)
@@ -293,10 +314,10 @@ class HeliumDriveView(
             while (isActive) {
                 if (initialized) {
                     syncTelemetry()
-                    val scr = HeliumCore.uiGetPref(4)
+                    val scr = HeliumCore.uiGetPref(4, uiSlot)
                     if (scr == 3 || scr == 4) refreshSettings()
                     if (scr == 5) refreshTileStatus()
-                    if (HeliumCore.uiTick(0f) != 0) dirty = true
+                    if (HeliumCore.uiTick(0f, uiSlot) != 0) dirty = true
                 }
                 delay(500L)
             }
@@ -312,10 +333,14 @@ class HeliumDriveView(
             }
         }
     }
+    fun openTutorial() {
+        HeliumCore.uiOpenTutorial(uiSlot)
+        dirty = true
+    }
     fun openAllSettingsTab(tab: Int) {
-        HeliumCore.uiSetText(7, HeliumSettings.tabsText())
-        HeliumCore.uiSetText(11, HeliumSettings.themeNamesText())
-        HeliumCore.uiOpenSettings(tab)
+        HeliumCore.uiSetText(7, HeliumSettings.tabsText(), uiSlot)
+        HeliumCore.uiSetText(11, HeliumSettings.themeNamesText(), uiSlot)
+        HeliumCore.uiOpenSettings(tab, uiSlot)
         HeliumSettings.onShow(context, tab)
         scope.launch {
             refreshSettings()
@@ -324,8 +349,8 @@ class HeliumDriveView(
     }
     fun openWebEntry(entry: WebAppEntry, sourcePkg: String?) {
         tileApp = null
-        HeliumCore.uiSetText(10, "")
-        HeliumCore.uiOpenTile(-2)
+        HeliumCore.uiSetText(10, "", uiSlot)
+        HeliumCore.uiOpenTile(-2, uiSlot)
         onWebOpen?.invoke(entry, sourcePkg)
         dirty = true
     }
@@ -340,6 +365,8 @@ class HeliumDriveView(
     }
     fun destroyHost() {
         stopHost()
+        HeliumSettings.unregisterSlot(uiSlot)
+        freeSlot(uiSlot)
         scope.cancel()
         frameBmp?.recycle()
         frameBmp = null
@@ -355,7 +382,7 @@ class HeliumDriveView(
             ))
             sortedApps = ranked
             val listText = ranked.take(18).joinToString("\n") { it.label.take(18) }
-            HeliumCore.uiSetText(5, listText)
+            HeliumCore.uiSetText(5, listText, uiSlot)
             ranked.take(18).forEach { entry ->
                 if (!iconCache.containsKey(entry.packageName)) {
                     runCatching {
@@ -368,32 +395,32 @@ class HeliumDriveView(
                     }
                 }
             }
-            if (HeliumCore.uiTick(0f) != 0) dirty = true
+            if (HeliumCore.uiTick(0f, uiSlot) != 0) dirty = true
         }
     }
     private suspend fun refreshSettings() {
-        val q = if (HeliumCore.uiGetPref(25) != 0) HeliumCore.uiGetSearch() else ""
-        val rows = runCatching { HeliumSettings.build(context, HeliumCore.uiGetPref(5), q) }.getOrElse { "N\tSettings could not load: ${HeliumSettings.clean(it.message ?: "error")}\n" }
-        HeliumCore.uiSetText(6, rows)
-        if (HeliumCore.uiTick(0f) != 0) dirty = true
+        val q = if (HeliumCore.uiGetPref(25, uiSlot) != 0) HeliumCore.uiGetSearch(uiSlot) else ""
+        val rows = runCatching { HeliumSettings.build(context, HeliumCore.uiGetPref(5, uiSlot), q, uiSlot) }.getOrElse { "N\tSettings could not load: ${HeliumSettings.clean(it.message ?: "error")}\n" }
+        HeliumCore.uiSetText(6, rows, uiSlot)
+        if (HeliumCore.uiTick(0f, uiSlot) != 0) dirty = true
         dirty = true
     }
     private fun refreshTileStatus() {
         val app = tileApp
-        if (app == null || CarApps.ready.value) { HeliumCore.uiSetText(10, ""); return }
+        if (app == null || CarApps.ready.value) { HeliumCore.uiSetText(10, "", uiSlot); return }
         val st = CarEngine.step.value
-        HeliumCore.uiSetText(10, "${app.label}: ${st.hint}\t${st.button}")
+        HeliumCore.uiSetText(10, "${app.label}: ${st.hint}\t${st.button}", uiSlot)
     }
     private fun pushArt(src: Bitmap?) {
         if (src === lastArtSrc) return
         lastArtSrc = src
         val b = src?.takeIf { !it.isRecycled }?.let { s0 -> runCatching { val sw = if (s0.config == Bitmap.Config.ARGB_8888) s0 else s0.copy(Bitmap.Config.ARGB_8888, false); Bitmap.createScaledBitmap(sw, artPx, artPx, true).also { if (sw !== s0 && sw !== it) sw.recycle() } }.getOrNull() }
-        if (b == null) { HeliumCore.uiSetArt(null, 0, 0); dirty = true; return }
+        if (b == null) { HeliumCore.uiSetArt(null, 0, 0, uiSlot); dirty = true; return }
         val buf = ByteBuffer.allocateDirect(artPx * artPx * 4)
         b.copyPixelsToBuffer(buf)
         if (b !== src) b.recycle()
         buf.rewind()
-        HeliumCore.uiSetArt(buf, artPx, artPx)
+        HeliumCore.uiSetArt(buf, artPx, artPx, uiSlot)
         dirty = true
     }
     private fun syncTelemetry() {
@@ -410,22 +437,25 @@ class HeliumDriveView(
         val wirelessOn = WirelessAaService.state.value.running
         val ota = OtaUpdater.state.value
         val tf = tempF
-        HeliumCore.uiSetTelemetry(mph, tf ?: 0, btOn, np?.playing == true, mapOk, wirelessOn, com.amni.drive.update.OtaBannerHook.actionable(ota.hasActionableBanner))
-        HeliumCore.uiSetLive(MediaSessionBridge.progressPermille(), heading?.roundToInt() ?: -1, tf != null, speedKnown)
-        HeliumCore.uiSetText(0, timeFmt.format(Date()))
-        HeliumCore.uiSetText(1, np?.title?.takeIf { it.isNotBlank() } ?: "")
-        HeliumCore.uiSetText(2, np?.artist?.takeIf { it.isNotBlank() } ?: "")
-        HeliumCore.uiSetText(3, np?.appLabel?.takeIf { it.isNotBlank() } ?: "")
-        HeliumCore.uiSetText(13, np?.album?.takeIf { it.isNotBlank() } ?: "")
+        val otaState = if (ota.downloadingId != null || ota.pendingInstallApkPath != null) 2 else if (com.amni.drive.update.OtaBannerHook.actionable(ota.hasActionableBanner)) 1 else 0
+        HeliumCore.uiSetTelemetryState(mph, tf ?: 0, btOn, np?.playing == true, mapOk, wirelessOn, otaState, uiSlot)
+        HeliumCore.uiSetLive(MediaSessionBridge.progressPermille(), heading?.roundToInt() ?: -1, tf != null, speedKnown, uiSlot)
+        HeliumCore.uiSetText(0, timeFmt.format(Date()), uiSlot)
+        HeliumCore.uiSetText(1, np?.title?.takeIf { it.isNotBlank() } ?: "", uiSlot)
+        HeliumCore.uiSetText(2, np?.artist?.takeIf { it.isNotBlank() } ?: "", uiSlot)
+        HeliumCore.uiSetText(3, np?.appLabel?.takeIf { it.isNotBlank() } ?: "", uiSlot)
+        HeliumCore.uiSetText(13, np?.album?.takeIf { it.isNotBlank() } ?: "", uiSlot)
         pushArt(np?.art)
-        HeliumCore.uiSetText(8, HeliumLive.navLine(loc != null, heading, if (speedKnown) mph else null))
-        HeliumCore.uiSetText(9, if (!mapOk) "Tap to install Amni-Map" else if (!carMode && CarEmbed.carMap.value) "Map is on the car screen" else "Tap to open Amni-Map")
+        HeliumCore.uiSetText(8, HeliumLive.navLine(loc != null, heading, if (speedKnown) mph else null), uiSlot)
+        HeliumCore.uiSetText(9, if (!mapOk) "Tap to install Amni-Map" else if (!carMode && CarEmbed.carMap.value) "Map is on the car screen" else "Tap to open Amni-Map", uiSlot)
         val otaTxt = when {
+            ota.downloadingId != null -> "DOWNLOADING UPDATE ${(ota.downloadProgress * 100f).toInt().coerceIn(0, 100)}%"
+            ota.pendingInstallApkPath != null -> "FINISH INSTALL - TAP HERE"
             ota.selfUpdateAvailable -> "Drive v${ota.selfRelease?.versionName ?: ""} Ready"
             ota.apps.firstOrNull { it.app.id == "amni-map" }?.installed == false -> "Install Amni-Map"
             else -> "Up To Date"
         }
-        HeliumCore.uiSetText(4, otaTxt)
+        HeliumCore.uiSetText(4, otaTxt, uiSlot)
     }
     override fun surfaceCreated(holder: SurfaceHolder) {
         surfaceReady = true
@@ -450,24 +480,25 @@ class HeliumDriveView(
         surfaceReady = false
         Choreographer.getInstance().removeFrameCallback(this)
     }
-    private fun collectHitsAndRects() {
-        val count = HeliumCore.uiGetPref(11).coerceIn(0, 256)
+    private fun collectHitsAndRects(): Int {
+        val count = HeliumCore.uiGetPref(11, uiSlot).coerceIn(0, 256)
         val boxes = ArrayList<HitBox>(count)
         for (i in 0 until count) {
             val base = 100 + i * 6
-            boxes.add(HitBox(HeliumCore.uiGetPref(base).toFloat(), HeliumCore.uiGetPref(base + 1).toFloat(), HeliumCore.uiGetPref(base + 2).toFloat(), HeliumCore.uiGetPref(base + 3).toFloat(), HeliumCore.uiGetPref(base + 4), HeliumCore.uiGetPref(base + 5)))
+            boxes.add(HitBox(HeliumCore.uiGetPref(base, uiSlot).toFloat(), HeliumCore.uiGetPref(base + 1, uiSlot).toFloat(), HeliumCore.uiGetPref(base + 2, uiSlot).toFloat(), HeliumCore.uiGetPref(base + 3, uiSlot).toFloat(), HeliumCore.uiGetPref(base + 4, uiSlot), HeliumCore.uiGetPref(base + 5, uiSlot)))
         }
         hitBoxes = boxes
-        val scr = HeliumCore.uiGetPref(4)
-        val mapR = Rect(HeliumCore.uiGetPref(12), HeliumCore.uiGetPref(13), HeliumCore.uiGetPref(12) + HeliumCore.uiGetPref(14), HeliumCore.uiGetPref(13) + HeliumCore.uiGetPref(15))
-        val medR = Rect(HeliumCore.uiGetPref(16), HeliumCore.uiGetPref(17), HeliumCore.uiGetPref(16) + HeliumCore.uiGetPref(18), HeliumCore.uiGetPref(17) + HeliumCore.uiGetPref(19))
-        val tileR = Rect(HeliumCore.uiGetPref(6), HeliumCore.uiGetPref(7), HeliumCore.uiGetPref(6) + HeliumCore.uiGetPref(8), HeliumCore.uiGetPref(7) + HeliumCore.uiGetPref(9))
+        val scr = HeliumCore.uiGetPref(4, uiSlot)
+        val mapR = Rect(HeliumCore.uiGetPref(12, uiSlot), HeliumCore.uiGetPref(13, uiSlot), HeliumCore.uiGetPref(12, uiSlot) + HeliumCore.uiGetPref(14, uiSlot), HeliumCore.uiGetPref(13, uiSlot) + HeliumCore.uiGetPref(15, uiSlot))
+        val medR = Rect(HeliumCore.uiGetPref(16, uiSlot), HeliumCore.uiGetPref(17, uiSlot), HeliumCore.uiGetPref(16, uiSlot) + HeliumCore.uiGetPref(18, uiSlot), HeliumCore.uiGetPref(17, uiSlot) + HeliumCore.uiGetPref(19, uiSlot))
+        val tileR = Rect(HeliumCore.uiGetPref(6, uiSlot), HeliumCore.uiGetPref(7, uiSlot), HeliumCore.uiGetPref(6, uiSlot) + HeliumCore.uiGetPref(8, uiSlot), HeliumCore.uiGetPref(7, uiSlot) + HeliumCore.uiGetPref(9, uiSlot))
         val pal = paletteFor(activePreset, curTheme.accent, curTheme.highContrast)
         val snap = LayoutSnapshot(scr, mapR, medR, tileR, pal.isLight, curTheme.basemap, pal.acc, curTheme.tileLayout.mapShape, curTheme.appFont, pal, curTheme.focusMode)
         if (snap != lastSnap) {
             lastSnap = snap
             main.post { onLayoutSnapshot?.invoke(snap) }
         }
+        return scr
     }
     fun exitFocusMode() {
         scope.launch { (context.applicationContext as AmniDriveApp).themeStore.setFocusMode(false) }
@@ -477,20 +508,25 @@ class HeliumDriveView(
         val dt = ((frameTimeNanos - lastFrameNs).coerceIn(1_000_000L, 50_000_000L)) / 1_000_000_000f
         lastFrameNs = frameTimeNanos
         if (initialized) {
-            if (HeliumCore.uiTick(dt) != 0) dirty = true
+            if (HeliumCore.uiTick(dt, uiSlot) != 0) dirty = true
             drainActions()
             if (dirty && renderW > 0 && renderH > 0) {
                 val buf = pixelBuf
                 val bmp = frameBmp
-                if (buf != null && bmp != null && HeliumCore.uiRenderInset(buf, renderW, renderH, if (carMode) 0 else insetTop, if (carMode) 0 else insetBottom) >= renderW * renderH * 4) {
+                var renderedScreen = -1
+                val ok = buf != null && bmp != null && HeliumCore.withUiSlot(uiSlot) {
+                    val got = HeliumCore.uiRenderInset(buf, renderW, renderH, if (carMode) 0 else insetTop, if (carMode) 0 else insetBottom, uiSlot) >= renderW * renderH * 4
+                    if (got) renderedScreen = collectHitsAndRects()
+                    got
+                }
+                if (ok && buf != null && bmp != null) {
                     buf.rewind()
                     bmp.copyPixelsFromBuffer(buf)
-                    collectHitsAndRects()
                     val c = holder.lockCanvas()
                     if (c != null) {
                         try {
                             c.drawBitmap(bmp, 0f, 0f, null)
-                            if (HeliumCore.uiGetPref(4) == 1) drawAppIcons(c)
+                            if (renderedScreen == 1) drawAppIcons(c)
                         } finally { holder.unlockCanvasAndPost(c) }
                     }
                     dirty = false
@@ -519,7 +555,7 @@ class HeliumDriveView(
         }
         val hx = event.x * renderW.toFloat() / width.toFloat()
         val hy = event.y * renderH.toFloat() / height.toFloat()
-        HeliumCore.uiTouch(act, hx, hy, renderW.toFloat(), renderH.toFloat())
+        HeliumCore.uiTouch(act, hx, hy, renderW.toFloat(), renderH.toFloat(), uiSlot)
         drainActions()
         dirty = true
         return true
@@ -527,7 +563,7 @@ class HeliumDriveView(
     private fun drainActions() {
         var guard = 0
         while (guard < 8) {
-            val packed = HeliumCore.uiPollAction()
+            val packed = HeliumCore.uiPollAction(uiSlot)
             if (packed == 0) break
             guard++
             dispatchAction(packed ushr 16, packed and 0xFFFF)
@@ -546,19 +582,19 @@ class HeliumDriveView(
             8 -> runCatching { AoaProbeService.claim(context) }
             9 -> if (WirelessAaService.state.value.running) WirelessAaService.stop(context) else WirelessAaService.start(context)
             10 -> voicePlay(context) { }
-            11 -> scope.launch { OtaUpdater.installPrimaryAction(context) }
-            14 -> { HeliumCore.uiSetText(7, HeliumSettings.tabsText()); HeliumCore.uiSetText(11, HeliumSettings.themeNamesText()); HeliumSettings.onShow(context, arg); scope.launch { refreshSettings() } }
-            15 -> scope.launch { HeliumSettings.tap(arg); refreshSettings(); applyTheme(app.themeStore.theme.first()); delay(700L); refreshSettings() }
+            11 -> { scope.launch { OtaUpdater.installPrimaryAction(context); syncTelemetry(); dirty = true } }
+            14 -> { HeliumCore.uiSetText(7, HeliumSettings.tabsText(), uiSlot); HeliumCore.uiSetText(11, HeliumSettings.themeNamesText(), uiSlot); HeliumSettings.onShow(context, arg); scope.launch { refreshSettings() } }
+            15 -> scope.launch { HeliumSettings.tap(arg, uiSlot); refreshSettings(); applyTheme(app.themeStore.theme.first()); delay(700L); refreshSettings() }
             16 -> { CarEngine.turnOn(context); refreshTileStatus(); dirty = true }
             17 -> scope.launch { app.themeStore.setSwapMapMedia(arg != 0) }
             18 -> scope.launch { app.themeStore.setFocusMode(arg != 0) }
             19 -> scope.launch { refreshSettings() }
             20 -> openWebEntry(WebAppEntry.CATALOG.first(), null)
             12 -> {
-                val pIdx = HeliumCore.uiGetPref(0)
-                val lId = HeliumCore.uiGetPref(1)
-                val dMode = HeliumCore.uiGetPref(2).coerceIn(0, 2)
-                val onb = HeliumCore.uiGetPref(3) != 0
+                val pIdx = HeliumCore.uiGetPref(0, uiSlot)
+                val lId = HeliumCore.uiGetPref(1, uiSlot)
+                val dMode = HeliumCore.uiGetPref(2, uiSlot).coerceIn(0, 2)
+                val onb = HeliumCore.uiGetPref(3, uiSlot) != 0
                 scope.launch {
                     app.themeStore.setPreset(AmniPreset.entries.getOrElse(pIdx) { AmniPreset.AMNI_DARK })
                     app.themeStore.setTileLayout(idToLayout(lId))
@@ -585,7 +621,7 @@ class HeliumDriveView(
                 if (carMode) CarEmbed.open(context, entry, surfaceDisplayId) else openOrInstallAmniMap(context, scope)
             }
             RealApps.Mode.ENGINE -> {
-                HeliumCore.uiSetText(10, "")
+                HeliumCore.uiSetText(10, "", uiSlot)
                 onTileOpen?.invoke(entry)
             }
             else -> {

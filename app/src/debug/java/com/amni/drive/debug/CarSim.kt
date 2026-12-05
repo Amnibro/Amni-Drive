@@ -53,14 +53,14 @@ class CarSim : BroadcastReceiver() {
         }
         fun tree(f: File) = Handler(Looper.getMainLooper()).post {
             val sb = StringBuilder()
-            val cnt = HeliumCore.uiGetPref(11).coerceIn(0, 256)
+            val cnt = HeliumCore.uiGetPref(11, 1).coerceIn(0, 256)
             for (i in 0 until cnt) {
                 val b = 100 + i * 6
-                val x = HeliumCore.uiGetPref(b)
-                val y = HeliumCore.uiGetPref(b + 1)
-                val w = HeliumCore.uiGetPref(b + 2)
-                val h = HeliumCore.uiGetPref(b + 3)
-                sb.append("hit $x,$y,${x + w},${y + h} kind=${HeliumCore.uiGetPref(b + 4)} arg=${HeliumCore.uiGetPref(b + 5)}\n")
+                val x = HeliumCore.uiGetPref(b, 1)
+                val y = HeliumCore.uiGetPref(b + 1, 1)
+                val w = HeliumCore.uiGetPref(b + 2, 1)
+                val h = HeliumCore.uiGetPref(b + 3, 1)
+                sb.append("hit $x,$y,${x + w},${y + h} kind=${HeliumCore.uiGetPref(b + 4, 1)} arg=${HeliumCore.uiGetPref(b + 5, 1)}\n")
             }
             val p = engine?.let { e -> AmniProjectionEngine::class.java.getDeclaredField("presentation").apply { isAccessible = true }.get(e) as? android.app.Presentation }
             p?.window?.decorView?.let { walkViews(it, sb) }
