@@ -58,10 +58,10 @@ private fun startServer() {
 if (!running.compareAndSet(false, true)) return
 serverThread = Thread({
 try {
-val ss = ServerSocket(PORT)
+val ss = ServerSocket(PORT, 50, java.net.InetAddress.getByName("127.0.0.1"))
 server = ss
-log("MeshDevBridge listening 0.0.0.0:$PORT token=${token().take(8)}… ips=${localIps().joinToString()}")
-updateNotif("Mesh :$PORT · ${localIps().firstOrNull() ?: "?"}")
+log("MeshDevBridge listening 127.0.0.1:$PORT")
+updateNotif("Mesh 127.0.0.1:$PORT")
 while (running.get()) {
 val sock = try { ss.accept() } catch (_: Exception) { break }
 Thread({ handleClient(sock) }, "mesh-bridge-cli").also { it.isDaemon = true; it.start() }
@@ -76,6 +76,7 @@ runCatching { server?.close() }
 }
 private fun handleClient(sock: Socket) {
 try {
+if (!sock.inetAddress.isLoopbackAddress) { runCatching { sock.close() }; return }
 sock.soTimeout = 15_000
 val input = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
 val reqLine = input.readLine() ?: return
@@ -90,19 +91,18 @@ if (h.isEmpty()) break
 val q = parseQuery(rawPath)
 val path = rawPath.substringBefore('?')
 val tok = q["token"] ?: q["t"]
-val publicGet = method == "GET" && (path == "/health" || path == "/token" || path == "/")
+val publicGet = method == "GET" && path == "/health"
 if (!publicGet && tok != token()) {
 writeText(sock, 401, "unauthorized · pass ?token=…")
 return
 }
 when {
-method == "GET" && path == "/health" -> writeJson(sock, 200, """{"ok":true,"port":$PORT,"ver":"${appVersion()}","ips":${jsonArr(localIps())}}""")
+method == "GET" && path == "/health" -> writeJson(sock, 200, """{"ok":true,"port":$PORT,"ver":"${appVersion()}"}""")
 method == "GET" && path == "/status" -> writeJson(sock, 200, statusJson())
 method == "GET" && path == "/own" -> writeJson(sock, 200, ownJson())
 method == "GET" && path == "/logs/watch" -> writeText(sock, 200, tailLog("watch"), "text/plain")
 method == "GET" && path == "/logs/probe" -> writeText(sock, 200, tailLog("probe"), "text/plain")
 method == "GET" && path == "/logcat" -> writeText(sock, 200, dumpLogcat(q["tag"] ?: "Amni"), "text/plain")
-method == "GET" && path == "/token" -> writeText(sock, 200, token(), "text/plain")
 method == "POST" && path == "/action/open-nav" -> {
 runCatching { startActivity(MainActivity.openNavIntent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 writeJson(sock, 200, """{"ok":true,"action":"open-nav"}""")
@@ -241,7 +241,7 @@ private fun writeJson(sock: Socket, code: Int, body: String) = writeText(sock, c
 private fun writeText(sock: Socket, code: Int, body: String, type: String = "text/plain") {
 val bytes = body.toByteArray(Charsets.UTF_8)
 val reason = when (code) { 200 -> "OK"; 401 -> "Unauthorized"; 404 -> "Not Found"; else -> "Err" }
-val head = "HTTP/1.1 $code $reason\r\nContent-Type: $type; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n"
+val head = "HTTP/1.1 $code $reason\r\nContent-Type: $type; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
 val os: OutputStream = sock.getOutputStream()
 os.write(head.toByteArray(Charsets.US_ASCII))
 os.write(bytes)

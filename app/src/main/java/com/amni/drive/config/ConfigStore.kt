@@ -24,7 +24,7 @@ data class DriveConfig(
     val autoEnterCarMode: Boolean = true,
     val autoStartOnCar: Boolean = true,
     val aaPathMode: String = PATH_AUTO,
-    val meshBridgeEnabled: Boolean = true,
+    val meshBridgeEnabled: Boolean = false,
     val voiceNav: Boolean = true,
     val msgBanner: Boolean = true,
     val msgAutoRead: Boolean = true,
@@ -60,7 +60,7 @@ class ConfigStore(private val context: Context) {
             it[CARMODE] ?: true,
             it[AUTOCAR] ?: true,
             DriveConfig.normalizePath(it[AAPATH]),
-            it[MESH] ?: true,
+            it[MESH] ?: false,
             it[VOICENAV] ?: true,
             it[MSGBANNER] ?: true,
             it[MSGREAD] ?: true,
@@ -93,6 +93,10 @@ class ConfigStore(private val context: Context) {
             it[DRIVER] = false
             it[GATE_OFF_V13] = true
         }
+        if (it[MESH_OFF_V217] != true) {
+            it[MESH] = false
+            it[MESH_OFF_V217] = true
+        }
     }
     private suspend fun write(block: (MutablePreferences) -> Unit) { context.dataStore.edit(block) }
     companion object {
@@ -114,6 +118,7 @@ class ConfigStore(private val context: Context) {
         private val MSGREAD = booleanPreferencesKey("msgread")
         private val HUFULL = booleanPreferencesKey("hufullscreen")
         private val GATE_OFF_V13 = booleanPreferencesKey("gate_off_default_v13")
+        private val MESH_OFF_V217 = booleanPreferencesKey("mesh_off_default_v217")
         private val ONBOARDED = booleanPreferencesKey("onboarding_completed_v13")
         private val AUTOMUTE = booleanPreferencesKey("auto_mute_phone_car_audio")
     }

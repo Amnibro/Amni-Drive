@@ -24,6 +24,7 @@ import com.amni.drive.wire.PhoneAudioMute
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 class AmniDriveApp : Application() {
     lateinit var configStore: ConfigStore
@@ -73,7 +74,7 @@ class AmniDriveApp : Application() {
         runCatching { CarLink.start(this) }
         runCatching { CarConnectionService.start(this) }
         runCatching { AaSessionWatchService.start(this) }
-        runCatching { MeshDevBridgeService.start(this) }
+        appScope.launch { runCatching { if (configStore.config.first().meshBridgeEnabled) MeshDevBridgeService.start(this@AmniDriveApp) } }
         runCatching { MediaSessionBridge.start(this) }
     }
 }
