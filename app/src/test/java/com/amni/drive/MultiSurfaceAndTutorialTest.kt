@@ -117,4 +117,85 @@ class MultiSurfaceAndTutorialTest {
         assertTrue(HeliumSettings.queryMatches("setup guide", "ABOUT Setup guide & tutorial Walk through the setup tutorial again. TUTORIAL"))
         assertEquals(1, HeliumSettings.tabIndexFor("TUTORIAL"))
     }
+    @Test fun appsMenuAndSettingsTabsComplyAndRouteStreamingServices() {
+        assertTrue(HeliumCore.available)
+        ensureHostFont()
+        val slot = 3
+        val sampleApps = (1..24).joinToString("\n") { idx ->
+            val media = if (idx <= 5) "1" else "0"
+            val sub = if (idx == 1) "3D Navigation" else if (idx <= 5) "Music & Audio" else "Installed App"
+            "App $idx\t$sub\t$media"
+        }
+        val sampleRows = buildString {
+            append("D\tTheme Studio\t39 live themes\n")
+            append("H\tFOCUS & LAYOUT\n")
+            append("T\tFocus mode\tHides the controls dock and trims card clutter for maximum map and media room.\t0\n")
+            append("C\tNight mode from\tMANUAL|FOLLOW CAR|LIGHT SENSOR|SUNSET\t1\n")
+            append("C\tLayout\tTWIN CHRONO|SOLAR ORBIT|MAP HERO|THEATER|3D ROLLER|50/50 SPLIT|FULL MAP\t2\n")
+            append("I\tHead unit certificate\tVerified against Google root.\t1\n")
+            append("I\tGoogle Android Auto\tDisable if it steals USB.\t0\n")
+            append("B\tInteractive tutorial\tWalk through layout, theme, audio, and car connection steps.\tTUTORIAL\n")
+            append("N\tThe car follows your head unit night signal automatically.\n")
+        }
+        val screens = listOf(
+            Triple("small_portrait", 400, 800),
+            Triple("wvga_landscape", 800, 480),
+            Triple("car_hd", 1280, 720),
+            Triple("phone_portrait", 1080, 2340)
+        )
+        for ((name, w, h) in screens) {
+            val buf = ByteBuffer.allocateDirect(w * h * 4)
+            for (fs in listOf(1.0f, 1.35f)) {
+                HeliumCore.uiInitHeadless(0, 11, 1, true, slot)
+                HeliumCore.uiSetFontScale(fs, slot)
+                HeliumCore.uiSetText(0, "10:42 PM", slot)
+                HeliumCore.uiSetText(1, "Midnight City", slot)
+                HeliumCore.uiSetText(2, "M83", slot)
+                HeliumCore.uiSetText(3, "Spotify", slot)
+                HeliumCore.uiSetText(5, sampleApps, slot)
+                HeliumCore.uiSetText(6, sampleRows, slot)
+                HeliumCore.uiSetText(7, HeliumSettings.tabsText(), slot)
+                HeliumCore.uiSetText(11, HeliumSettings.themeNamesText(), slot)
+                val inTop = if (h > w && w >= 1000) 80 else 0
+                val inBot = if (h > w && w >= 1000) 50 else 0
+                assertTrue(HeliumCore.uiRenderInset(buf, w, h, inTop, inBot, slot) == w * h * 4)
+                val appsBtn = hitsFor(slot).firstOrNull { it.kind == 10 && it.arg == 1 }
+                assertNotNull("APPS dock button missing on $name fs=$fs", appsBtn)
+                tapHit(appsBtn!!, w, h, slot)
+                assertEquals(1, HeliumCore.uiGetPref(4, slot))
+                assertTrue(HeliumCore.uiRenderInset(buf, w, h, inTop, inBot, slot) == w * h * 4)
+                val appHits = hitsFor(slot)
+                val catTabs = appHits.filter { it.kind == 49 }
+                assertEquals("Expected 3 category tabs on $name fs=$fs", 3, catTabs.size)
+                catTabs.forEach { t ->
+                    assertTrue("Apps tab out of bounds on $name fs=$fs: $t", t.x >= 0 && t.y >= inTop && t.x + t.w <= w && t.y + t.h <= h - inBot)
+                }
+                val headerFloor = catTabs.maxOf { it.y + it.h }
+                appHits.filter { it.kind == 30 || it.kind == 40 || it.kind == 48 }.forEach { card ->
+                    assertTrue("App card/icon bled into sticky header on $name fs=$fs: $card vs $headerFloor", card.y >= headerFloor - 5 && card.y + card.h <= h - inBot + 5)
+                }
+                tapHit(catTabs[2], w, h, slot)
+                assertEquals(2, HeliumCore.uiGetPref(27, slot))
+                assertTrue(HeliumCore.uiRenderInset(buf, w, h, inTop, inBot, slot) == w * h * 4)
+                val netflixHit = hitsFor(slot).firstOrNull { it.kind == 48 && it.arg == 3 }
+                assertNotNull("Netflix streaming card missing on $name fs=$fs", netflixHit)
+                tapHit(netflixHit!!, w, h, slot)
+                assertEquals(5, HeliumCore.uiGetPref(4, slot))
+                assertEquals(-103, HeliumCore.uiGetPref(10, slot))
+                val act = HeliumCore.uiPollAction(slot)
+                assertEquals(20, act ushr 16)
+                assertEquals(3, act and 0xFFFF)
+                assertTrue(HeliumCore.uiRenderInset(buf, w, h, inTop, inBot, slot) == w * h * 4)
+                HeliumCore.uiOpenSettings(0, slot)
+                assertTrue(HeliumCore.uiRenderInset(buf, w, h, inTop, inBot, slot) == w * h * 4)
+                HeliumCore.uiOpenSettings(1, slot)
+                assertTrue(HeliumCore.uiRenderInset(buf, w, h, inTop, inBot, slot) == w * h * 4)
+                val setTab1Hits = hitsFor(slot)
+                val navFloor = setTab1Hits.filter { it.kind == 32 }.maxOf { it.y + it.h }
+                setTab1Hits.filter { it.kind == 33 }.forEach { rowHit ->
+                    assertTrue("Settings row bled above sticky tab bar on $name fs=$fs: $rowHit vs $navFloor", rowHit.y >= navFloor)
+                }
+            }
+        }
+    }
 }

@@ -350,7 +350,8 @@ class HeliumDriveView(
     fun openWebEntry(entry: WebAppEntry, sourcePkg: String?) {
         tileApp = null
         HeliumCore.uiSetText(10, "", uiSlot)
-        HeliumCore.uiOpenTile(-2, uiSlot)
+        val sIdx = WebAppEntry.CATALOG.indexOfFirst { it.id == entry.id }
+        HeliumCore.uiOpenTile(if (sIdx >= 0) -100 - sIdx else -2, uiSlot)
         onWebOpen?.invoke(entry, sourcePkg)
         dirty = true
     }
@@ -380,10 +381,18 @@ class HeliumDriveView(
                 { val idx = mediaPkgs.indexOf(it.packageName); if (idx >= 0) idx else 1000 },
                 { it.label.lowercase(Locale.US) }
             ))
-            sortedApps = ranked
-            val listText = ranked.take(18).joinToString("\n") { it.label.take(18) }
+            val shown = ranked.take(48)
+            sortedApps = shown
+            val listText = shown.joinToString("\n") { appEntry ->
+                val isNav = appEntry.packageName == CarEmbed.MAP_PKG || appEntry.packageName.contains("maps") || appEntry.packageName.contains("waze")
+                val isDrm = HeliumCore.isDrmStreamingPkg(appEntry.packageName) == true
+                val isAudio = mediaPkgs.contains(appEntry.packageName) || WebAppEntry.matchPackage(appEntry.packageName) != null
+                val sub = if (isNav) "3D Navigation" else if (isDrm) "Streaming Video" else if (isAudio) "Music & Audio" else "Installed App"
+                val mediaTag = if (isNav || isDrm || isAudio) "1" else "0"
+                "${HeliumSettings.clean(appEntry.label).take(24)}\t$sub\t$mediaTag"
+            }
             HeliumCore.uiSetText(5, listText, uiSlot)
-            ranked.take(18).forEach { entry ->
+            shown.forEach { entry ->
                 if (!iconCache.containsKey(entry.packageName)) {
                     runCatching {
                         val d = context.packageManager.getApplicationIcon(entry.packageName)
@@ -481,7 +490,7 @@ class HeliumDriveView(
         Choreographer.getInstance().removeFrameCallback(this)
     }
     private fun collectHitsAndRects(): Int {
-        val count = HeliumCore.uiGetPref(11, uiSlot).coerceIn(0, 256)
+        val count = HeliumCore.uiGetPref(11, uiSlot).coerceIn(0, 512)
         val boxes = ArrayList<HitBox>(count)
         for (i in 0 until count) {
             val base = 100 + i * 6
@@ -537,13 +546,21 @@ class HeliumDriveView(
     }
     private fun drawAppIcons(c: Canvas) {
         val apps = sortedApps
-        hitBoxes.forEach { b ->
-            if (b.kind == 40) {
-                val entry = apps.getOrNull(b.arg) ?: return@forEach
-                val ic = synchronized(iconCache) { iconCache[entry.packageName] } ?: return@forEach
-                if (!ic.isRecycled) c.drawBitmap(ic, null, Rect(b.x.toInt(), b.y.toInt(), (b.x + b.w).toInt(), (b.y + b.h).toInt()), iconPaint)
+        val s = (minOf(renderW, renderH).toFloat() / 450f).coerceIn(1f, 2.5f)
+        val topClip = ((if (carMode) 0 else insetTop).toFloat() + 107f * s).toInt()
+        val botClip = renderH - (if (carMode) 0 else insetBottom)
+        if (botClip <= topClip) return
+        c.save()
+        try {
+            c.clipRect(0, topClip, renderW, botClip)
+            hitBoxes.forEach { b ->
+                if (b.kind == 40) {
+                    val entry = apps.getOrNull(b.arg) ?: return@forEach
+                    val ic = synchronized(iconCache) { iconCache[entry.packageName] } ?: return@forEach
+                    if (!ic.isRecycled) c.drawBitmap(ic, null, Rect(b.x.toInt(), b.y.toInt(), (b.x + b.w).toInt(), (b.y + b.h).toInt()), iconPaint)
+                }
             }
-        }
+        } finally { c.restore() }
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!initialized || width <= 0 || height <= 0 || renderW <= 0 || renderH <= 0) return true
@@ -589,7 +606,7 @@ class HeliumDriveView(
             17 -> scope.launch { app.themeStore.setSwapMapMedia(arg != 0) }
             18 -> scope.launch { app.themeStore.setFocusMode(arg != 0) }
             19 -> scope.launch { refreshSettings() }
-            20 -> openWebEntry(WebAppEntry.CATALOG.first(), null)
+            20 -> openWebEntry(WebAppEntry.CATALOG.getOrElse(arg) { WebAppEntry.CATALOG.first() }, null)
             12 -> {
                 val pIdx = HeliumCore.uiGetPref(0, uiSlot)
                 val lId = HeliumCore.uiGetPref(1, uiSlot)

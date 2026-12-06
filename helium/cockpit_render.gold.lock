@@ -1,4 +1,4 @@
-=== -36c9e5a70ef015bb
+=== -53e05bbd87965bc2
 import look;
 import layout;
 import math;
@@ -253,6 +253,97 @@ fn draw_sun_icon(c Canvas&, cx f32, cy f32, r f32, col u32) {
 		draw_line(c, cx + ux * r * 0.68, cy + uy * r * 0.68, cx + ux * r, cy + uy * r, half_w, col);
 	}
 }
+fn draw_hud_icon(c Canvas&, kind i32, cx f32, cy f32, r f32, col u32) {
+	if r < 2.5 { return; }
+	let hw f32 = max(r * 0.12, 0.85);
+	match kind {
+		1 => {
+			draw_line(c, cx + r * 0.72, cy - r * 0.72, cx - r * 0.78, cy - r * 0.08, hw, col);
+			draw_line(c, cx - r * 0.78, cy - r * 0.08, cx - r * 0.10, cy + r * 0.10, hw, col);
+			draw_line(c, cx - r * 0.10, cy + r * 0.10, cx + r * 0.08, cy + r * 0.78, hw, col);
+			draw_line(c, cx + r * 0.08, cy + r * 0.78, cx + r * 0.72, cy - r * 0.72, hw, col);
+		},
+		2 => {
+			draw_line(c, cx - r * 0.50, cy - r * 0.72, cx + r * 0.72, cy, hw, col);
+			draw_line(c, cx + r * 0.72, cy, cx - r * 0.50, cy + r * 0.72, hw, col);
+			draw_line(c, cx - r * 0.50, cy + r * 0.72, cx - r * 0.50, cy - r * 0.72, hw, col);
+		},
+		3 => {
+			let sz f32 = r * 0.58;
+			let off f32 = r * 0.72;
+			let gap f32 = r * 0.14;
+			let cr f32 = r * 0.15;
+			fill_round_rect(c, cx - off, cy - off, sz, sz, cr, col, col, 0.0);
+			fill_round_rect(c, cx + gap, cy - off, sz, sz, cr, col, col, 0.0);
+			fill_round_rect(c, cx - off, cy + gap, sz, sz, cr, col, col, 0.0);
+			fill_round_rect(c, cx + gap, cy + gap, sz, sz, cr, col, col, 0.0);
+		},
+		4 => {
+			fill_round_rect(c, cx - r * 0.30, cy - r * 0.82, r * 0.59, r * 0.98, r * 0.30, col, col, 0.0);
+			draw_line(c, cx - r * 0.58, cy - r * 0.10, cx - r * 0.58, cy + r * 0.32, hw, col);
+			draw_line(c, cx + r * 0.58, cy - r * 0.10, cx + r * 0.58, cy + r * 0.32, hw, col);
+			draw_line(c, cx - r * 0.58, cy + r * 0.32, cx + r * 0.58, cy + r * 0.32, hw, col);
+			draw_line(c, cx, cy + r * 0.32, cx, cy + r * 0.82, hw, col);
+		},
+		5 => {
+			draw_line(c, cx, cy - r * 0.78, cx + r * 0.78, cy - r * 0.18, hw, col);
+			draw_line(c, cx + r * 0.78, cy - r * 0.18, cx, cy + r * 0.40, hw, col);
+			draw_line(c, cx, cy + r * 0.40, cx - r * 0.78, cy - r * 0.18, hw, col);
+			draw_line(c, cx - r * 0.78, cy - r * 0.18, cx, cy - r * 0.78, hw, col);
+			draw_line(c, cx - r * 0.78, cy + r * 0.25, cx, cy + r * 0.82, hw, col);
+			draw_line(c, cx, cy + r * 0.82, cx + r * 0.78, cy + r * 0.25, hw, col);
+		},
+		6 => {
+			draw_line(c, cx - r * 0.80, cy - r * 0.55, cx + r * 0.80, cy - r * 0.55, hw, col);
+			draw_line(c, cx - r * 0.80, cy, cx + r * 0.80, cy, hw, col);
+			draw_line(c, cx - r * 0.80, cy + r * 0.55, cx + r * 0.80, cy + r * 0.55, hw, col);
+			fill_circle_pod(c, cx - r * 0.28, cy - r * 0.55, r * 0.23, col, col, 0.0, false);
+			fill_circle_pod(c, cx + r * 0.32, cy, r * 0.23, col, col, 0.0, false);
+			fill_circle_pod(c, cx - r * 0.15, cy + r * 0.55, r * 0.23, col, col, 0.0, false);
+		},
+		7 => {
+			draw_line(c, cx - r * 0.75, cy - r * 0.35, cx + r * 0.75, cy - r * 0.35, hw, col);
+			draw_line(c, cx + r * 0.35, cy - r * 0.72, cx + r * 0.75, cy - r * 0.35, hw, col);
+			draw_line(c, cx + r * 0.35, cy + r * 0.02, cx + r * 0.75, cy - r * 0.35, hw, col);
+			draw_line(c, cx + r * 0.75, cy + r * 0.35, cx - r * 0.75, cy + r * 0.35, hw, col);
+			draw_line(c, cx - r * 0.35, cy - r * 0.02, cx - r * 0.75, cy + r * 0.35, hw, col);
+			draw_line(c, cx - r * 0.35, cy + r * 0.72, cx - r * 0.75, cy + r * 0.35, hw, col);
+		},
+		8 => {
+			let e f32 = r * 0.78;
+			let a f32 = r * 0.32;
+			draw_line(c, cx - e, cy - e, cx - a, cy - e, hw, col);
+			draw_line(c, cx - e, cy - e, cx - e, cy - a, hw, col);
+			draw_line(c, cx + e, cy - e, cx + a, cy - e, hw, col);
+			draw_line(c, cx + e, cy - e, cx + e, cy - a, hw, col);
+			draw_line(c, cx - e, cy + e, cx - a, cy + e, hw, col);
+			draw_line(c, cx - e, cy + e, cx - e, cy + a, hw, col);
+			draw_line(c, cx + e, cy + e, cx + a, cy + e, hw, col);
+			draw_line(c, cx + e, cy + e, cx + e, cy + a, hw, col);
+		},
+		9 => {
+			draw_line(c, cx - r * 0.82, cy - r * 0.05, cx, cy - r * 0.78, hw, col);
+			draw_line(c, cx, cy - r * 0.78, cx + r * 0.82, cy - r * 0.05, hw, col);
+			draw_line(c, cx - r * 0.58, cy - r * 0.18, cx - r * 0.58, cy + r * 0.75, hw, col);
+			draw_line(c, cx + r * 0.58, cy - r * 0.18, cx + r * 0.58, cy + r * 0.75, hw, col);
+			draw_line(c, cx - r * 0.58, cy + r * 0.75, cx + r * 0.58, cy + r * 0.75, hw, col);
+		},
+		10 => {
+			fill_circle_pod(c, cx - r * 0.15, cy - r * 0.15, r * 0.52, 0, col, hw * 1.9, false);
+			draw_line(c, cx + r * 0.22, cy + r * 0.22, cx + r * 0.78, cy + r * 0.78, hw * 1.15, col);
+		},
+		_ => {
+			draw_line(c, cx - r * 0.70, cy - r * 0.30, cx - r * 0.28, cy - r * 0.30, hw, col);
+			draw_line(c, cx - r * 0.70, cy + r * 0.30, cx - r * 0.28, cy + r * 0.30, hw, col);
+			draw_line(c, cx - r * 0.70, cy - r * 0.30, cx - r * 0.70, cy + r * 0.30, hw, col);
+			draw_line(c, cx - r * 0.28, cy - r * 0.30, cx + r * 0.18, cy - r * 0.70, hw, col);
+			draw_line(c, cx - r * 0.28, cy + r * 0.30, cx + r * 0.18, cy + r * 0.70, hw, col);
+			draw_line(c, cx + r * 0.18, cy - r * 0.70, cx + r * 0.18, cy + r * 0.70, hw, col);
+			draw_line(c, cx + r * 0.48, cy - r * 0.42, cx + r * 0.70, cy, hw, col);
+			draw_line(c, cx + r * 0.70, cy, cx + r * 0.48, cy + r * 0.42, hw, col);
+		},
+	}
+}
 fn pack_rows(a u64, b u64, d u64, e u64, f u64, g u64, h u64) u64 {
 	a | (b << 5) | (d << 10) | (e << 15) | (f << 20) | (g << 25) | (h << 30)
 }
@@ -473,8 +564,51 @@ fn draw_album_art(c Canvas&, cx f32, cy f32, r f32, shade f32) bool {
 	}
 	true
 }
+fn draw_media_compact(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale, k f32, app const byte[:], title const byte[:], artist const byte[:], progress_permille i32) {
+	let cx f32 = sr.x + sr.w * 0.5;
+	let acc = shade_color(pal.acc, shade);
+	let ink = shade_color(pal.ink, shade);
+	let soft = shade_color(pal.soft, shade);
+	let face = shade_color(pal.panel2, shade);
+	let album const byte[:] = MEDIA_X.album[..];
+	let app_line const byte[:] = if app.len > 0 { app } else { "NOTHING PLAYING" };
+	let title_line const byte[:] = if title.len > 0 { title } else { "Nothing playing" };
+	var sub byte[>..] = [];
+	if title.len == 0 && artist.len == 0 { sub.append("Start music in any app"); } else { sub.append(artist); }
+	if album.len > 0 && title.len > 0 {
+		var full byte[>..] = [];
+		full.append(artist);
+		if artist.len > 0 { full.append(" - "); }
+		full.append(album);
+		if measure_ttf(full[..], ts.meta_px) <= sr.w { sub.clear(); sub.append(full[..]); }
+	}
+	let ah f32 = ts.meta_px * 1.25;
+	let th f32 = ts.title_px * 1.25;
+	let avail f32 = sr.h * 0.66;
+	let show_app = avail >= ah * 2.0 + th;
+	let total f32 = th + ah + (if show_app { ah } else { 0.0 });
+	var y f32 = sr.y + max((avail - total) * 0.5, 0.0);
+	if show_app {
+		draw_label(c, app_line, cx, y + ah * 0.5, sr.w, ts.meta_px, acc);
+		y += ah;
+	}
+	draw_label(c, title_line, cx, y + th * 0.5, sr.w, ts.title_px, ink);
+	y += th;
+	draw_label(c, sub[..], cx, y + ah * 0.5, sr.w, ts.meta_px, soft);
+	let bw f32 = min(sr.w * 0.6, 280.0 * k);
+	let bar_y f32 = sr.y + sr.h * 0.675;
+	fill_round_rect(c, cx - bw * 0.5, bar_y, bw, 3.0 * k, 1.5 * k, face, face, 0.0);
+	if progress_permille >= 0 {
+		let frac f32 = (clamp(progress_permille, 0, 1000) as f32) / 1000.0;
+		fill_round_rect(c, cx - bw * 0.5, bar_y, bw * frac, 3.0 * k, 1.5 * k, acc, acc, 0.0);
+	}
+}
 fn draw_media_content(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale, app const byte[:], title const byte[:], artist const byte[:], playing bool, progress_permille i32) {
 	let k f32 = ts.button_px / 18.0;
+	if sr.h < ts.title_px * 1.5 + ts.meta_px * 3.0 + 96.0 * k {
+		draw_media_compact(c, sr, pal, shade, ts, k, app, title, artist, progress_permille);
+		return;
+	}
 	let cx f32 = sr.x + sr.w * 0.5;
 	let acc = shade_color(pal.acc, shade);
 	let ink = shade_color(pal.ink, shade);
@@ -698,6 +832,7 @@ fn draw_cockpit_full(w i32, h i32, preset_key const byte[:], layout_id i32, dock
 			let active = b.id == active_btn;
 			let face u32 = if active { pal.acc } else { pal.panel2 };
 			let ink u32 = if active { on } else { pal.ink };
+			let icon_col u32 = if active { on } else if b.id == 4 { pal.acc } else { pal.soft };
 			if b.id == 4 {
 				let orb f32 = min(br.w, br.h) * 0.5;
 				fill_round_rect(c, br.x, br.y, br.w, br.h, orb, face, pal.acc, 2.5 * dp);
@@ -705,7 +840,13 @@ fn draw_cockpit_full(w i32, h i32, preset_key const byte[:], layout_id i32, dock
 				let rim u32 = if active { pal.acc } else { pal.line };
 				fill_round_rect(c, br.x, br.y, br.w, br.h, 14.0 * dp, face, rim, 1.5 * dp);
 			}
-			draw_label(c, button_label(b.id), br.x + br.w * 0.5, br.y + br.h * 0.5, br.w - 8.0 * dp, ts.button_px * 0.82, ink);
+			if br.h >= 42.0 * dp && br.w >= 40.0 * dp {
+				let ir f32 = clamp(min(br.w, br.h) * 0.18, 5.0 * dp, 13.5 * dp);
+				draw_hud_icon(c, b.id, br.x + br.w * 0.5, br.y + br.h * 0.34, ir, icon_col);
+				draw_label(c, button_label(b.id), br.x + br.w * 0.5, br.y + br.h * 0.74, br.w - 8.0 * dp, min(ts.button_px * 0.70, br.h * 0.25), ink);
+			} else {
+				draw_label(c, button_label(b.id), br.x + br.w * 0.5, br.y + br.h * 0.5, br.w - 8.0 * dp, ts.button_px * 0.82, ink);
+			}
 		}
 	}
 	for layer in 2 {

@@ -62,6 +62,6 @@ if [ "${UPLOAD:-0}" = "1" ]; then
   if "$GH" release view "v${VER_NAME}" --repo Amnibro/Amni-Drive >/dev/null 2>&1; then
     "$GH" release upload "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --clobber
   else
-    "$GH" release create "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --title "Amni-Drive v${VER_NAME} (build ${VER_CODE})" --latest --notes "Amni-Drive v2.1.6 (build 131) + Amni-Map v3.0.1 (build 44). Fixed fallback map black-screen flickering, isolated Phone and Car native UI state so buttons never break or freeze across displays, removed the 4-second Car projection startup stall, and restored the interactive Tutorial button in portrait/landscape Settings Studio, SETUP/ABOUT tabs, and Settings Search."
+    "$GH" release create "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --title "Amni-Drive v${VER_NAME} (build ${VER_CODE})" --latest --notes "Amni-Drive v2.1.7 (build 132) + Amni-Map v3.0.1 (build 44). Redesigned Settings Studio (recessed category tabs, uniform segmented/grid choices, READY/CHECK status badges, compact portrait LOOK Studio Card, and viewport-clipped touch targets), rebuilt scrollable Apps & Media menu (ALL APPS, MUSIC & NAV, STREAMING tabs with up to 48 installed apps + 17 in-dash streaming services routed to live service tiles), added 11 vector HUD icons, and locked MeshDevBridgeService to loopback."
   fi
 fi
