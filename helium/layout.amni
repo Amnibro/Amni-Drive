@@ -237,8 +237,8 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 		cockpit_split(plan, 0, k_left, k_right, lf, sx, sy, sw, sh, g, portrait);
 		if !focus_mode { cockpit_add_chips(plan, sx + sw - 8.0, sy + 8.0, g); }
 	} else if layout_id == 7 {
-		let lf f32 = if swap_map_media { 0.42 } else { 0.58 };
-		cockpit_split(plan, 0, k_left, k_right, lf, sx, sy, sw, sh, g, portrait);
+		let lf f32 = if swap_map_media { 0.43 } else { 0.57 };
+		cockpit_split(plan, 0, k_left, k_right, lf, sx, sy, sw, sh, g, true);
 		if !focus_mode { cockpit_add_chips(plan, sx + sw - 8.0, sy + 8.0, g); }
 	} else if layout_id == 8 {
 		cockpit_split(plan, 0, k_left, k_right, 0.5, sx, sy, sw, sh, g, portrait);
@@ -250,7 +250,7 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 		let lf f32 = if swap_map_media { 1.0 - f } else { f };
 		cockpit_split(plan, 0, k_left, k_right, lf, sx, sy, sw, sh, g, portrait);
 	} else if layout_id == 12 {
-		let f f32 = if portrait { 0.62 } else { 0.64 };
+		let f f32 = if portrait { 0.59 } else { 0.70 };
 		let lf f32 = if swap_map_media { 1.0 - f } else { f };
 		cockpit_split(plan, 0, k_right, k_left, lf, sx, sy, sw, sh, g, portrait);
 	} else {

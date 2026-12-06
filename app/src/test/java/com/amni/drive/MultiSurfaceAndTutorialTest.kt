@@ -198,4 +198,41 @@ class MultiSurfaceAndTutorialTest {
             }
         }
     }
+    @Test fun allNineCanonicalLayoutsHavePairwiseDistinctGeometry() {
+        assertTrue(HeliumCore.available)
+        ensureHostFont()
+        val slot = 4
+        val w = 1280
+        val h = 720
+        val buf = ByteBuffer.allocateDirect(w * h * 4)
+        val choices = com.amni.drive.ui.TileLayout.CHOICES
+        assertEquals(9, choices.size)
+        assertEquals(9, choices.map { it.label }.toSet().size)
+        val idFor = mapOf(
+            com.amni.drive.ui.TileLayout.TWIN_CHRONO to 0,
+            com.amni.drive.ui.TileLayout.SOLAR_ORBIT to 1,
+            com.amni.drive.ui.TileLayout.HORIZON_DIALS to 3,
+            com.amni.drive.ui.TileLayout.STACKED to 7,
+            com.amni.drive.ui.TileLayout.SPLIT_50 to 8,
+            com.amni.drive.ui.TileLayout.MAP_ONLY to 9,
+            com.amni.drive.ui.TileLayout.DRUM_3D to 10,
+            com.amni.drive.ui.TileLayout.MAP_FOCUS to 11,
+            com.amni.drive.ui.TileLayout.MEDIA_FOCUS to 12
+        )
+        data class Sig(val name: String, val shape: String, val mapX: Int, val mapY: Int, val mapW: Int, val mapH: Int, val medX: Int, val medY: Int, val medW: Int, val medH: Int)
+        val sigs = choices.map { tl ->
+            HeliumCore.uiInitHeadless(0, idFor.getValue(tl), 1, true, slot)
+            assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot))
+            Sig(tl.name, tl.mapShape, HeliumCore.uiGetPref(12, slot), HeliumCore.uiGetPref(13, slot), HeliumCore.uiGetPref(14, slot), HeliumCore.uiGetPref(15, slot), HeliumCore.uiGetPref(16, slot), HeliumCore.uiGetPref(17, slot), HeliumCore.uiGetPref(18, slot), HeliumCore.uiGetPref(19, slot))
+        }
+        for (i in sigs.indices) {
+            for (j in i + 1 until sigs.size) {
+                val a = sigs[i]
+                val b = sigs[j]
+                val maxDelta = maxOf(kotlin.math.abs(a.mapX - b.mapX), kotlin.math.abs(a.mapY - b.mapY), kotlin.math.abs(a.mapW - b.mapW), kotlin.math.abs(a.mapH - b.mapH), kotlin.math.abs(a.medX - b.medX), kotlin.math.abs(a.medY - b.medY), kotlin.math.abs(a.medW - b.medW), kotlin.math.abs(a.medH - b.medH))
+                assertTrue("Layouts ${a.name} and ${b.name} are near-duplicates: $a vs $b", a.shape != b.shape || maxDelta >= 80)
+            }
+        }
+        HeliumCore.uiInitHeadless(0, 11, 1, true, 0)
+    }
 }

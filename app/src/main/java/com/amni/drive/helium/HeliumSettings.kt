@@ -24,7 +24,6 @@ import com.amni.drive.ui.AmniMapPrefs
 import com.amni.drive.ui.AmniMapStudio
 import com.amni.drive.ui.AmniPreset
 import com.amni.drive.ui.AppFont
-import com.amni.drive.ui.AppLauncherShape
 import com.amni.drive.ui.CrashReportActivity
 import com.amni.drive.ui.DashChoices
 import com.amni.drive.ui.DockButtons
@@ -236,7 +235,8 @@ object HeliumSettings {
         r.h("Focus & layout")
         r.t("Focus mode", "Hides the controls dock and trims card clutter for maximum map and media room. Tap DOCK anytime to restore.", th.focusMode) { ts.setFocusMode(it) }
         r.t("Swap Map <-> Media", "Flips map and media sides in Map Hero, Split, Solar Orbit, Hex, Capsule, and every dual-pane layout.", th.swapMapMedia) { ts.setSwapMapMedia(it) }
-        r.c("Layout", TileLayout.entries.map { it.label.uppercase() }, th.tileLayout.ordinal) { ts.setTileLayout(TileLayout.entries[it]) }
+        val curLayout = th.tileLayout.canonical()
+        r.c("Layout", TileLayout.CHOICES.map { it.label.uppercase() }, TileLayout.CHOICES.indexOf(curLayout)) { ts.setTileLayout(TileLayout.CHOICES[it]) }
         r.c("Dock position", listOf("LEFT RAIL", "BOTTOM DOCK", "RIGHT RAIL"), th.dockPosition) { ts.setDockPosition(it) }
         r.h("Font & text")
         r.c("Font style", AppFont.entries.map { it.label }, th.appFont.ordinal) { ts.setAppFont(AppFont.entries[it]) }
@@ -257,7 +257,6 @@ object HeliumSettings {
         r.t("Large touch targets", "Extra padding for bumpy roads or gloves.", th.largeTargets) { ts.setLargeTargets(it) }
         r.c("Car screen size", UI_SCALES.map { it.first }, UI_SCALES.indexOfFirst { abs(th.carUiScale - it.second) < 0.04f }) { ts.setCarUiScale(UI_SCALES[it].second) }
         r.c("Fallback map style", listOf("AUTO - MATCH THEME", "DARK", "LIGHT", "SATELLITE"), th.basemap + 1) { ts.setBasemap(it - 1) }
-        r.c("App launcher shape", AppLauncherShape.entries.map { it.label.uppercase() }, th.appShape.ordinal) { ts.setAppShape(AppLauncherShape.entries[it]) }
     }
     private fun apps(r: Rows, ctx: Context, slot: Int) {
         r.h("DRM-safe in-panel media browser")

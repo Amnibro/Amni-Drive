@@ -186,31 +186,23 @@ class HeliumDriveView(
         val hy = py * renderH.toFloat() / height.toFloat()
         return hitBoxes.any { b -> b.kind != 21 && b.kind != 40 && hx >= b.x && hx <= b.x + b.w && hy >= b.y && hy <= b.y + b.h }
     }
-    private fun layoutToId(t: TileLayout?): Int = when (t) {
+    private fun layoutToId(t: TileLayout?): Int = when (t?.canonical()) {
         TileLayout.TWIN_CHRONO -> 0
         TileLayout.SOLAR_ORBIT -> 1
-        TileLayout.ORB_CENTER -> 2
         TileLayout.HORIZON_DIALS -> 3
-        TileLayout.HEX_COCKPIT -> 4
-        TileLayout.CAPSULE_DECK -> 5
-        TileLayout.ASYM_TRIPTYCH -> 6
-        TileLayout.BALANCED -> 7
+        TileLayout.STACKED -> 7
         TileLayout.SPLIT_50 -> 8
         TileLayout.MAP_ONLY -> 9
         TileLayout.DRUM_3D -> 10
         TileLayout.MEDIA_FOCUS -> 12
-        TileLayout.MAP_FOCUS, TileLayout.AUTO, TileLayout.STACKED, null -> 11
+        else -> 11
     }
     private fun idToLayout(id: Int): TileLayout = when (id) {
         0 -> TileLayout.TWIN_CHRONO
-        1 -> TileLayout.SOLAR_ORBIT
-        2 -> TileLayout.ORB_CENTER
+        1, 2 -> TileLayout.SOLAR_ORBIT
         3 -> TileLayout.HORIZON_DIALS
-        4 -> TileLayout.HEX_COCKPIT
-        5 -> TileLayout.CAPSULE_DECK
-        6 -> TileLayout.ASYM_TRIPTYCH
-        7 -> TileLayout.BALANCED
-        8 -> TileLayout.SPLIT_50
+        7 -> TileLayout.STACKED
+        4, 5, 8 -> TileLayout.SPLIT_50
         9 -> TileLayout.MAP_ONLY
         10 -> TileLayout.DRUM_3D
         12 -> TileLayout.MEDIA_FOCUS

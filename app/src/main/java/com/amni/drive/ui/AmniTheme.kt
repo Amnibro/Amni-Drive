@@ -171,18 +171,27 @@ enum class TileLayout(val label: String, val blurb: String, val group: Int = 2, 
     AUTO("Auto", "Map Hero smart fit for current screen", 2, "rect"),
     TWIN_CHRONO("Twin Chrono", "Dual circular gauges", 0, "circle"),
     SOLAR_ORBIT("Solar Orbit", "Giant circular map and crescent media wing", 0, "circle"),
-    DRUM_3D("3D Dash Roller", "Helium 3D cylindrical dash dial", 0, "rect"),
+    DRUM_3D("3D Roller", "Helium 3D cylindrical dash dial", 0, "rect"),
     ORB_CENTER("Orb & Wings", "Circular compass map and media wing", 0, "circle"),
-    HORIZON_DIALS("Horizon Dials", "Full-bleed map with floating orb", 0, "rect"),
+    HORIZON_DIALS("PiP Orb", "Full-bleed map with floating media orb", 0, "rect"),
     HEX_COCKPIT("Aero Hex HUD", "Chamfered octagonal cockpit pods", 1, "hex"),
     CAPSULE_DECK("Capsule Deck", "Stadium pill pods", 1, "capsule"),
     ASYM_TRIPTYCH("Golden Triptych", "62 / 38 split", 1, "rect"),
     BALANCED("Tri-Cockpit", "58 / 42 split", 2, "rect"),
     SPLIT_50("50 / 50 Split", "Half Map and Half Media", 2, "rect"),
-    MAP_FOCUS("Map Hero", "Wide 68% map and compact media", 2, "rect"),
-    MEDIA_FOCUS("Theater", "Wide media and companion map", 2, "rect"),
-    STACKED("Horizon", "Panoramic split", 2, "rect"),
-    MAP_ONLY("Full Map", "Edge-to-edge map", 2, "rect")
+    MAP_FOCUS("Map Hero", "Wide 70% map and compact media", 2, "rect"),
+    MEDIA_FOCUS("Theater", "Wide 70% media and companion map", 2, "rect"),
+    STACKED("Top / Bottom", "Panoramic top map and bottom media", 2, "rect"),
+    MAP_ONLY("Full Map", "Edge-to-edge map", 2, "rect");
+    fun canonical(): TileLayout = when (this) {
+        AUTO, ASYM_TRIPTYCH -> MAP_FOCUS
+        ORB_CENTER -> SOLAR_ORBIT
+        HEX_COCKPIT, CAPSULE_DECK, BALANCED -> SPLIT_50
+        else -> this
+    }
+    companion object {
+        val CHOICES = listOf(MAP_FOCUS, SPLIT_50, MEDIA_FOCUS, STACKED, HORIZON_DIALS, MAP_ONLY, TWIN_CHRONO, SOLAR_ORBIT, DRUM_3D)
+    }
 }
 enum class AppLauncherShape(val label: String, val glyph: String) {
     AUTO("Match Layout", "*"),
@@ -300,7 +309,7 @@ class ThemeStore(private val context: Context) {
             weatherBg = it[WEATHER] ?: true,
             tileScale = it[SCALE] ?: 1,
             basemap = it[BASEMAP] ?: -1,
-            tileLayout = runCatching { TileLayout.valueOf(it[LAYOUT] ?: "MAP_FOCUS") }.getOrDefault(TileLayout.MAP_FOCUS),
+            tileLayout = runCatching { TileLayout.valueOf(it[LAYOUT] ?: "MAP_FOCUS").canonical() }.getOrDefault(TileLayout.MAP_FOCUS),
             appShape = runCatching { AppLauncherShape.valueOf(it[APP_SHAPE] ?: "AUTO") }.getOrDefault(AppLauncherShape.AUTO),
             appFont = runCatching { AppFont.valueOf(it[APP_FONT] ?: "ATKINSON_BOLD") }.getOrDefault(AppFont.ATKINSON_BOLD),
             fontScale = (it[FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.35f),

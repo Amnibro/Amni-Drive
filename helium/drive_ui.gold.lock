@@ -1,4 +1,4 @@
-=== -32049e62bafcc557
+=== -15bb36ea4ae92447
 import math;
 import look;
 import layout;
@@ -352,12 +352,12 @@ fn layout_name(lid i32) const byte[:] {
 		10 => "3D ROLLER",
 		1 => "SOLAR ORBIT",
 		0 => "TWIN CHRONO",
-		2 => "ORB CENTER",
-		3 => "HORIZON",
-		4 => "AERO HEX",
-		5 => "CAPSULE",
-		6 => "TRIPTYCH",
-		7 => "BALANCED",
+		2 => "SOLAR ORBIT",
+		3 => "PIP ORB",
+		4 => "50/50 SPLIT",
+		5 => "50/50 SPLIT",
+		6 => "MAP HERO",
+		7 => "TOP / BOTTOM",
 		8 => "50/50 SPLIT",
 		9 => "FULL MAP",
 		_ => "COCKPIT",
@@ -935,8 +935,9 @@ fn draw_look_controls(c Canvas&, pal Palette, top f32, bottom f32) {
 	let layout_card_h f32 = card_pad * 2.0 + hdr_h + btn_h * 2.0 + gap;
 	fill_round_rect(c, margin, layout_card_y, ctl_w, layout_card_h, 14.0 * s, pal.panel, pal.line, 1.5 * s);
 	draw_ui_label(c, "LAYOUT", margin + card_pad, layout_card_y + card_pad + hdr_h * 0.42, 12.5 * s, inner_w, pal.acc, false);
-	let layouts i32[6] = [11, 8, 10, 1, 4, 9];
-	for lid, i in layouts {
+	let layouts = [11, 8, 7, 0, 1, 10];
+	for raw_lid, i in layouts {
+		let lid i32 = raw_lid as i32;
 		let label const byte[:] = match lid {
 			10 => "3D ROLLER",
 			_ => layout_name(lid),
