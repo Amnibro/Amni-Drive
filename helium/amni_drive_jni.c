@@ -101,6 +101,10 @@ extern int32_t he_drive_clean_chrome_ua(uint64_t in_ptr, int32_t in_len, uint64_
 extern int32_t he_drive_settings_query_match(uint64_t q_ptr, int32_t q_len, uint64_t hay_ptr, int32_t hay_len);
 extern int32_t he_drive_ui_select(int32_t slot);
 extern int32_t he_drive_ui_open_tutorial(void);
+extern int32_t he_drive_adb_is_local_ip(uint64_t cand_ptr, int32_t cand_len, uint64_t csv_ptr, int32_t csv_len);
+extern int32_t he_drive_adb_pick_port(int32_t tls_port, int32_t tcp_port, int32_t saved_port);
+extern int32_t he_drive_media_play_fallback(int32_t bridged, int32_t has_preferred, int32_t has_installed);
+extern int32_t he_drive_tile_open_decide(int32_t is_map, int32_t is_drm, int32_t has_web, int32_t is_audio, int32_t engine_ready, int32_t car_mode);
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeGate(JNIEnv *env, jclass cls, jint ds, jint on, jint pass, jint cat) {
     (void)env; (void)cls;
     return he_drive_gate(ds, on, pass, cat);
@@ -750,4 +754,27 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiSelect(JNIE
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiOpenTutorial(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
     return he_drive_ui_open_tutorial();
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAdbIsLocalIp(JNIEnv *env, jclass cls, jbyteArray cand, jbyteArray csv) {
+    (void)cls;
+    jsize n1 = cand ? (*env)->GetArrayLength(env, cand) : 0;
+    jsize n2 = csv ? (*env)->GetArrayLength(env, csv) : 0;
+    jbyte *p1 = (cand && n1 > 0) ? (*env)->GetByteArrayElements(env, cand, NULL) : NULL;
+    jbyte *p2 = (csv && n2 > 0) ? (*env)->GetByteArrayElements(env, csv, NULL) : NULL;
+    int32_t r = he_drive_adb_is_local_ip((uint64_t)(uintptr_t)p1, (int32_t)n1, (uint64_t)(uintptr_t)p2, (int32_t)n2);
+    if (p1) (*env)->ReleaseByteArrayElements(env, cand, p1, JNI_ABORT);
+    if (p2) (*env)->ReleaseByteArrayElements(env, csv, p2, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAdbPickPort(JNIEnv *env, jclass cls, jint tlsPort, jint tcpPort, jint savedPort) {
+    (void)env; (void)cls;
+    return he_drive_adb_pick_port(tlsPort, tcpPort, savedPort);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeMediaPlayFallback(JNIEnv *env, jclass cls, jint bridged, jint hasPreferred, jint hasInstalled) {
+    (void)env; (void)cls;
+    return he_drive_media_play_fallback(bridged, hasPreferred, hasInstalled);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeTileOpenDecide(JNIEnv *env, jclass cls, jint isMap, jint isDrm, jint hasWeb, jint isAudio, jint engineReady, jint carMode) {
+    (void)env; (void)cls;
+    return he_drive_tile_open_decide(isMap, isDrm, hasWeb, isAudio, engineReady, carMode);
 }

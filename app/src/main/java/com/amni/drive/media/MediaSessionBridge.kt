@@ -108,11 +108,49 @@ object MediaBrowserHub {
             if (act == 1 && pkg != null) wakeAndPlay(app, pkg) else if (act == 2) dispatchGlobalPlay(app)
         }, 2700L)
     }
-    private fun dispatchGlobalPlay(ctx: Context) {
+    private fun dispatchGlobalPlay(ctx: Context) = dispatchGlobalKey(ctx, KeyEvent.KEYCODE_MEDIA_PLAY)
+    fun dispatchGlobalKey(ctx: Context, keyCode: Int) {
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val t = SystemClock.uptimeMillis()
-        am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
-        am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
+        am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0))
+        am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, keyCode, 0))
+    }
+    fun resolveTargetAudioPkg(ctx: Context): Pair<String?, String?> {
+        val app = ctx.applicationContext
+        val pref = DashChoices.mediaPkg(app)?.takeIf { p -> runCatching { app.packageManager.getPackageInfo(p, 0); true }.getOrDefault(false) }
+        val inst = discoverInstalledAudioPackages(app).firstOrNull()
+        return pref to inst
+    }
+    fun triggerPlayPause(ctx: Context): Boolean {
+        val app = ctx.applicationContext
+        MediaSessionBridge.ensureStarted(app)
+        val bridged = MediaSessionBridge.playPause()
+        val (pref, inst) = resolveTargetAudioPkg(app)
+        val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        return when (HeliumCore.mediaPlayFallback(bridged, pref != null, inst != null)) {
+            0 -> true
+            1 -> { if (am?.isMusicActive == true) dispatchGlobalKey(app, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) else wakeAndPlay(app, pref!!); true }
+            2 -> { if (am?.isMusicActive == true) dispatchGlobalKey(app, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) else wakeAndPlay(app, inst!!); true }
+            else -> { dispatchGlobalKey(app, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); true }
+        }
+    }
+    fun triggerNext(ctx: Context) {
+        val app = ctx.applicationContext
+        MediaSessionBridge.ensureStarted(app)
+        if (MediaSessionBridge.next()) return
+        val (pref, inst) = resolveTargetAudioPkg(app)
+        val pkg = pref ?: inst
+        if (pkg != null) sendTargetedMediaButton(app, pkg, KeyEvent.KEYCODE_MEDIA_NEXT)
+        dispatchGlobalKey(app, KeyEvent.KEYCODE_MEDIA_NEXT)
+    }
+    fun triggerPrev(ctx: Context) {
+        val app = ctx.applicationContext
+        MediaSessionBridge.ensureStarted(app)
+        if (MediaSessionBridge.prev()) return
+        val (pref, inst) = resolveTargetAudioPkg(app)
+        val pkg = pref ?: inst
+        if (pkg != null) sendTargetedMediaButton(app, pkg, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        dispatchGlobalKey(app, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
     }
 }
 data class IncomingMsg(val pkg: String, val appLabel: String, val sender: String, val text: String, val at: Long)
@@ -206,12 +244,26 @@ object MediaSessionBridge {
         val pos = (ps.position + if (playing) (elapsed * ps.playbackSpeed).toLong() else 0L).coerceIn(0L, dur)
         return ((pos * 1000L) / dur).toInt()
     }
-    fun playPause(): Boolean = controller?.let { val playing = it.playbackState?.state == PlaybackState.STATE_PLAYING; if (playing) it.transportControls.pause() else it.transportControls.play(); true } ?: false
-    fun playPausePackage(pkg: String): Boolean = findController(pkg)?.let { val playing = it.playbackState?.state == PlaybackState.STATE_PLAYING; if (playing) it.transportControls.pause() else it.transportControls.play(); true } ?: false
+    fun playPause(): Boolean {
+        val app = appRef
+        val c = (if (app != null) CarMediaControl.target(app) else null) ?: controller ?: return false
+        val playing = CarMediaControl.isPlaying(c)
+        if (playing) c.transportControls.pause() else c.transportControls.play()
+        return true
+    }
+    fun playPausePackage(pkg: String): Boolean = findController(pkg)?.let { val playing = CarMediaControl.isPlaying(it); if (playing) it.transportControls.pause() else it.transportControls.play(); true } ?: false
     fun playPackage(pkg: String): Boolean = findController(pkg)?.let { it.transportControls.play(); true } ?: false
     fun playSearch(pkg: String, query: String): Boolean = findController(pkg)?.let { it.transportControls.playFromSearch(query, Bundle()); true } ?: false
-    fun next(pkg: String? = null): Boolean = findController(pkg)?.let { it.transportControls.skipToNext(); true } ?: false
-    fun prev(pkg: String? = null): Boolean = findController(pkg)?.let { it.transportControls.skipToPrevious(); true } ?: false
+    fun next(pkg: String? = null): Boolean {
+        val c = if (!pkg.isNullOrBlank()) findController(pkg) else (appRef?.let { CarMediaControl.target(it) } ?: controller)
+        if (c != null) { c.transportControls.skipToNext(); return true }
+        return false
+    }
+    fun prev(pkg: String? = null): Boolean {
+        val c = if (!pkg.isNullOrBlank()) findController(pkg) else (appRef?.let { CarMediaControl.target(it) } ?: controller)
+        if (c != null) { c.transportControls.skipToPrevious(); return true }
+        return false
+    }
     fun play(): Boolean = controller?.let { it.transportControls.play(); true } ?: false
     fun controllers(): List<MediaController> = activeControllers
     fun mediaKey(ctx: Context, keyCode: Int, down: Boolean): Boolean = CarMediaControl.onKey(ctx, keyCode, down)

@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -12,21 +14,27 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import com.amni.drive.helium.HeliumCore
 import com.amni.drive.launcher.CarApps
 import com.amni.drive.launcher.RealApps
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
-import io.github.muntashirakon.adb.android.AdbMdns
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.math.BigInteger
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
 import java.security.cert.Certificate
 import java.security.cert.CertificateFactory
 import java.security.spec.PKCS8EncodedKeySpec
+import java.util.Collections
 import java.util.Date
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,12 +53,15 @@ object SelfAdb {
     private const val CHANNEL = "amni_helper"
     private const val NOTE_ID = 7717
     private const val TAG = "Amni.SelfAdb"
+    private const val TLS_PAIR = "_adb-tls-pairing._tcp"
+    private const val TLS_CONN = "_adb-tls-connect._tcp"
+    private const val TCP_CONN = "_adb._tcp"
     enum class State { UNPAIRED, PAIRING, PAIRED, CONNECTING, RUNNING, FAILED }
     val state = MutableStateFlow(State.UNPAIRED)
     val detail = MutableStateFlow("")
     private val scope = CoroutineScope(Dispatchers.IO)
     private val lock = Mutex()
-    private var mdns: AdbMdns? = null
+    private var pairStop: (() -> Unit)? = null
     @Volatile private var pairHost: String? = null
     @Volatile private var pairPort = -1
     private var retry: Job? = null
@@ -66,6 +77,64 @@ object SelfAdb {
     private fun dir(ctx: Context): File = File(ctx.noBackupFilesDir, "selfadb").apply { mkdirs() }
     fun paired(ctx: Context): Boolean = File(dir(ctx), "paired").exists()
     fun wssGranted(ctx: Context): Boolean = ContextCompat.checkSelfPermission(ctx, "android.permission.WRITE_SECURE_SETTINGS") == 0
+    fun wirelessSettingOn(ctx: Context): Boolean = runCatching { Settings.Global.getInt(ctx.contentResolver, "adb_wifi_enabled") != 0 }.getOrDefault(false)
+    private fun localIpsCsv(): String = runCatching {
+        Collections.list(NetworkInterface.getNetworkInterfaces()).flatMap { Collections.list(it.inetAddresses) }.mapNotNull { it.hostAddress }.joinToString(",")
+    }.getOrDefault("127.0.0.1,::1")
+    private fun portReachable(host: String, port: Int): Boolean {
+        if (port <= 0) return false
+        val cleanHost = host.substringBefore('%')
+        for (h in listOf(cleanHost, "127.0.0.1", "::1").distinct()) {
+            if (runCatching { Socket().use { it.connect(InetSocketAddress(h, port), 550); true } }.getOrDefault(false)) return true
+        }
+        return false
+    }
+    @Suppress("DEPRECATION")
+    private fun watchNsd(ctx: Context, type: String, onHit: (String, Int) -> Unit): () -> Unit {
+        val nsd = ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return {}
+        val csv = localIpsCsv()
+        val disc = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(regType: String) {}
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                runCatching {
+                    nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(si: NsdServiceInfo, code: Int) {}
+                        override fun onServiceResolved(si: NsdServiceInfo) {
+                            val h = si.host?.hostAddress?.substringBefore('%').orEmpty()
+                            val p = si.port
+                            if (p > 0 && h.isNotEmpty() && (HeliumCore.adbIsLocalIp(h, csv) || portReachable(h, p))) {
+                                if (portReachable(h, p)) onHit(h, p)
+                            }
+                        }
+                    })
+                }
+            }
+        }
+        runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, disc) }
+        return { runCatching { nsd.stopServiceDiscovery(disc) } }
+    }
+    private fun discoverEndpoint(ctx: Context, waitMs: Long): Pair<String, Int>? {
+        val hit = AtomicReference<Pair<String, Int>?>(null)
+        val latch = CountDownLatch(1)
+        val s1 = watchNsd(ctx, TLS_CONN) { h, p -> if (hit.compareAndSet(null, h to p)) latch.countDown() }
+        val s2 = watchNsd(ctx, TCP_CONN) { h, p -> if (hit.get() == null && hit.compareAndSet(null, h to p)) latch.countDown() }
+        try {
+            latch.await(waitMs, TimeUnit.MILLISECONDS)
+        } finally {
+            s1()
+            s2()
+        }
+        hit.get()?.let { return it }
+        val saved = runCatching { File(dir(ctx), "endpoint").readText().trim() }.getOrDefault("")
+        val sh = saved.substringBefore(':', "127.0.0.1")
+        val sp = saved.substringAfter(':', "-1").toIntOrNull() ?: -1
+        val picked = HeliumCore.adbPickPort(-1, if (portReachable("127.0.0.1", 5555)) 5555 else -1, if (portReachable(sh, sp)) sp else -1)
+        return if (picked > 0) (if (picked == sp) sh else "127.0.0.1") to picked else null
+    }
     fun refresh(ctx: Context) {
         if (state.value == State.PAIRING || state.value == State.CONNECTING) return
         state.value = if (paired(ctx)) State.PAIRED else State.UNPAIRED
@@ -90,14 +159,13 @@ object SelfAdb {
         val app = ctx.applicationContext
         state.value = State.PAIRING
         detail.value = "Open Wireless debugging, tap Pair device with pairing code, then type the code in the Amni-Drive notification."
-        runCatching { mdns?.stop() }
-        mdns = AdbMdns(app, AdbMdns.SERVICE_TYPE_TLS_PAIRING) { addr, port ->
-            if (port > 0) {
-                pairHost = addr?.hostAddress
-                pairPort = port
-                Log.i(TAG, "pairing service on port $port")
-            }
-        }.apply { start() }
+        pairStop?.invoke()
+        pairPort = -1
+        pairStop = watchNsd(app, TLS_PAIR) { host, port ->
+            pairHost = host
+            pairPort = port
+            Log.i(TAG, "pairing service on $host:$port")
+        }
         postCodeNote(app)
         val devOn = runCatching { Settings.Global.getInt(app.contentResolver, "development_settings_enabled") }.getOrDefault(0) != 0
         if (!devOn) detail.value = "Turn on Developer options first: Settings > About phone > tap Build number 7 times. Then open Wireless debugging."
@@ -109,7 +177,7 @@ object SelfAdb {
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Amni-Drive helper", NotificationManager.IMPORTANCE_HIGH))
         val flags = (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0) or PendingIntent.FLAG_UPDATE_CURRENT
         val pi = PendingIntent.getBroadcast(ctx, 1, Intent(ctx, CodeReceiver::class.java).setAction(ACTION_CODE), flags)
-        val ri = RemoteInput.Builder(KEY_CODE).setLabel("6-digit pairing code").build()
+        val ri = RemoteInput.Builder(KEY_CODE).setLabel("Pairing code").build()
         val act = NotificationCompat.Action.Builder(android.R.drawable.ic_menu_edit, "Enter code", pi).addRemoteInput(ri).build()
         val n = NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setContentTitle("Pair Amni-Drive with Wireless debugging").setContentText("Tap Pair device with pairing code, then enter the code here. One time only.").setOngoing(true).setOnlyAlertOnce(true).addAction(act).build()
         runCatching { NotificationManagerCompat.from(ctx).notify(NOTE_ID, n) }
@@ -125,14 +193,18 @@ object SelfAdb {
                 val clean = code.filter { it.isDigit() }
                 var port = pairPort
                 var waited = 0
-                while (port <= 0 && waited < 20) {
+                while (port <= 0 && waited < 24) {
                     delay(500L)
                     waited++
                     port = pairPort
                 }
-                val ok = if (port > 0) runCatching { manager(app).use { it.pair(pairHost ?: "127.0.0.1", port, clean) } }.onFailure { Log.w(TAG, "pair failed: ${it.message}") }.getOrDefault(false) else false
-                runCatching { mdns?.stop() }
-                mdns = null
+                val host = pairHost ?: "127.0.0.1"
+                val ok = if (port > 0) (
+                    runCatching { manager(app).use { it.pair(host, port, clean) } }.getOrDefault(false) ||
+                    (host != "127.0.0.1" && runCatching { manager(app).use { it.pair("127.0.0.1", port, clean) } }.getOrDefault(false))
+                ) else false
+                pairStop?.invoke()
+                pairStop = null
                 if (ok) {
                     File(dir(app), "paired").writeText(System.currentTimeMillis().toString())
                     state.value = State.PAIRED
@@ -148,7 +220,7 @@ object SelfAdb {
     }
     fun startAngel(ctx: Context, onDone: ((Boolean) -> Unit)? = null) {
         val app = ctx.applicationContext
-        if (!paired(app)) {
+        if (!paired(app) && !portReachable("127.0.0.1", 5555)) {
             onDone?.invoke(false)
             return
         }
@@ -164,13 +236,19 @@ object SelfAdb {
         }
         state.value = State.CONNECTING
         val cr = app.contentResolver
-        if (wssGranted(app) && runCatching { Settings.Global.getInt(cr, "adb_wifi_enabled") }.getOrDefault(0) == 0) {
+        if (wssGranted(app) && !wirelessSettingOn(app)) {
             runCatching { Settings.Global.putInt(cr, "adb_wifi_enabled", 1) }.onFailure { Log.w(TAG, "adb_wifi on: ${it.message}") }
             delay(2500L)
         }
+        val ep = discoverEndpoint(app, 7500L)
         val sent = runCatching {
             manager(app).use { m ->
-                check(m.connectTls(app, 5000L)) { "Wireless debugging didn't answer" }
+                val connected = if (ep != null) {
+                    runCatching { m.connect(ep.first, ep.second) }.getOrDefault(false) ||
+                    (ep.first != "127.0.0.1" && runCatching { m.connect("127.0.0.1", ep.second) }.getOrDefault(false))
+                } else m.autoConnect(app, 5500L)
+                check(connected) { if (wirelessSettingOn(app)) "Wireless debugging is ON, waiting for local ADB port — toggle Wireless debugging off/on once if needed" else "Turn on Wireless debugging once to start car windows" }
+                if (ep != null) runCatching { File(dir(app), "endpoint").writeText("${ep.first}:${ep.second}") }
                 val ver = CarApps.angelVersion()
                 if (ver in 0 until ShellAngel.VERSION) shell(m, "kill \$(cat /data/local/tmp/amni_angel.pid 2>/dev/null) \$(ps -ef | awk '/ShellAngel/{print \$2}') 2>/dev/null; rm -f /data/local/tmp/amni_angel.pid; sleep 1")
                 shell(m, ShellAngel.SH)
@@ -182,7 +260,7 @@ object SelfAdb {
             detail.value = it.message ?: "start failed"
         }.getOrDefault(false)
         var up = false
-        val limit = if (sent) 16 else 4
+        val limit = if (sent) 17 else 4
         var i = 0
         while (i < limit && !up) {
             up = CarApps.pingNow()
@@ -195,7 +273,7 @@ object SelfAdb {
     }
     private fun shell(m: AbsAdbConnectionManager, cmd: String): String = m.openStream("exec:$cmd").use { st ->
         val sb = StringBuilder()
-        val buf = ByteArray(4096)
+        val buf = ByteArray(4097)
         val ins = st.openInputStream()
         while (true) {
             val n = runCatching { ins.read(buf) }.getOrDefault(-1)
@@ -206,7 +284,7 @@ object SelfAdb {
     }
     fun keepAlive(ctx: Context, afterMs: Long = 0L) {
         val app = ctx.applicationContext
-        if (!paired(app) || retry?.isActive == true) return
+        if ((!paired(app) && !portReachable("127.0.0.1", 5555)) || retry?.isActive == true) return
         retry = scope.launch {
             if (afterMs > 0L) delay(afterMs)
             var tries = 0

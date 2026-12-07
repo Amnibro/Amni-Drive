@@ -1,4 +1,4 @@
-=== -15bb36ea4ae92447
+=== 73490e4dfc4b9d77
 import math;
 import look;
 import layout;
@@ -663,6 +663,7 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 			UI.media_w = round(pw as real) as i32;
 			UI.media_h = round(ph as real) as i32;
 			if !media_live {
+				add_hit(px, py, pw, max(ph * 0.65, 34.0 * s), 52, 1);
 				let tsm = car_type_scale(lw, lh, UI.font_scale);
 				let need f32 = tsm.title_px * 1.5 + tsm.meta_px * 3.0 + 96.0 * (tsm.button_px / 18.0);
 				let play_label const byte[:] = if UI.playing != 0 { "PAUSE" } else { "PLAY" };
@@ -843,18 +844,25 @@ fn draw_tile_screen(c Canvas&, pal Palette) {
 	if UI.tile_status.len > 0 {
 		let msg = line_field(UI.tile_status[..], 0);
 		let btn = line_field(UI.tile_status[..], 1);
-		let cw f32 = min(c.w as f32 - 30.0 * s, 460.0 * s);
+		let btn2 = line_field(UI.tile_status[..], 2);
+		let cw f32 = min(c.w as f32 - 30.0 * s, 470.0 * s);
 		let tw f32 = cw - 32.0 * s;
 		let mh f32 = draw_wrapped(c, msg, 0.0, 0.0, tw, 15.5 * s, 22.0 * s, pal.ink, false);
-		let extra f32 = if btn.len > 0 { 56.0 * s } else { 0.0 };
-		let ch f32 = 32.0 * s + mh + extra;
+		let extra f32 = if btn.len > 0 { 57.0 * s } else { 0.0 };
+		let extra2 f32 = if btn2.len > 0 { 52.0 * s } else { 0.0 };
+		let ch f32 = 32.0 * s + mh + extra + extra2;
 		let card_x f32 = UI.tile_x as f32 + (UI.tile_w as f32 - cw) * 0.5;
 		let card_y f32 = UI.tile_y as f32 + (UI.tile_h as f32 - ch) * 0.5;
 		fill_round_rect(c, card_x, card_y, cw, ch, 16.0 * s, pal.panel, pal.line, 1.5 * s);
 		draw_wrapped(c, msg, card_x + 16.0 * s, card_y + 16.0 * s, tw, 15.5 * s, 22.0 * s, pal.ink, true);
+		let bw f32 = min(cw - 32.0 * s, 240.0 * s);
+		var btn_y f32 = card_y + 16.0 * s + mh + 13.0 * s;
 		if btn.len > 0 {
-			let bw f32 = min(cw - 32.0 * s, 220.0 * s);
-			draw_pill_btn(c, card_x + (cw - bw) * 0.5, card_y + ch - 60.0 * s, bw, 44.0 * s, btn, true, pal, 34, 0);
+			draw_pill_btn(c, card_x + (cw - bw) * 0.5, btn_y, bw, 44.0 * s, btn, true, pal, 34, 0);
+			btn_y += 52.0 * s;
+		}
+		if btn2.len > 0 {
+			draw_pill_btn(c, card_x + (cw - bw) * 0.5, btn_y, bw, 42.0 * s, btn2, false, pal, 37, 0);
 		}
 	}
 }
@@ -1613,6 +1621,10 @@ fn dispatch_hit(kind i32, arg i32) {
 			emit_action(18, UI.focus_mode);
 			UI.dirty = true;
 		},
+		37 => {
+			emit_action(21, 0);
+			UI.dirty = true;
+		},
 		41 => {
 			UI.search_open = if UI.search_open == 0 { 1 } else { 0 };
 			UI.set_scroll = 0.0;
@@ -1682,6 +1694,12 @@ fn dispatch_hit(kind i32, arg i32) {
 		51 => {
 			let step f32 = max(UI.set_view_h * 0.78, 120.0);
 			UI.set_scroll = clamp(UI.set_scroll + step * arg as f32, 0.0, max(0.0, UI.set_content_h - UI.set_view_h));
+			UI.dirty = true;
+		},
+		52 => {
+			UI.screen = 1;
+			UI.apps_tab = clamp(arg, 0, 2);
+			UI.apps_scroll = 0.0;
 			UI.dirty = true;
 		},
 		_ => { return; },

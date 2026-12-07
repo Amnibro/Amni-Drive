@@ -39,4 +39,49 @@ class CarMediaLogicTest {
         assertFalse(HeliumCore.disconnectPause(CarDisconnectPause.BLUETOOTH, -1))
         assertFalse(HeliumCore.disconnectPause(99, 0x0400))
     }
+    @Test fun wirelessAdbDiscoveryAndPortPickingWorksWithoutFalseNegative() {
+        assertTrue(HeliumCore.adbIsLocalIp("127.0.0.1", "192.168.1.44"))
+        assertTrue(HeliumCore.adbIsLocalIp("::1", "192.168.1.44"))
+        assertTrue(HeliumCore.adbIsLocalIp("192.168.1.44", "10.0.0.5,192.168.1.44"))
+        assertTrue(HeliumCore.adbIsLocalIp("fe80::1%wlan0", "fe80::1%wlan0,192.168.1.44"))
+        assertFalse(HeliumCore.adbIsLocalIp("192.168.1.99", "192.168.1.44,10.0.0.5"))
+        assertEquals(41237, HeliumCore.adbPickPort(41237, 5555, 39111))
+        assertEquals(5555, HeliumCore.adbPickPort(-1, 5555, 39111))
+        assertEquals(39111, HeliumCore.adbPickPort(-1, -1, 39111))
+        assertEquals(-1, HeliumCore.adbPickPort(-1, -1, -1))
+    }
+    @Test fun spotifyAndMediaWindowPlayWithoutWirelessDebugging() {
+        assertEquals(0, HeliumCore.mediaPlayFallback(bridged = true, hasPreferred = true, hasInstalled = true))
+        assertEquals(1, HeliumCore.mediaPlayFallback(bridged = false, hasPreferred = true, hasInstalled = true))
+        assertEquals(2, HeliumCore.mediaPlayFallback(bridged = false, hasPreferred = false, hasInstalled = true))
+        assertEquals(3, HeliumCore.mediaPlayFallback(bridged = false, hasPreferred = false, hasInstalled = false))
+        assertEquals(2, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = true, isAudio = true, engineReady = false, carMode = true))
+        assertEquals(1, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = true, isAudio = true, engineReady = true, carMode = true))
+        assertEquals(3, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = false, isAudio = true, engineReady = false, carMode = true))
+        assertEquals(2, HeliumCore.tileOpenDecide(isMap = false, isDrm = true, hasWeb = true, isAudio = false, engineReady = true, carMode = true))
+    }
+    @Test fun tappingMediaPodArtworkOpensMusicPickerWhilePlayPillStillToggles() {
+        val slot = 7
+        val w = 1280
+        val h = 720
+        val buf = java.nio.ByteBuffer.allocateDirect(w * h * 4)
+        HeliumCore.uiInitHeadless(0, 11, 1, true, slot)
+        assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot))
+        val hits = (0 until HeliumCore.uiGetPref(11, slot)).map { i ->
+            val b = 100 + i * 6
+            IntArray(6) { k -> HeliumCore.uiGetPref(b + k, slot) }
+        }
+        val playHit = hits.lastOrNull { it[4] == 24 }
+        val pickerHit = hits.firstOrNull { it[4] == 52 }
+        org.junit.Assert.assertNotNull("Media pod PLAY pill missing", playHit)
+        org.junit.Assert.assertNotNull("Media pod music-picker zone missing", pickerHit)
+        HeliumCore.uiTouch(0, playHit!![0] + playHit[2] * 0.5f, playHit[1] + playHit[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        HeliumCore.uiTouch(2, playHit[0] + playHit[2] * 0.5f, playHit[1] + playHit[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        assertEquals(1, HeliumCore.uiPollAction(slot) ushr 16)
+        assertEquals(0, HeliumCore.uiGetPref(4, slot))
+        HeliumCore.uiTouch(0, pickerHit!![0] + pickerHit[2] * 0.5f, pickerHit[1] + 18f, w.toFloat(), h.toFloat(), slot)
+        HeliumCore.uiTouch(2, pickerHit[0] + pickerHit[2] * 0.5f, pickerHit[1] + 18f, w.toFloat(), h.toFloat(), slot)
+        assertEquals(1, HeliumCore.uiGetPref(4, slot))
+        assertEquals(1, HeliumCore.uiGetPref(27, slot))
+    }
 }

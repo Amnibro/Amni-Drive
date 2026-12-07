@@ -235,4 +235,35 @@ class MultiSurfaceAndTutorialTest {
         }
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0)
     }
+    @Test fun tileStatusTwoActionPillsComplyAtSmallestScreenAndMaxTextScale() {
+        assertTrue(HeliumCore.available)
+        ensureHostFont()
+        val slot = 5
+        val screens = listOf(
+            Triple("small_portrait", 400, 800),
+            Triple("wvga_landscape", 800, 480),
+            Triple("car_hd", 1280, 720)
+        )
+        for ((name, w, h) in screens) {
+            val buf = ByteBuffer.allocateDirect(w * h * 4)
+            for (fs in listOf(1.0f, 1.35f)) {
+                HeliumCore.uiInitHeadless(0, 11, 1, true, slot)
+                HeliumCore.uiSetFontScale(fs, slot)
+                HeliumCore.uiSetText(5, "Spotify\tMusic & Audio\t1\n", slot)
+                HeliumCore.uiSetText(10, "Spotify: Wireless debugging is ON - tap to connect car windows.\tCONNECT NOW\tPLAY AUDIO NOW", slot)
+                HeliumCore.uiOpenTile(0, slot)
+                assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot))
+                val tileHits = hitsFor(slot)
+                val b1 = tileHits.firstOrNull { it.kind == 34 }
+                val b2 = tileHits.firstOrNull { it.kind == 37 }
+                assertNotNull("Primary tile button missing on $name fs=$fs", b1)
+                assertNotNull("Secondary tile PLAY AUDIO NOW button missing on $name fs=$fs", b2)
+                assertTrue("Tile buttons overlap on $name fs=$fs: $b1 vs $b2", !b1!!.intersects(b2!!))
+                listOf(b1, b2).forEach { b ->
+                    assertTrue("Tile button out of bounds on $name fs=$fs: $b", b.x >= 0 && b.y >= 0 && b.x + b.w <= w && b.y + b.h <= h && b.h >= 38)
+                }
+            }
+        }
+        HeliumCore.uiInitHeadless(0, 11, 1, true, 0)
+    }
 }

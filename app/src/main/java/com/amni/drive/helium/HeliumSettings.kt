@@ -263,10 +263,12 @@ object HeliumSettings {
         r.c("DRM-safe streaming browser (EME)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> (webOpeners[slot] ?: onOpenWebApp)?.invoke(WebAppEntry.CATALOG[i]) }
         r.n("Runs Netflix, Disney+, Prime Video, Max, Hulu, YouTube, Twitch, Plex, Tubi, Pluto, and Spotify Web inside Amni-Drive's W3C EME browser instead of black-screen display capture.")
         r.c("Sign in on phone (DRM shared cookies)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> WebAppEntry.CATALOG[i].let { WebLoginActivity.open(ctx, it.url, it.label) } }
-        val st = CarEngine.step.value
+        val st = CarEngine.refresh(ctx)
         val on = st == CarEngine.Step.RUNNING
+        val wifiOn = com.amni.drive.shell.SelfAdb.wirelessSettingOn(ctx)
+        val prefix = if (on) "ON. " else if (wifiOn) "WIRELESS DEBUGGING ON. " else "OFF. "
         r.h("Apps on the car screen")
-        r.b("Open apps inside car windows", (if (on) "ON. " else "OFF. ") + st.hint, st.button) { CarEngine.turnOn(ctx) }
+        r.b("Open apps inside car windows", prefix + st.hint, st.button) { CarEngine.turnOn(ctx) }
         if (!on) r.n("From a computer you can also run: ${ShellAngel.COMMAND}")
         r.h("Default media app")
         val curMedia = DashChoices.mediaPkg(ctx)

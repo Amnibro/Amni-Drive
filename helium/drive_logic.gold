@@ -74,4 +74,36 @@ fn disconnect_pause(kind i32, major_class i32) i32 {
 		_ => 0,
 	}
 }
+fn line_sep(s const byte[:], sep byte) const byte[:] {
+	for i in s.len {
+		if s[i] == sep { return s[..i]; }
+	}
+	s
+}
+fn adb_is_loopback(ip const byte[:]) i32 {
+	let c = line_sep(ip, '%');
+	if c == "::1" || c == "0:0:0:0:0:0:0:1" || (c.len >= 4 && c[0] == '1' && c[1] == '2' && c[2] == '7' && c[3] == '.') { 1 } else { 0 }
+}
+fn adb_is_local_ip(cand const byte[:], locals_csv const byte[:]) i32 {
+	let c0 = line_sep(cand, '%');
+	if c0.len == 0 { return 0; }
+	if adb_is_loopback(c0) != 0 { return 1; }
+	var start = 0;
+	for i in locals_csv.len + 1 {
+		if i == locals_csv.len || locals_csv[i] == ',' || locals_csv[i] == '\n' {
+			if i > start && line_sep(locals_csv[start..i], '%') == c0 { return 1; }
+			start = i + 1;
+		}
+	}
+	0
+}
+fn adb_pick_port(tls_port i32, tcp_port i32, saved_port i32) i32 {
+	if tls_port > 0 { tls_port } else if tcp_port > 0 { tcp_port } else if saved_port > 0 { saved_port } else { -1 }
+}
+fn media_play_fallback(bridged i32, has_preferred i32, has_installed i32) i32 {
+	if bridged != 0 { 0 } else if has_preferred != 0 { 1 } else if has_installed != 0 { 2 } else { 3 }
+}
+fn tile_open_decide(is_map i32, is_drm i32, has_web i32, is_audio i32, engine_ready i32, car_mode i32) i32 {
+	if is_map != 0 { 0 } else if is_drm != 0 && has_web != 0 { 2 } else if engine_ready != 0 { 1 } else if has_web != 0 { 2 } else if is_audio != 0 { 3 } else if car_mode == 0 { 4 } else { 5 }
+}
 ```

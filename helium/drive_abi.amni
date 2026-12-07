@@ -486,3 +486,17 @@ export fn he_drive_ui_select(slot i32) i32 {
 export fn he_drive_ui_open_tutorial() i32 {
 	ui_open_tutorial()
 }
+export fn he_drive_adb_is_local_ip(cand_ptr uint, cand_len i32, csv_ptr uint, csv_len i32) i32 {
+	let cand = ffi::bytes(cand_ptr, cand_len);
+	let csv = ffi::bytes(csv_ptr, csv_len);
+	adb_is_local_ip(cand[..], csv[..])
+}
+export fn he_drive_adb_pick_port(tls_port i32, tcp_port i32, saved_port i32) i32 {
+	adb_pick_port(tls_port, tcp_port, saved_port)
+}
+export fn he_drive_media_play_fallback(bridged i32, has_preferred i32, has_installed i32) i32 {
+	media_play_fallback(bridged, has_preferred, has_installed)
+}
+export fn he_drive_tile_open_decide(is_map i32, is_drm i32, has_web i32, is_audio i32, engine_ready i32, car_mode i32) i32 {
+	tile_open_decide(is_map, is_drm, has_web, is_audio, engine_ready, car_mode)
+}
