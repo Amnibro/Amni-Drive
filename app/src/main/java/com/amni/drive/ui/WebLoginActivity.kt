@@ -25,6 +25,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.amni.drive.helium.HeliumCore
 import com.amni.drive.launcher.CarEmbed
+import com.amni.drive.media.CarMediaControl
 import com.amni.drive.media.MediaBrowserHub
 import com.amni.drive.media.MediaSessionBridge
 import com.amni.drive.update.OtaUpdater
@@ -84,22 +85,51 @@ fun openOrInstallAmniMap(ctx: Context, scope: CoroutineScope) {
     val entry = OtaUpdater.state.value.apps.firstOrNull { it.app.id == "amni-map" }?.app ?: OtaUpdater.FALLBACK_CATALOG.first()
     scope.launch(Dispatchers.IO) { OtaUpdater.downloadAndInstall(ctx, entry.id, "${entry.name} ${entry.versionName}", entry.downloadUrl, entry.sha256) }
 }
-fun voicePlay(ctx: Context, onState: (String) -> Unit) {
+fun voicePlay(ctx: Context, onMapSearch: (() -> Unit)? = null, onState: (String) -> Unit = {}) {
     VoiceSearch.listen(ctx, onState = onState) { spoken ->
         val q = spoken?.trim().orEmpty()
         if (q.isEmpty()) return@listen
-        val low = q.lowercase()
-        val nav = low.startsWith("navigate to ") || low.startsWith("directions to ") || low.startsWith("go to ") || low.startsWith("drive to ")
-        if (nav) {
-            val dst = q.substringAfter(" to ", q).trim()
-            if (dst.isNotEmpty()) CarEmbed.sendQuery(dst, submit = true, autoGo = true)
-            onState("Routing to $dst")
-            return@listen
+        val kind = HeliumCore.voiceIntentKind(q)
+        val arg = HeliumCore.voiceIntentQuery(q).ifBlank { q }
+        when (kind) {
+            3 -> {
+                val (pref, inst) = MediaBrowserHub.resolveTargetAudioPkg(ctx)
+                val pkg = MediaSessionBridge.nowPlaying.value?.pkg ?: pref ?: inst ?: "com.spotify.music"
+                if (!MediaSessionBridge.playSearch(pkg, arg)) MediaBrowserHub.wakeAndPlay(ctx, pkg, arg)
+                val msg = "Playing $arg"
+                VoiceSearch.postStatus(msg, 3500L)
+                onState(msg)
+            }
+            4 -> {
+                MediaBrowserHub.triggerPlayPause(ctx)
+                VoiceSearch.postStatus("Resuming music", 3000L)
+                onState("Resuming music")
+            }
+            5 -> {
+                CarMediaControl.pauseActive(ctx)
+                VoiceSearch.postStatus("Music paused", 3000L)
+                onState("Music paused")
+            }
+            7 -> {
+                MediaBrowserHub.triggerNext(ctx)
+                VoiceSearch.postStatus("Next track", 3000L)
+                onState("Next track")
+            }
+            8 -> {
+                MediaBrowserHub.triggerPrev(ctx)
+                VoiceSearch.postStatus("Previous track", 3000L)
+                onState("Previous track")
+            }
+            else -> {
+                onMapSearch?.invoke()
+                CarEmbed.attach(ctx, CarEmbed.MAP_PKG)
+                val autoGo = kind == 2
+                CarEmbed.sendQuery(arg, submit = true, autoGo = autoGo)
+                val msg = if (autoGo) "Routing to $arg" else "Searching $arg"
+                VoiceSearch.postStatus(msg, 3800L)
+                onState(msg)
+            }
         }
-        val song = if (low.startsWith("play ")) q.drop(5).trim() else q
-        val pkg = MediaSessionBridge.nowPlaying.value?.pkg ?: MediaBrowserHub.discoverInstalledAudioPackages(ctx).firstOrNull() ?: "com.spotify.music"
-        if (!MediaSessionBridge.playSearch(pkg, song)) MediaBrowserHub.wakeAndPlay(ctx, pkg, song)
-        onState("Playing $song")
     }
 }
 class WebLoginActivity : ComponentActivity() {

@@ -302,6 +302,7 @@ class HeliumDashFrame(
     private var focusDockPill: TextView? = null
     private var mapInstalled = false
     private var lastKbPulse = 0L
+    private var lastVoicePulse = 0L
     private var lastCookiePulse = 0L
     private var currentFont = AppFont.ATKINSON_BOLD
     private var currentPalette: AmniPalette = paletteFor(AmniPreset.AMNI_DARK, null)
@@ -365,12 +366,12 @@ class HeliumDashFrame(
             onClear = { if (!forTile) CarEmbed.sendQuery("", submit = false) },
             onGo = {
                 if (forTile) CarApps.key(CarApps.TILE, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                else CarEmbed.sendQuery(keyboardView?.currentText().orEmpty(), submit = true, autoGo = true)
+                else CarEmbed.sendQuery(keyboardView?.currentText().orEmpty(), submit = true, autoGo = false)
                 hideKeyboard()
             },
             onVoice = {
-                voicePlay(context) { }
                 hideKeyboard()
+                dash.triggerVoiceSearch()
             },
             onClose = { hideKeyboard() }
         ).also { v ->
@@ -498,12 +499,25 @@ class HeliumDashFrame(
                 }
             }
         }
-        if (carMode) {
-            scope.launch {
-                CarEmbed.kbPulse.collectLatest { ts ->
-                    if (ts > 0L && ts != lastKbPulse) { lastKbPulse = ts; showKeyboard(forTile = false) }
+        lastKbPulse = CarEmbed.kbPulse.value
+        lastVoicePulse = CarEmbed.voicePulse.value
+        scope.launch {
+            CarEmbed.kbPulse.collectLatest { ts ->
+                if (ts > 0L && ts != lastKbPulse) {
+                    lastKbPulse = ts
+                    if (carMode || !CarEmbed.carMap.value) showKeyboard(forTile = false)
                 }
             }
+        }
+        scope.launch {
+            CarEmbed.voicePulse.collectLatest { ts ->
+                if (ts > 0L && ts != lastVoicePulse) {
+                    lastVoicePulse = ts
+                    if (carMode || !CarEmbed.carMap.value) dash.triggerVoiceSearch()
+                }
+            }
+        }
+        if (carMode) {
             scope.launch {
                 CarApps.editor.collectLatest { ed -> if (ed != null) showKeyboard(forTile = true) }
             }

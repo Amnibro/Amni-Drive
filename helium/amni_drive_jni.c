@@ -105,6 +105,9 @@ extern int32_t he_drive_adb_is_local_ip(uint64_t cand_ptr, int32_t cand_len, uin
 extern int32_t he_drive_adb_pick_port(int32_t tls_port, int32_t tcp_port, int32_t saved_port);
 extern int32_t he_drive_media_play_fallback(int32_t bridged, int32_t has_preferred, int32_t has_installed);
 extern int32_t he_drive_tile_open_decide(int32_t is_map, int32_t is_drm, int32_t has_web, int32_t is_audio, int32_t engine_ready, int32_t car_mode);
+extern int32_t he_drive_voice_intent_kind(uint64_t in_ptr, int32_t in_len);
+extern int32_t he_drive_voice_intent_query(uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_ota_banner_state(int32_t downloading, int32_t has_pending, int32_t has_notice, int32_t actionable);
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeGate(JNIEnv *env, jclass cls, jint ds, jint on, jint pass, jint cat) {
     (void)env; (void)cls;
     return he_drive_gate(ds, on, pass, cat);
@@ -777,4 +780,36 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeMediaPlayFall
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeTileOpenDecide(JNIEnv *env, jclass cls, jint isMap, jint isDrm, jint hasWeb, jint isAudio, jint engineReady, jint carMode) {
     (void)env; (void)cls;
     return he_drive_tile_open_decide(isMap, isDrm, hasWeb, isAudio, engineReady, carMode);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeVoiceIntentKind(JNIEnv *env, jclass cls, jbyteArray raw) {
+    (void)cls;
+    if (!raw) return 0;
+    jsize n = (*env)->GetArrayLength(env, raw);
+    if (n <= 0) return 0;
+    jbyte *p = (*env)->GetByteArrayElements(env, raw, NULL);
+    if (!p) return 0;
+    int32_t r = he_drive_voice_intent_kind((uint64_t)(uintptr_t)p, (int32_t)n);
+    (*env)->ReleaseByteArrayElements(env, raw, p, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeVoiceIntentQuery(JNIEnv *env, jclass cls, jbyteArray raw) {
+    (void)cls;
+    if (!raw) return NULL;
+    jsize n = (*env)->GetArrayLength(env, raw);
+    if (n <= 0) return mk_jbytes(env, NULL, 0);
+    jbyte *p = (*env)->GetByteArrayElements(env, raw, NULL);
+    if (!p) return NULL;
+    int32_t cap = (int32_t)n + 16;
+    uint8_t *dst = (uint8_t *)malloc((size_t)cap);
+    if (!dst) { (*env)->ReleaseByteArrayElements(env, raw, p, JNI_ABORT); return NULL; }
+    int32_t out_n = he_drive_voice_intent_query((uint64_t)(uintptr_t)p, (int32_t)n, (uint64_t)(uintptr_t)dst, cap);
+    (*env)->ReleaseByteArrayElements(env, raw, p, JNI_ABORT);
+    if (out_n > cap) out_n = cap;
+    jbyteArray res = mk_jbytes(env, dst, out_n);
+    free(dst);
+    return res;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeOtaBannerState(JNIEnv *env, jclass cls, jint downloading, jint hasPending, jint hasNotice, jint actionable) {
+    (void)env; (void)cls;
+    return he_drive_ota_banner_state(downloading, hasPending, hasNotice, actionable);
 }

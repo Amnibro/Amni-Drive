@@ -83,5 +83,42 @@ class CarMediaLogicTest {
         HeliumCore.uiTouch(2, pickerHit[0] + pickerHit[2] * 0.5f, pickerHit[1] + 18f, w.toFloat(), h.toFloat(), slot)
         assertEquals(1, HeliumCore.uiGetPref(4, slot))
         assertEquals(1, HeliumCore.uiGetPref(27, slot))
+        HeliumCore.uiInitHeadless(0, 11, 1, true, 0)
+    }
+    @Test fun voiceIntentAndOtaBannerStateRoutePlacesToMapAndMusicToMedia() {
+        assertEquals(1, HeliumCore.voiceIntentKind("Starbucks"))
+        assertEquals("Starbucks", HeliumCore.voiceIntentQuery("Starbucks"))
+        assertEquals(1, HeliumCore.voiceIntentKind("find nearest gas station"))
+        assertEquals("nearest gas station", HeliumCore.voiceIntentQuery("find nearest gas station"))
+        assertEquals(2, HeliumCore.voiceIntentKind("Navigate to Costco"))
+        assertEquals("Costco", HeliumCore.voiceIntentQuery("Navigate to Costco"))
+        assertEquals(3, HeliumCore.voiceIntentKind("Play Daft Punk"))
+        assertEquals("Daft Punk", HeliumCore.voiceIntentQuery("Play Daft Punk"))
+        assertEquals(4, HeliumCore.voiceIntentKind("play music"))
+        assertEquals(5, HeliumCore.voiceIntentKind("pause music"))
+        assertEquals(7, HeliumCore.voiceIntentKind("next song"))
+        assertEquals(8, HeliumCore.voiceIntentKind("previous track"))
+        assertEquals(2, HeliumCore.otaBannerState(downloading = false, hasPending = false, hasNotice = true, actionable = false))
+        assertEquals(2, HeliumCore.otaBannerState(downloading = true, hasPending = false, hasNotice = false, actionable = true))
+        assertEquals(1, HeliumCore.otaBannerState(downloading = false, hasPending = false, hasNotice = false, actionable = true))
+        assertEquals(0, HeliumCore.otaBannerState(downloading = false, hasPending = false, hasNotice = false, actionable = false))
+        val slot = 7
+        val w = 1280
+        val h = 720
+        val buf = java.nio.ByteBuffer.allocateDirect(w * h * 4)
+        HeliumCore.uiInitHeadless(0, 11, 1, true, slot)
+        HeliumCore.uiSetTelemetryState(0, 72, false, false, true, false, 2, slot)
+        HeliumCore.uiSetText(4, "VOICE: Listening... speak now", slot)
+        assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot))
+        val hits = (0 until HeliumCore.uiGetPref(11, slot)).map { i ->
+            val b = 100 + i * 6
+            IntArray(6) { k -> HeliumCore.uiGetPref(b + k, slot) }
+        }
+        val otaHit = hits.firstOrNull { it[4] == 28 }
+        org.junit.Assert.assertNotNull("Top OTA/Voice status banner hit zone missing", otaHit)
+        HeliumCore.uiTouch(0, otaHit!![0] + otaHit[2] * 0.5f, otaHit[1] + otaHit[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        HeliumCore.uiTouch(2, otaHit[0] + otaHit[2] * 0.5f, otaHit[1] + otaHit[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        assertEquals(11, HeliumCore.uiPollAction(slot) ushr 16)
+        HeliumCore.uiInitHeadless(0, 11, 1, true, 0)
     }
 }

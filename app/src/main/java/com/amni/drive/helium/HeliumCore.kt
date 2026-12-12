@@ -120,6 +120,9 @@ object HeliumCore {
     @JvmStatic private external fun nativeAdbPickPort(tlsPort: Int, tcpPort: Int, savedPort: Int): Int
     @JvmStatic private external fun nativeMediaPlayFallback(bridged: Int, hasPreferred: Int, hasInstalled: Int): Int
     @JvmStatic private external fun nativeTileOpenDecide(isMap: Int, isDrm: Int, hasWeb: Int, isAudio: Int, engineReady: Int, carMode: Int): Int
+    @JvmStatic private external fun nativeVoiceIntentKind(raw: ByteArray): Int
+    @JvmStatic private external fun nativeVoiceIntentQuery(raw: ByteArray): ByteArray?
+    @JvmStatic private external fun nativeOtaBannerState(downloading: Int, hasPending: Int, hasNotice: Int, actionable: Int): Int
     fun <T> withUiSlot(uiSlot: Int, block: () -> T): T = synchronized(renderLock) {
         if (available) runCatching { nativeUiSelect(uiSlot) }
         block()
@@ -426,4 +429,10 @@ object HeliumCore {
         if (!available) (if (bridged) 0 else if (hasPreferred) 1 else if (hasInstalled) 2 else 3) else runCatching { nativeMediaPlayFallback(if (bridged) 1 else 0, if (hasPreferred) 1 else 0, if (hasInstalled) 1 else 0) }.getOrDefault(3)
     fun tileOpenDecide(isMap: Boolean, isDrm: Boolean, hasWeb: Boolean, isAudio: Boolean, engineReady: Boolean, carMode: Boolean): Int =
         if (!available) (if (isMap) 0 else if (isDrm && hasWeb) 2 else if (engineReady) 1 else if (hasWeb) 2 else if (isAudio) 3 else if (!carMode) 4 else 5) else runCatching { nativeTileOpenDecide(if (isMap) 1 else 0, if (isDrm) 1 else 0, if (hasWeb) 1 else 0, if (isAudio) 1 else 0, if (engineReady) 1 else 0, if (carMode) 1 else 0) }.getOrDefault(5)
+    fun voiceIntentKind(raw: String): Int =
+        if (!available) 1 else runCatching { nativeVoiceIntentKind(raw.toByteArray(Charsets.UTF_8)) }.getOrDefault(1)
+    fun voiceIntentQuery(raw: String): String =
+        if (!available) raw.trim() else runCatching { nativeVoiceIntentQuery(raw.toByteArray(Charsets.UTF_8))?.let { String(it, Charsets.UTF_8) } }.getOrNull() ?: raw.trim()
+    fun otaBannerState(downloading: Boolean, hasPending: Boolean, hasNotice: Boolean, actionable: Boolean): Int =
+        if (!available) (if (downloading || hasPending || hasNotice) 2 else if (actionable) 1 else 0) else runCatching { nativeOtaBannerState(if (downloading) 1 else 0, if (hasPending) 1 else 0, if (hasNotice) 1 else 0, if (actionable) 1 else 0) }.getOrDefault(0)
 }

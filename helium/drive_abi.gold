@@ -125,4 +125,18 @@ export fn he_drive_media_play_fallback(bridged i32, has_preferred i32, has_insta
 export fn he_drive_tile_open_decide(is_map i32, is_drm i32, has_web i32, is_audio i32, engine_ready i32, car_mode i32) i32 {
 	tile_open_decide(is_map, is_drm, has_web, is_audio, engine_ready, car_mode)
 }
+export fn he_drive_voice_intent_kind(in_ptr uint, in_len i32) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	voice_intent_kind(raw[..])
+}
+export fn he_drive_voice_intent_query(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	let q = voice_intent_query(raw[..]);
+	let n = min(q.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, q[..n as int]); }
+	n
+}
+export fn he_drive_ota_banner_state(downloading i32, has_pending i32, has_notice i32, actionable i32) i32 {
+	ota_banner_state(downloading, has_pending, has_notice, actionable)
+}
 ```

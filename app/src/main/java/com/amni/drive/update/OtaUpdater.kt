@@ -1,13 +1,17 @@
 package com.amni.drive.update
+import android.app.Activity
 import android.app.ActivityOptions
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.Display
@@ -419,7 +423,7 @@ object OtaUpdater {
                 pendingInstallApkPath = apkFile.absolutePath,
                 statusMsg = "$label ready — tap Install in Android prompt"
             )
-            launchApkInstaller(appCtx, apkFile, label)
+            launchApkInstaller(ctx, apkFile, label)
         } catch (e: Exception) {
             Log.w(TAG, "installBundledAmniMap failed: ${e.message}")
             _state.value = _state.value.copy(
@@ -431,9 +435,55 @@ object OtaUpdater {
             false
         }
     }
+    @Volatile private var awaitingInstallPerm = false
+    private fun runOnMain(block: () -> Unit) {
+        if (runCatching { Looper.myLooper() == Looper.getMainLooper() }.getOrDefault(false)) block()
+        else runCatching { Handler(Looper.getMainLooper()).post(block) }
+    }
+    private tailrec fun findActivity(ctx: Context?): Activity? = when (ctx) {
+        is Activity -> ctx
+        is ContextWrapper -> findActivity(ctx.baseContext)
+        else -> null
+    }
+    fun onHostResume(ctx: Context) {
+        refreshInstalled(ctx)
+        val path = _state.value.pendingInstallApkPath
+        if (path != null) {
+            val mapOk = _state.value.apps.firstOrNull { it.app.id == "amni-map" }?.let { it.installed && !it.updateAvailable } == true
+            if (path.endsWith("amni-map.apk") && mapOk) {
+                awaitingInstallPerm = false
+                _state.value = _state.value.copy(pendingInstallApkPath = null, statusMsg = null, errorMsg = null)
+                return
+            }
+        }
+        if (awaitingInstallPerm && path != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ctx.packageManager.canRequestPackageInstalls())) {
+            awaitingInstallPerm = false
+            resumePendingInstall(ctx)
+        }
+    }
+    private fun postActionInstallNotification(appCtx: Context, label: String, body: String) {
+        runCatching {
+            val ch = "amni_ota_action"
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) nm.createNotificationChannel(NotificationChannel(ch, "Amni-Drive Ready Installs", NotificationManager.IMPORTANCE_HIGH))
+            val pi = PendingIntent.getActivity(appCtx, NOTIF_ID + 1, Intent(appCtx, MainActivity::class.java).putExtra(MainActivity.EXTRA_INSTALL_PENDING, true).putExtra(MainActivity.EXTRA_OPEN_OTA, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val n = NotificationCompat.Builder(appCtx, ch).setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("Install $label").setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body)).setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).setContentIntent(pi).build()
+            nm.notify(NOTIF_ID + 1, n)
+        }
+    }
     suspend fun installPrimaryAction(ctx: Context): Boolean {
+        val cur = _state.value
+        if (cur.downloadingId != null) return true
+        if (cur.pendingInstallApkPath != null) return resumePendingInstall(ctx)
+        if (!cur.hasActionableBanner || cur.errorMsg != null) checkForUpdates(ctx, quiet = false)
         val st = _state.value
         if (st.pendingInstallApkPath != null) return resumePendingInstall(ctx)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.applicationContext.packageManager.canRequestPackageInstalls()) {
+            findActivity(ctx)?.let { act ->
+                awaitingInstallPerm = true
+                runOnMain { runCatching { act.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}"))) } }
+            }
+        }
         if (st.selfUpdateAvailable && st.selfRelease != null) {
             val r = st.selfRelease
             return downloadAndInstall(ctx, "amni-drive", "Amni-Drive v${r.versionName}", r.url, r.sha256)
@@ -457,13 +507,13 @@ object OtaUpdater {
             val bundled = readBundledAmniMap(appCtx)
             val remoteTarget = _state.value.apps.firstOrNull { it.app.id == "amni-map" }?.app?.versionCode ?: 0L
             if (bundled != null && bundled.versionCode >= remoteTarget) {
-                return@withContext installBundledAmniMap(appCtx)
+                return@withContext installBundledAmniMap(ctx)
             }
         }
         if (_state.value.downloadingId != null) return@withContext false
         _state.value = _state.value.copy(
             downloadingId = id,
-            downloadProgress = 0.01f,
+            downloadProgress = 0.02f,
             errorMsg = null,
             statusMsg = "Downloading $label…"
         )
@@ -474,7 +524,7 @@ object OtaUpdater {
             val apkFile = File(otaDir, "$safeName.apk")
             if (tmpFile.exists()) tmpFile.delete()
             val sha = downloadWithRedirects(url, tmpFile) { frac ->
-                _state.value = _state.value.copy(downloadProgress = frac.coerceIn(0.01f, 0.99f))
+                _state.value = _state.value.copy(downloadProgress = frac.coerceIn(0.02f, 0.99f))
             }
             val cleanExpected = expectedSha256.trim().lowercase()
             if (cleanExpected.isNotEmpty() && !sha.equals(cleanExpected, ignoreCase = true)) {
@@ -492,12 +542,12 @@ object OtaUpdater {
                 pendingInstallApkPath = apkFile.absolutePath,
                 statusMsg = "$label verified — launching installer…"
             )
-            launchApkInstaller(appCtx, apkFile, label)
+            launchApkInstaller(ctx, apkFile, label)
         } catch (e: Exception) {
             Log.w(TAG, "downloadAndInstall($id) failed: ${e.message}")
             if (id == "amni-map" && readBundledAmniMap(appCtx) != null) {
                 _state.value = _state.value.copy(downloadingId = null, downloadProgress = 0f)
-                return@withContext installBundledAmniMap(appCtx)
+                return@withContext installBundledAmniMap(ctx)
             }
             _state.value = _state.value.copy(
                 downloadingId = null,
@@ -515,33 +565,48 @@ object OtaUpdater {
             _state.value = _state.value.copy(pendingInstallApkPath = null)
             return false
         }
-        return launchApkInstaller(ctx.applicationContext, f, f.nameWithoutExtension)
+        return launchApkInstaller(ctx, f, f.nameWithoutExtension)
     }
-    private fun launchApkInstaller(appCtx: Context, apkFile: File, label: String): Boolean {
+    private fun launchApkInstaller(ctx: Context, apkFile: File, label: String): Boolean {
+        val appCtx = ctx.applicationContext
+        val act = findActivity(ctx)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appCtx.packageManager.canRequestPackageInstalls()) {
+            awaitingInstallPerm = true
             _state.value = _state.value.copy(
-                statusMsg = "Enable 'Allow from this source' for Amni-Drive, then return to finish installing $label"
+                pendingInstallApkPath = apkFile.absolutePath,
+                statusMsg = if (act != null) "ALLOW INSTALL SOURCE - THEN TAP HERE" else "UNLOCK PHONE TO ALLOW INSTALL"
             )
             val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${appCtx.packageName}"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startOnPhoneDisplay(appCtx, permIntent)
+            if (act != null) {
+                runOnMain { runCatching { act.startActivity(permIntent) } }
+            } else {
+                postActionInstallNotification(appCtx, label, "Tap to allow Amni-Drive updates and install $label.")
+                startOnPhoneDisplay(appCtx, permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
             return false
         }
         val uri = FileProvider.getUriForFile(appCtx, "${appCtx.packageName}.fileprovider", apkFile)
         val installIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val ok = startOnPhoneDisplay(appCtx, installIntent)
-        if (ok) {
-            _state.value = _state.value.copy(
-                pendingInstallApkPath = null,
-                statusMsg = "Installer opened for $label — tap Install to finish"
-            )
-        } else {
-            _state.value = _state.value.copy(errorMsg = "Could not open Android installer for $label")
+        if (act != null) {
+            val ok = runCatching {
+                runOnMain { runCatching { act.startActivity(installIntent) } }
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                awaitingInstallPerm = false
+                _state.value = _state.value.copy(pendingInstallApkPath = null, errorMsg = null, statusMsg = "Installer opened for $label")
+            } else {
+                _state.value = _state.value.copy(errorMsg = "Could not open Android installer for $label")
+            }
+            return ok
         }
-        return ok
+        postActionInstallNotification(appCtx, label, "Tap on phone to confirm installing $label.")
+        startOnPhoneDisplay(appCtx, Intent(appCtx, MainActivity::class.java).putExtra(MainActivity.EXTRA_INSTALL_PENDING, true).putExtra(MainActivity.EXTRA_OPEN_OTA, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        _state.value = _state.value.copy(pendingInstallApkPath = apkFile.absolutePath, statusMsg = "UNLOCK PHONE TO FINISH INSTALL")
+        return true
     }
     private fun startOnPhoneDisplay(appCtx: Context, intent: Intent): Boolean = runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -45,6 +45,7 @@ import com.amni.drive.ui.openOrInstallAmniMap
 import com.amni.drive.ui.paletteFor
 import com.amni.drive.ui.voicePlay
 import com.amni.drive.update.OtaUpdater
+import com.amni.drive.voice.VoiceSearch
 import com.amni.drive.weather.WeatherService
 import com.amni.drive.wire.AaPostTls
 import com.amni.drive.wire.AoaProbeService
@@ -150,6 +151,7 @@ class HeliumDriveView(
     private var weatherJob: Job? = null
     private var themeJob: Job? = null
     private var sensorJob: Job? = null
+    private var liveStateJob: Job? = null
     private var tileApp: AppEntry? = null
     private val mediaPkgs = listOf(
         "com.spotify.music", "com.google.android.apps.youtube.music", "com.apple.android.music",
@@ -265,7 +267,17 @@ class HeliumDriveView(
         MediaSessionBridge.start(context)
         HeliumSettings.registerSlot(uiSlot, onWeb = { entry -> openWebEntry(entry, null) }, onTutorial = { openTutorial() })
         if (carMode) {
-            CarEmbed.interceptHit = { x, y -> hitBoxes.any { b -> b.kind != 21 && b.kind != 40 && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h } }
+            CarEmbed.interceptHit = { x, y ->
+                val winLoc = IntArray(2)
+                getLocationInWindow(winLoc)
+                hasUiButtonAt(x - winLoc[0], y - winLoc[1])
+            }
+        }
+        liveStateJob?.cancel()
+        liveStateJob = scope.launch {
+            launch { OtaUpdater.state.collectLatest { if (initialized) { syncTelemetry(); dirty = true } } }
+            launch { VoiceSearch.status.collectLatest { if (initialized) { syncTelemetry(); dirty = true } } }
+            launch { MediaSessionBridge.nowPlaying.collectLatest { if (initialized) { syncTelemetry(); dirty = true } } }
         }
         scope.launch {
             val theme = runCatching { app.themeStore.theme.first() }.getOrNull() ?: UiTheme()
@@ -352,6 +364,7 @@ class HeliumDriveView(
         Choreographer.getInstance().removeFrameCallback(this)
         syncLightSensor(false)
         if (carMode) CarEmbed.interceptHit = null
+        liveStateJob?.cancel()
         pollJob?.cancel()
         weatherJob?.cancel()
         themeJob?.cancel()
@@ -445,8 +458,10 @@ class HeliumDriveView(
         val mapOk = runCatching { context.packageManager.getPackageInfo(CarEmbed.MAP_PKG, 0); true }.getOrDefault(false)
         val wirelessOn = WirelessAaService.state.value.running
         val ota = OtaUpdater.state.value
+        val voiceMsg = VoiceSearch.status.value
+        val otaNotice = ota.statusMsg?.takeIf { it.isNotBlank() && (ota.pendingInstallApkPath != null || ota.checking || it.startsWith("UNLOCK") || it.startsWith("ALLOW")) } ?: ota.errorMsg?.takeIf { it.isNotBlank() }
         val tf = tempF
-        val otaState = if (ota.downloadingId != null || ota.pendingInstallApkPath != null) 2 else if (com.amni.drive.update.OtaBannerHook.actionable(ota.hasActionableBanner)) 1 else 0
+        val otaState = HeliumCore.otaBannerState(ota.downloadingId != null || ota.checking, ota.pendingInstallApkPath != null, voiceMsg != null || otaNotice != null, com.amni.drive.update.OtaBannerHook.actionable(ota.hasActionableBanner))
         HeliumCore.uiSetTelemetryState(mph, tf ?: 0, btOn, musicActive, mapOk, wirelessOn, otaState, uiSlot)
         HeliumCore.uiSetLive(MediaSessionBridge.progressPermille(), heading?.roundToInt() ?: -1, tf != null, speedKnown, uiSlot)
         HeliumCore.uiSetText(0, timeFmt.format(Date()), uiSlot)
@@ -458,13 +473,25 @@ class HeliumDriveView(
         HeliumCore.uiSetText(8, HeliumLive.navLine(loc != null, heading, if (speedKnown) mph else null), uiSlot)
         HeliumCore.uiSetText(9, if (!mapOk) "Tap to install Amni-Map" else if (!carMode && CarEmbed.carMap.value) "Map is on the car screen" else "Tap to open Amni-Map", uiSlot)
         val otaTxt = when {
+            voiceMsg != null -> "VOICE: $voiceMsg"
             ota.downloadingId != null -> "DOWNLOADING UPDATE ${(ota.downloadProgress * 100f).toInt().coerceIn(0, 100)}%"
+            ota.checking -> "CHECKING FOR UPDATES..."
+            ota.errorMsg != null -> "UPDATE ERROR - TAP FOR DETAILS"
+            otaNotice != null -> otaNotice
             ota.pendingInstallApkPath != null -> "FINISH INSTALL - TAP HERE"
             ota.selfUpdateAvailable -> "Drive v${ota.selfRelease?.versionName ?: ""} Ready"
             ota.apps.firstOrNull { it.app.id == "amni-map" }?.installed == false -> "Install Amni-Map"
             else -> "Up To Date"
         }
         HeliumCore.uiSetText(4, otaTxt, uiSlot)
+    }
+    fun triggerVoiceSearch() {
+        voicePlay(context, onMapSearch = { if (HeliumCore.uiGetPref(4, uiSlot) != 0) goHome() }) {
+            syncTelemetry()
+            dirty = true
+        }
+        syncTelemetry()
+        dirty = true
     }
     override fun surfaceCreated(holder: SurfaceHolder) {
         surfaceReady = true
@@ -598,8 +625,24 @@ class HeliumDriveView(
             7 -> runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             8 -> runCatching { AoaProbeService.claim(context) }
             9 -> if (WirelessAaService.state.value.running) WirelessAaService.stop(context) else WirelessAaService.start(context)
-            10 -> voicePlay(context) { }
-            11 -> { scope.launch { OtaUpdater.installPrimaryAction(context); syncTelemetry(); dirty = true } }
+            10 -> triggerVoiceSearch()
+            11 -> {
+                if (VoiceSearch.status.value != null) {
+                    VoiceSearch.stop()
+                    VoiceSearch.postStatus(null, 0L)
+                    syncTelemetry()
+                    dirty = true
+                } else {
+                    val hadError = OtaUpdater.state.value.errorMsg != null
+                    if (hadError) openAllSettingsTab(HeliumSettings.tabIndexFor("ABOUT"))
+                    scope.launch {
+                        val ok = OtaUpdater.installPrimaryAction(context)
+                        if (!ok && OtaUpdater.state.value.errorMsg != null && !hadError) openAllSettingsTab(HeliumSettings.tabIndexFor("ABOUT"))
+                        syncTelemetry()
+                        dirty = true
+                    }
+                }
+            }
             14 -> { HeliumCore.uiSetText(7, HeliumSettings.tabsText(), uiSlot); HeliumCore.uiSetText(11, HeliumSettings.themeNamesText(), uiSlot); HeliumSettings.onShow(context, arg); scope.launch { refreshSettings() } }
             15 -> scope.launch { HeliumSettings.tap(arg, uiSlot); refreshSettings(); applyTheme(app.themeStore.theme.first()); delay(700L); refreshSettings() }
             16 -> { CarEngine.turnOn(context); refreshTileStatus(); dirty = true }

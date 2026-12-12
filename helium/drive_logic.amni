@@ -423,3 +423,58 @@ fn media_play_fallback(bridged i32, has_preferred i32, has_installed i32) i32 {
 fn tile_open_decide(is_map i32, is_drm i32, has_web i32, is_audio i32, engine_ready i32, car_mode i32) i32 {
 	if is_map != 0 { 0 } else if is_drm != 0 && has_web != 0 { 2 } else if engine_ready != 0 { 1 } else if has_web != 0 { 2 } else if is_audio != 0 { 3 } else if car_mode == 0 { 4 } else { 5 }
 }
+fn trim_ws(s const byte[:]) const byte[:] {
+	var a = 0;
+	while a < s.len && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n') { a += 1; }
+	var b = s.len;
+	while b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n') { b -= 1; }
+	s[a..b]
+}
+fn starts_ci(s const byte[:], p const byte[:]) bool {
+	s.len >= p.len && equals_ci(s[..p.len], p)
+}
+fn strip_ci_prefix(s const byte[:], p const byte[:]) const byte[:] {
+	if starts_ci(s, p) { trim_ws(s[p.len..]) } else { "" }
+}
+fn voice_intent_kind(raw const byte[:]) i32 {
+	let t = trim_ws(raw);
+	if t.len == 0 { return 0; }
+	if equals_ci(t, "pause") || equals_ci(t, "pause music") || equals_ci(t, "stop music") || equals_ci(t, "pause playback") { return 5; }
+	if equals_ci(t, "next") || equals_ci(t, "next song") || equals_ci(t, "next track") || equals_ci(t, "skip") || equals_ci(t, "skip song") { return 7; }
+	if equals_ci(t, "previous") || equals_ci(t, "previous song") || equals_ci(t, "previous track") || equals_ci(t, "last song") || equals_ci(t, "back song") { return 8; }
+	if equals_ci(t, "play") || equals_ci(t, "play music") || equals_ci(t, "resume") || equals_ci(t, "resume music") || equals_ci(t, "start music") { return 4; }
+	if starts_ci(t, "play ") {
+		let r = trim_ws(t["play ".len..]);
+		return if r.len == 0 || equals_ci(r, "music") || equals_ci(r, "some music") || equals_ci(r, "spotify") { 4 } else { 3 };
+	}
+	if starts_ci(t, "listen to ") {
+		let r = trim_ws(t["listen to ".len..]);
+		return if r.len == 0 || equals_ci(r, "music") { 4 } else { 3 };
+	}
+	if starts_ci(t, "put on ") {
+		let r = trim_ws(t["put on ".len..]);
+		return if r.len == 0 || equals_ci(r, "music") { 4 } else { 3 };
+	}
+	if strip_ci_prefix(t, "navigate to ").len > 0 || strip_ci_prefix(t, "directions to ").len > 0 || strip_ci_prefix(t, "go to ").len > 0 || strip_ci_prefix(t, "drive to ").len > 0 || strip_ci_prefix(t, "take me to ").len > 0 || strip_ci_prefix(t, "route to ").len > 0 { return 2; }
+	1
+}
+fn voice_intent_query(raw const byte[:]) byte[>..] {
+	let t = trim_ws(raw);
+	var out byte[>..] = [];
+	if t.len == 0 { return out; }
+	let prefs const byte[:][15] = ["navigate to ", "directions to ", "take me to ", "drive to ", "route to ", "go to ", "search for ", "listen to ", "put on ", "show me ", "look up ", "where is ", "search ", "play ", "find "];
+	for p in prefs {
+		if starts_ci(t, p) {
+			let r = trim_ws(t[p.len..]);
+			if r.len > 0 {
+				out.append(r);
+				return out;
+			}
+		}
+	}
+	out.append(t);
+	out
+}
+fn ota_banner_state(downloading i32, has_pending i32, has_notice i32, actionable i32) i32 {
+	if downloading != 0 || has_pending != 0 || has_notice != 0 { 2 } else if actionable != 0 { 1 } else { 0 }
+}
