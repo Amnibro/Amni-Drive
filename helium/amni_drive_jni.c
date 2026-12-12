@@ -108,6 +108,11 @@ extern int32_t he_drive_tile_open_decide(int32_t is_map, int32_t is_drm, int32_t
 extern int32_t he_drive_voice_intent_kind(uint64_t in_ptr, int32_t in_len);
 extern int32_t he_drive_voice_intent_query(uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
 extern int32_t he_drive_ota_banner_state(int32_t downloading, int32_t has_pending, int32_t has_notice, int32_t actionable);
+extern int32_t he_drive_aap_should_open_audio_sink(int32_t usb_audio_armed);
+extern int32_t he_drive_aap_audio_focus_reply(int32_t usb_audio_armed, int32_t requested_focus);
+extern int32_t he_drive_is_system_non_media_pkg(uint64_t pkg_ptr, int32_t pkg_len);
+extern int32_t he_drive_bt_audio_connected(uint64_t types_ptr, int32_t count, int32_t profile_mask, int32_t legacy_flags);
+extern int32_t he_drive_disconnect_pause_bt(int32_t kind, int32_t major_class, int32_t bt_audio_active, int32_t usb_audio_streaming);
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeGate(JNIEnv *env, jclass cls, jint ds, jint on, jint pass, jint cat) {
     (void)env; (void)cls;
     return he_drive_gate(ds, on, pass, cat);
@@ -812,4 +817,38 @@ JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeVoiceIn
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeOtaBannerState(JNIEnv *env, jclass cls, jint downloading, jint hasPending, jint hasNotice, jint actionable) {
     (void)env; (void)cls;
     return he_drive_ota_banner_state(downloading, hasPending, hasNotice, actionable);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapShouldOpenAudioSink(JNIEnv *env, jclass cls, jint usbAudioArmed) {
+    (void)env; (void)cls;
+    return he_drive_aap_should_open_audio_sink(usbAudioArmed);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAapAudioFocusReply(JNIEnv *env, jclass cls, jint usbAudioArmed, jint requestedFocus) {
+    (void)env; (void)cls;
+    return he_drive_aap_audio_focus_reply(usbAudioArmed, requestedFocus);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeIsSystemNonMediaPkg(JNIEnv *env, jclass cls, jbyteArray pkg) {
+    (void)cls;
+    if (!pkg) return 1;
+    jsize n = (*env)->GetArrayLength(env, pkg);
+    if (n <= 0) return 1;
+    jbyte *p = (*env)->GetByteArrayElements(env, pkg, NULL);
+    if (!p) return 1;
+    int32_t r = he_drive_is_system_non_media_pkg((uint64_t)(uintptr_t)p, (int32_t)n);
+    (*env)->ReleaseByteArrayElements(env, pkg, p, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeBtAudioConnected(JNIEnv *env, jclass cls, jintArray outputTypes, jint profileMask, jint legacyFlags) {
+    (void)cls;
+    if (!outputTypes) return he_drive_bt_audio_connected(0, 0, profileMask, legacyFlags);
+    jsize n = (*env)->GetArrayLength(env, outputTypes);
+    if (n <= 0) return he_drive_bt_audio_connected(0, 0, profileMask, legacyFlags);
+    jint *ptr = (*env)->GetIntArrayElements(env, outputTypes, NULL);
+    if (!ptr) return he_drive_bt_audio_connected(0, 0, profileMask, legacyFlags);
+    int32_t r = he_drive_bt_audio_connected((uint64_t)(uintptr_t)ptr, (int32_t)n, profileMask, legacyFlags);
+    (*env)->ReleaseIntArrayElements(env, outputTypes, ptr, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeDisconnectPauseBt(JNIEnv *env, jclass cls, jint kind, jint majorClass, jint btAudioActive, jint usbAudioStreaming) {
+    (void)env; (void)cls;
+    return he_drive_disconnect_pause_bt(kind, majorClass, btAudioActive, usbAudioStreaming);
 }

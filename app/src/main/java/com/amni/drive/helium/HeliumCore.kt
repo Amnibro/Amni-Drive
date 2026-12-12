@@ -123,6 +123,11 @@ object HeliumCore {
     @JvmStatic private external fun nativeVoiceIntentKind(raw: ByteArray): Int
     @JvmStatic private external fun nativeVoiceIntentQuery(raw: ByteArray): ByteArray?
     @JvmStatic private external fun nativeOtaBannerState(downloading: Int, hasPending: Int, hasNotice: Int, actionable: Int): Int
+    @JvmStatic private external fun nativeAapShouldOpenAudioSink(usbAudioArmed: Int): Int
+    @JvmStatic private external fun nativeAapAudioFocusReply(usbAudioArmed: Int, requestedFocus: Int): Int
+    @JvmStatic private external fun nativeIsSystemNonMediaPkg(pkg: ByteArray): Int
+    @JvmStatic private external fun nativeBtAudioConnected(outputTypes: IntArray, profileMask: Int, legacyFlags: Int): Int
+    @JvmStatic private external fun nativeDisconnectPauseBt(kind: Int, majorClass: Int, btAudioActive: Int, usbAudioStreaming: Int): Int
     fun <T> withUiSlot(uiSlot: Int, block: () -> T): T = synchronized(renderLock) {
         if (available) runCatching { nativeUiSelect(uiSlot) }
         block()
@@ -435,4 +440,17 @@ object HeliumCore {
         if (!available) raw.trim() else runCatching { nativeVoiceIntentQuery(raw.toByteArray(Charsets.UTF_8))?.let { String(it, Charsets.UTF_8) } }.getOrNull() ?: raw.trim()
     fun otaBannerState(downloading: Boolean, hasPending: Boolean, hasNotice: Boolean, actionable: Boolean): Int =
         if (!available) (if (downloading || hasPending || hasNotice) 2 else if (actionable) 1 else 0) else runCatching { nativeOtaBannerState(if (downloading) 1 else 0, if (hasPending) 1 else 0, if (hasNotice) 1 else 0, if (actionable) 1 else 0) }.getOrDefault(0)
+    fun aapShouldOpenAudioSink(usbAudioArmed: Boolean): Boolean =
+        if (!available) usbAudioArmed else runCatching { nativeAapShouldOpenAudioSink(if (usbAudioArmed) 1 else 0) != 0 }.getOrDefault(usbAudioArmed)
+    fun aapAudioFocusReply(usbAudioArmed: Boolean, requestedFocus: Int): Int =
+        if (!available) (if (!usbAudioArmed || requestedFocus <= 0 || requestedFocus == 4) 3 else if (requestedFocus == 2) 2 else if (requestedFocus == 3) 7 else 1) else runCatching { nativeAapAudioFocusReply(if (usbAudioArmed) 1 else 0, requestedFocus) }.getOrDefault(3)
+    fun isSystemNonMediaPkg(pkg: String?): Boolean {
+        val p = pkg?.trim().orEmpty()
+        if (p.isEmpty()) return true
+        return if (!available) (p.contains("bluetooth", true) || p.contains("telecom", true) || p.contains("systemui", true) || p == "com.amni.drive" || p == "com.amniscient.map") else runCatching { nativeIsSystemNonMediaPkg(p.toByteArray(Charsets.UTF_8)) != 0 }.getOrDefault(false)
+    }
+    fun btAudioConnected(outputTypes: IntArray, profileMask: Int, legacyFlags: Boolean): Boolean =
+        if (!available) (profileMask != 0 || legacyFlags || outputTypes.any { it == 7 || it == 8 || it == 26 || it == 27 || it == 30 }) else runCatching { nativeBtAudioConnected(outputTypes, profileMask, if (legacyFlags) 1 else 0) != 0 }.getOrDefault(profileMask != 0 || legacyFlags)
+    fun disconnectPauseBt(kind: Int, majorClass: Int, btAudioActive: Boolean, usbAudioStreaming: Boolean): Boolean =
+        if (!available) (if (kind == 1) true else if (kind == 3) majorClass == 1024 else if (kind == 2 || kind == 4) (!btAudioActive || usbAudioStreaming) else false) else runCatching { nativeDisconnectPauseBt(kind, majorClass, if (btAudioActive) 1 else 0, if (usbAudioStreaming) 1 else 0) != 0 }.getOrDefault(false)
 }

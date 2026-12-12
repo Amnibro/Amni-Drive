@@ -271,4 +271,25 @@ class AaPostTlsTest {
         assertEquals(15.0f, loc.speedMps!!, 0.01f)
         assertEquals(270.0f, loc.bearingDeg!!, 0.01f)
     }
+    @Test
+    fun aapPreservesCarBluetoothA2dpWhenUsbAudioBridgeIsOffAndParsesCarMicSpec() {
+        assertFalse(AaPostTls.shouldOpenAapAudioSink(false))
+        assertTrue(AaPostTls.shouldOpenAapAudioSink(true))
+        assertEquals(3, AaPostTls.audioFocusReplyState(usbAudioArmed = false, requestedFocus = AaPostTls.AUDIO_FOCUS_GAIN))
+        assertEquals(3, AaPostTls.audioFocusReplyState(usbAudioArmed = false, requestedFocus = AaPostTls.AUDIO_FOCUS_GAIN_TRANSIENT))
+        assertEquals(1, AaPostTls.audioFocusReplyState(usbAudioArmed = true, requestedFocus = AaPostTls.AUDIO_FOCUS_GAIN))
+        assertEquals(2, AaPostTls.audioFocusReplyState(usbAudioArmed = true, requestedFocus = AaPostTls.AUDIO_FOCUS_GAIN_TRANSIENT))
+        assertEquals(7, AaPostTls.audioFocusReplyState(usbAudioArmed = true, requestedFocus = 3))
+        assertEquals(3, AaPostTls.audioFocusReplyState(usbAudioArmed = true, requestedFocus = AaPostTls.AUDIO_FOCUS_RELEASE))
+        val avInSvc = AaPb.cat(
+            AaPb.u32(1, 1),
+            AaPb.emb(2, AaPb.cat(AaPb.u32(1, 16_000), AaPb.u32(2, 16), AaPb.u32(3, 1)))
+        )
+        val sdResp = AaPb.emb(1, AaPb.cat(AaPb.u32(1, 7), AaPb.emb(5, avInSvc)))
+        val chans = AaPostTls.parseChannels(sdResp)
+        assertEquals(1, chans.size)
+        assertEquals("avin", chans[0].kind)
+        assertEquals(16_000, chans[0].audioSpec?.sampleRate)
+        assertEquals(1, chans[0].audioSpec?.channels)
+    }
 }

@@ -94,7 +94,12 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        VoiceSearch.onMainResumed(this)
         OtaUpdater.onHostResume(this)
+    }
+    override fun onPause() {
+        VoiceSearch.onMainPaused(this)
+        super.onPause()
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)

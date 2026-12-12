@@ -53,6 +53,7 @@ import com.amni.drive.weather.WeatherService
 import com.amni.drive.wire.AaAudioStreamer
 import com.amni.drive.wire.AaPostTls
 import com.amni.drive.wire.AoaProbeService
+import com.amni.drive.wire.CarBluetooth
 import com.amni.drive.wire.CarSession
 import com.amni.drive.wire.WirelessAaService
 import java.nio.ByteBuffer
@@ -592,8 +593,7 @@ class HeliumDriveView(
         val mph = if (speedKnown && loc != null) (loc.speed * 2.23694f).roundToInt().coerceAtLeast(0) else 0
         val heading = if (loc != null) headingFilter.update(if (loc.hasBearing()) loc.bearing else null, if (loc.hasSpeed()) loc.speed else null, null) else null
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        @Suppress("DEPRECATION")
-        val btOn = runCatching { am != null && (am.isBluetoothA2dpOn || am.isBluetoothScoOn) }.getOrDefault(false)
+        val btOn = CarBluetooth.isAudioConnected(context)
         val np = MediaSessionBridge.nowPlaying.value
         val musicActive = np?.playing ?: (am?.isMusicActive == true)
         val (prefPkg, instPkg) = MediaBrowserHub.resolveTargetAudioPkg(context)
@@ -783,7 +783,7 @@ class HeliumDriveView(
                 }
             }
             6 -> openSystemAudioPanel()
-            7 -> runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            7 -> { CarBluetooth.openSettings(context); syncTelemetry(); dirty = true }
             8 -> runCatching { AoaProbeService.claim(context) }
             9 -> if (WirelessAaService.state.value.running) WirelessAaService.stop(context) else WirelessAaService.start(context)
             10 -> triggerVoiceSearch()

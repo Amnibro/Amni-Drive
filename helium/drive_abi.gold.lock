@@ -1,4 +1,3 @@
-=== -767b827c11ce6b32
 import look;
 import layout;
 import aap;
@@ -471,4 +470,73 @@ export fn he_drive_settings_query_match(q_ptr uint, q_len i32, hay_ptr uint, hay
 	settings_query_match(q[..], hay[..])
 }
 fn main() {
+}
+export fn he_drive_media_pick(chosen i32, count i32, playing_mask i32) i32 {
+	media_pick(chosen, count, playing_mask)
+}
+export fn he_drive_media_resolve(action i32, playing i32) i32 {
+	media_resolve(action, playing)
+}
+export fn he_drive_disconnect_pause(kind i32, major_class i32) i32 {
+	disconnect_pause(kind, major_class)
+}
+export fn he_drive_ui_select(slot i32) i32 {
+	ui_select(slot)
+}
+export fn he_drive_ui_open_tutorial() i32 {
+	ui_open_tutorial()
+}
+export fn he_drive_adb_is_local_ip(cand_ptr uint, cand_len i32, csv_ptr uint, csv_len i32) i32 {
+	let cand = ffi::bytes(cand_ptr, cand_len);
+	let csv = ffi::bytes(csv_ptr, csv_len);
+	adb_is_local_ip(cand[..], csv[..])
+}
+export fn he_drive_adb_pick_port(tls_port i32, tcp_port i32, saved_port i32) i32 {
+	adb_pick_port(tls_port, tcp_port, saved_port)
+}
+export fn he_drive_media_play_fallback(bridged i32, has_preferred i32, has_installed i32) i32 {
+	media_play_fallback(bridged, has_preferred, has_installed)
+}
+export fn he_drive_tile_open_decide(is_map i32, is_drm i32, has_web i32, is_audio i32, engine_ready i32, car_mode i32) i32 {
+	tile_open_decide(is_map, is_drm, has_web, is_audio, engine_ready, car_mode)
+}
+export fn he_drive_voice_intent_kind(in_ptr uint, in_len i32) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	voice_intent_kind(raw[..])
+}
+export fn he_drive_voice_intent_query(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	let q = voice_intent_query(raw[..]);
+	let n = min(q.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, q[..n as int]); }
+	n
+}
+export fn he_drive_ota_banner_state(downloading i32, has_pending i32, has_notice i32, actionable i32) i32 {
+	ota_banner_state(downloading, has_pending, has_notice, actionable)
+}
+export fn he_drive_aap_should_open_audio_sink(usb_audio_armed i32) i32 {
+	aap_should_open_audio_sink(usb_audio_armed)
+}
+export fn he_drive_aap_audio_focus_reply(usb_audio_armed i32, requested_focus i32) i32 {
+	aap_audio_focus_reply(usb_audio_armed, requested_focus)
+}
+export fn he_drive_is_system_non_media_pkg(pkg_ptr uint, pkg_len i32) i32 {
+	let pkg = ffi::bytes(pkg_ptr, pkg_len);
+	is_system_non_media_pkg(pkg[..])
+}
+export fn he_drive_bt_audio_connected(types_ptr uint, count i32, profile_mask i32, legacy_flags i32) i32 {
+	var types i32[>..] = [];
+	if count > 0 && types_ptr != 0 {
+		let cnt = count as int;
+		let raw = ffi::bytes(types_ptr, cnt * 4);
+		for i in cnt {
+			let k = i * 4;
+			let v u32 = (raw[k] as u32) | ((raw[k + 1] as u32) << 8) | ((raw[k + 2] as u32) << 16) | ((raw[k + 3] as u32) << 24);
+			types.push(v as! i32);
+		}
+	}
+	bt_audio_connected(types[..], profile_mask, legacy_flags)
+}
+export fn he_drive_disconnect_pause_bt(kind i32, major_class i32, bt_audio_active i32, usb_audio_streaming i32) i32 {
+	disconnect_pause_bt(kind, major_class, bt_audio_active, usb_audio_streaming)
 }

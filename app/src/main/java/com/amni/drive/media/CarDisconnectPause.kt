@@ -10,6 +10,8 @@ import android.media.AudioManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.amni.drive.helium.HeliumCore
+import com.amni.drive.wire.AaAudioStreamer
+import com.amni.drive.wire.CarBluetooth
 import com.amni.drive.wire.CarSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +35,8 @@ object CarDisconnectPause {
         else -> 0
     }
     fun onEvent(ctx: Context, kind: Int, majorClass: Int = -1) {
-        if (!HeliumCore.disconnectPause(kind, majorClass)) return
+        val btActive = (kind == USB || kind == SESSION) && CarBluetooth.isAudioConnected(ctx)
+        if (!HeliumCore.disconnectPauseBt(kind, majorClass, btActive, AaAudioStreamer.streaming.value)) return
         Log.i(TAG, "kind=$kind paused=${CarMediaControl.pauseActive(ctx)}")
     }
     @Synchronized fun install(app: Application) {

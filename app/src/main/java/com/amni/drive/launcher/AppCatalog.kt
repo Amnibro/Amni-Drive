@@ -83,7 +83,7 @@ object RealApps {
     private val hints = listOf("spotify", "youtube", "netflix", "disneyplus", "hulu", "plex", "twitch", "prime", "pandora", "soundcloud", "audible", "podcast", "tunein", "iheart", "deezer", "tidal", "amazon.mp3", "music")
     private val notMedia = setOf("com.google.android.bluetooth", "com.android.bluetooth", "com.google.android.googlequicksearchbox", "com.google.android.apps.googleassistant", "com.android.systemui", "com.android.musicfx", "com.android.providers.media", "com.android.server.telecom", "com.google.android.tts")
     fun isMediaApp(e: AppEntry, discovered: Set<String>): Boolean =
-        e.packageName !in notMedia && (e.category == AppCategory.MEDIA || e.category == AppCategory.VIDEO || e.packageName in discovered || hints.any { e.packageName.contains(it, true) })
+        e.packageName !in notMedia && !HeliumCore.isSystemNonMediaPkg(e.packageName) && (e.category == AppCategory.MEDIA || e.category == AppCategory.VIDEO || e.packageName in discovered || hints.any { e.packageName.contains(it, true) })
     fun mediaApps(ctx: Context, apps: List<AppEntry>): List<AppEntry> {
         val found = runCatching { MediaBrowserHub.discoverInstalledAudioPackages(ctx) }.getOrDefault(emptySet())
         return apps.filter { isMediaApp(it, found) }.distinctBy { it.packageName }.sortedBy { it.label.lowercase() }

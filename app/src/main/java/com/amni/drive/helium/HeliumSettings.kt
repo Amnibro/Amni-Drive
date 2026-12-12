@@ -40,6 +40,7 @@ import com.amni.drive.wire.AaCertStore
 import com.amni.drive.wire.AaSessionWatchService
 import com.amni.drive.wire.AoaProbeService
 import com.amni.drive.wire.AudioCaptureGrantActivity
+import com.amni.drive.wire.CarBluetooth
 import com.amni.drive.wire.CarMic
 import com.amni.drive.wire.CarSession
 import com.amni.drive.wire.MeshDevBridgeService
@@ -176,12 +177,15 @@ object HeliumSettings {
         return emitEntries(all.entries, slot)
     }
     suspend fun tap(packed: Int, slot: Int = 0) { tapsBySlot[slot]?.getOrNull(packed / 64)?.invoke(packed % 64) }
-    private fun open(ctx: Context, i: Intent) = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    private fun open(ctx: Context, i: Intent) = CarBluetooth.startOnDefaultDisplay(ctx, i)
     private fun triggerTutorial(ctx: Context, slot: Int) {
         tutorialOpeners[slot]?.invoke() ?: open(ctx, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TUTORIAL, true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
     }
     private fun appInfo(ctx: Context, pkg: String) = open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
-    private fun perm(ctx: Context, perms: Array<String>) { (ctx as? Activity)?.let { ActivityCompat.requestPermissions(it, perms, 7) } ?: appInfo(ctx, ctx.packageName) }
+    private fun perm(ctx: Context, perms: Array<String>) {
+        val act = VoiceSearch.findActivity(ctx)?.takeIf { runCatching { it.display?.displayId == 0 }.getOrDefault(true) }
+        if (act != null) ActivityCompat.requestPermissions(act, perms, 7) else appInfo(ctx, ctx.packageName)
+    }
     @SuppressLint("MissingPermission")
     private suspend fun setup(r: Rows, ctx: Context, a: AmniDriveApp, slot: Int) {
         val now = System.currentTimeMillis()
@@ -192,7 +196,7 @@ object HeliumSettings {
         r.b("Interactive tutorial & setup guide", "Walk through layout, theme, audio, and car connection steps.", "TUTORIAL") { triggerTutorial(ctx, slot) }
         r.h("Car audio & focus")
         r.t("Auto-mute phone on USB car audio", "Sets phone media volume to 0 when USB car audio connects and restores your previous volume on disconnect.", cfg.autoMutePhoneOnCarAudio) { v -> cs.setAutoMutePhoneOnCarAudio(v); PhoneAudioMute.sync(ctx) }
-        r.t("Voice guidance", "Spoken turn-by-turn directions. Music ducks while it speaks.", cfg.voiceNav) { cs.setVoiceNav(it) }
+        r.t("Voice guidance", "Spoken turn-by-turn directions. Music ducks while it speaks.", cfg.voiceNav) { v -> cs.setVoiceNav(v); AmniMapStudio.update(ctx, false) { p -> p.copy(voiceMode = if (v) "all" else "mute") } }
         r.t("Message banner", "Shows incoming message sender and app on the dash.", cfg.msgBanner) { cs.setMsgBanner(it) }
         r.t("Read messages aloud", "Speaks new messages automatically.", cfg.msgAutoRead) { cs.setMsgAutoRead(it) }
         r.t("Full screen", "Hides Android status and navigation bars while driving.", cfg.huFullscreen) { cs.setHuFullscreen(it) }
@@ -205,11 +209,12 @@ object HeliumSettings {
         }
         r.h("Car status")
         if (CarSession.live.value) {
-            val labels = mapOf("display" to "Car screen", "apps-in-windows" to "Apps in car windows", "audio" to "Car speakers", "mic" to "Car microphone", "keyboard" to "Car keyboard")
-            CarSession.paths(true, CarSession.speakers, CarMic.available.value, if (CarApps.ready.value) ShellAngel.VERSION else -1, ShellAngel.VERSION, MirrorTouch.me != null, VoiceSearch.hasMicPermission(ctx)).forEach { p ->
+            val btAud = CarBluetooth.isAudioConnected(ctx)
+            val labels = mapOf("display" to "Car screen", "apps-in-windows" to "Apps in car windows", "audio" to "Car speakers", "mic" to "Microphone", "keyboard" to "Car keyboard")
+            CarSession.paths(true, CarSession.speakers, CarMic.available.value, if (CarApps.ready.value) ShellAngel.VERSION else -1, ShellAngel.VERSION, MirrorTouch.me != null, VoiceSearch.hasMicPermission(ctx), btAud).forEach { p ->
                 r.i(labels[p.name] ?: p.name, p.detail.replaceFirstChar { it.uppercase() }, p.ok)
             }
-            r.i("Car sound", if (AaAudioStreamer.armed.value) "App sound plays through the car." else "Starting...", AaAudioStreamer.armed.value)
+            r.i("Car sound", if (btAud) "Playing natively over car Bluetooth." else if (AaAudioStreamer.armed.value) "USB audio bridge active." else "Connect car Bluetooth for native audio.", btAud || AaAudioStreamer.armed.value)
         } else r.n("Plug into the car and these fill in automatically.")
         r.h("Auto-start")
         r.t("Start on power", "Open dash when plugged into car power.", cfg.autoStartOnPower) { cs.setAutoPower(it) }

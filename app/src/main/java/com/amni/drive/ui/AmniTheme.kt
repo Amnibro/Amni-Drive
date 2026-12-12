@@ -47,9 +47,17 @@ object DashChoices {
         if (installed(ctx, "com.waze")) return "com.waze"
         return AMNI_MAP_PKG
     }
-    fun mediaPkg(ctx: Context): String? = sp(ctx).getString("media_pkg", null)
+    fun mediaPkg(ctx: Context): String? {
+        val raw = sp(ctx).getString("media_pkg", null) ?: return null
+        if (HeliumCore.isSystemNonMediaPkg(raw)) {
+            sp(ctx).edit().remove("media_pkg").apply()
+            return null
+        }
+        return raw
+    }
     fun setMediaPkg(ctx: Context, pkg: String?) {
-        sp(ctx).edit().putString("media_pkg", pkg).apply()
+        val clean = pkg?.takeIf { !HeliumCore.isSystemNonMediaPkg(it) }
+        sp(ctx).edit().putString("media_pkg", clean).apply()
         changed.value++
     }
     fun autoPlay(ctx: Context): Boolean = sp(ctx).getBoolean("auto_play", true)

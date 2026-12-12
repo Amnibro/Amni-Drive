@@ -196,7 +196,10 @@ object AaPostTls {
         com.amni.drive.helium.HeliumCore.aapBuildSensorStart(sensorType, minUpdatePeriodMs.toInt()) ?: AaPb.cat(AaPb.u32(1, sensorType), AaPb.u32(2, minUpdatePeriodMs.toInt()))
     fun btPairingResponseBody(status: Int = STATUS_OK, alreadyPaired: Boolean = true): ByteArray =
         com.amni.drive.helium.HeliumCore.aapBuildBtPairing(status, alreadyPaired) ?: AaPb.cat(AaPb.u32(1, status), AaPb.bool(2, alreadyPaired))
-
+    fun shouldOpenAapAudioSink(usbAudioArmed: Boolean): Boolean =
+        com.amni.drive.helium.HeliumCore.aapShouldOpenAudioSink(usbAudioArmed)
+    fun audioFocusReplyState(usbAudioArmed: Boolean, requestedFocus: Int): Int =
+        com.amni.drive.helium.HeliumCore.aapAudioFocusReply(usbAudioArmed, requestedFocus)
     /**
      * Stateful AAP incoming frame parser & multi-frame reassembler.
      * Correctly parses both 4-byte headers (BULK/MIDDLE/LAST) and 8-byte extended headers
@@ -677,7 +680,10 @@ object AaPostTls {
                             touchSpec = parseInputTouchScreen(sub)
                             keys = parseInputKeys(sub)
                         }
-                        5 -> kind = "avin"
+                        5 -> {
+                            kind = "avin"
+                            audioSpecs = parseAvInputService(sub)
+                        }
                         6 -> {
                             kind = "bt"
                             val bt = parseBluetoothService(sub)
@@ -747,6 +753,23 @@ object AaPostTls {
             }
         }
         return ParsedMediaSink(codecType, audioType, vSpecs, aSpecs)
+    }
+    private fun parseAvInputService(sub: ByteArray): List<AudioSpec> {
+        val out = ArrayList<AudioSpec>()
+        val pos = intArrayOf(0)
+        while (pos[0] < sub.size) {
+            val tag = readVarint(sub, pos).toInt()
+            val field = tag ushr 3
+            val wire = tag and 7
+            if (wire == 2) {
+                val len = readVarint(sub, pos).toInt()
+                if (len < 0 || pos[0] + len > sub.size) break
+                val item = sub.copyOfRange(pos[0], pos[0] + len)
+                pos[0] += len
+                if (field == 2) out.add(parseAudioConfig(item))
+            } else if (!skipField(sub, pos, wire)) break
+        }
+        return out
     }
 
     /**
@@ -963,6 +986,9 @@ object AaPostTls {
         var speechAudioCodec = CODEC_PCM
         var mediaAudioSpec = AudioSpec(48_000, 16, 2)
         var micSpec = AudioSpec(16_000, 16, 1)
+        var mediaAudioOpened = false
+        var speechAudioOpened = false
+        var micSessionId = 0
         var sensorTypes = emptyList<Int>()
         var rxFrames = 0
         var sdSent = 0
@@ -1131,6 +1157,8 @@ object AaPostTls {
                 onStart = {
                     val sid = audioSessionId.getAndIncrement()
                     audioUnacked.set(0)
+                    CarSession.speakers = true
+                    PhoneAudioMute.sync()
                     txEncrypted(CH_CONTROL, MSG_AUDIO_FOCUS_REQUEST, AaPb.u32(1, AUDIO_FOCUS_GAIN), control = false, tag = "AudioFocusGain")
                     txEncrypted(chId, MEDIA_START, AaPb.cat(AaPb.u32(1, sid), AaPb.u32(2, cfgIdx)), control = false, tag = "AudioStart ch=$chId idx=$cfgIdx")
                     if (codecType == CODEC_AAC_LC) {
@@ -1150,13 +1178,15 @@ object AaPostTls {
                 onStop = {
                     aacEnc?.release()
                     aacEnc = null
+                    CarSession.speakers = false
+                    PhoneAudioMute.sync()
                     txEncrypted(chId, MEDIA_STOP, ByteArray(0), control = false, tag = "AudioStop ch=$chId")
                     txEncrypted(CH_CONTROL, MSG_AUDIO_FOCUS_REQUEST, AaPb.u32(1, AUDIO_FOCUS_RELEASE), control = false, tag = "AudioFocusRelease")
                 }
             )
             audioSinkHandle = sink
             AaAudioStreamer.attachSink(sink)
-            CarSession.speakers = true
+            CarSession.speakers = AaAudioStreamer.armed.value
             PhoneAudioMute.sync()
             log("POST-TLS audio sink armed ch=$chId codec=$codecType ${spec.sampleRate}Hz/${spec.bits}b/${spec.channels}ch")
         }
@@ -1211,11 +1241,20 @@ object AaPostTls {
         fun openChannel(chId: Int, kind: String) {
             if (chId <= 0) return
             notes.append("open-$kind-$chId;")
-            // IMPORTANT: ChannelOpenRequest MUST have control = true (TYPE_CONTROL -> flags 0x0f)!
             txEncrypted(chId, MSG_CHANNEL_OPEN_REQUEST, channelOpenRequestBody(chId, 0), control = true, tag = "ChannelOpenRequest-$kind-$chId")
             opened++
         }
-
+        fun maybeOpenUsbAudioSinks() {
+            if (!shouldOpenAapAudioSink(AaAudioStreamer.armed.value)) return
+            if (!mediaAudioOpened && mediaAudioCh > 0) {
+                mediaAudioOpened = true
+                openChannel(mediaAudioCh, "audio-media")
+            }
+            if (!speechAudioOpened && speechAudioCh > 0) {
+                speechAudioOpened = true
+                openChannel(speechAudioCh, "audio-speech")
+            }
+        }
         fun handleMsg(channel: Int, msgId: Int, body: ByteArray, via: String) {
             rxFrames++
             lastRxMs = System.currentTimeMillis()
@@ -1248,7 +1287,6 @@ object AaPostTls {
                             ?: chans.firstOrNull { it.isAudioSink && it.codecType == CODEC_PCM && it.id != av?.id }
                             ?: chans.firstOrNull { it.isAudioSink && it.id != av?.id }
                         val speechAud = chans.firstOrNull { it.isAudioSink && it.audioType == AUDIO_STREAM_SPEECH && it.id != mediaAud?.id }
-
                         if (av != null) {
                             videoCh = av.id
                             videoSpecs = av.videoSpecs
@@ -1276,20 +1314,20 @@ object AaPostTls {
                             btCh = bt.id
                             log("POST-TLS btCh=$btCh addr=${bt.btAddress} methods=${bt.btPairingMethods}")
                             openChannel(btCh, "bt")
+                            if (!shouldOpenAapAudioSink(AaAudioStreamer.armed.value)) CarBluetooth.ensureCarAudioConnected(CarSession.app, bt.btAddress)
                         }
                         if (mediaAud != null) {
                             mediaAudioCh = mediaAud.id
                             mediaAudioCodec = if (mediaAud.codecType == CODEC_AAC_LC) CODEC_AAC_LC else CODEC_PCM
                             mediaAudioSpec = mediaAud.audioSpec ?: AudioSpec(48_000, 16, 2)
-                            log("POST-TLS mediaAudioCh=$mediaAudioCh codec=$mediaAudioCodec spec=${mediaAudioSpec.sampleRate}Hz/${mediaAudioSpec.bits}b/${mediaAudioSpec.channels}ch")
-                            openChannel(mediaAudioCh, "audio-media")
+                            log("POST-TLS mediaAudioCh=$mediaAudioCh codec=$mediaAudioCodec spec=${mediaAudioSpec.sampleRate}Hz/${mediaAudioSpec.bits}b/${mediaAudioSpec.channels}ch usbBridge=${AaAudioStreamer.armed.value}")
                         }
                         if (speechAud != null) {
                             speechAudioCh = speechAud.id
                             speechAudioCodec = if (speechAud.codecType == CODEC_AAC_LC) CODEC_AAC_LC else CODEC_PCM
-                            log("POST-TLS speechAudioCh=$speechAudioCh codec=$speechAudioCodec")
-                            openChannel(speechAudioCh, "audio-speech")
+                            log("POST-TLS speechAudioCh=$speechAudioCh codec=$speechAudioCodec usbBridge=${AaAudioStreamer.armed.value}")
                         }
+                        maybeOpenUsbAudioSinks()
                         val mic = chans.firstOrNull { it.kind == "avin" }
                         if (mic != null) {
                             micCh = mic.id
@@ -1299,9 +1337,13 @@ object AaPostTls {
                         }
                     }
                     MSG_PING_REQUEST -> txEncrypted(CH_CONTROL, MSG_PING_RESPONSE, body, control = false, tag = "PingResponse", quiet = true)
-                    MSG_PING_RESPONSE -> { /* keepalive confirmed */ }
+                    MSG_PING_RESPONSE -> Unit
                     MSG_NAV_FOCUS_REQUEST -> txEncrypted(CH_CONTROL, MSG_NAV_FOCUS_RESPONSE, AaPb.u32(1, 2), control = false, tag = "NavFocusNotification")
-                    MSG_AUDIO_FOCUS_REQUEST -> txEncrypted(CH_CONTROL, MSG_AUDIO_FOCUS_RESPONSE, AaPb.u32(1, 1), control = false, tag = "AudioFocusNotification")
+                    MSG_AUDIO_FOCUS_REQUEST -> {
+                        val reqFocus = parseFirstVarintField1(body) ?: AUDIO_FOCUS_RELEASE
+                        val replyState = audioFocusReplyState(AaAudioStreamer.armed.value, reqFocus)
+                        txEncrypted(CH_CONTROL, MSG_AUDIO_FOCUS_RESPONSE, AaPb.u32(1, replyState), control = false, tag = "AudioFocusNotification-$replyState")
+                    }
                     MSG_SHUTDOWN_REQUEST -> {
                         notes.append("byebye;")
                         txEncrypted(CH_CONTROL, MSG_SHUTDOWN_RESPONSE, ByteArray(0), control = false, tag = "ByeByeResponse")
@@ -1324,7 +1366,6 @@ object AaPostTls {
                 }
                 return
             }
-
             when (msgId) {
                 MSG_CHANNEL_OPEN_RESPONSE -> {
                     val st = parseStatus(body)
@@ -1344,9 +1385,7 @@ object AaPostTls {
                             }
                             mediaAudioCh -> txEncrypted(mediaAudioCh, MEDIA_SETUP, AaPb.u32(1, mediaAudioCodec), control = false, tag = "MediaAudioSetup")
                             speechAudioCh -> txEncrypted(speechAudioCh, MEDIA_SETUP, AaPb.u32(1, speechAudioCodec), control = false, tag = "SpeechAudioSetup")
-                            micCh -> CarMic.attach(micSpec.sampleRate, micSpec.channels) { open ->
-                                txEncrypted(micCh, MIC_REQUEST, AaPb.cat(AaPb.bool(1, open), AaPb.bool(2, false), AaPb.bool(3, false), AaPb.u32(4, 1)), control = false, tag = "MicReq-$open")
-                            }
+                            micCh -> txEncrypted(micCh, MEDIA_SETUP, AaPb.u32(1, CODEC_PCM), control = false, tag = "MicAudioSetup")
                         }
                     }
                     return
@@ -1484,17 +1523,36 @@ object AaPostTls {
                 speechAudioCh -> {
                     if (msgId == MEDIA_CONFIG) notes.append("scfg-ok;")
                 }
-                micCh -> {
-                    CarMic.payload(msgId, body)?.let { CarMic.onPcm(it) }
+                micCh -> when (msgId) {
+                    MEDIA_CONFIG -> {
+                        notes.append("mcfg-ok;")
+                        CarMic.attach(micSpec.sampleRate, micSpec.channels) { open ->
+                            txEncrypted(micCh, MIC_REQUEST, AaPb.cat(AaPb.bool(1, open), AaPb.bool(2, false), AaPb.bool(3, false), AaPb.u32(4, 1)), control = false, tag = "MicReq-$open")
+                        }
+                    }
+                    MIC_RESPONSE -> {
+                        val pos = intArrayOf(0)
+                        while (pos[0] < body.size) {
+                            val tag = readVarint(body, pos).toInt()
+                            val field = tag ushr 3
+                            val wire = tag and 7
+                            if (wire == 0) {
+                                val v = readVarint(body, pos).toInt()
+                                if (field == 2) micSessionId = v
+                            } else if (!skipField(body, pos, wire)) break
+                        }
+                    }
+                    else -> CarMic.payload(msgId, body)?.let { pcm ->
+                        txEncrypted(micCh, MEDIA_ACK, AaPb.cat(AaPb.u32(1, micSessionId), AaPb.u32(2, 1)), control = false, tag = "MicAck", quiet = true)
+                        CarMic.onPcm(pcm)
+                    }
                 }
-
                 sensorCh -> when (msgId) {
                     SENSOR_START_RESPONSE -> notes.append("sens-ok;")
                     SENSOR_EVENT_INDICATION -> {
                         _carSensors.value = parseSensorEvent(body, _carSensors.value)
                     }
                 }
-
                 btCh -> when (msgId) {
                     BT_PAIRING_REQUEST -> {
                         notes.append("bt-pair;")
@@ -1504,7 +1562,6 @@ object AaPostTls {
                         txEncrypted(btCh, BT_AUTH_RESULT, AaPb.u32(1, STATUS_OK), control = false, tag = "BtAuthResult")
                     }
                 }
-
                 inputCh -> if (msgId == INPUT_REPORT) {
                     parseKeyEvents(body).forEach { k -> engine?.dispatchKey(k.keycode, k.down) }
                     parseRelativeEvents(body).forEach { r ->
@@ -1541,12 +1598,12 @@ object AaPostTls {
                 }
             }
         }
-
         val reassembler = AapRxReassembler(decrypt = { ssl.decryptApp(it) }, log = log)
         val t0 = System.currentTimeMillis()
         val aapHold = ByteArrayOutputStream()
         try {
             while (System.currentTimeMillis() - t0 < maxDurationMs && io.isAlive()) {
+                if (discovery && !mediaAudioOpened && shouldOpenAapAudioSink(AaAudioStreamer.armed.value)) maybeOpenUsbAudioSinks()
                 val chunk = io.waitDrain(100)
                 val now = System.currentTimeMillis()
                 if (chunk.isEmpty()) {

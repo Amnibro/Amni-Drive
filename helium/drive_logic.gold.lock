@@ -1,4 +1,3 @@
-=== -7231ec5d0dfde47e
 import math;
 extern fn fmod(x real, y real) real;
 extern fn atan(x real) real;
@@ -76,7 +75,7 @@ fn map_embed_dpi(w_px i32, h_px i32, device_dpi i32) i32 {
 }
 fn phone_tile_dpi(w i32, h i32) i32 {
 	let v = (min(w, h) as real * 160.0 / 380.0) as i32;
-	clamp(v, 160, 420)
+	clamp(v, 120, 420)
 }
 fn map_pane_state(has_map i32, drawn i32, on_car i32, stuck i32) i32 {
 	if has_map == 0 { 0 }
@@ -171,11 +170,11 @@ fn motion_step(cur_state i32, moving_cnt i32, stopped_cnt i32, gear_parked i32, 
 	((next_state & 0xFF) << 16) | ((next_moving & 0xFF) << 8) | (next_stopped & 0xFF)
 }
 fn classify_app(pkg const byte[:], sys_cat i32) i32 {
+	if contains_ci(pkg, "youtube.music") || contains_ci(pkg, "spotify") || contains_ci(pkg, "pandora") || contains_ci(pkg, "soundcloud") || contains_ci(pkg, "music") || contains_ci(pkg, "audible") || contains_ci(pkg, "podcast") || contains_ci(pkg, "tunein") || contains_ci(pkg, "iheart") || contains_ci(pkg, "deezer") || contains_ci(pkg, "tidal") || contains_ci(pkg, "amazon.mp3") || contains_ci(pkg, "pocketcasts") || contains_ci(pkg, "audioplayer") { return 4; }
 	if contains_ci(pkg, "netflix") || contains_ci(pkg, "youtube") || contains_ci(pkg, "disney") || contains_ci(pkg, "hulu") || contains_ci(pkg, "hbo") || contains_ci(pkg, ".max") || contains_ci(pkg, "primevideo") || contains_ci(pkg, "plex") || contains_ci(pkg, "vlc") || contains_ci(pkg, "twitch") || contains_ci(pkg, "tiktok") || contains_ci(pkg, "player") || contains_ci(pkg, "kodi") || contains_ci(pkg, "video") { return 0; }
 	if contains_ci(pkg, "game") || contains_ci(pkg, "genshin") || contains_ci(pkg, "roblox") || contains_ci(pkg, "pubg") || contains_ci(pkg, "minecraft") || contains_ci(pkg, "mojang") || contains_ci(pkg, "supercell") || contains_ci(pkg, "among") { return 1; }
 	if contains_ci(pkg, "chrome") || contains_ci(pkg, "firefox") || contains_ci(pkg, "browser") || contains_ci(pkg, "opera") || contains_ci(pkg, "brave") || contains_ci(pkg, "duckduckgo") || contains_ci(pkg, ".edge") { return 2; }
 	if contains_ci(pkg, "maps") || contains_ci(pkg, "waze") || contains_ci(pkg, "navigation") || contains_ci(pkg, "sygic") || contains_ci(pkg, "tomtom") || contains_ci(pkg, "here") { return 3; }
-	if contains_ci(pkg, "spotify") || contains_ci(pkg, "pandora") || contains_ci(pkg, "soundcloud") || contains_ci(pkg, "music") || contains_ci(pkg, "audible") || contains_ci(pkg, "podcast") || contains_ci(pkg, "tunein") || contains_ci(pkg, "iheart") || contains_ci(pkg, "deezer") { return 4; }
 	if contains_ci(pkg, "whatsapp") || contains_ci(pkg, "messenger") || contains_ci(pkg, "telegram") || contains_ci(pkg, "signal") || contains_ci(pkg, "dialer") || contains_ci(pkg, "incallui") || contains_ci(pkg, ".phone") || contains_ci(pkg, "mms") || contains_ci(pkg, "messaging") || contains_ci(pkg, "contacts") { return 5; }
 	match sys_cat {
 		2 => 0,
@@ -370,5 +369,176 @@ fn main() {
 	chk(auto_mute_action(1, 1, 0, 1, 10, -1) == 1);
 	chk(auto_mute_action(1, 1, 0, 1, 0, 10) == 0);
 	chk(auto_mute_action(0, 1, 0, 1, 0, 10) == 2);
+	chk(aap_should_open_audio_sink(0) == 0);
+	chk(aap_should_open_audio_sink(1) == 1);
+	chk(aap_audio_focus_reply(0, 1) == 3);
+	chk(aap_audio_focus_reply(1, 1) == 1);
+	chk(aap_audio_focus_reply(1, 2) == 2);
+	chk(aap_audio_focus_reply(1, 4) == 3);
+	chk(is_system_non_media_pkg("com.android.bluetooth") == 1);
+	chk(is_system_non_media_pkg("com.google.android.bluetooth") == 1);
+	chk(is_system_non_media_pkg("com.spotify.music") == 0);
+	let bt_outs const i32[2] = [2, 8];
+	let spk_outs const i32[1] = [2];
+	chk(bt_audio_connected(bt_outs[..], 0, 0) == 1);
+	chk(bt_audio_connected(spk_outs[..], 1, 0) == 1);
+	chk(bt_audio_connected(spk_outs[..], 0, 0) == 0);
+	chk(disconnect_pause_bt(2, -1, 1, 0) == 0);
+	chk(disconnect_pause_bt(2, -1, 0, 0) == 1);
+	chk(disconnect_pause_bt(3, 1024, 0, 0) == 1);
 	if ok { print("drive_logic gold+helium ok"); } else { print("drive_logic FAILED"); }
+}
+fn media_pick(chosen i32, count i32, playing_mask i32) i32 {
+	if count <= 0 { return -1; }
+	if chosen >= 0 && chosen < count && (playing_mask == 0 || ((playing_mask >> chosen) & 1) != 0) { return chosen; }
+	for i in count {
+		if ((playing_mask >> i) & 1) != 0 { return i; }
+	}
+	0
+}
+fn media_resolve(action i32, playing i32) i32 {
+	if action == 1 { if playing != 0 { 3 } else { 2 } } else { action }
+}
+fn disconnect_pause(kind i32, major_class i32) i32 {
+	match kind {
+		1 => 1,
+		2 => 1,
+		3 => if major_class == 1024 { 1 } else { 0 },
+		4 => 1,
+		_ => 0,
+	}
+}
+fn line_sep(s const byte[:], sep byte) const byte[:] {
+	for i in s.len {
+		if s[i] == sep { return s[..i]; }
+	}
+	s
+}
+fn adb_is_loopback(ip const byte[:]) i32 {
+	let c = line_sep(ip, '%');
+	if c == "::1" || c == "0:0:0:0:0:0:0:1" || (c.len >= 4 && c[0] == '1' && c[1] == '2' && c[2] == '7' && c[3] == '.') { 1 } else { 0 }
+}
+fn adb_is_local_ip(cand const byte[:], locals_csv const byte[:]) i32 {
+	let c0 = line_sep(cand, '%');
+	if c0.len == 0 { return 0; }
+	if adb_is_loopback(c0) != 0 { return 1; }
+	var start = 0;
+	for i in locals_csv.len + 1 {
+		if i == locals_csv.len || locals_csv[i] == ',' || locals_csv[i] == '\n' {
+			if i > start && line_sep(locals_csv[start..i], '%') == c0 { return 1; }
+			start = i + 1;
+		}
+	}
+	0
+}
+fn adb_pick_port(tls_port i32, tcp_port i32, saved_port i32) i32 {
+	if tls_port > 0 { tls_port } else if tcp_port > 0 { tcp_port } else if saved_port > 0 { saved_port } else { -1 }
+}
+fn media_play_fallback(bridged i32, has_preferred i32, has_installed i32) i32 {
+	if bridged != 0 { 0 } else if has_preferred != 0 { 1 } else if has_installed != 0 { 2 } else { 3 }
+}
+fn tile_open_decide(is_map i32, is_drm i32, has_web i32, is_audio i32, engine_ready i32, car_mode i32) i32 {
+	if is_map != 0 { 0 } else if car_mode == 0 { if has_web != 0 && is_audio == 0 && is_drm == 0 { 2 } else { 4 } } else if is_audio != 0 { if engine_ready != 0 { 1 } else { 3 } } else if is_drm != 0 { 3 } else if engine_ready != 0 { 1 } else if has_web != 0 { 2 } else { 5 }
+}
+fn trim_ws(s const byte[:]) const byte[:] {
+	var a = 0;
+	while a < s.len && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n') { a += 1; }
+	var b = s.len;
+	while b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n') { b -= 1; }
+	s[a..b]
+}
+fn starts_ci(s const byte[:], p const byte[:]) bool {
+	s.len >= p.len && equals_ci(s[..p.len], p)
+}
+fn ends_ci(s const byte[:], suf const byte[:]) bool {
+	s.len >= suf.len && equals_ci(s[s.len - suf.len..], suf)
+}
+fn strip_ci_prefix(s const byte[:], p const byte[:]) const byte[:] {
+	if starts_ci(s, p) { trim_ws(s[p.len..]) } else { "" }
+}
+fn has_gmaps_tag(s const byte[:]) bool {
+	starts_ci(s, "google maps ") || ends_ci(s, " on google maps") || ends_ci(s, " in google maps") || ends_ci(s, " with google maps") || ends_ci(s, " using google maps") || ends_ci(s, " via google maps")
+}
+fn strip_gmaps_tag(s const byte[:]) const byte[:] {
+	var cur = trim_ws(s);
+	if starts_ci(cur, "google maps ") { cur = trim_ws(cur["google maps ".len..]); }
+	let sufs const byte[:][5] = [" using google maps", " with google maps", " on google maps", " in google maps", " via google maps"];
+	for suf in sufs {
+		if ends_ci(cur, suf) {
+			cur = trim_ws(cur[..cur.len - suf.len]);
+			break;
+		}
+	}
+	cur
+}
+fn voice_intent_kind(raw const byte[:]) i32 {
+	let t = trim_ws(raw);
+	if t.len == 0 { return 0; }
+	if equals_ci(t, "pause") || equals_ci(t, "pause music") || equals_ci(t, "stop music") || equals_ci(t, "pause playback") { return 5; }
+	if equals_ci(t, "next") || equals_ci(t, "next song") || equals_ci(t, "next track") || equals_ci(t, "skip") || equals_ci(t, "skip song") { return 7; }
+	if equals_ci(t, "previous") || equals_ci(t, "previous song") || equals_ci(t, "previous track") || equals_ci(t, "last song") || equals_ci(t, "back song") { return 8; }
+	if equals_ci(t, "play") || equals_ci(t, "play music") || equals_ci(t, "resume") || equals_ci(t, "resume music") || equals_ci(t, "start music") { return 4; }
+	if starts_ci(t, "play ") {
+		let r = trim_ws(t["play ".len..]);
+		return if r.len == 0 || equals_ci(r, "music") || equals_ci(r, "some music") || equals_ci(r, "spotify") { 4 } else { 3 };
+	}
+	if starts_ci(t, "listen to ") {
+		let r = trim_ws(t["listen to ".len..]);
+		return if r.len == 0 || equals_ci(r, "music") { 4 } else { 3 };
+	}
+	if starts_ci(t, "put on ") {
+		let r = trim_ws(t["put on ".len..]);
+		return if r.len == 0 || equals_ci(r, "music") { 4 } else { 3 };
+	}
+	let gm = has_gmaps_tag(t);
+	let u = strip_gmaps_tag(t);
+	let is_nav = strip_ci_prefix(u, "navigate to ").len > 0 || strip_ci_prefix(u, "directions to ").len > 0 || strip_ci_prefix(u, "go to ").len > 0 || strip_ci_prefix(u, "drive to ").len > 0 || strip_ci_prefix(u, "take me to ").len > 0 || strip_ci_prefix(u, "route to ").len > 0;
+	if gm { return if is_nav { 12 } else { 11 }; }
+	if is_nav { return 2; }
+	1
+}
+fn voice_intent_query(raw const byte[:]) byte[>..] {
+	var cur = strip_gmaps_tag(raw);
+	var out byte[>..] = [];
+	if cur.len == 0 { return out; }
+	let prefs const byte[:][15] = ["navigate to ", "directions to ", "take me to ", "drive to ", "route to ", "go to ", "search for ", "listen to ", "put on ", "show me ", "look up ", "where is ", "search ", "play ", "find "];
+	for p in prefs {
+		if starts_ci(cur, p) {
+			let r = strip_gmaps_tag(cur[p.len..]);
+			if r.len > 0 {
+				out.append(r);
+				return out;
+			}
+		}
+	}
+	out.append(cur);
+	out
+}
+fn ota_banner_state(downloading i32, has_pending i32, has_notice i32, actionable i32) i32 {
+	if downloading != 0 || has_pending != 0 || has_notice != 0 { 2 } else if actionable != 0 { 1 } else { 0 }
+}
+fn aap_should_open_audio_sink(usb_audio_armed i32) i32 {
+	if usb_audio_armed != 0 { 1 } else { 0 }
+}
+fn aap_audio_focus_reply(usb_audio_armed i32, requested_focus i32) i32 {
+	if usb_audio_armed == 0 || requested_focus <= 0 || requested_focus == 4 { 3 } else if requested_focus == 2 { 2 } else if requested_focus == 3 { 7 } else { 1 }
+}
+fn is_system_non_media_pkg(pkg const byte[:]) i32 {
+	let t = trim_ws(pkg);
+	if t.len == 0 { return 1; }
+	let exact const byte[:][15] = ["com.android.bluetooth", "com.google.android.bluetooth", "com.samsung.android.bluetooth", "com.android.systemui", "com.android.musicfx", "com.android.providers.media", "com.android.server.telecom", "com.google.android.tts", "com.google.android.googlequicksearchbox", "com.google.android.apps.googleassistant", "com.google.android.projection.gearhead", "com.samsung.android.mdx", "com.samsung.android.bixby.agent", "com.amni.drive", "com.amniscient.map"];
+	for e in exact {
+		if equals_ci(t, e) { return 1; }
+	}
+	if ends_ci(t, ".bluetooth") || contains_ci(t, ".bluetooth.") || contains_ci(t, "avrcp") || contains_ci(t, "telecom") || ends_ci(t, ".telephony") || contains_ci(t, "gearhead") { 1 } else { 0 }
+}
+fn bt_audio_connected(output_types const i32[:], profile_mask i32, legacy_flags i32) i32 {
+	if profile_mask != 0 || legacy_flags != 0 { return 1; }
+	for t in output_types {
+		if t == 7 || t == 8 || t == 26 || t == 27 || t == 30 { return 1; }
+	}
+	0
+}
+fn disconnect_pause_bt(kind i32, major_class i32, bt_audio_active i32, usb_audio_streaming i32) i32 {
+	if kind == 1 { 1 } else if kind == 3 { if major_class == 1024 { 1 } else { 0 } } else if kind == 2 || kind == 4 { if bt_audio_active != 0 && usb_audio_streaming == 0 { 0 } else { 1 } } else { 0 }
 }

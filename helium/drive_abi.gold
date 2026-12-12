@@ -139,4 +139,30 @@ export fn he_drive_voice_intent_query(in_ptr uint, in_len i32, out_ptr uint, out
 export fn he_drive_ota_banner_state(downloading i32, has_pending i32, has_notice i32, actionable i32) i32 {
 	ota_banner_state(downloading, has_pending, has_notice, actionable)
 }
+export fn he_drive_aap_should_open_audio_sink(usb_audio_armed i32) i32 {
+	aap_should_open_audio_sink(usb_audio_armed)
+}
+export fn he_drive_aap_audio_focus_reply(usb_audio_armed i32, requested_focus i32) i32 {
+	aap_audio_focus_reply(usb_audio_armed, requested_focus)
+}
+export fn he_drive_is_system_non_media_pkg(pkg_ptr uint, pkg_len i32) i32 {
+	let pkg = ffi::bytes(pkg_ptr, pkg_len);
+	is_system_non_media_pkg(pkg[..])
+}
+export fn he_drive_bt_audio_connected(types_ptr uint, count i32, profile_mask i32, legacy_flags i32) i32 {
+	var types i32[>..] = [];
+	if count > 0 && types_ptr != 0 {
+		let cnt = count as int;
+		let raw = ffi::bytes(types_ptr, cnt * 4);
+		for i in cnt {
+			let k = i * 4;
+			let v u32 = (raw[k] as u32) | ((raw[k + 1] as u32) << 8) | ((raw[k + 2] as u32) << 16) | ((raw[k + 3] as u32) << 24);
+			types.push(v as! i32);
+		}
+	}
+	bt_audio_connected(types[..], profile_mask, legacy_flags)
+}
+export fn he_drive_disconnect_pause_bt(kind i32, major_class i32, bt_audio_active i32, usb_audio_streaming i32) i32 {
+	disconnect_pause_bt(kind, major_class, bt_audio_active, usb_audio_streaming)
+}
 ```

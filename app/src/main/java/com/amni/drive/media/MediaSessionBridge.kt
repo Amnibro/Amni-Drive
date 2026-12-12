@@ -30,24 +30,33 @@ import android.util.Log
 import android.view.Display
 import android.view.KeyEvent
 import androidx.core.app.NotificationManagerCompat
+import com.amni.drive.AmniDriveApp
 import com.amni.drive.helium.HeliumCore
 import com.amni.drive.helium.HeliumSettings
 import com.amni.drive.launcher.CarApps
 import com.amni.drive.ui.DashChoices
 import com.amni.drive.ui.WebAppEntry
+import com.amni.drive.voice.CarVoiceSpeaker
+import com.amni.drive.wire.CarSession
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 data class BrowseNode(val id: String, val title: String, val subtitle: String, val browsable: Boolean, val playable: Boolean, val art: Bitmap? = null)
 object MediaBrowserHub {
     private val KNOWN_AUDIO_PKGS = listOf("com.spotify.music", "com.spotify.lite", "com.google.android.apps.youtube.music", "com.apple.android.music", "com.amazon.mp3", "com.audible.application", "com.pandora.android", "au.com.shiftyjelly.pocketcasts", "com.soundcloud.android", "com.aspiro.tidal", "deezer.android.app", "org.videolan.vlc", "com.maxmpz.audioplayer")
     private val main = Handler(Looper.getMainLooper())
     private var lastProbeAt = 0L
+    fun isExcludedPkg(pkg: String?): Boolean = HeliumCore.isSystemNonMediaPkg(pkg)
     fun isAudioApp(ctx: Context, pkg: String): Boolean {
+        if (isExcludedPkg(pkg)) return false
         val low = pkg.lowercase()
         if (KNOWN_AUDIO_PKGS.any { it.equals(low, true) }) return true
         if (low.contains("spotify") || low.contains("pandora") || low.contains("audible") || low.contains("pocketcasts") || low.contains("soundcloud") || low.contains("music")) return true
@@ -57,11 +66,12 @@ object MediaBrowserHub {
         val pm = ctx.packageManager
         val out = LinkedHashSet<String>()
         KNOWN_AUDIO_PKGS.forEach { pkg -> if (runCatching { pm.getPackageInfo(pkg, 0) }.isSuccess) out.add(pkg) }
-        runCatching { pm.queryIntentServices(Intent("android.media.browse.MediaBrowserService"), 0).forEach { ri -> ri.serviceInfo?.packageName?.takeIf { it != ctx.packageName && it != "com.amniscient.map" }?.let { out.add(it) } } }
-        runCatching { pm.queryBroadcastReceivers(Intent(Intent.ACTION_MEDIA_BUTTON), 0).forEach { ri -> ri.activityInfo?.packageName?.takeIf { it != ctx.packageName && it != "com.amniscient.map" }?.let { out.add(it) } } }
+        runCatching { pm.queryIntentServices(Intent("android.media.browse.MediaBrowserService"), 0).forEach { ri -> ri.serviceInfo?.packageName?.takeIf { it != ctx.packageName && !isExcludedPkg(it) }?.let { out.add(it) } } }
+        runCatching { pm.queryBroadcastReceivers(Intent(Intent.ACTION_MEDIA_BUTTON), 0).forEach { ri -> ri.activityInfo?.packageName?.takeIf { it != ctx.packageName && !isExcludedPkg(it) }?.let { out.add(it) } } }
         return out
     }
     fun findBrowserComponent(ctx: Context, pkg: String): ComponentName? {
+        if (isExcludedPkg(pkg)) return null
         val svc = runCatching { ctx.packageManager.queryIntentServices(Intent("android.media.browse.MediaBrowserService").setPackage(pkg), 0).firstOrNull()?.serviceInfo }.getOrNull()
         if (svc != null) return ComponentName(svc.packageName, svc.name)
         if (pkg.startsWith("com.spotify.music")) {
@@ -80,7 +90,7 @@ object MediaBrowserHub {
         if (!force && now - lastProbeAt < 8000L) return
         lastProbeAt = now
         main.post {
-            val candidates = (listOfNotNull(DashChoices.mediaPkg(app), MediaSessionBridge.nowPlaying.value?.pkg) + discoverInstalledAudioPackages(app)).distinct().filter { pkg -> runCatching { app.packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false) }.mapNotNull { pkg -> findBrowserComponent(app, pkg)?.let { pkg to it } }.take(4)
+            val candidates = (listOfNotNull(DashChoices.mediaPkg(app), MediaSessionBridge.nowPlaying.value?.pkg) + discoverInstalledAudioPackages(app)).distinct().filter { pkg -> !isExcludedPkg(pkg) && runCatching { app.packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false) }.mapNotNull { pkg -> findBrowserComponent(app, pkg)?.let { pkg to it } }.take(4)
             probeNextCandidate(app, candidates, 0)
         }
     }
@@ -393,6 +403,7 @@ object MediaBrowserHub {
     }
     fun wakeAndPlay(ctx: Context, pkg: String, searchQuery: String? = null) {
         val app = ctx.applicationContext
+        if (isExcludedPkg(pkg)) { dispatchGlobalPlay(app); return }
         DashChoices.setMediaPkg(app, pkg)
         MediaSessionBridge.ensureStarted(app)
         if (!searchQuery.isNullOrBlank()) { if (MediaSessionBridge.playSearch(pkg, searchQuery)) return }
@@ -432,6 +443,7 @@ object MediaBrowserHub {
         }
     }
     fun sendTargetedMediaButton(ctx: Context, pkg: String, keyCode: Int) {
+        if (isExcludedPkg(pkg)) return
         val now = SystemClock.uptimeMillis()
         val receivers = runCatching { ctx.packageManager.queryBroadcastReceivers(Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(pkg), 0) }.getOrDefault(emptyList())
         for (act in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
@@ -470,8 +482,8 @@ object MediaBrowserHub {
     }
     fun resolveTargetAudioPkg(ctx: Context): Pair<String?, String?> {
         val app = ctx.applicationContext
-        val recentPkg = MediaSessionBridge.nowPlaying.value?.pkg?.takeIf { p -> runCatching { app.packageManager.getPackageInfo(p, 0); true }.getOrDefault(false) }
-        val pref = (DashChoices.mediaPkg(app)?.takeIf { p -> runCatching { app.packageManager.getPackageInfo(p, 0); true }.getOrDefault(false) }) ?: recentPkg
+        val recentPkg = MediaSessionBridge.nowPlaying.value?.pkg?.takeIf { p -> !isExcludedPkg(p) && runCatching { app.packageManager.getPackageInfo(p, 0); true }.getOrDefault(false) }
+        val pref = (DashChoices.mediaPkg(app)?.takeIf { p -> !isExcludedPkg(p) && runCatching { app.packageManager.getPackageInfo(p, 0); true }.getOrDefault(false) }) ?: recentPkg
         val inst = recentPkg ?: discoverInstalledAudioPackages(app).firstOrNull()
         return pref to inst
     }
@@ -537,7 +549,16 @@ class AmniNotifListener : NotificationListenerService() {
             val sender = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() } ?: return
             val text = n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
             val label = MediaBrowserHub.appLabelFor(this, sbn.packageName)
-            MessageFeed.post(IncomingMsg(sbn.packageName, label, sender, text, sbn.postTime), "${sbn.key}|${sbn.postTime}")
+            val key = "${sbn.key}|${sbn.postTime}"
+            val was = MessageFeed.latest.value
+            MessageFeed.post(IncomingMsg(sbn.packageName, label, sender, text, sbn.postTime), key)
+            if (MessageFeed.latest.value !== was && CarSession.live.value) {
+                val app = applicationContext as? AmniDriveApp ?: return
+                CoroutineScope(Dispatchers.Main.immediate).launch {
+                    val cfg = runCatching { app.configStore.config.first() }.getOrNull() ?: return@launch
+                    if (cfg.msgAutoRead) CarVoiceSpeaker.speak(app, if (text.isNotBlank()) "Message from $sender on $label: $text" else "New message from $sender on $label")
+                }
+            }
         }
     }
     companion object { private val MSG_PKGS = listOf("messaging", ".mms", "whatsapp", "telegram", "signal", "messenger", "amni.chat") }
@@ -601,7 +622,7 @@ object MediaSessionBridge {
         if (!hasLiveSessionTrack()) MediaBrowserHub.probeRecentMedia(app)
     }
     private fun attach(ctx: Context, list: List<MediaController>?) {
-        activeControllers = list.orEmpty().filter { it.packageName != ctx.packageName }
+        activeControllers = list.orEmpty().filter { it.packageName != ctx.packageName && !MediaBrowserHub.isExcludedPkg(it.packageName) }
         val pref = DashChoices.mediaPkg(ctx)
         val best = activeControllers.sortedWith(compareByDescending<MediaController> { c ->
             val st = c.playbackState?.state
@@ -621,6 +642,7 @@ object MediaSessionBridge {
         publish(ctx)
     }
     fun bindCompatController(app: Context, pkg: String, label: String, mc: MediaControllerCompat): Boolean {
+        if (MediaBrowserHub.isExcludedPkg(pkg)) return false
         val md = mc.metadata
         val title = md?.getString(MediaMetadataCompat.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() } ?: md?.description?.title?.toString()?.takeIf { it.isNotBlank() }
         val st = mc.playbackState?.state
@@ -644,6 +666,7 @@ object MediaSessionBridge {
         bindCompatController(app, pkg, MediaBrowserHub.appLabelFor(app, pkg), mc)
     }
     fun fromMediaNotification(app: Context, sbn: StatusBarNotification, token: MediaSession.Token?) {
+        if (MediaBrowserHub.isExcludedPkg(sbn.packageName)) return
         if (token != null) {
             val c = runCatching { MediaController(app, token) }.getOrNull()
             if (c != null) {
@@ -664,7 +687,7 @@ object MediaSessionBridge {
         ingestRecent(app, NowPlaying(sbn.packageName, MediaBrowserHub.appLabelFor(app, sbn.packageName), title, artist, _nowPlaying.value?.takeIf { it.pkg == sbn.packageName }?.art, false, album), overwriteExisting = !hasLiveSessionTrack())
     }
     fun ingestRecent(app: Context, np: NowPlaying, overwriteExisting: Boolean) {
-        if (np.title.isBlank()) return
+        if (np.title.isBlank() || MediaBrowserHub.isExcludedPkg(np.pkg)) return
         val cur = _nowPlaying.value
         if (!overwriteExisting && cur != null && cur.title.isNotBlank()) return
         val mergedArt = np.art ?: cur?.takeIf { it.pkg == np.pkg && it.title == np.title }?.art
@@ -674,7 +697,12 @@ object MediaSessionBridge {
     }
     private fun hydratePersisted(app: Context) {
         val prefs = app.getSharedPreferences(PREFS_RECENT, Context.MODE_PRIVATE)
-        val pkg = prefs.getString("pkg", null)?.takeIf { p -> p.isNotBlank() && runCatching { app.packageManager.getPackageInfo(p, 0); true }.getOrDefault(false) } ?: return
+        val rawPkg = prefs.getString("pkg", null)
+        if (rawPkg != null && MediaBrowserHub.isExcludedPkg(rawPkg)) {
+            prefs.edit().clear().apply()
+            return
+        }
+        val pkg = rawPkg?.takeIf { p -> p.isNotBlank() && runCatching { app.packageManager.getPackageInfo(p, 0); true }.getOrDefault(false) } ?: return
         val title = prefs.getString("title", null)?.takeIf { it.isNotBlank() } ?: return
         val artist = prefs.getString("artist", "").orEmpty()
         val album = prefs.getString("album", "").orEmpty()
@@ -684,7 +712,7 @@ object MediaSessionBridge {
         _nowPlaying.value = NowPlaying(pkg, label, title, artist, art, false, album)
     }
     private fun persistRecent(app: Context, np: NowPlaying) {
-        if (np.title.isBlank() || np.pkg.isBlank()) return
+        if (np.title.isBlank() || np.pkg.isBlank() || MediaBrowserHub.isExcludedPkg(np.pkg)) return
         val key = "${np.pkg}|${np.title}|${np.artist}|${np.album}|${np.art != null}"
         if (key == lastSavedKey) return
         lastSavedKey = key

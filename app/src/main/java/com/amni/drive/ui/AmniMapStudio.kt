@@ -87,8 +87,8 @@ object PermissionGuide {
         if (id == Id.ENGINE) { RealApps.startEngine(ctx); return }
         runtimePerms(id)?.let { runtime(it); return }
         val i = settingsIntent(ctx, id) ?: return
-        runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure {
-            runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        if (!com.amni.drive.wire.CarBluetooth.startOnDefaultDisplay(ctx, i)) {
+            com.amni.drive.wire.CarBluetooth.startOnDefaultDisplay(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
         }
     }
 }

@@ -244,6 +244,31 @@ object CarApps {
             Log.i(TAG, "intent $uri ($pkg) on ${s.name}#$id: $res")
         }
     }
+    fun openIntentOnDisplay(displayId: Int, action: String, uri: String = "", pkg: String = ""): Boolean {
+        if (!ready.value || action.isBlank()) return false
+        tx { o ->
+            o.writeInt(ShellAngel.INTENT)
+            o.writeInt(displayId)
+            o.writeUTF(action)
+            o.writeUTF(uri)
+            o.writeUTF(pkg)
+            o.flush()
+            inp?.readUTF()
+        }
+        return true
+    }
+    fun openComponentOnDisplay(displayId: Int, component: String): Boolean {
+        if (!ready.value || component.isBlank()) return false
+        tx { o ->
+            o.writeInt(ShellAngel.START)
+            o.writeInt(displayId)
+            o.writeUTF(component)
+            o.writeBoolean(false)
+            o.flush()
+            inp?.readUTF()
+        }
+        return true
+    }
     fun openGeoQuery(ctx: Context, name: String, pkg: String, query: String, navigate: Boolean = false) {
         val enc = URLEncoder.encode(query.trim(), "UTF-8")
         val uri = when {
