@@ -128,6 +128,10 @@ object HeliumCore {
     @JvmStatic private external fun nativeIsSystemNonMediaPkg(pkg: ByteArray): Int
     @JvmStatic private external fun nativeBtAudioConnected(outputTypes: IntArray, profileMask: Int, legacyFlags: Int): Int
     @JvmStatic private external fun nativeDisconnectPauseBt(kind: Int, majorClass: Int, btAudioActive: Int, usbAudioStreaming: Int): Int
+    @JvmStatic private external fun nativeVirtualDisplayFlagTier(sdk: Int, tier: Int): Int
+    @JvmStatic private external fun nativeAngelVersionUsable(version: Int, minCompat: Int): Int
+    @JvmStatic private external fun nativeEmbedMaskForSlots(mapReady: Int, mediaReady: Int): Int
+    @JvmStatic private external fun nativeClampTouchCoord(pos: Float, origin: Float, span: Float, targetPx: Int): Float
     fun <T> withUiSlot(uiSlot: Int, block: () -> T): T = synchronized(renderLock) {
         if (available) runCatching { nativeUiSelect(uiSlot) }
         block()
@@ -453,4 +457,12 @@ object HeliumCore {
         if (!available) (profileMask != 0 || legacyFlags || outputTypes.any { it == 7 || it == 8 || it == 26 || it == 27 || it == 30 }) else runCatching { nativeBtAudioConnected(outputTypes, profileMask, if (legacyFlags) 1 else 0) != 0 }.getOrDefault(profileMask != 0 || legacyFlags)
     fun disconnectPauseBt(kind: Int, majorClass: Int, btAudioActive: Boolean, usbAudioStreaming: Boolean): Boolean =
         if (!available) (if (kind == 1) true else if (kind == 3) majorClass == 1024 else if (kind == 2 || kind == 4) (!btAudioActive || usbAudioStreaming) else false) else runCatching { nativeDisconnectPauseBt(kind, majorClass, if (btAudioActive) 1 else 0, if (usbAudioStreaming) 1 else 0) != 0 }.getOrDefault(false)
+    fun virtualDisplayFlagTier(sdk: Int, tier: Int): Int =
+        if (!available) (when (tier) { 0 -> if (sdk >= 34) 29163 else if (sdk >= 33) 12779 else 459; 1 -> if (sdk >= 33) 11755 else 459; 2 -> 8651; 3 -> 331; 4 -> 11; else -> -1 }) else runCatching { nativeVirtualDisplayFlagTier(sdk, tier) }.getOrDefault(-1)
+    fun angelVersionUsable(version: Int, minCompat: Int): Boolean =
+        if (!available) (version >= minCompat && minCompat > 0) else runCatching { nativeAngelVersionUsable(version, minCompat) != 0 }.getOrDefault(version >= minCompat && minCompat > 0)
+    fun embedMaskForSlots(mapReady: Boolean, mediaReady: Boolean): Int =
+        if (!available) ((if (mapReady) 1 else 0) or (if (mediaReady) 2 else 0)) else runCatching { nativeEmbedMaskForSlots(if (mapReady) 1 else 0, if (mediaReady) 1 else 0) }.getOrDefault((if (mapReady) 1 else 0) or (if (mediaReady) 2 else 0))
+    fun clampTouchCoord(pos: Float, origin: Float, span: Float, targetPx: Int): Float =
+        if (!available) (if (targetPx <= 1) 0f else (if (span > 1f) (pos - origin) * targetPx.toFloat() / span else pos - origin).coerceIn(0f, (targetPx - 1).toFloat())) else runCatching { nativeClampTouchCoord(pos, origin, span, targetPx) }.getOrDefault(0f)
 }

@@ -113,6 +113,10 @@ extern int32_t he_drive_aap_audio_focus_reply(int32_t usb_audio_armed, int32_t r
 extern int32_t he_drive_is_system_non_media_pkg(uint64_t pkg_ptr, int32_t pkg_len);
 extern int32_t he_drive_bt_audio_connected(uint64_t types_ptr, int32_t count, int32_t profile_mask, int32_t legacy_flags);
 extern int32_t he_drive_disconnect_pause_bt(int32_t kind, int32_t major_class, int32_t bt_audio_active, int32_t usb_audio_streaming);
+extern int32_t he_drive_virtual_display_flag_tier(int32_t sdk, int32_t tier);
+extern int32_t he_drive_angel_version_usable(int32_t version, int32_t min_compat);
+extern int32_t he_drive_embed_mask_for_slots(int32_t map_ready, int32_t media_ready);
+extern float he_drive_clamp_touch_coord(float pos, float origin, float span, int32_t target_px);
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeGate(JNIEnv *env, jclass cls, jint ds, jint on, jint pass, jint cat) {
     (void)env; (void)cls;
     return he_drive_gate(ds, on, pass, cat);
@@ -851,4 +855,20 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeBtAudioConnec
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeDisconnectPauseBt(JNIEnv *env, jclass cls, jint kind, jint majorClass, jint btAudioActive, jint usbAudioStreaming) {
     (void)env; (void)cls;
     return he_drive_disconnect_pause_bt(kind, majorClass, btAudioActive, usbAudioStreaming);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeVirtualDisplayFlagTier(JNIEnv *env, jclass cls, jint sdk, jint tier) {
+    (void)env; (void)cls;
+    return he_drive_virtual_display_flag_tier(sdk, tier);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAngelVersionUsable(JNIEnv *env, jclass cls, jint version, jint minCompat) {
+    (void)env; (void)cls;
+    return he_drive_angel_version_usable(version, minCompat);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeEmbedMaskForSlots(JNIEnv *env, jclass cls, jint mapReady, jint mediaReady) {
+    (void)env; (void)cls;
+    return he_drive_embed_mask_for_slots(mapReady, mediaReady);
+}
+JNIEXPORT jfloat JNICALL Java_com_amni_drive_helium_HeliumCore_nativeClampTouchCoord(JNIEnv *env, jclass cls, jfloat pos, jfloat origin, jfloat span, jint targetPx) {
+    (void)env; (void)cls;
+    return he_drive_clamp_touch_coord(pos, origin, span, targetPx);
 }

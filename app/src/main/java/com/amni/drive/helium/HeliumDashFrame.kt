@@ -149,6 +149,7 @@ class AppTileView(context: Context, private val slotName: String = CarApps.TILE,
         updateArea()
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!CarApps.attached(slotName)) return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             if (curShape == "circle") {
                 val rx = width * 0.5f
@@ -441,6 +442,17 @@ class HeliumDashFrame(
             if (DashChoices.resolveMapPkg(context) == CarEmbed.MAP_PKG) amniMapView?.reattach()
             lastOverlaySnap?.let { s -> syncOverlays(s) }
         }
+        dash.onTileBack = {
+            if (webModeActive) webPanelView?.goBack()
+            else CarApps.sendKeyCode(CarApps.TILE, KeyEvent.KEYCODE_BACK)
+        }
+        dash.onTileKeyboard = {
+            if (webModeActive) showKeyboard(KbTarget.WEB_TYPE, "", "Type into page...")
+            else {
+                CarApps.lastEditorSlot = CarApps.TILE
+                showKeyboard(KbTarget.TILE, "", "Type into app...")
+            }
+        }
     }
     private fun ensureMapView(): View {
         val useAmniMap = mapInstalled && (carMode || !CarEmbed.carMap.value)
@@ -620,7 +632,9 @@ class HeliumDashFrame(
             mediaTileView?.let { if (it.visibility == View.VISIBLE) { it.visibility = View.GONE; CarApps.area(CarApps.MEDIA, null) } }
             if (snap.screen == 5) CarApps.close(CarApps.MEDIA)
         }
-        dash.setEmbedFlags((if (showMap) 1 else 0) or (if (showMedia) 2 else 0))
+        val mapLiveReady = if (useThirdPartyNav) (showMap && CarApps.attached(CarApps.NAV)) else showMap
+        val mediaLiveReady = showMedia && CarApps.attached(CarApps.MEDIA)
+        dash.setEmbedFlags(HeliumCore.embedMaskForSlots(mapLiveReady, mediaLiveReady))
         val tileAreaOk = snap.screen == 5 && snap.tileRect.width() > 40 && snap.tileRect.height() > 40
         if (tileAreaOk && webModeActive) {
             tileView?.let { it.visibility = View.GONE; CarApps.area(CarApps.TILE, null) }
@@ -731,6 +745,7 @@ class HeliumDashFrame(
         }
         scope.launch { DashChoices.changed.collectLatest { lastOverlaySnap?.let { s -> syncOverlays(s) } } }
         scope.launch { CarApps.ready.collectLatest { lastOverlaySnap?.let { s -> syncOverlays(s) } } }
+        scope.launch { CarApps.attachedSlots.collectLatest { lastOverlaySnap?.let { s -> syncOverlays(s) } } }
         scope.launch { dash.activeMediaPkg.collectLatest { lastOverlaySnap?.let { s -> syncOverlays(s) } } }
         scope.launch { CarSession.live.collectLatest { lastOverlaySnap?.let { s -> syncOverlays(s) } } }
         scope.launch {

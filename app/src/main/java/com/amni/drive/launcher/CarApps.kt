@@ -24,6 +24,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URLEncoder
+import java.security.SecureRandom
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 object CarApps {
@@ -46,95 +47,150 @@ object CarApps {
         var dpi = 0
         var surf: Surface? = null
     }
+    private data class Conn(val closeable: Closeable, val out: DataOutputStream, val inp: DataInputStream)
     private val gens = HashMap<String, Int>()
     private val offers = HashMap<String, Surface>()
     private val slots = HashMap<String, Slot>()
     private val io = Executors.newSingleThreadExecutor()
+    private val tokenVal: String by lazy {
+        val b = ByteArray(32)
+        SecureRandom().nextBytes(b)
+        b.joinToString("") { "%02x".format(it) }
+    }
     private var sock: Closeable? = null
     private var out: DataOutputStream? = null
     private var inp: DataInputStream? = null
     private var touched: Slot? = null
     val ready = MutableStateFlow(false)
     val shown = MutableStateFlow<Map<String, String>>(emptyMap())
+    val attachedSlots = MutableStateFlow<Set<String>>(emptySet())
+    val lastDiag = MutableStateFlow("")
     val editor = MutableStateFlow<Pair<String, Long>?>(null)
     @Volatile var lastEditorSlot: String = TILE
+    fun authToken(): String = tokenVal
     fun phoneDpi(w: Int, h: Int): Int = HeliumCore.phoneTileDpi(w, h) ?: ((minOf(w, h) * 160f / 380f).toInt().coerceIn(120, 420))
     fun offered(name: String): Surface? = synchronized(offers) { offers[name]?.takeIf { it.isValid } }
     private fun idOf(s: Slot): Int? = if (s.remote >= 0) s.remote else s.vd?.display?.displayId
     private fun live(s: Slot): Boolean = s.attached && (s.remote >= 0 || s.vd != null)
+    private fun syncAttached() {
+        val next = synchronized(slots) { slots.values.filter { live(it) }.map { it.name }.toSet() }
+        if (attachedSlots.value != next) attachedSlots.value = next
+    }
+    private fun slot(name: String): Slot = synchronized(slots) { slots.getOrPut(name) { Slot(name) } }
+    private fun tcp(timeout: Int): Socket {
+        for (host in ShellAngel.LOOPBACKS) {
+            val s = runCatching { Socket().apply { connect(InetSocketAddress(host, ShellAngel.PORT), timeout); tcpNoDelay = true } }.getOrNull()
+            if (s != null) return s
+        }
+        throw IOException("angel not listening")
+    }
+    private fun openAuthTcp(connectMs: Int, readMs: Int): Conn? = runCatching {
+        val s = tcp(connectMs)
+        s.soTimeout = 750
+        val o = DataOutputStream(BufferedOutputStream(s.getOutputStream(), 8192))
+        val i = DataInputStream(s.getInputStream())
+        o.writeInt(ShellAngel.AUTH)
+        o.writeUTF(tokenVal)
+        o.flush()
+        if (i.readInt() != 1) { runCatching { s.close() }; return@runCatching null }
+        s.soTimeout = readMs
+        Conn(s, o, i)
+    }.getOrNull()
+    private fun openLocal(readMs: Int): Conn? = runCatching {
+        val ls = LocalSocket()
+        ls.connect(LocalSocketAddress(ShellAngel.NAME, LocalSocketAddress.Namespace.ABSTRACT))
+        if (readMs > 0) ls.soTimeout = readMs
+        Conn(ls, DataOutputStream(BufferedOutputStream(ls.outputStream, 8192)), DataInputStream(ls.inputStream))
+    }.getOrNull()
+    private fun openLegacyTcp(connectMs: Int, readMs: Int): Conn? = runCatching {
+        val s = tcp(connectMs)
+        s.soTimeout = readMs
+        Conn(s, DataOutputStream(BufferedOutputStream(s.getOutputStream(), 8192)), DataInputStream(s.getInputStream()))
+    }.getOrNull()
+    private fun openConn(connectMs: Int, readMs: Int): Conn =
+        openAuthTcp(connectMs, readMs) ?: openLocal(readMs) ?: openLegacyTcp(connectMs, readMs) ?: throw IOException("angel unreachable")
+    private fun <T> rpc(readMs: Int, block: (DataOutputStream, DataInputStream) -> T): T {
+        val c = openConn(500, readMs)
+        return c.closeable.use { block(c.out, c.inp) }
+    }
     private fun remoteDisplay(name: String, w: Int, h: Int, dpi: Int): Int = runCatching {
-        tcp(500).use { s ->
-            s.soTimeout = 4000
-            val o = DataOutputStream(s.getOutputStream())
+        rpc(4000) { o, i ->
             o.writeInt(ShellAngel.DISPLAY)
             o.writeUTF(name)
             o.writeInt(w)
             o.writeInt(h)
             o.writeInt(dpi)
             o.flush()
-            DataInputStream(s.getInputStream()).readInt()
+            i.readInt()
         }
     }.onFailure { Log.w(TAG, "remote display $name: ${it.message}") }.getOrDefault(-1)
+    fun fetchDiag(): String = runCatching {
+        rpc(1200) { o, i ->
+            o.writeInt(ShellAngel.DIAG)
+            o.flush()
+            i.readUTF()
+        }
+    }.onSuccess { lastDiag.value = it }.getOrDefault(lastDiag.value)
     fun editorFocused(displayId: Int) {
-        val hit = slots.values.firstOrNull { live(it) && idOf(it) == displayId } ?: return
+        val hit = synchronized(slots) { slots.values.firstOrNull { live(it) && idOf(it) == displayId } } ?: return
         lastEditorSlot = hit.name
         editor.value = hit.name to SystemClock.uptimeMillis()
     }
-    private fun slot(name: String): Slot = slots.getOrPut(name) { Slot(name) }
-    fun probe() { io.execute { link() } }
-    private fun tcp(timeout: Int): Socket {
-        for (host in ShellAngel.LOOPBACKS) {
-            val s = runCatching { Socket().apply { connect(InetSocketAddress(host, ShellAngel.PORT), timeout) } }.getOrNull()
-            if (s != null) return s
-        }
-        throw IOException("angel not listening")
-    }
+    fun probe() { io.execute { if (link()) fetchDiag() } }
     fun relinkUsb(): Boolean = runCatching {
-        tcp(500).use { s ->
-            s.soTimeout = 6000
-            val o = DataOutputStream(s.getOutputStream())
+        rpc(6000) { o, i ->
             o.writeInt(ShellAngel.RELINK)
             o.flush()
-            DataInputStream(s.getInputStream()).readInt() == 1
+            i.readInt() == 1
         }
     }.onFailure { Log.w(TAG, "relink: ${it.message}") }.getOrDefault(false)
-    fun pingNow(): Boolean = angelVersion() >= ShellAngel.VERSION
+    fun pingNow(): Boolean = HeliumCore.angelVersionUsable(angelVersion(), ShellAngel.MIN_COMPAT)
     fun angelVersion(): Int {
         val v = runCatching {
-            tcp(500).use { s ->
-                s.soTimeout = 700
-                val o = DataOutputStream(s.getOutputStream())
+            rpc(750) { o, i ->
                 o.writeInt(ShellAngel.HELLO)
                 o.flush()
-                runCatching { DataInputStream(s.getInputStream()).readInt() }.getOrDefault(0)
+                runCatching { i.readInt() }.getOrDefault(0)
             }
         }.getOrDefault(-1)
-        if (v < ShellAngel.VERSION && ready.value) {
+        if (!HeliumCore.angelVersionUsable(v, ShellAngel.MIN_COMPAT) && ready.value) {
             io.execute {
                 runCatching { sock?.close() }
                 sock = null
                 out = null
+                inp = null
+                resetRemoteSlots()
                 ready.value = false
             }
         }
         return v
     }
+    private fun resetRemoteSlots() {
+        synchronized(slots) {
+            slots.values.forEach { s ->
+                if (s.remote >= 0) {
+                    s.remote = -1
+                    s.attached = false
+                    s.started = null
+                }
+            }
+        }
+        syncAttached()
+    }
     fun tasksOn(name: String): Int {
-        val s = slots[name] ?: return -1
+        val s = synchronized(slots) { slots[name] } ?: return -1
         val id = idOf(s) ?: return -1
         return runCatching {
-            tcp(500).use { sk ->
-                sk.soTimeout = 800
-                val o = DataOutputStream(sk.getOutputStream())
+            rpc(900) { o, i ->
                 o.writeInt(ShellAngel.TASKS)
                 o.writeInt(id)
                 o.flush()
-                DataInputStream(sk.getInputStream()).readInt()
+                i.readInt()
             }
         }.getOrDefault(-1)
     }
     fun keep(name: String, pkg: String?) {
-        val s = slots[name] ?: return
+        val s = synchronized(slots) { slots[name] } ?: return
         val id = idOf(s) ?: return
         tx { o ->
             o.writeInt(ShellAngel.KEEP)
@@ -142,23 +198,23 @@ object CarApps {
             o.writeUTF(pkg ?: "")
         }
     }
-    fun attached(name: String): Boolean = slots[name]?.let { live(it) } == true
-    fun displayOf(name: String): Int? = slots[name]?.takeIf { live(it) }?.let { idOf(it) }
+    fun attached(name: String): Boolean = synchronized(slots) { slots[name]?.let { live(it) } == true }
+    fun displayOf(name: String): Int? = synchronized(slots) { slots[name]?.takeIf { live(it) }?.let { idOf(it) } }
     fun kick(ctx: Context) {
-        slots.values.filter { live(it) && it.pkg != null }.forEach { s ->
+        synchronized(slots) { slots.values.filter { live(it) && it.pkg != null }.toList() }.forEach { s ->
             val comp = ctx.packageManager.getLaunchIntentForPackage(s.pkg!!)?.component?.flattenToShortString()
             if (comp != null) start(s, comp, false)
         }
     }
     fun touchIn(name: String, ev: MotionEvent) {
-        val s = slots[name] ?: return
+        val s = synchronized(slots) { slots[name] } ?: return
         val id = idOf(s) ?: return
         if (!s.attached) return
         val act = ev.actionMasked
         if ((ev.getPointerId(ev.actionIndex) != 0 && act != MotionEvent.ACTION_MOVE) || act == MotionEvent.ACTION_POINTER_DOWN || act == MotionEvent.ACTION_POINTER_UP) return
         val idx = ev.findPointerIndex(0).coerceAtLeast(0)
-        val x = ev.getX(idx).coerceIn(0f, (s.w - 1).toFloat())
-        val y = ev.getY(idx).coerceIn(0f, (s.h - 1).toFloat())
+        val x = HeliumCore.clampTouchCoord(ev.getX(idx), 0f, s.w.toFloat(), s.w)
+        val y = HeliumCore.clampTouchCoord(ev.getY(idx), 0f, s.h.toFloat(), s.h)
         tx { o ->
             o.writeInt(ShellAngel.TOUCH)
             o.writeInt(id)
@@ -170,20 +226,12 @@ object CarApps {
     private fun link(): Boolean {
         if (sock != null && out != null) { ready.value = true; return true }
         val ok = runCatching {
-            val ls = LocalSocket()
-            ls.connect(LocalSocketAddress(ShellAngel.NAME, LocalSocketAddress.Namespace.ABSTRACT))
-            sock = ls
-            out = DataOutputStream(BufferedOutputStream(ls.outputStream, 8192))
-            inp = DataInputStream(ls.inputStream)
+            val c = openConn(700, 0)
+            sock = c.closeable
+            out = c.out
+            inp = c.inp
             true
-        }.recoverCatching {
-            val s = tcp(700)
-            s.tcpNoDelay = true
-            sock = s
-            out = DataOutputStream(BufferedOutputStream(s.getOutputStream(), 8192))
-            inp = DataInputStream(s.getInputStream())
-            true
-        }.getOrElse { sock = null; out = null; false }
+        }.getOrElse { sock = null; out = null; inp = null; false }
         ready.value = ok
         return ok
     }
@@ -195,6 +243,8 @@ object CarApps {
                 runCatching { sock?.close() }
                 sock = null
                 out = null
+                inp = null
+                resetRemoteSlots()
                 ready.value = false
             }
         }
@@ -225,7 +275,7 @@ object CarApps {
             o.writeUTF(comp)
             o.writeBoolean(fresh)
             o.flush()
-            val res = inp?.readUTF()?.trim()?.takeLast(160)
+            val res = inp?.readUTF()?.trim()?.takeLast(150)
             Log.i(TAG, "start $comp on ${s.name}#$id: $res")
         }
     }
@@ -310,6 +360,7 @@ object CarApps {
             runCatching { s.vd?.surface = null }
             s.attached = false
             s.area = null
+            syncAttached()
             return
         }
         val d = if (s.keep || name != MAP) dpi.coerceIn(120, 640) else (dpi * 0.78f).toInt().coerceIn(180, 320)
@@ -328,6 +379,7 @@ object CarApps {
         s.w = w
         s.h = h
         s.attached = s.vd != null
+        syncAttached()
         Log.i(TAG, "panel $name ${w}x$h@$d display=${s.vd?.display?.displayId}")
         if (fresh && s.attached) {
             val comp = s.pkg?.let { ctx.packageManager.getLaunchIntentForPackage(it)?.component?.flattenToShortString() }
@@ -342,6 +394,7 @@ object CarApps {
             if (s.remote < 0 && s.vd != null) { localSurface(ctx, name, null, 0, 0, dpi); return }
             s.attached = false
             s.area = null
+            syncAttached()
             io.execute { remoteDisplay(name, 0, 0, 0) }
             return
         }
@@ -353,12 +406,14 @@ object CarApps {
             if (s.remote >= 0 && s.attached && s.w == w && s.h == h && s.dpi == d && s.surf == surface) return@execute
             val id = remoteDisplay(name, w, h, d)
             if (id < 0) {
+                fetchDiag()
                 if (name == MAP) {
                     synchronized(offers) { offers.remove(name) }
                     Handler(Looper.getMainLooper()).post { localSurface(ctx, name, surface, w, h, dpi) }
                 } else {
                     s.attached = false
                     s.remote = -1
+                    syncAttached()
                 }
                 return@execute
             }
@@ -374,7 +429,9 @@ object CarApps {
             s.remote = id
             s.attached = true
             if (!same) s.started = null
-            Log.i(TAG, "$name ${w}x$h@$d trusted display=$id")
+            syncAttached()
+            fetchDiag()
+            Log.i(TAG, "$name ${w}x$h@$d display=$id")
             val pend = s.pendingUri
             if (pend != null && s.pkg != null) {
                 startIntent(s, pend, s.pkg!!)
@@ -387,9 +444,11 @@ object CarApps {
     }
     fun area(name: String, a: IntArray?) { slot(name).area = a }
     fun pick(ev: MotionEvent): Boolean {
-        val hit = slots.values.firstOrNull { s ->
-            val a = s.area
-            a != null && ev.x >= a[0] && ev.x < a[2] && ev.y >= a[1] && ev.y < a[3] && live(s) && ready.value
+        val hit = synchronized(slots) {
+            slots.values.firstOrNull { s ->
+                val a = s.area
+                a != null && ev.x >= a[0] && ev.x < a[2] && ev.y >= a[1] && ev.y < a[3] && live(s) && ready.value
+            }
         }
         touched = hit
         return hit != null
@@ -399,8 +458,8 @@ object CarApps {
         val a = s.area ?: return
         val id = idOf(s) ?: return
         val act = ev.actionMasked
-        val x = ev.x - a[0]
-        val y = ev.y - a[1]
+        val x = HeliumCore.clampTouchCoord(ev.x, a[0].toFloat(), (a[2] - a[0]).toFloat(), s.w)
+        val y = HeliumCore.clampTouchCoord(ev.y, a[1].toFloat(), (a[3] - a[1]).toFloat(), s.h)
         tx { o -> o.writeInt(ShellAngel.TOUCH); o.writeInt(id); o.writeInt(act); o.writeFloat(x); o.writeFloat(y) }
     }
     fun key(name: String, ev: KeyEvent): Boolean {
@@ -421,11 +480,14 @@ object CarApps {
         evs.forEach { key(name, it) }
     }
     fun drop() {
-        slots.values.forEach { s ->
-            runCatching { s.vd?.release() }
-            s.vd = null
-            s.area = null
-            s.attached = false
+        synchronized(slots) {
+            slots.values.forEach { s ->
+                runCatching { s.vd?.release() }
+                s.vd = null
+                s.area = null
+                s.attached = false
+            }
         }
+        syncAttached()
     }
 }

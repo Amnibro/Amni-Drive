@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
@@ -16,11 +18,13 @@ import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.amni.drive.helium.HeliumCore
 import com.amni.drive.launcher.CarApps
-import com.amni.drive.launcher.RealApps
+import com.amni.drive.launcher.CarMirror
+import com.amni.drive.wire.CarBluetooth
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.math.BigInteger
+import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
@@ -32,7 +36,9 @@ import java.security.cert.CertificateFactory
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Collections
 import java.util.Date
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
@@ -60,6 +66,7 @@ object SelfAdb {
     val state = MutableStateFlow(State.UNPAIRED)
     val detail = MutableStateFlow("")
     private val scope = CoroutineScope(Dispatchers.IO)
+    private val nsdExec = Executors.newCachedThreadPool()
     private val lock = Mutex()
     private var pairStop: (() -> Unit)? = null
     @Volatile private var pairHost: String? = null
@@ -78,6 +85,10 @@ object SelfAdb {
     fun paired(ctx: Context): Boolean = File(dir(ctx), "paired").exists()
     fun wssGranted(ctx: Context): Boolean = ContextCompat.checkSelfPermission(ctx, "android.permission.WRITE_SECURE_SETTINGS") == 0
     fun wirelessSettingOn(ctx: Context): Boolean = runCatching { Settings.Global.getInt(ctx.contentResolver, "adb_wifi_enabled") != 0 }.getOrDefault(false)
+    fun wifiConnected(ctx: Context): Boolean = runCatching {
+        val cm = ctx.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching false
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+    }.getOrDefault(false)
     private fun localIpsCsv(): String = runCatching {
         Collections.list(NetworkInterface.getNetworkInterfaces()).flatMap { Collections.list(it.inetAddresses) }.mapNotNull { it.hostAddress }.joinToString(",")
     }.getOrDefault("127.0.0.1,::1")
@@ -89,10 +100,27 @@ object SelfAdb {
         }
         return false
     }
+    private fun tryResolved(si: NsdServiceInfo, csv: String, onHit: (String, Int) -> Unit) {
+        val p = si.port
+        if (p <= 0) return
+        val addrs = if (Build.VERSION.SDK_INT >= 34) {
+            si.hostAddresses.sortedByDescending { it is Inet4Address }.mapNotNull { it.hostAddress?.substringBefore('%') }
+        } else {
+            @Suppress("DEPRECATION")
+            listOfNotNull(si.host?.hostAddress?.substringBefore('%'))
+        }
+        for (h in addrs) {
+            if (h.isNotEmpty() && (HeliumCore.adbIsLocalIp(h, csv) || portReachable(h, p)) && portReachable(h, p)) {
+                onHit(h, p)
+                return
+            }
+        }
+    }
     @Suppress("DEPRECATION")
     private fun watchNsd(ctx: Context, type: String, onHit: (String, Int) -> Unit): () -> Unit {
         val nsd = ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return {}
         val csv = localIpsCsv()
+        val infoCbs = CopyOnWriteArrayList<Any>()
         val disc = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {}
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
@@ -101,21 +129,29 @@ object SelfAdb {
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 runCatching {
-                    nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(si: NsdServiceInfo, code: Int) {}
-                        override fun onServiceResolved(si: NsdServiceInfo) {
-                            val h = si.host?.hostAddress?.substringBefore('%').orEmpty()
-                            val p = si.port
-                            if (p > 0 && h.isNotEmpty() && (HeliumCore.adbIsLocalIp(h, csv) || portReachable(h, p))) {
-                                if (portReachable(h, p)) onHit(h, p)
-                            }
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        val cb = object : NsdManager.ServiceInfoCallback {
+                            override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {}
+                            override fun onServiceUpdated(si: NsdServiceInfo) { tryResolved(si, csv, onHit) }
+                            override fun onServiceLost() {}
+                            override fun onServiceInfoCallbackUnregistered() {}
                         }
-                    })
+                        infoCbs.add(cb)
+                        nsd.registerServiceInfoCallback(serviceInfo, nsdExec, cb)
+                    } else {
+                        nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(si: NsdServiceInfo, code: Int) {}
+                            override fun onServiceResolved(si: NsdServiceInfo) { tryResolved(si, csv, onHit) }
+                        })
+                    }
                 }
             }
         }
         runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, disc) }
-        return { runCatching { nsd.stopServiceDiscovery(disc) } }
+        return {
+            if (Build.VERSION.SDK_INT >= 34) infoCbs.forEach { cb -> runCatching { nsd.unregisterServiceInfoCallback(cb as NsdManager.ServiceInfoCallback) } }
+            runCatching { nsd.stopServiceDiscovery(disc) }
+        }
     }
     private fun discoverEndpoint(ctx: Context, waitMs: Long): Pair<String, Int>? {
         val hit = AtomicReference<Pair<String, Int>?>(null)
@@ -158,7 +194,8 @@ object SelfAdb {
     fun beginPairing(ctx: Context) {
         val app = ctx.applicationContext
         state.value = State.PAIRING
-        detail.value = "Open Wireless debugging, tap Pair device with pairing code, then type the code in the Amni-Drive notification."
+        val onWifi = wifiConnected(app)
+        detail.value = if (onWifi) "Open Wireless debugging, tap Pair device with pairing code, then type the code in the Amni-Drive notification." else "Connect phone to Wi-Fi once, open Wireless debugging -> Pair device with pairing code, then enter the code in the Amni-Drive notification."
         pairStop?.invoke()
         pairPort = -1
         pairStop = watchNsd(app, TLS_PAIR) { host, port ->
@@ -170,14 +207,7 @@ object SelfAdb {
         if (!devOn) detail.value = "Turn on Developer options first: Settings > About phone > tap Build number 7 times. Then open Wireless debugging."
         val intent = if (devOn) Intent("android.settings.APPLICATION_DEVELOPMENT_SETTINGS").putExtra(":settings:fragment_args_key", "toggle_adb_wireless") else Intent("android.settings.DEVICE_INFO_SETTINGS")
         postCodeNote(app, intent)
-        var cur: Context? = ctx
-        var act: android.app.Activity? = null
-        while (cur is android.content.ContextWrapper) {
-            if (cur is android.app.Activity) { act = cur; break }
-            cur = cur.baseContext
-        }
-        val opened = if (act != null) runCatching { act.startActivity(intent); true }.getOrDefault(false) else false
-        if (!opened) RealApps.openOnPhone(app, intent)
+        CarBluetooth.startOnDefaultDisplay(ctx, intent)
     }
     private fun postCodeNote(ctx: Context, settingsIntent: Intent) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
@@ -240,13 +270,16 @@ object SelfAdb {
         }
     }
     private suspend fun runAngel(app: Context): Boolean {
-        if (CarApps.pingNow()) {
+        val curVer = CarApps.angelVersion()
+        if (HeliumCore.angelVersionUsable(curVer, ShellAngel.MIN_COMPAT) && (curVer >= ShellAngel.VERSION || !wifiConnected(app))) {
+            CarApps.probe()
+            CarMirror.setup(app)
             state.value = State.RUNNING
             return true
         }
         state.value = State.CONNECTING
         val cr = app.contentResolver
-        if (wssGranted(app) && !wirelessSettingOn(app)) {
+        if (wssGranted(app) && !wirelessSettingOn(app) && wifiConnected(app)) {
             runCatching { Settings.Global.putInt(cr, "adb_wifi_enabled", 1) }.onFailure { Log.w(TAG, "adb_wifi on: ${it.message}") }
             delay(2500L)
         }
@@ -257,10 +290,9 @@ object SelfAdb {
                     runCatching { m.connect(ep.first, ep.second) }.getOrDefault(false) ||
                     (ep.first != "127.0.0.1" && runCatching { m.connect("127.0.0.1", ep.second) }.getOrDefault(false))
                 } else m.autoConnect(app, 5500L)
-                check(connected) { if (wirelessSettingOn(app)) "Wireless debugging is ON, waiting for local ADB port — toggle Wireless debugging off/on once if needed" else "Turn on Wireless debugging once to start car windows" }
+                check(connected) { if (!wifiConnected(app)) "Connect phone to Wi-Fi once to start live car app windows (persists across drives)" else if (wirelessSettingOn(app)) "Wireless debugging is ON, waiting for local ADB port - toggle Wireless debugging off/on once if needed" else "Turn on Wireless debugging once to start car windows" }
                 if (ep != null) runCatching { File(dir(app), "endpoint").writeText("${ep.first}:${ep.second}") }
-                val ver = CarApps.angelVersion()
-                if (ver in 0 until ShellAngel.VERSION) shell(m, "kill \$(cat /data/local/tmp/amni_angel.pid 2>/dev/null) \$(ps -ef | awk '/ShellAngel/{print \$2}') 2>/dev/null; rm -f /data/local/tmp/amni_angel.pid; sleep 1")
+                if (curVer in 0 until ShellAngel.VERSION) shell(m, "kill \$(cat /data/local/tmp/amni_angel.pid 2>/dev/null) \$(ps -ef | awk '/ShellAngel/{print \$2}') 2>/dev/null; rm -f /data/local/tmp/amni_angel.pid; sleep 1")
                 shell(m, ShellAngel.SH)
                 if (!wssGranted(app)) runCatching { shell(m, "pm grant ${app.packageName} android.permission.WRITE_SECURE_SETTINGS") }.onFailure { Log.w(TAG, "grant: ${it.message}") }
                 true
@@ -276,6 +308,11 @@ object SelfAdb {
             up = CarApps.pingNow()
             if (!up) delay(400L)
             i++
+        }
+        if (up) {
+            CarApps.probe()
+            CarMirror.setup(app)
+            detail.value = ""
         }
         state.value = if (up) State.RUNNING else State.FAILED
         Log.i(TAG, "angel via self-adb: $up")

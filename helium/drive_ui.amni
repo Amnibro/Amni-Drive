@@ -901,7 +901,34 @@ fn draw_tile_screen(c Canvas&, pal Palette) {
 		draw_top_nav_ex(c, pal, hdr_title, true, 3, "APPS", false, 10, 1);
 		return;
 	}
-	let nav_end f32 = draw_top_nav_ex(c, pal, title, true, 3, "APPS", false, 10, 1);
+	let nav_end f32 = if UI.tile_status.len == 0 && c.w as f32 >= 540.0 * s {
+		let top f32 = UI.inset_top as f32;
+		let bar_h f32 = 54.0 * s;
+		let cy f32 = top + bar_h * 0.5;
+		let by f32 = cy - 19.0 * s;
+		let sw f32 = c.w as f32;
+		fill_round_rect(c, 0.0, 0.0, sw, top + bar_h, 0.0, pal.panel, pal.panel, 0.0);
+		fill_round_rect(c, 0.0, top + bar_h - 1.5 * s, sw, 1.5 * s, 0.0, pal.line, pal.line, 0.0);
+		var right f32 = sw - 12.0 * s;
+		right -= 44.0 * s;
+		draw_icon_pill(c, right, by, 44.0 * s, 38.0 * s, 11, "", UI.bt_on != 0, pal, 20, 0);
+		right -= 7.0 * s + 94.0 * s;
+		draw_icon_pill(c, right, by, 94.0 * s, 38.0 * s, 9, "HOME", false, pal, 10, 0);
+		let apps_w f32 = clamp(measure_ttf("APPS", 13.5 * s * UI.font_scale) + 40.0 * s, 84.0 * s, 118.0 * s);
+		right -= 7.0 * s + apps_w;
+		draw_icon_pill(c, right, by, apps_w, 38.0 * s, 3, "APPS", false, pal, 10, 1);
+		let type_w f32 = clamp(measure_ttf("TYPE", 13.5 * s * UI.font_scale) + 24.0 * s, 72.0 * s, 98.0 * s);
+		right -= 7.0 * s + type_w;
+		draw_pill_btn(c, right, by, type_w, 38.0 * s, "TYPE", false, pal, 55, 0);
+		let back_w f32 = clamp(measure_ttf("BACK", 13.5 * s * UI.font_scale) + 24.0 * s, 72.0 * s, 98.0 * s);
+		right -= 7.0 * s + back_w;
+		draw_pill_btn(c, right, by, back_w, 38.0 * s, "BACK", false, pal, 54, 0);
+		fill_round_rect(c, 12.0 * s, cy - 10.0 * s, 3.5 * s, 20.0 * s, 2.0 * s, pal.acc, 0, 0.0);
+		draw_ui_label(c, title, 22.0 * s, cy, 19.5 * s, max(right - 30.0 * s, 40.0 * s), pal.ink, false);
+		top + bar_h
+	} else {
+		draw_top_nav_ex(c, pal, title, true, 3, "APPS", false, 10, 1)
+	};
 	UI.tile_x = 0;
 	UI.tile_y = ceil(nav_end as real) as i32;
 	UI.tile_w = c.w;
@@ -1790,6 +1817,8 @@ fn dispatch_hit(kind i32, arg i32) {
 			}
 			UI.dirty = true;
 		},
+		54 => { emit_action(23, 0); },
+		55 => { emit_action(24, 0); },
 		_ => { return; },
 	}
 }
@@ -1931,6 +1960,10 @@ fn main() {
 	ui_init(0, 11, 1, 1);
 	let car1 = ui_render_rgba(1920, 720);
 	if ui_get_pref(4) != 0 { ok = false; }
+	ui_set_text(10, "");
+	ui_open_tile(0);
+	let tile1 = ui_render_rgba(1920, 720);
+	if !has_hit(54) || !has_hit(55) { ok = false; }
 	ui_select(0);
 	if ui_get_pref(4) != 2 { ok = false; }
 	if ok {

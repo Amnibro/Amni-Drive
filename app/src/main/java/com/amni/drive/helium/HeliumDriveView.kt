@@ -130,6 +130,8 @@ class HeliumDriveView(
     var onTileOpen: ((AppEntry) -> Unit)? = null
     var onWebOpen: ((WebAppEntry, String?) -> Unit)? = null
     var onNavFocus: (() -> Unit)? = null
+    var onTileBack: (() -> Unit)? = null
+    var onTileKeyboard: (() -> Unit)? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val main = Handler(Looper.getMainLooper())
     private val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
@@ -327,19 +329,12 @@ class HeliumDriveView(
                         if (_activeMediaPkg.value == null) _activeMediaPkg.value = resolveDashMediaPkg()
                         val curTile = tileApp
                         if (rdy && curTile != null && HeliumCore.uiGetPref(4, uiSlot) == 5 && HeliumCore.isDrmStreamingPkg(curTile.packageName) != true && isLaunchablePkg(curTile.packageName)) {
-                            val isAud = curTile.category == AppCategory.MEDIA || mediaPkgs.contains(curTile.packageName) || MediaBrowserHub.isAudioApp(context, curTile.packageName)
-                            val hasSplitMedia = curTheme.tileLayout.canonical() != TileLayout.MAP_ONLY && curTheme.tileLayout.canonical() != TileLayout.DRUM_3D
-                            if (carMode && isAud && hasSplitMedia) {
-                                _activeMediaPkg.value = curTile.packageName
-                                goHome()
-                            } else {
-                                val idx = sortedApps.indexOfFirst { it.packageName == curTile.packageName }
-                                tileNativeMedia = false
-                                MediaBrowserHub.closeBrowseSession(uiSlot)
-                                HeliumCore.uiSetText(10, "", uiSlot)
-                                HeliumCore.uiOpenTile(idx, uiSlot)
-                                onTileOpen?.invoke(curTile)
-                            }
+                            val idx = sortedApps.indexOfFirst { it.packageName == curTile.packageName }
+                            tileNativeMedia = false
+                            MediaBrowserHub.closeBrowseSession(uiSlot)
+                            HeliumCore.uiSetText(10, "", uiSlot)
+                            HeliumCore.uiOpenTile(idx, uiSlot)
+                            onTileOpen?.invoke(curTile)
                         }
                         refreshTileStatus()
                         dirty = true
@@ -858,6 +853,8 @@ class HeliumDriveView(
                 syncTelemetry()
                 dirty = true
             }
+            23 -> onTileBack?.invoke()
+            24 -> onTileKeyboard?.invoke()
             12 -> {
                 val pIdx = HeliumCore.uiGetPref(0, uiSlot)
                 val lId = HeliumCore.uiGetPref(1, uiSlot)
@@ -929,16 +926,11 @@ class HeliumDriveView(
                 goHome()
             }
             1 -> {
-                val hasSplitMedia = curTheme.tileLayout.canonical() != TileLayout.MAP_ONLY && curTheme.tileLayout.canonical() != TileLayout.DRUM_3D
-                if (carMode && isAudio && hasSplitMedia) {
-                    goHome()
-                } else {
-                    tileNativeMedia = false
-                    MediaBrowserHub.closeBrowseSession(uiSlot)
-                    HeliumCore.uiSetText(10, "", uiSlot)
-                    HeliumCore.uiOpenTile(tileIdx, uiSlot)
-                    onTileOpen?.invoke(entry)
-                }
+                tileNativeMedia = false
+                MediaBrowserHub.closeBrowseSession(uiSlot)
+                HeliumCore.uiSetText(10, "", uiSlot)
+                HeliumCore.uiOpenTile(tileIdx, uiSlot)
+                onTileOpen?.invoke(entry)
             }
             2 -> if (webEntry != null) openWebEntry(webEntry, entry.packageName)
             3 -> {

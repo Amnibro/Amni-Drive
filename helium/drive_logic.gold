@@ -207,4 +207,27 @@ fn bt_audio_connected(output_types const i32[:], profile_mask i32, legacy_flags 
 fn disconnect_pause_bt(kind i32, major_class i32, bt_audio_active i32, usb_audio_streaming i32) i32 {
 	if kind == 1 { 1 } else if kind == 3 { if major_class == 1024 { 1 } else { 0 } } else if kind == 2 || kind == 4 { if bt_audio_active != 0 && usb_audio_streaming == 0 { 0 } else { 1 } } else { 0 }
 }
+fn virtual_display_flag_tier(sdk i32, tier i32) i32 {
+	let pub_base i32 = 1 | 2 | 8 | 64 | 128 | 256;
+	let api33_ext i32 = 1024 | 2048 | 4096 | 8192;
+	match tier {
+		0 => if sdk >= 34 { pub_base | api33_ext | 16384 } else if sdk >= 33 { pub_base | api33_ext } else { pub_base },
+		1 => if sdk >= 33 { pub_base | 1024 | 2048 | 8192 } else { pub_base },
+		2 => pub_base | 8192,
+		3 => 1 | 2 | 8 | 64 | 256,
+		4 => 1 | 2 | 8,
+		_ => -1,
+	}
+}
+fn angel_version_usable(version i32, min_compat i32) i32 {
+	if version >= min_compat && min_compat > 0 { 1 } else { 0 }
+}
+fn embed_mask_for_slots(map_ready i32, media_ready i32) i32 {
+	(if map_ready != 0 { 1 } else { 0 }) | (if media_ready != 0 { 2 } else { 0 })
+}
+fn clamp_touch_coord(pos f32, origin f32, span f32, target_px i32) f32 {
+	if target_px <= 1 { return 0.0; }
+	let raw f32 = if span > 1.0 { (pos - origin) * (target_px as f32) / span } else { pos - origin };
+	clamp(raw, 0.0, (target_px - 1) as f32)
+}
 ```

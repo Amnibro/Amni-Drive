@@ -45,7 +45,9 @@ class TileSurfaceProvider : ContentProvider() {
     override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?): Int = 0
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val uid = Binder.getCallingUid()
-        if ((uid != 2000 && uid != Process.myUid()) || method != "surface" || arg == null) return null
+        if (uid != 2000 && uid != 0 && uid != Process.myUid()) return null
+        if (method == "auth") return Bundle().apply { putString("token", CarApps.authToken()) }
+        if (method != "surface" || arg == null) return null
         val s = CarApps.offered(arg) ?: return null
         return Bundle().apply { putParcelable("surface", s) }
     }

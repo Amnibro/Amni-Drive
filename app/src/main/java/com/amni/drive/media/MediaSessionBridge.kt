@@ -305,7 +305,10 @@ object MediaBrowserHub {
             discoverInstalledAudioPackages(app).toList().take(8)
         }
         if (!isDrmStream && !CarApps.ready.value) {
-            sb.append("B\tShow full ").append(label).append(" UI on car dash\tTap once to connect live phone app UI right inside your car dash Media pane.\tSHOW APP\n")
+            val stEng = com.amni.drive.launcher.CarEngine.refresh(app)
+            val adbMsg = com.amni.drive.shell.SelfAdb.detail.value.takeIf { it.isNotBlank() }
+            val sub = adbMsg ?: stEng.hint
+            sb.append("B\tShow full ").append(label).append(" UI on car dash\t").append(HeliumSettings.clean(sub)).append("\t").append(stEng.button).append('\n')
             acts += { browseActionHook?.invoke(slot, 2, st.pkg) }
         }
         if (installed.size >= 2) {
@@ -319,6 +322,28 @@ object MediaBrowserHub {
                     if (isDrmStream) openNativeApp(app, nextPkg)
                     val cb = st.onRows
                     if (cb != null) openBrowseSession(app, nextPkg, slot, cb)
+                }
+            }
+        }
+        if (!isDrmStream) {
+            val customActs = MediaSessionBridge.customActions(st.pkg)
+            if (customActs.isNotEmpty() || MediaSessionBridge.canSeek(st.pkg)) {
+                sb.append("H\tLIVE ").append(label.uppercase()).append(" CONTROLS\n")
+                acts += {}
+                if (MediaSessionBridge.canSeek(st.pkg)) {
+                    sb.append("C\tSeek playback\t-15s|+15s\t-1\n")
+                    acts += { k ->
+                        MediaSessionBridge.seekBy(st.pkg, if (k == 0) -15_000L else 15_000L)
+                        main.postDelayed({ emitBrowseRows(app, slot, st) }, 250L)
+                    }
+                }
+                customActs.take(7).forEach { (actionId, actionName) ->
+                    val cleanAct = HeliumSettings.clean(actionName).take(44)
+                    sb.append("B\t").append(cleanAct).append("\tLive ").append(label).append(" session control\tTAP\n")
+                    acts += {
+                        MediaSessionBridge.sendCustomAction(st.pkg, actionId)
+                        main.postDelayed({ emitBrowseRows(app, slot, st) }, 350L)
+                    }
                 }
             }
         }
@@ -378,10 +403,6 @@ object MediaBrowserHub {
         if (!isDrmStream) {
             sb.append("B\tPlay any song, artist, or playlist by voice\tSay \"Play <name>\" to search and play natively in ").append(label).append(".\tVOICE\n")
             acts += { browseActionHook?.invoke(slot, 1, st.pkg) }
-            if (!CarApps.ready.value) {
-                sb.append("B\tOpen full ").append(label).append(" UI in car window\tOptional one-time Wireless Debugging setup for full interactive app window.\tSET UP\n")
-                acts += { browseActionHook?.invoke(slot, 2, st.pkg) }
-            }
         }
         st.rowActions = acts
         st.onRows?.invoke(label, sb.toString())
@@ -837,6 +858,57 @@ object MediaSessionBridge {
         return true
     }
     fun play(): Boolean = controller?.let { it.transportControls.play(); true } ?: compatController?.let { it.transportControls.play(); true } ?: false
+    fun canSeek(pkg: String?): Boolean {
+        val c = findController(pkg)
+        if (c != null) return ((c.playbackState?.actions ?: 0L) and PlaybackState.ACTION_SEEK_TO) != 0L
+        val mc = compatController?.takeIf { pkg.isNullOrBlank() || compatPkg.equals(pkg, true) } ?: return false
+        return ((mc.playbackState?.actions ?: 0L) and PlaybackStateCompat.ACTION_SEEK_TO) != 0L
+    }
+    fun seekBy(pkg: String?, deltaMs: Long): Boolean {
+        val c = findController(pkg)
+        if (c != null) {
+            val ps = c.playbackState ?: return false
+            val dur = c.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+            val playing = ps.state == PlaybackState.STATE_PLAYING
+            val elapsed = if (playing && ps.lastPositionUpdateTime > 0L) (SystemClock.elapsedRealtime() - ps.lastPositionUpdateTime).coerceAtLeast(0L) else 0L
+            val base = ps.position + if (playing) (elapsed * ps.playbackSpeed).toLong() else 0L
+            val next = if (dur > 0L) (base + deltaMs).coerceIn(0L, dur) else (base + deltaMs).coerceAtLeast(0L)
+            c.transportControls.seekTo(next)
+            return true
+        }
+        val mc = compatController?.takeIf { pkg.isNullOrBlank() || compatPkg.equals(pkg, true) } ?: return false
+        val ps = mc.playbackState ?: return false
+        val dur = mc.metadata?.getLong(MediaMetadataCompat.METADATA_KEY_DURATION) ?: 0L
+        val playing = ps.state == PlaybackStateCompat.STATE_PLAYING
+        val elapsed = if (playing && ps.lastPositionUpdateTime > 0L) (SystemClock.elapsedRealtime() - ps.lastPositionUpdateTime).coerceAtLeast(0L) else 0L
+        val base = ps.position + if (playing) (elapsed * ps.playbackSpeed).toLong() else 0L
+        val next = if (dur > 0L) (base + deltaMs).coerceIn(0L, dur) else (base + deltaMs).coerceAtLeast(0L)
+        mc.transportControls.seekTo(next)
+        return true
+    }
+    fun customActions(pkg: String?): List<Pair<String, String>> {
+        val c = findController(pkg)
+        if (c != null) {
+            return c.playbackState?.customActions.orEmpty().mapNotNull { a ->
+                val act = a.action?.trim().orEmpty()
+                val name = a.name?.toString()?.trim().orEmpty().ifBlank { act.substringAfterLast('.').replace('_', ' ') }
+                if (act.isEmpty() || name.isEmpty()) null else act to name
+            }
+        }
+        val mc = compatController?.takeIf { pkg.isNullOrBlank() || compatPkg.equals(pkg, true) } ?: return emptyList()
+        return mc.playbackState?.customActions.orEmpty().mapNotNull { a ->
+            val act = a.action?.trim().orEmpty()
+            val name = a.name?.toString()?.trim().orEmpty().ifBlank { act.substringAfterLast('.').replace('_', ' ') }
+            if (act.isEmpty() || name.isEmpty()) null else act to name
+        }
+    }
+    fun sendCustomAction(pkg: String?, action: String): Boolean {
+        val c = findController(pkg)
+        if (c != null) { c.transportControls.sendCustomAction(action, Bundle()); return true }
+        val mc = compatController?.takeIf { pkg.isNullOrBlank() || compatPkg.equals(pkg, true) } ?: return false
+        mc.transportControls.sendCustomAction(action, Bundle())
+        return true
+    }
     fun controllers(): List<MediaController> = activeControllers
     fun mediaKey(ctx: Context, keyCode: Int, down: Boolean): Boolean = CarMediaControl.onKey(ctx, keyCode, down)
 }

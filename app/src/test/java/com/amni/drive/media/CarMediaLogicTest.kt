@@ -188,4 +188,49 @@ class CarMediaLogicTest {
         assertTrue(HeliumCore.disconnectPauseBt(CarDisconnectPause.BLUETOOTH, 0x0400, btAudioActive = false, usbAudioStreaming = false))
         assertTrue(HeliumCore.disconnectPauseBt(CarDisconnectPause.NOISY, -1, btAudioActive = true, usbAudioStreaming = false))
     }
+    @Test fun nativeAppWindowFlagCascadeAuthEmbedMaskTouchClampAndTileTopControlsWork() {
+        assertEquals(1 or 2 or 8 or 64 or 128 or 256 or 1024 or 2048 or 4096 or 8192 or 16384, HeliumCore.virtualDisplayFlagTier(36, 0))
+        assertEquals(1 or 2 or 8 or 64 or 128 or 256 or 1024 or 2048 or 8192, HeliumCore.virtualDisplayFlagTier(36, 1))
+        assertEquals(1 or 2 or 8 or 64 or 128 or 256 or 8192, HeliumCore.virtualDisplayFlagTier(36, 2))
+        assertEquals(1 or 2 or 8 or 64 or 256, HeliumCore.virtualDisplayFlagTier(36, 3))
+        assertEquals(1 or 2 or 8, HeliumCore.virtualDisplayFlagTier(36, 4))
+        assertEquals(-1, HeliumCore.virtualDisplayFlagTier(36, 5))
+        assertTrue(HeliumCore.angelVersionUsable(7, 7))
+        assertTrue(HeliumCore.angelVersionUsable(9, 7))
+        assertFalse(HeliumCore.angelVersionUsable(5, 7))
+        assertEquals(0, HeliumCore.embedMaskForSlots(mapReady = false, mediaReady = false))
+        assertEquals(1, HeliumCore.embedMaskForSlots(mapReady = true, mediaReady = false))
+        assertEquals(2, HeliumCore.embedMaskForSlots(mapReady = false, mediaReady = true))
+        assertEquals(3, HeliumCore.embedMaskForSlots(mapReady = true, mediaReady = true))
+        assertEquals(100f, HeliumCore.clampTouchCoord(150f, 100f, 200f, 400), 0.01f)
+        assertEquals(0f, HeliumCore.clampTouchCoord(10f, 100f, 200f, 400), 0.01f)
+        assertEquals(399f, HeliumCore.clampTouchCoord(999f, 100f, 200f, 400), 0.01f)
+        val tok = com.amni.drive.launcher.CarApps.authToken()
+        assertEquals(64, tok.length)
+        assertTrue(tok.all { it in '0'..'9' || it in 'a'..'f' })
+        assertEquals(tok, com.amni.drive.launcher.CarApps.authToken())
+        val slot = 7
+        val w = 1280
+        val h = 720
+        val buf = java.nio.ByteBuffer.allocateDirect(w * h * 4)
+        HeliumCore.uiInitHeadless(0, 11, 1, true, slot)
+        HeliumCore.uiSetText(10, "", slot)
+        HeliumCore.uiOpenTile(0, slot)
+        assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot))
+        val hits = (0 until HeliumCore.uiGetPref(11, slot)).map { i ->
+            val b = 100 + i * 6
+            IntArray(6) { k -> HeliumCore.uiGetPref(b + k, slot) }
+        }
+        val backHit = hits.firstOrNull { it[4] == 54 }
+        val typeHit = hits.firstOrNull { it[4] == 55 }
+        org.junit.Assert.assertNotNull("Live tile BACK button (kind 54) missing", backHit)
+        org.junit.Assert.assertNotNull("Live tile TYPE button (kind 55) missing", typeHit)
+        HeliumCore.uiTouch(0, backHit!![0] + backHit[2] * 0.5f, backHit[1] + backHit[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        HeliumCore.uiTouch(2, backHit[0] + backHit[2] * 0.5f, backHit[1] + backHit[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        assertEquals(23, HeliumCore.uiPollAction(slot) ushr 16)
+        HeliumCore.uiTouch(0, typeHit!![0] + typeHit[2] * 0.5f, typeHit[1] + typeHit[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        HeliumCore.uiTouch(2, typeHit[0] + typeHit[2] * 0.5f, typeHit[1] + typeHit[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        assertEquals(24, HeliumCore.uiPollAction(slot) ushr 16)
+        HeliumCore.uiInitHeadless(0, 11, 1, true, 0)
+    }
 }

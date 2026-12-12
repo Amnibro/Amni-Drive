@@ -270,9 +270,12 @@ object HeliumSettings {
         val st = CarEngine.refresh(ctx)
         val on = st == CarEngine.Step.RUNNING
         val wifiOn = com.amni.drive.shell.SelfAdb.wirelessSettingOn(ctx)
+        val diag = CarApps.lastDiag.value.takeIf { it.isNotBlank() }
+        val adbMsg = com.amni.drive.shell.SelfAdb.detail.value.takeIf { it.isNotBlank() && !on }
         val prefix = if (on) "ON. " else if (wifiOn) "WIRELESS DEBUGGING ON. " else "OFF. "
+        val desc = if (on && diag != null) "$prefix$diag" else if (adbMsg != null) "$prefix$adbMsg" else (prefix + st.hint)
         r.h("Apps on the car screen")
-        r.b("Open apps inside car windows", prefix + st.hint, st.button) { CarEngine.turnOn(ctx) }
+        r.b("Open apps inside car windows", desc, st.button) { CarEngine.turnOn(ctx) }
         if (!on) r.n("From a computer you can also run: ${ShellAngel.COMMAND}")
         r.h("Default media app")
         val curMedia = DashChoices.mediaPkg(ctx)

@@ -334,6 +334,9 @@ class CarWebPanelView(context: Context, private val carMode: Boolean = false) : 
     fun resumeWeb() {
         runCatching { web.onResume() }
     }
+    fun goBack() {
+        if (web.canGoBack()) web.goBack()
+    }
     fun destroyWeb() {
         hideCustomView()
         runCatching { CookieManager.getInstance().flush() }
