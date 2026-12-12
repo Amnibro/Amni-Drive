@@ -75,7 +75,7 @@ fn map_embed_dpi(w_px i32, h_px i32, device_dpi i32) i32 {
 }
 fn phone_tile_dpi(w i32, h i32) i32 {
 	let v = (min(w, h) as real * 160.0 / 380.0) as i32;
-	clamp(v, 160, 420)
+	clamp(v, 120, 420)
 }
 fn map_pane_state(has_map i32, drawn i32, on_car i32, stuck i32) i32 {
 	if has_map == 0 { 0 }

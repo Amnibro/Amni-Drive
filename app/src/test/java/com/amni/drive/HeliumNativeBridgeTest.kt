@@ -130,4 +130,31 @@ class HeliumNativeBridgeTest {
         HeliumCore.uiTouch(2, keyHit[0] + keyHit[2] / 2f, keyHit[1] + keyHit[3] / 2f, w.toFloat(), h.toFloat())
         assertTrue("Tapping Helium search key must update search query", HeliumCore.uiGetSearch().isNotEmpty())
     }
+    @Test fun nativeMediaPodEmbedFlagsAndPhoneTileDpi() {
+        assertTrue(HeliumCore.available)
+        assertEquals(7, com.amni.drive.shell.ShellAngel.VERSION)
+        assertEquals(134, HeliumCore.phoneTileDpi(320, 700))
+        assertEquals(120, HeliumCore.phoneTileDpi(200, 500))
+        assertEquals(420, HeliumCore.phoneTileDpi(1080, 2000))
+        val w = 1280
+        val h = 720
+        val buf = ByteBuffer.allocateDirect(w * h * 4)
+        HeliumCore.uiInitHeadless(0, 8, 1, true, 7)
+        HeliumCore.uiSetFlags(false, false, 0, false, 0, 1, 7)
+        HeliumCore.uiRender(buf, w, h, 7)
+        assertTrue(HeliumCore.uiGetPref(18, 7) > 200)
+        assertTrue(HeliumCore.uiGetPref(19, 7) > 200)
+        val hitsFallback = (0 until HeliumCore.uiGetPref(11, 7)).map { i -> HeliumCore.uiGetPref(100 + i * 6 + 4, 7) }
+        assertTrue("Fallback Media pod must expose LIVE APP pill (hit 34)", 34 in hitsFallback)
+        assertTrue("Fallback Media pod must expose music picker zone (hit 52)", 52 in hitsFallback)
+        val playCountFallback = hitsFallback.count { it == 24 }
+        assertTrue(playCountFallback >= 1)
+        HeliumCore.uiSetFlags(false, false, 0, false, 0, 3, 7)
+        HeliumCore.uiRender(buf, w, h, 7)
+        val hitsLive = (0 until HeliumCore.uiGetPref(11, 7)).map { i -> HeliumCore.uiGetPref(100 + i * 6 + 4, 7) }
+        assertFalse("Live embedded Media pod must hide LIVE APP pill so native app receives touches", 34 in hitsLive)
+        assertFalse("Live embedded Media pod must hide fallback music picker zone", 52 in hitsLive)
+        assertEquals(playCountFallback - 1, hitsLive.count { it == 24 })
+        HeliumCore.uiSetFlags(false, false, 0, false, 0, 0, 7)
+    }
 }

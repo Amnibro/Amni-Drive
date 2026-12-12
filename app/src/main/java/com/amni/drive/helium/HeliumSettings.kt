@@ -206,7 +206,7 @@ object HeliumSettings {
         r.h("Car status")
         if (CarSession.live.value) {
             val labels = mapOf("display" to "Car screen", "apps-in-windows" to "Apps in car windows", "audio" to "Car speakers", "mic" to "Car microphone", "keyboard" to "Car keyboard")
-            CarSession.paths(true, CarSession.speakers, CarMic.available.value, if (CarApps.ready.value) 6 else -1, 6, MirrorTouch.me != null, VoiceSearch.hasMicPermission(ctx)).forEach { p ->
+            CarSession.paths(true, CarSession.speakers, CarMic.available.value, if (CarApps.ready.value) ShellAngel.VERSION else -1, ShellAngel.VERSION, MirrorTouch.me != null, VoiceSearch.hasMicPermission(ctx)).forEach { p ->
                 r.i(labels[p.name] ?: p.name, p.detail.replaceFirstChar { it.uppercase() }, p.ok)
             }
             r.i("Car sound", if (AaAudioStreamer.armed.value) "App sound plays through the car." else "Starting...", AaAudioStreamer.armed.value)

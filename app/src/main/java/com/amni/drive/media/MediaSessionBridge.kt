@@ -294,6 +294,10 @@ object MediaBrowserHub {
         } else {
             discoverInstalledAudioPackages(app).toList().take(8)
         }
+        if (!isDrmStream && !CarApps.ready.value) {
+            sb.append("B\tShow full ").append(label).append(" UI on car dash\tTap once to connect live phone app UI right inside your car dash Media pane.\tSHOW APP\n")
+            acts += { browseActionHook?.invoke(slot, 2, st.pkg) }
+        }
         if (installed.size >= 2) {
             val labels = installed.map { HeliumSettings.clean(appLabelFor(app, it)).replace('|', '/').take(18) }
             val sel = installed.indexOf(st.pkg).coerceAtLeast(0)

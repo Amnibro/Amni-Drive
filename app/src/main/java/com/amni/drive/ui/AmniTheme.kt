@@ -189,6 +189,10 @@ enum class TileLayout(val label: String, val blurb: String, val group: Int = 2, 
         HEX_COCKPIT, CAPSULE_DECK, BALANCED -> SPLIT_50
         else -> this
     }
+    val mediaShape: String get() = when (canonical()) {
+        TWIN_CHRONO, HORIZON_DIALS -> "circle"
+        else -> "rect"
+    }
     companion object {
         val CHOICES = listOf(MAP_FOCUS, SPLIT_50, MEDIA_FOCUS, STACKED, HORIZON_DIALS, MAP_ONLY, TWIN_CHRONO, SOLAR_ORBIT, DRUM_3D)
     }

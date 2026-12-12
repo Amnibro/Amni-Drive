@@ -52,7 +52,8 @@ object CarApps {
     val ready = MutableStateFlow(false)
     val shown = MutableStateFlow<Map<String, String>>(emptyMap())
     val editor = MutableStateFlow<Pair<String, Long>?>(null)
-    fun phoneDpi(w: Int, h: Int): Int = HeliumCore.phoneTileDpi(w, h) ?: ((minOf(w, h) * 160f / 380f).toInt().coerceIn(160, 420))
+    @Volatile var lastEditorSlot: String = TILE
+    fun phoneDpi(w: Int, h: Int): Int = HeliumCore.phoneTileDpi(w, h) ?: ((minOf(w, h) * 160f / 380f).toInt().coerceIn(120, 420))
     fun offered(name: String): Surface? = synchronized(offers) { offers[name]?.takeIf { it.isValid } }
     private fun idOf(s: Slot): Int? = if (s.remote >= 0) s.remote else s.vd?.display?.displayId
     private fun live(s: Slot): Boolean = s.attached && (s.remote >= 0 || s.vd != null)
@@ -70,7 +71,8 @@ object CarApps {
         }
     }.onFailure { Log.w(TAG, "remote display $name: ${it.message}") }.getOrDefault(-1)
     fun editorFocused(displayId: Int) {
-        val hit = slots.values.firstOrNull { it.name != TILE && live(it) && idOf(it) == displayId } ?: return
+        val hit = slots.values.firstOrNull { live(it) && idOf(it) == displayId } ?: return
+        lastEditorSlot = hit.name
         editor.value = hit.name to SystemClock.uptimeMillis()
     }
     private fun slot(name: String): Slot = slots.getOrPut(name) { Slot(name) }
@@ -194,16 +196,17 @@ object CarApps {
     }
     fun open(ctx: Context, name: String, pkg: String) {
         val s = slot(name)
-        if (name == TILE) s.keep = true
+        s.keep = true
         val comp = ctx.packageManager.getLaunchIntentForPackage(pkg)?.component?.flattenToShortString() ?: return
         val same = s.pkg == pkg && live(s)
+        if (same && s.started == pkg && shown.value[name] == pkg) return
         s.pkg = pkg
-        shown.value = shown.value + (name to pkg)
+        if (shown.value[name] != pkg) shown.value = shown.value + (name to pkg)
         if (live(s) && (!same || s.started != pkg)) start(s, comp, false)
         pin(s)
     }
     private fun pin(s: Slot) {
-        if (s.name == TILE || s.remote < 0) return
+        if (s.remote < 0) return
         val id = s.remote
         val pkg = s.pkg ?: ""
         tx { o -> o.writeInt(ShellAngel.KEEP); o.writeInt(id); o.writeUTF(pkg) }
@@ -223,6 +226,7 @@ object CarApps {
     }
     fun close(name: String) {
         val s = slot(name)
+        if (s.pkg == null && s.started == null && name !in shown.value) return
         s.pkg = null
         s.started = null
         pin(s)
@@ -263,7 +267,7 @@ object CarApps {
     }
     private fun remoteSurface(ctx: Context, name: String, surface: Surface?, w: Int, h: Int, dpi: Int) {
         val s = slot(name)
-        if (name == TILE) s.keep = true
+        s.keep = true
         if (surface == null || !surface.isValid || w <= 0 || h <= 0) {
             synchronized(offers) { offers.remove(name) }
             if (s.remote < 0 && s.vd != null) { localSurface(ctx, name, null, 0, 0, dpi); return }
@@ -279,13 +283,17 @@ object CarApps {
             if (synchronized(gens) { gens[name] } != gen) return@execute
             if (s.remote >= 0 && s.attached && s.w == w && s.h == h && s.dpi == d && s.surf == surface) return@execute
             val id = remoteDisplay(name, w, h, d)
-            if (id < 0 && name != TILE) {
-                synchronized(offers) { offers.remove(name) }
-                Log.w(TAG, "$name: no trusted display, using Drive's own")
-                Handler(Looper.getMainLooper()).post { localSurface(ctx, name, surface, w, h, dpi) }
+            if (id < 0) {
+                if (name == MAP) {
+                    synchronized(offers) { offers.remove(name) }
+                    Handler(Looper.getMainLooper()).post { localSurface(ctx, name, surface, w, h, dpi) }
+                } else {
+                    s.attached = false
+                    s.remote = -1
+                }
                 return@execute
             }
-            if (id >= 0 && s.vd != null) {
+            if (s.vd != null) {
                 runCatching { s.vd?.release() }
                 s.vd = null
             }
@@ -295,10 +303,10 @@ object CarApps {
             s.dpi = d
             s.surf = surface
             s.remote = id
-            s.attached = id >= 0
+            s.attached = true
             if (!same) s.started = null
             Log.i(TAG, "$name ${w}x$h@$d trusted display=$id")
-            if (!same && s.attached) {
+            if (!same || s.started != s.pkg) {
                 val comp = s.pkg?.let { ctx.packageManager.getLaunchIntentForPackage(it)?.component?.flattenToShortString() }
                 if (comp != null) start(s, comp, false)
             }

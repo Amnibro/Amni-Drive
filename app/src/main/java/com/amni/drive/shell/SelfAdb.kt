@@ -166,20 +166,30 @@ object SelfAdb {
             pairPort = port
             Log.i(TAG, "pairing service on $host:$port")
         }
-        postCodeNote(app)
         val devOn = runCatching { Settings.Global.getInt(app.contentResolver, "development_settings_enabled") }.getOrDefault(0) != 0
         if (!devOn) detail.value = "Turn on Developer options first: Settings > About phone > tap Build number 7 times. Then open Wireless debugging."
         val intent = if (devOn) Intent("android.settings.APPLICATION_DEVELOPMENT_SETTINGS").putExtra(":settings:fragment_args_key", "toggle_adb_wireless") else Intent("android.settings.DEVICE_INFO_SETTINGS")
-        RealApps.openOnPhone(app, intent)
+        postCodeNote(app, intent)
+        var cur: Context? = ctx
+        var act: android.app.Activity? = null
+        while (cur is android.content.ContextWrapper) {
+            if (cur is android.app.Activity) { act = cur; break }
+            cur = cur.baseContext
+        }
+        val opened = if (act != null) runCatching { act.startActivity(intent); true }.getOrDefault(false) else false
+        if (!opened) RealApps.openOnPhone(app, intent)
     }
-    private fun postCodeNote(ctx: Context) {
+    private fun postCodeNote(ctx: Context, settingsIntent: Intent) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Amni-Drive helper", NotificationManager.IMPORTANCE_HIGH))
-        val flags = (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0) or PendingIntent.FLAG_UPDATE_CURRENT
-        val pi = PendingIntent.getBroadcast(ctx, 1, Intent(ctx, CodeReceiver::class.java).setAction(ACTION_CODE), flags)
+        val mutFlags = (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0) or PendingIntent.FLAG_UPDATE_CURRENT
+        val immFlags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val pi = PendingIntent.getBroadcast(ctx, 1, Intent(ctx, CodeReceiver::class.java).setAction(ACTION_CODE), mutFlags)
+        val openPi = PendingIntent.getActivity(ctx, 2, Intent(settingsIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), immFlags)
         val ri = RemoteInput.Builder(KEY_CODE).setLabel("Pairing code").build()
         val act = NotificationCompat.Action.Builder(android.R.drawable.ic_menu_edit, "Enter code", pi).addRemoteInput(ri).build()
-        val n = NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setContentTitle("Pair Amni-Drive with Wireless debugging").setContentText("Tap Pair device with pairing code, then enter the code here. One time only.").setOngoing(true).setOnlyAlertOnce(true).addAction(act).build()
+        val openAct = NotificationCompat.Action.Builder(android.R.drawable.ic_menu_preferences, "Open Wireless Debugging", openPi).build()
+        val n = NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setContentTitle("Pair Amni-Drive with Wireless debugging").setContentText("Tap to open Wireless debugging -> Pair device with pairing code, then enter the code here. One time only.").setContentIntent(openPi).setOngoing(true).setOnlyAlertOnce(true).addAction(openAct).addAction(act).build()
         runCatching { NotificationManagerCompat.from(ctx).notify(NOTE_ID, n) }
     }
     private fun note(ctx: Context, text: String) {

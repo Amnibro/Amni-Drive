@@ -115,7 +115,7 @@ internal object AngelDisplays {
         val vd = dm.createVirtualDisplay("AmniDriveTile-$name", w, h, dpi, surf, flags) ?: return@runCatching -1
         displays[name] = vd
         AngelLog.log("trusted display ${vd.display.displayId} for $name ${w}x$h@$dpi flags=$flags")
-        if (name != CarApps.TILE) hideIme(vd.display.displayId)
+        hideIme(vd.display.displayId)
         vd.display.displayId
     }.onFailure { AngelLog.log("display $name: ${AngelLog.root(it)}") }.getOrDefault(-1)
 }
@@ -124,7 +124,7 @@ object ShellAngel {
     const val PORT = 37717
     val LOOPBACKS = arrayOf("127.0.0.1", "::1")
     const val PKG = "com.amni.drive"
-    const val VERSION = 6
+    const val VERSION = 7
     const val START = 1
     const val TOUCH = 2
     const val KEY = 3
@@ -307,14 +307,19 @@ object ShellAngel {
         System.getenv("CLASSPATH")?.let { cp ->
             Thread {
                 while (File(cp).exists()) Thread.sleep(2000L)
+                runCatching { local?.close() }
+                runCatching { tcp?.close() }
+                Thread.sleep(1500L)
+                val respawn = sh("sh", "-c", SH).trim()
+                log("apk replaced; respawned angel: $respawn")
                 val u = sh("dumpsys", "usb")
                 val i = u.indexOf("current_accessory={")
                 val m = if (i < 0) -1 else u.indexOf("manufacturer=", i)
-                if (i >= 0 && m > i && m - i < 60) {
-                    Thread.sleep(3000L)
+                if (i >= 0 && m > i && m - i < 70) {
+                    Thread.sleep(2000L)
                     log("apk replaced in car; usb relink: ${sh("svc", "usb", "resetUsbGadget")}")
                 }
-                log("apk replaced; exiting")
+                log("apk replaced; exiting old angel")
                 System.exit(0)
             }.apply { isDaemon = true }.start()
         }
