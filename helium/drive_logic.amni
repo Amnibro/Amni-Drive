@@ -170,11 +170,11 @@ fn motion_step(cur_state i32, moving_cnt i32, stopped_cnt i32, gear_parked i32, 
 	((next_state & 0xFF) << 16) | ((next_moving & 0xFF) << 8) | (next_stopped & 0xFF)
 }
 fn classify_app(pkg const byte[:], sys_cat i32) i32 {
+	if contains_ci(pkg, "youtube.music") || contains_ci(pkg, "spotify") || contains_ci(pkg, "pandora") || contains_ci(pkg, "soundcloud") || contains_ci(pkg, "music") || contains_ci(pkg, "audible") || contains_ci(pkg, "podcast") || contains_ci(pkg, "tunein") || contains_ci(pkg, "iheart") || contains_ci(pkg, "deezer") || contains_ci(pkg, "tidal") || contains_ci(pkg, "amazon.mp3") || contains_ci(pkg, "pocketcasts") || contains_ci(pkg, "audioplayer") { return 4; }
 	if contains_ci(pkg, "netflix") || contains_ci(pkg, "youtube") || contains_ci(pkg, "disney") || contains_ci(pkg, "hulu") || contains_ci(pkg, "hbo") || contains_ci(pkg, ".max") || contains_ci(pkg, "primevideo") || contains_ci(pkg, "plex") || contains_ci(pkg, "vlc") || contains_ci(pkg, "twitch") || contains_ci(pkg, "tiktok") || contains_ci(pkg, "player") || contains_ci(pkg, "kodi") || contains_ci(pkg, "video") { return 0; }
 	if contains_ci(pkg, "game") || contains_ci(pkg, "genshin") || contains_ci(pkg, "roblox") || contains_ci(pkg, "pubg") || contains_ci(pkg, "minecraft") || contains_ci(pkg, "mojang") || contains_ci(pkg, "supercell") || contains_ci(pkg, "among") { return 1; }
 	if contains_ci(pkg, "chrome") || contains_ci(pkg, "firefox") || contains_ci(pkg, "browser") || contains_ci(pkg, "opera") || contains_ci(pkg, "brave") || contains_ci(pkg, "duckduckgo") || contains_ci(pkg, ".edge") { return 2; }
 	if contains_ci(pkg, "maps") || contains_ci(pkg, "waze") || contains_ci(pkg, "navigation") || contains_ci(pkg, "sygic") || contains_ci(pkg, "tomtom") || contains_ci(pkg, "here") { return 3; }
-	if contains_ci(pkg, "spotify") || contains_ci(pkg, "pandora") || contains_ci(pkg, "soundcloud") || contains_ci(pkg, "music") || contains_ci(pkg, "audible") || contains_ci(pkg, "podcast") || contains_ci(pkg, "tunein") || contains_ci(pkg, "iheart") || contains_ci(pkg, "deezer") { return 4; }
 	if contains_ci(pkg, "whatsapp") || contains_ci(pkg, "messenger") || contains_ci(pkg, "telegram") || contains_ci(pkg, "signal") || contains_ci(pkg, "dialer") || contains_ci(pkg, "incallui") || contains_ci(pkg, ".phone") || contains_ci(pkg, "mms") || contains_ci(pkg, "messaging") || contains_ci(pkg, "contacts") { return 5; }
 	match sys_cat {
 		2 => 0,
@@ -421,7 +421,7 @@ fn media_play_fallback(bridged i32, has_preferred i32, has_installed i32) i32 {
 	if bridged != 0 { 0 } else if has_preferred != 0 { 1 } else if has_installed != 0 { 2 } else { 3 }
 }
 fn tile_open_decide(is_map i32, is_drm i32, has_web i32, is_audio i32, engine_ready i32, car_mode i32) i32 {
-	if is_map != 0 { 0 } else if is_drm != 0 && has_web != 0 { 2 } else if engine_ready != 0 { 1 } else if has_web != 0 { 2 } else if is_audio != 0 { 3 } else if car_mode == 0 { 4 } else { 5 }
+	if is_map != 0 { 0 } else if is_audio != 0 { if car_mode != 0 && engine_ready != 0 { 1 } else if car_mode == 0 { 4 } else { 3 } } else if is_drm != 0 && has_web != 0 { 2 } else if engine_ready != 0 { 1 } else if has_web != 0 { 2 } else if car_mode == 0 { 4 } else { 5 }
 }
 fn trim_ws(s const byte[:]) const byte[:] {
 	var a = 0;

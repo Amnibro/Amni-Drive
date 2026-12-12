@@ -1,7 +1,11 @@
 package com.amni.drive.media
+import android.app.Activity
+import android.app.ActivityOptions
 import android.app.Notification
+import android.app.SearchManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -15,6 +19,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.support.v4.media.MediaBrowserCompat
@@ -22,12 +27,16 @@ import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaControllerCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Log
+import android.view.Display
 import android.view.KeyEvent
 import androidx.core.app.NotificationManagerCompat
 import com.amni.drive.helium.HeliumCore
+import com.amni.drive.helium.HeliumSettings
+import com.amni.drive.launcher.CarApps
 import com.amni.drive.ui.DashChoices
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -128,13 +137,249 @@ object MediaBrowserHub {
         main.postDelayed({ if (!finished) finishAndNext(false) }, 3200L)
         runCatching { browserRef?.connect() }.onFailure { finishAndNext(false) }
     }
+    private data class BrowseSlotState(
+        var pkg: String = "",
+        var browser: MediaBrowserCompat? = null,
+        var controller: MediaControllerCompat? = null,
+        val folderStack: ArrayList<Pair<String, String>> = ArrayList(),
+        var items: List<BrowseNode> = emptyList(),
+        var loading: Boolean = false,
+        var triedRecentHint: Boolean = false,
+        var onRows: ((String, String) -> Unit)? = null,
+        var rowActions: List<(Int) -> Unit> = emptyList()
+    )
+    private val browseSlots = ConcurrentHashMap<Int, BrowseSlotState>()
+    private fun unwrapActivity(ctx: Context): Activity? {
+        var cur: Context? = ctx
+        while (cur is ContextWrapper) {
+            if (cur is Activity) return cur
+            cur = cur.baseContext
+        }
+        return null
+    }
+    fun openNativeApp(ctx: Context, pkg: String): Boolean {
+        DashChoices.setMediaPkg(ctx.applicationContext, pkg)
+        if (MediaSessionBridge.openSessionActivity(pkg)) return true
+        val launch = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        val act = unwrapActivity(ctx)
+        return runCatching {
+            if (act != null) act.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            else ctx.applicationContext.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle())
+            true
+        }.getOrDefault(false)
+    }
+    private fun launchNativeSearchIntent(ctx: Context, pkg: String, query: String): Boolean {
+        val i = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(pkg).putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*").putExtra(SearchManager.QUERY, query)
+        val act = unwrapActivity(ctx)
+        return runCatching {
+            if (act != null) act.startActivity(i)
+            else ctx.applicationContext.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle())
+            true
+        }.getOrDefault(false)
+    }
+    fun closeBrowseSession(slot: Int) {
+        browseSlots.remove(slot)?.let { st ->
+            runCatching { st.browser?.disconnect() }
+            st.browser = null
+            st.onRows = null
+        }
+    }
+    fun openBrowseSession(ctx: Context, pkg: String, slot: Int, onRows: (appLabel: String, rows: String) -> Unit) {
+        val app = ctx.applicationContext
+        DashChoices.setMediaPkg(app, pkg)
+        MediaSessionBridge.ensureStarted(app)
+        val prev = browseSlots[slot]
+        if (prev != null && prev.pkg == pkg && prev.browser?.isConnected == true) {
+            prev.onRows = onRows
+            emitBrowseRows(app, slot, prev)
+            return
+        }
+        closeBrowseSession(slot)
+        val st = BrowseSlotState(pkg = pkg, loading = true, onRows = onRows)
+        browseSlots[slot] = st
+        connectBrowseSlot(app, slot, st, recentHint = false)
+        emitBrowseRows(app, slot, st)
+    }
+    private fun connectBrowseSlot(app: Context, slot: Int, st: BrowseSlotState, recentHint: Boolean) {
+        val cn = findBrowserComponent(app, st.pkg)
+        if (cn == null) {
+            st.loading = false
+            emitBrowseRows(app, slot, st)
+            return
+        }
+        var bRef: MediaBrowserCompat? = null
+        val cb = object : MediaBrowserCompat.ConnectionCallback() {
+            override fun onConnected() {
+                val b = bRef ?: return
+                if (browseSlots[slot] !== st) { runCatching { b.disconnect() }; return }
+                runCatching {
+                    val mc = MediaControllerCompat(app, b.sessionToken)
+                    st.controller = mc
+                    MediaSessionBridge.bindCompatController(app, st.pkg, appLabelFor(app, st.pkg), mc)
+                }
+                val root = runCatching { b.root }.getOrNull()
+                if (root.isNullOrBlank()) {
+                    runCatching { b.disconnect() }
+                    if (!recentHint && !st.triedRecentHint) {
+                        st.triedRecentHint = true
+                        connectBrowseSlot(app, slot, st, recentHint = true)
+                    } else {
+                        st.loading = false
+                        emitBrowseRows(app, slot, st)
+                    }
+                    return
+                }
+                st.folderStack.clear()
+                st.folderStack.add(root to "Library")
+                subscribeBrowseFolder(app, slot, st, root)
+            }
+            override fun onConnectionFailed() {
+                if (browseSlots[slot] !== st) return
+                if (!recentHint && !st.triedRecentHint) {
+                    st.triedRecentHint = true
+                    connectBrowseSlot(app, slot, st, recentHint = true)
+                } else {
+                    st.loading = false
+                    emitBrowseRows(app, slot, st)
+                }
+            }
+            override fun onConnectionSuspended() {
+                if (browseSlots[slot] === st) { st.loading = false; emitBrowseRows(app, slot, st) }
+            }
+        }
+        val hints = if (recentHint) Bundle().apply { putBoolean("android.service.media.extra.RECENT", true) } else Bundle()
+        bRef = MediaBrowserCompat(app, cn, cb, hints)
+        st.browser = bRef
+        main.postDelayed({ if (browseSlots[slot] === st && st.loading) { st.loading = false; emitBrowseRows(app, slot, st) } }, 3400L)
+        runCatching { bRef.connect() }.onFailure { st.loading = false; emitBrowseRows(app, slot, st) }
+    }
+    private fun subscribeBrowseFolder(app: Context, slot: Int, st: BrowseSlotState, parentId: String) {
+        val b = st.browser ?: run { st.loading = false; emitBrowseRows(app, slot, st); return }
+        st.loading = true
+        emitBrowseRows(app, slot, st)
+        runCatching {
+            b.unsubscribe(parentId)
+            b.subscribe(parentId, object : MediaBrowserCompat.SubscriptionCallback() {
+                override fun onChildrenLoaded(pId: String, children: MutableList<MediaBrowserCompat.MediaItem>) {
+                    if (browseSlots[slot] !== st) return
+                    st.loading = false
+                    st.items = children.mapNotNull { item ->
+                        val id = item.mediaId ?: return@mapNotNull null
+                        val title = item.description.title?.toString()?.trim().orEmpty()
+                        if (title.isEmpty()) return@mapNotNull null
+                        BrowseNode(id, title, item.description.subtitle?.toString()?.trim().orEmpty(), item.isBrowsable, item.isPlayable, item.description.iconBitmap)
+                    }.take(45)
+                    emitBrowseRows(app, slot, st)
+                }
+                override fun onError(pId: String) {
+                    if (browseSlots[slot] !== st) return
+                    st.loading = false
+                    emitBrowseRows(app, slot, st)
+                }
+            })
+        }.onFailure { st.loading = false; emitBrowseRows(app, slot, st) }
+    }
+    fun refreshBrowseSlot(ctx: Context, slot: Int) {
+        val st = browseSlots[slot] ?: return
+        emitBrowseRows(ctx.applicationContext, slot, st)
+    }
+    private fun emitBrowseRows(app: Context, slot: Int, st: BrowseSlotState) {
+        val label = HeliumSettings.clean(appLabelFor(app, st.pkg))
+        val sb = StringBuilder()
+        val acts = ArrayList<(Int) -> Unit>()
+        val installed = discoverInstalledAudioPackages(app).toList().take(8)
+        if (installed.size >= 2) {
+            val labels = installed.map { HeliumSettings.clean(appLabelFor(app, it)).replace('|', '/').take(18) }
+            val sel = installed.indexOf(st.pkg).coerceAtLeast(0)
+            sb.append("C\tNative music app\t").append(labels.joinToString("|")).append('\t').append(sel).append('\n')
+            acts += { k ->
+                val nextPkg = installed.getOrNull(k)
+                if (nextPkg != null && nextPkg != st.pkg) {
+                    val cb = st.onRows
+                    if (cb != null) openBrowseSession(app, nextPkg, slot, cb)
+                }
+            }
+        }
+        if (st.folderStack.size > 1) {
+            val curFolder = HeliumSettings.clean(st.folderStack.last().second)
+            sb.append("B\t<- Back\tIn ").append(curFolder).append("\tBACK\n")
+            acts += {
+                if (st.folderStack.size > 1) {
+                    st.folderStack.removeAt(st.folderStack.lastIndex)
+                    subscribeBrowseFolder(app, slot, st, st.folderStack.last().first)
+                }
+            }
+        }
+        if (st.items.isNotEmpty()) {
+            val hdr = HeliumSettings.clean(st.folderStack.lastOrNull()?.second ?: "$label LIBRARY").uppercase()
+            sb.append("H\t").append(hdr).append('\n')
+            acts += {}
+            st.items.forEach { node ->
+                val t = HeliumSettings.clean(node.title).take(48)
+                val sub = HeliumSettings.clean(node.subtitle.ifBlank { if (node.browsable) "Folder" else label }).take(58)
+                val btn = if (node.browsable && !node.playable) "OPEN" else "PLAY"
+                sb.append("B\t").append(t).append('\t').append(sub).append('\t').append(btn).append('\n')
+                acts += {
+                    if (node.browsable && !node.playable) {
+                        st.folderStack.add(node.id to node.title)
+                        subscribeBrowseFolder(app, slot, st, node.id)
+                    } else {
+                        playMediaNode(app, st, node)
+                        main.postDelayed({ emitBrowseRows(app, slot, st) }, 450L)
+                    }
+                }
+            }
+        } else if (st.loading) {
+            sb.append("N\tLoading ").append(label).append(" library...\n")
+            acts += {}
+        }
+        val queue = MediaSessionBridge.queueItems(st.pkg)
+        if (queue.isNotEmpty()) {
+            sb.append("H\tUP NEXT IN ").append(label.uppercase()).append('\n')
+            acts += {}
+            queue.take(25).forEach { (qId, node) ->
+                sb.append("B\t").append(HeliumSettings.clean(node.title).take(48)).append('\t').append(HeliumSettings.clean(node.subtitle.ifBlank { "Queue track" }).take(58)).append("\tPLAY\n")
+                acts += {
+                    MediaSessionBridge.skipToQueueItem(st.pkg, qId)
+                    main.postDelayed({ emitBrowseRows(app, slot, st) }, 350L)
+                }
+            }
+        }
+        sb.append("H\tNATIVE ").append(label.uppercase()).append(" ACTIONS\n")
+        acts += {}
+        sb.append("B\tPlay any song, artist, or playlist by voice\tSay \"Play <name>\" to search and play natively in ").append(label).append(".\tVOICE\n")
+        acts += { browseActionHook?.invoke(slot, 1, st.pkg) }
+        sb.append("B\tOpen ").append(label).append(" native app\tLaunches the installed ").append(label).append(" Android app directly.\tOPEN APP\n")
+        acts += { openNativeApp(app, st.pkg) }
+        if (!CarApps.ready.value) {
+            sb.append("B\tMirror full ").append(label).append(" UI in car window\tOptional one-time Wireless Debugging setup for full interactive app window.\tSET UP\n")
+            acts += { browseActionHook?.invoke(slot, 2, st.pkg) }
+        }
+        st.rowActions = acts
+        st.onRows?.invoke(label, sb.toString())
+    }
+    @Volatile var browseActionHook: ((slot: Int, kind: Int, pkg: String) -> Unit)? = null
+    fun tapBrowseRow(packed: Int, slot: Int) {
+        val st = browseSlots[slot] ?: return
+        st.rowActions.getOrNull(packed / 64)?.invoke(packed % 64)
+    }
+    private fun playMediaNode(app: Context, st: BrowseSlotState, node: BrowseNode) {
+        DashChoices.setMediaPkg(app, st.pkg)
+        if (MediaSessionBridge.playMediaId(st.pkg, node.id)) return
+        val mc = st.controller
+        if (mc != null) {
+            runCatching { mc.transportControls.playFromMediaId(node.id, Bundle()) }
+            return
+        }
+        wakeAndPlay(app, st.pkg)
+    }
     fun wakeAndPlay(ctx: Context, pkg: String, searchQuery: String? = null) {
         val app = ctx.applicationContext
         DashChoices.setMediaPkg(app, pkg)
         MediaSessionBridge.ensureStarted(app)
         if (!searchQuery.isNullOrBlank()) { if (MediaSessionBridge.playSearch(pkg, searchQuery)) return }
         else if (MediaSessionBridge.playPackage(pkg)) return
-        sendTargetedMediaButton(app, pkg, KeyEvent.KEYCODE_MEDIA_PLAY)
+        if (searchQuery.isNullOrBlank()) sendTargetedMediaButton(app, pkg, KeyEvent.KEYCODE_MEDIA_PLAY)
         val cn = findBrowserComponent(app, pkg)
         if (cn != null) {
             var browserRef: MediaBrowserCompat? = null
@@ -146,15 +391,27 @@ object MediaBrowserHub {
                         MediaSessionBridge.bindCompatController(app, pkg, appLabelFor(app, pkg), mc)
                         if (!searchQuery.isNullOrBlank()) mc.transportControls.playFromSearch(searchQuery, Bundle())
                         else mc.transportControls.play()
-                    }.onFailure { dispatchGlobalPlay(app) }
+                    }.onFailure {
+                        if (!searchQuery.isNullOrBlank()) launchNativeSearchIntent(ctx, pkg, searchQuery) else dispatchGlobalPlay(app)
+                    }
                     main.postDelayed({ runCatching { b.disconnect() } }, 9500L)
                 }
-                override fun onConnectionFailed() { sendTargetedMediaButton(app, pkg, KeyEvent.KEYCODE_MEDIA_PLAY); dispatchGlobalPlay(app) }
+                override fun onConnectionFailed() {
+                    if (!searchQuery.isNullOrBlank() && launchNativeSearchIntent(ctx, pkg, searchQuery)) return
+                    sendTargetedMediaButton(app, pkg, KeyEvent.KEYCODE_MEDIA_PLAY)
+                    dispatchGlobalPlay(app)
+                }
             }
             val hints = Bundle().apply { putBoolean("android.service.media.extra.RECENT", true) }
             browserRef = MediaBrowserCompat(app, cn, cb, hints)
-            runCatching { browserRef.connect() }.onFailure { dispatchGlobalPlay(app) }
-        } else main.postDelayed({ if (!MediaSessionBridge.playPackage(pkg)) dispatchGlobalPlay(app) }, 450L)
+            runCatching { browserRef.connect() }.onFailure {
+                if (!searchQuery.isNullOrBlank()) launchNativeSearchIntent(ctx, pkg, searchQuery) else dispatchGlobalPlay(app)
+            }
+        } else if (!searchQuery.isNullOrBlank()) {
+            launchNativeSearchIntent(ctx, pkg, searchQuery)
+        } else {
+            main.postDelayed({ if (!MediaSessionBridge.playPackage(pkg)) dispatchGlobalPlay(app) }, 450L)
+        }
     }
     fun sendTargetedMediaButton(ctx: Context, pkg: String, keyCode: Int) {
         val now = SystemClock.uptimeMillis()
@@ -503,6 +760,22 @@ object MediaSessionBridge {
     fun playPausePackage(pkg: String): Boolean = findController(pkg)?.let { val playing = CarMediaControl.isPlaying(it); if (playing) it.transportControls.pause() else it.transportControls.play(); true } ?: compatController?.takeIf { compatPkg.equals(pkg, true) }?.let { val playing = it.playbackState?.state == PlaybackStateCompat.STATE_PLAYING; if (playing) it.transportControls.pause() else it.transportControls.play(); true } ?: false
     fun playPackage(pkg: String): Boolean = findController(pkg)?.let { it.transportControls.play(); true } ?: compatController?.takeIf { compatPkg.equals(pkg, true) }?.let { it.transportControls.play(); true } ?: false
     fun playSearch(pkg: String, query: String): Boolean = findController(pkg)?.let { it.transportControls.playFromSearch(query, Bundle()); true } ?: compatController?.takeIf { compatPkg.equals(pkg, true) }?.let { it.transportControls.playFromSearch(query, Bundle()); true } ?: false
+    fun playMediaId(pkg: String, mediaId: String): Boolean = findController(pkg)?.let { it.transportControls.playFromMediaId(mediaId, Bundle()); true } ?: compatController?.takeIf { compatPkg.equals(pkg, true) }?.let { it.transportControls.playFromMediaId(mediaId, Bundle()); true } ?: false
+    fun openSessionActivity(pkg: String): Boolean = findController(pkg)?.sessionActivity?.let { pi -> runCatching { pi.send(); true }.getOrDefault(false) } ?: compatController?.takeIf { compatPkg.equals(pkg, true) }?.sessionActivity?.let { pi -> runCatching { pi.send(); true }.getOrDefault(false) } ?: false
+    fun queueItems(pkg: String): List<Pair<Long, BrowseNode>> {
+        val q = findController(pkg)?.queue.orEmpty()
+        if (q.isNotEmpty()) {
+            return q.mapNotNull { item ->
+                val t = item.description.title?.toString()?.trim().orEmpty()
+                if (t.isEmpty()) null else item.queueId to BrowseNode(item.description.mediaId.orEmpty(), t, item.description.subtitle?.toString()?.trim().orEmpty(), false, true)
+            }
+        }
+        return compatController?.takeIf { compatPkg.equals(pkg, true) }?.queue.orEmpty().mapNotNull { item ->
+            val t = item.description.title?.toString()?.trim().orEmpty()
+            if (t.isEmpty()) null else item.queueId to BrowseNode(item.description.mediaId.orEmpty(), t, item.description.subtitle?.toString()?.trim().orEmpty(), false, true)
+        }
+    }
+    fun skipToQueueItem(pkg: String, queueId: Long): Boolean = findController(pkg)?.let { it.transportControls.skipToQueueItem(queueId); true } ?: compatController?.takeIf { compatPkg.equals(pkg, true) }?.let { it.transportControls.skipToQueueItem(queueId); true } ?: false
     fun next(pkg: String? = null): Boolean {
         val c = if (!pkg.isNullOrBlank()) findController(pkg) else (appRef?.let { CarMediaControl.target(it) } ?: controller)
         if (c != null) { c.transportControls.skipToNext(); return true }

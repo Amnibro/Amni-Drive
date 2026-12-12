@@ -16,8 +16,8 @@ android {
         applicationId = "com.amni.drive"
         minSdk = 26
         targetSdk = 36
-        versionCode = 135
-        versionName = "2.2.0"
+        versionCode = 136
+        versionName = "2.2.1"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

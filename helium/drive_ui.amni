@@ -28,6 +28,7 @@ struct DriveUiState {
 	tutorial_step i32 = 0,
 	preset_idx i32 = 0,
 	layout_id i32 = 11,
+	prev_layout_id i32 = 11,
 	dock_mode i32 = 1,
 	onboarded i32 = 0,
 	inset_top i32 = 0,
@@ -86,8 +87,8 @@ struct DriveUiState {
 	tile_status byte[..512],
 	hits HitZone[..512],
 }
-var UI = DriveUiState { layout_id: 11, dock_mode: 1, speed_mph: 0, temp_f: 0, progress_permille: -1, bearing_deg: -1, live_flags: 0, tile_app_idx: -1, dock_mask: 191, font_scale: 1.0, search_kbd: 1, dirty: true, .. };
-var UI_SLOTS DriveUiState[8] = [DriveUiState { layout_id: 11, dock_mode: 1, speed_mph: 0, temp_f: 0, progress_permille: -1, bearing_deg: -1, live_flags: 0, tile_app_idx: -1, dock_mask: 191, font_scale: 1.0, search_kbd: 1, dirty: true, .. }; 8];
+var UI = DriveUiState { layout_id: 11, prev_layout_id: 11, dock_mode: 1, speed_mph: 0, temp_f: 0, progress_permille: -1, bearing_deg: -1, live_flags: 0, tile_app_idx: -1, dock_mask: 191, font_scale: 1.0, search_kbd: 1, dirty: true, .. };
+var UI_SLOTS DriveUiState[8] = [DriveUiState { layout_id: 11, prev_layout_id: 11, dock_mode: 1, speed_mph: 0, temp_f: 0, progress_permille: -1, bearing_deg: -1, live_flags: 0, tile_app_idx: -1, dock_mask: 191, font_scale: 1.0, search_kbd: 1, dirty: true, .. }; 8];
 var UI_SLOT i32 = 0;
 fn ui_select(slot i32) i32 {
 	let idx i32 = clamp(slot, 0, 7);
@@ -107,6 +108,7 @@ fn ui_open_tutorial() i32 {
 fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
 	UI.preset_idx = preset_idx;
 	UI.layout_id = layout_id;
+	if layout_id != 9 { UI.prev_layout_id = layout_id; }
 	UI.dock_mode = dock_mode;
 	UI.onboarded = onboarded;
 	UI.screen = if onboarded != 0 { 0 } else { 2 };
@@ -218,6 +220,7 @@ fn ui_open_settings(tab i32) i32 {
 fn ui_open_tile(app_idx i32) i32 {
 	UI.tile_app_idx = app_idx;
 	UI.screen = 5;
+	UI.set_scroll = 0.0;
 	UI.dirty = true;
 	1
 }
@@ -274,6 +277,7 @@ fn ui_get_pref(slot i32) i32 {
 	}
 }
 fn ui_set_prefs(preset_idx i32, layout_id i32, dock_mode i32) {
+	if layout_id != 9 { UI.prev_layout_id = layout_id; }
 	if UI.preset_idx != preset_idx || UI.layout_id != layout_id || UI.dock_mode != dock_mode {
 		UI.preset_idx = preset_idx;
 		UI.layout_id = layout_id;
@@ -384,7 +388,7 @@ fn preset_name(pidx i32) const byte[:] {
 	}
 }
 fn stream_catalog() const byte[:] {
-	"YT\tYouTube\tVideo & live\nYM\tYT Music\tMusic & mixes\nSP\tSpotify Web\tMusic & podcasts\nNF\tNetflix\tMovies & series\nD+\tDisney+\tMovies & series\nPV\tPrime Video\tMovies & TV\nMX\tMax\tHBO & movies\nHL\tHulu\tTV & originals\nTW\tTwitch\tLive channels\nPX\tPlex\tLive TV & media\nTB\tTubi\tFree movies & TV\nPL\tPluto TV\tFree live channels\nSC\tSoundCloud\tTracks & DJ sets\nRD\tRadio Garden\tWorld live radio\nWX\tAmni-Weather\tRadar & forecast\nCH\tAmni-Chat\tAI & messaging\nWW\tWeb Search\tBrowser & search"
+	"YT\tYouTube\tVideo & live\nNF\tNetflix\tMovies & series\nD+\tDisney+\tMovies & series\nPV\tPrime Video\tMovies & TV\nMX\tMax\tHBO & movies\nHL\tHulu\tTV & originals\nTW\tTwitch\tLive channels\nPX\tPlex\tLive TV & movies\nTB\tTubi\tFree movies & TV\nPL\tPluto TV\tFree live channels\nWX\tAmni-Weather\tRadar & forecast\nCH\tAmni-Chat\tAI & messaging\nWW\tWeb Search\tBrowser & search"
 }
 fn app_line_at(idx i32) const byte[:] {
 	if idx < 0 || UI.apps_csv.len == 0 { return UI.apps_csv[0..0]; }
@@ -618,7 +622,7 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 	let oy f32 = cock_y as f32;
 	for b in plan.buttons {
 		let hk i32 = match b.id {
-			1 => 21,
+			1 => 53,
 			2 => 24,
 			3 => 10,
 			4 => 22,
@@ -786,17 +790,17 @@ fn draw_apps_screen(c Canvas&, pal Palette) {
 			cur_y += rows_a as f32 * card_h + max(rows_a - 1, 0) as f32 * gap + 15.0 * s;
 		} else if UI.apps_tab == 1 {
 			draw_ui_label(c, "No music or navigation apps found", sw * 0.5, list_top + 75.0 * s, 17.5 * s, sw - 32.0 * s, pal.ink, true);
-			draw_ui_label(c, "Switch to STREAMING for YouTube, Spotify Web, and live radio", sw * 0.5, list_top + 104.0 * s, 13.5 * s, sw - 32.0 * s, pal.soft, true);
+			draw_ui_label(c, "Install Spotify, YouTube Music, VLC, or Amni-Map on your phone", sw * 0.5, list_top + 104.0 * s, 13.5 * s, sw - 32.0 * s, pal.soft, true);
 		}
 	}
 	if UI.apps_tab == 0 || UI.apps_tab == 2 {
 		if cur_y > list_top - 32.0 * s && cur_y < list_bot {
 			fill_round_rect(c, margin, cur_y + 4.0 * s, 3.5 * s, 14.0 * s, 2.0 * s, pal.acc, 0, 0.0);
-			draw_ui_label(c, "IN-DASH STREAMING", margin + 10.0 * s, cur_y + 11.0 * s, 12.5 * s, sw - margin * 2.0, pal.acc, false);
+			draw_ui_label(c, "VIDEO & WEB", margin + 10.0 * s, cur_y + 11.0 * s, 12.5 * s, sw - margin * 2.0, pal.acc, false);
 		}
 		cur_y += 27.0 * s;
 		let cat = stream_catalog();
-		let scnt i32 = 17;
+		let scnt i32 = 13;
 		let rows_s i32 = (scnt + cols - 1) / cols;
 		for si in scnt {
 			let entry = list_item(cat, '\n', si);
@@ -821,7 +825,7 @@ fn draw_apps_screen(c Canvas&, pal Palette) {
 	let seg_w f32 = (track_w - 8.0 * s - seg_gap * 2.0) / 3.0;
 	draw_pill_btn(c, margin + 4.0 * s, track_y + 3.0 * s, seg_w, 32.0 * s, "ALL APPS", UI.apps_tab == 0, pal, 49, 0);
 	draw_pill_btn(c, margin + 4.0 * s + seg_w + seg_gap, track_y + 3.0 * s, seg_w, 32.0 * s, "MUSIC & NAV", UI.apps_tab == 1, pal, 49, 1);
-	draw_pill_btn(c, margin + 4.0 * s + (seg_w + seg_gap) * 2.0, track_y + 3.0 * s, seg_w, 32.0 * s, "STREAMING", UI.apps_tab == 2, pal, 49, 2);
+	draw_pill_btn(c, margin + 4.0 * s + (seg_w + seg_gap) * 2.0, track_y + 3.0 * s, seg_w, 32.0 * s, "VIDEO & WEB", UI.apps_tab == 2, pal, 49, 2);
 	if has_pg {
 		draw_pill_btn(c, sw - margin - 85.0 * s, track_y, 40.0 * s, 38.0 * s, "^", false, pal, 50, -1);
 		draw_pill_btn(c, sw - margin - 40.0 * s, track_y, 40.0 * s, 38.0 * s, "v", false, pal, 50, 1);
@@ -835,6 +839,55 @@ fn draw_tile_screen(c Canvas&, pal Palette) {
 	let s_entry const byte[:] = if UI.tile_app_idx <= -100 { list_item(stream_catalog(), '\n', -UI.tile_app_idx - 100) } else { "" };
 	let s_title = line_field(s_entry, 1);
 	let title const byte[:] = if s_title.len > 0 { s_title } else if UI.tile_app_idx == -2 { "WEB MEDIA" } else if label.len > 0 { label[..] } else { "APPS & MEDIA" };
+	if line_field(UI.tile_status[..], 0) == "NATIVE_MEDIA" {
+		let sw f32 = c.w as f32;
+		let sh f32 = c.h as f32;
+		let margin f32 = 14.0 * s;
+		let nav_end f32 = UI.inset_top as f32 + 54.0 * s;
+		let deck_top f32 = nav_end + 8.0 * s;
+		let deck_h f32 = 108.0 * s;
+		let list_top f32 = deck_top + deck_h + 10.0 * s;
+		let list_bot f32 = sh - UI.inset_bottom as f32;
+		let app_name = line_field(UI.tile_status[..], 1);
+		let hdr_title const byte[:] = if app_name.len > 0 { app_name } else { title };
+		UI.tile_x = 0;
+		UI.tile_y = 0;
+		UI.tile_w = 0;
+		UI.tile_h = 0;
+		draw_settings_rows_in(c, pal, 0.0, sw, list_top, list_bot);
+		draw_scrollbar(c, pal, sw - 5.5 * s, list_top + 8.0 * s, list_bot - 8.0 * s, UI.set_scroll, UI.set_content_h, UI.set_view_h, s);
+		fill_round_rect(c, 0.0, 0.0, sw, list_top, 0.0, pal.bg, pal.bg, 0.0);
+		if list_bot < sh { fill_round_rect(c, 0.0, list_bot, sw, sh - list_bot, 0.0, pal.bg, pal.bg, 0.0); }
+		let dw f32 = sw - margin * 2.0;
+		fill_round_rect(c, margin, deck_top, dw, deck_h, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+		let act_w f32 = min(104.0 * s, dw * 0.25);
+		let act_h f32 = 37.0 * s;
+		let act_y f32 = deck_top + 10.0 * s;
+		draw_pill_btn(c, sw - margin - 10.0 * s - act_w, act_y, act_w, act_h, "OPEN APP", false, pal, 37, 0);
+		draw_icon_pill(c, sw - margin - 18.0 * s - act_w * 2.0, act_y, act_w, act_h, 4, "VOICE", false, pal, 22, 0);
+		let text_w f32 = max(dw - act_w * 2.0 - 38.0 * s, 50.0 * s);
+		let trk const byte[:] = if UI.media_title.len > 0 { UI.media_title[..] } else { "Native music ready" };
+		draw_ui_label(c, trk, margin + 14.0 * s, deck_top + 20.0 * s, 17.5 * s, text_w, pal.ink, false);
+		var sub byte[>..] = [];
+		sub.append(UI.media_artist[..]);
+		if UI.media_album.len > 0 && UI.media_title.len > 0 {
+			if sub.len > 0 { sub.append(" - "); }
+			sub.append(UI.media_album[..]);
+		}
+		if sub.len == 0 { sub.append(hdr_title); }
+		draw_ui_label(c, sub[..], margin + 14.0 * s, deck_top + 41.0 * s, 13.0 * s, text_w, pal.soft, false);
+		let tgap f32 = 8.0 * s;
+		let tbw f32 = (dw - 20.0 * s - tgap * 2.0) / 3.0;
+		let tbh f32 = 38.0 * s;
+		let tby f32 = deck_top + deck_h - 47.0 * s;
+		let play_lbl const byte[:] = if UI.playing != 0 { "PAUSE" } else { "PLAY" };
+		draw_pill_btn(c, margin + 10.0 * s, tby, tbw, tbh, "PREV", false, pal, 23, 0);
+		draw_pill_btn(c, margin + 10.0 * s + tbw + tgap, tby, tbw, tbh, play_lbl, true, pal, 24, 0);
+		draw_pill_btn(c, margin + 10.0 * s + (tbw + tgap) * 2.0, tby, tbw, tbh, "NEXT", false, pal, 25, 0);
+		fill_round_rect(c, 0.0, list_top - 1.5 * s, sw, 1.5 * s, 0.0, pal.line, pal.line, 0.0);
+		draw_top_nav_ex(c, pal, hdr_title, true, 3, "APPS", false, 10, 1);
+		return;
+	}
 	let nav_end f32 = draw_top_nav_ex(c, pal, title, true, 3, "APPS", false, 10, 1);
 	UI.tile_x = 0;
 	UI.tile_y = ceil(nav_end as real) as i32;
@@ -1558,6 +1611,7 @@ fn dispatch_hit(kind i32, arg i32) {
 		},
 		13 => {
 			UI.layout_id = arg;
+			if arg != 9 { UI.prev_layout_id = arg; }
 			emit_action(12, 0);
 			UI.dirty = true;
 		},
@@ -1590,6 +1644,7 @@ fn dispatch_hit(kind i32, arg i32) {
 		30 => {
 			UI.tile_app_idx = arg;
 			UI.screen = 5;
+			UI.set_scroll = 0.0;
 			emit_action(4, arg);
 			UI.dirty = true;
 		},
@@ -1674,7 +1729,7 @@ fn dispatch_hit(kind i32, arg i32) {
 			UI.dirty = true;
 		},
 		48 => {
-			let sidx i32 = clamp(arg, 0, 17);
+			let sidx i32 = clamp(arg, 0, 12);
 			UI.tile_app_idx = -100 - sidx;
 			UI.screen = 5;
 			emit_action(20, sidx);
@@ -1701,6 +1756,27 @@ fn dispatch_hit(kind i32, arg i32) {
 			UI.apps_scroll = 0.0;
 			UI.dirty = true;
 		},
+		53 => {
+			if UI.map_ok == 0 {
+				emit_action(5, 0);
+			} else if UI.screen != 0 {
+				UI.screen = 0;
+				emit_action(22, UI.layout_id);
+			} else if UI.layout_id == 10 && abs(UI.roll_deg) > 14.0 {
+				UI.roll_deg = 0.0;
+				UI.roll_vel = 0.0;
+				emit_action(22, UI.layout_id);
+			} else if UI.layout_id != 9 {
+				UI.prev_layout_id = UI.layout_id;
+				UI.layout_id = 9;
+				emit_action(22, 9);
+			} else {
+				let restore i32 = if UI.prev_layout_id != 9 && UI.prev_layout_id >= 0 { UI.prev_layout_id } else { 11 };
+				UI.layout_id = restore;
+				emit_action(22, restore);
+			}
+			UI.dirty = true;
+		},
 		_ => { return; },
 	}
 }
@@ -1708,6 +1784,7 @@ fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
 	let s f32 = ui_dp(w as i32, h as i32);
 	let in_settings = UI.screen == 3 || UI.screen == 4;
 	let in_apps = UI.screen == 1;
+	let in_tile_media = UI.screen == 5 && line_field(UI.tile_status[..], 0) == "NATIVE_MEDIA";
 	let scroll_limit_x f32 = if w >= h { w * 0.58 } else { w };
 	if action == 0 {
 		UI.drag_start_x = x;
@@ -1716,7 +1793,7 @@ fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
 		UI.drag_start_roll = UI.roll_deg;
 		UI.moved = false;
 		UI.dragging = UI.screen == 0 && UI.layout_id == 10;
-		UI.scrolling = (in_settings && x < scroll_limit_x) || in_apps;
+		UI.scrolling = (in_settings && x < scroll_limit_x) || in_apps || in_tile_media;
 		UI.drag_start_scroll = if in_apps { UI.apps_scroll } else { UI.set_scroll };
 		return 1;
 	}

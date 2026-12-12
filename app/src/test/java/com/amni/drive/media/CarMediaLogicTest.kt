@@ -50,13 +50,15 @@ class CarMediaLogicTest {
         assertEquals(39111, HeliumCore.adbPickPort(-1, -1, 39111))
         assertEquals(-1, HeliumCore.adbPickPort(-1, -1, -1))
     }
-    @Test fun spotifyAndMediaWindowPlayWithoutWirelessDebugging() {
+    @Test fun nativeMusicAppsNeverRouteToWebAndOpenNativePlayerOrApp() {
         assertEquals(0, HeliumCore.mediaPlayFallback(bridged = true, hasPreferred = true, hasInstalled = true))
         assertEquals(1, HeliumCore.mediaPlayFallback(bridged = false, hasPreferred = true, hasInstalled = true))
         assertEquals(2, HeliumCore.mediaPlayFallback(bridged = false, hasPreferred = false, hasInstalled = true))
         assertEquals(3, HeliumCore.mediaPlayFallback(bridged = false, hasPreferred = false, hasInstalled = false))
-        assertEquals(2, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = true, isAudio = true, engineReady = false, carMode = true))
-        assertEquals(1, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = true, isAudio = true, engineReady = true, carMode = true))
+        assertEquals(3, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = true, isAudio = true, engineReady = false, carMode = true))
+        assertEquals(1, HeliumCore.tileOpenDecide(isMap = false, isDrm = true, hasWeb = true, isAudio = true, engineReady = true, carMode = true))
+        assertEquals(4, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = true, isAudio = true, engineReady = false, carMode = false))
+        assertEquals(4, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = false, isAudio = true, engineReady = true, carMode = false))
         assertEquals(3, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = false, isAudio = true, engineReady = false, carMode = true))
         assertEquals(2, HeliumCore.tileOpenDecide(isMap = false, isDrm = true, hasWeb = true, isAudio = false, engineReady = true, carMode = true))
     }
@@ -83,6 +85,43 @@ class CarMediaLogicTest {
         HeliumCore.uiTouch(2, pickerHit[0] + pickerHit[2] * 0.5f, pickerHit[1] + 18f, w.toFloat(), h.toFloat(), slot)
         assertEquals(1, HeliumCore.uiGetPref(4, slot))
         assertEquals(1, HeliumCore.uiGetPref(27, slot))
+        HeliumCore.uiInitHeadless(0, 11, 1, true, 0)
+    }
+    @Test fun navDockButtonTogglesFullMapAndNativeMediaDeckRendersWithoutWeb() {
+        val slot = 7
+        val w = 1280
+        val h = 720
+        val buf = java.nio.ByteBuffer.allocateDirect(w * h * 4)
+        HeliumCore.uiInitHeadless(0, 11, 1, true, slot)
+        HeliumCore.uiSetTelemetryState(0, 72, true, true, true, false, 0, slot)
+        assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot))
+        fun hitsNow() = (0 until HeliumCore.uiGetPref(11, slot)).map { i ->
+            val b = 100 + i * 6
+            IntArray(6) { k -> HeliumCore.uiGetPref(b + k, slot) }
+        }
+        val navBtn = hitsNow().firstOrNull { it[4] == 53 }
+        org.junit.Assert.assertNotNull("NAV dock button (kind 53) must exist", navBtn)
+        HeliumCore.uiTouch(0, navBtn!![0] + navBtn[2] * 0.5f, navBtn[1] + navBtn[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        HeliumCore.uiTouch(2, navBtn[0] + navBtn[2] * 0.5f, navBtn[1] + navBtn[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        val act1 = HeliumCore.uiPollAction(slot)
+        assertEquals(22, act1 ushr 16)
+        assertEquals(9, act1 and 0xFFFF)
+        assertEquals(9, HeliumCore.uiGetPref(1, slot))
+        assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot))
+        val navBtn2 = hitsNow().firstOrNull { it[4] == 53 }!!
+        HeliumCore.uiTouch(0, navBtn2[0] + navBtn2[2] * 0.5f, navBtn2[1] + navBtn2[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        HeliumCore.uiTouch(2, navBtn2[0] + navBtn2[2] * 0.5f, navBtn2[1] + navBtn2[3] * 0.5f, w.toFloat(), h.toFloat(), slot)
+        val act2 = HeliumCore.uiPollAction(slot)
+        assertEquals(22, act2 ushr 16)
+        assertEquals(11, act2 and 0xFFFF)
+        assertEquals(11, HeliumCore.uiGetPref(1, slot))
+        HeliumCore.uiSetText(10, "NATIVE_MEDIA\tSpotify", slot)
+        HeliumCore.uiSetText(6, "H\tLIBRARY\nB\tLiked Songs\tSpotify\tPLAY\n", slot)
+        HeliumCore.uiOpenTile(0, slot)
+        assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot))
+        assertEquals(0, HeliumCore.uiGetPref(8, slot))
+        val mediaHits = hitsNow().map { it[4] }.toSet()
+        assertTrue(mediaHits.containsAll(setOf(22, 23, 24, 25, 33, 37)))
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0)
     }
     @Test fun voiceIntentAndOtaBannerStateRoutePlacesToMapAndMusicToMedia() {

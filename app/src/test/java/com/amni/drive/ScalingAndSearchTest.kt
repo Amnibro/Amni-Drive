@@ -30,12 +30,13 @@ class ScalingAndSearchTest {
         assertTrue("Expected >=680dp width, got $effWDp", effWDp >= 680f)
     }
     @Test
-    fun webSearchUrl_encodesAndRoutesAllMajorApps() {
+    fun webSearchUrl_encodesVideoAndWebAppsAndExcludesWebMusic() {
+        assertTrue(WebAppEntry.CATALOG.none { it.id in setOf("spotify", "ytmusic", "soundcloud", "radio") })
         val yt = WebAppEntry.CATALOG.first { it.id == "youtube" }
-        val sp = WebAppEntry.CATALOG.first { it.id == "spotify" }
+        val nf = WebAppEntry.CATALOG.first { it.id == "netflix" }
         val gg = WebAppEntry.CATALOG.first { it.id == "google" }
         assertEquals("https://m.youtube.com/results?search_query=lofi+beats", yt.buildSearchUrl("lofi beats"))
-        assertEquals("https://open.spotify.com/search/daft+punk", sp.buildSearchUrl("daft punk"))
+        assertEquals("https://www.netflix.com/search?q=sci+fi", nf.buildSearchUrl("sci fi"))
         assertEquals("https://www.google.com/search?q=coffee+near+me", gg.buildSearchUrl("coffee near me"))
     }
 }

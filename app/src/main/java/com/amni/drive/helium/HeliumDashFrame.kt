@@ -35,6 +35,7 @@ import com.amni.drive.ui.WebAppEntry
 import com.amni.drive.ui.WebLoginActivity
 import com.amni.drive.ui.paletteFor
 import com.amni.drive.ui.voicePlay
+import com.amni.drive.voice.VoiceSearch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -257,12 +258,19 @@ class CarKeyboardView(
             addView(rl, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
         val bot = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
-        bot.addView(keyBtn("SPACE", 0xFF1F2633.toInt(), Color.WHITE) { buf.append(' '); updatePreview(); onChar(" ") }, LayoutParams(0, dp(44), 2.6f).apply { setMargins(dp(3), dp(4), dp(3), 0) })
-        bot.addView(keyBtn("BKSP", 0xFF2C3646.toInt(), Color.WHITE) { if (buf.isNotEmpty()) buf.deleteCharAt(buf.length - 1); updatePreview(); onBack() }, LayoutParams(0, dp(44), 1.2f).apply { setMargins(dp(3), dp(4), dp(3), 0) })
-        bot.addView(keyBtn("GO", 0xFF00FF9D.toInt(), 0xFF05070A.toInt()) { onGo() }, LayoutParams(0, dp(44), 1.3f).apply { setMargins(dp(3), dp(4), dp(3), 0) })
+        bot.addView(keyBtn("@", 0xFF1F2633.toInt(), Color.WHITE) { buf.append('@'); updatePreview(); onChar("@") }, LayoutParams(0, dp(44), 0.55f).apply { setMargins(dp(2), dp(4), dp(2), 0) })
+        bot.addView(keyBtn(".", 0xFF1F2633.toInt(), Color.WHITE) { buf.append('.'); updatePreview(); onChar(".") }, LayoutParams(0, dp(44), 0.55f).apply { setMargins(dp(2), dp(4), dp(2), 0) })
+        bot.addView(keyBtn("SPACE", 0xFF1F2633.toInt(), Color.WHITE) { buf.append(' '); updatePreview(); onChar(" ") }, LayoutParams(0, dp(44), 2.1f).apply { setMargins(dp(3), dp(4), dp(3), 0) })
+        bot.addView(keyBtn("BKSP", 0xFF2C3646.toInt(), Color.WHITE) { if (buf.isNotEmpty()) buf.deleteCharAt(buf.length - 1); updatePreview(); onBack() }, LayoutParams(0, dp(44), 1.1f).apply { setMargins(dp(3), dp(4), dp(3), 0) })
+        bot.addView(keyBtn("GO", 0xFF00FF9D.toInt(), 0xFF05070A.toInt()) { onGo() }, LayoutParams(0, dp(44), 1.2f).apply { setMargins(dp(3), dp(4), dp(3), 0) })
         addView(bot, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
-    fun resetText(t: String = "") { buf.clear(); buf.append(t); updatePreview() }
+    fun resetText(t: String = "", hintText: String = "Type or tap VOICE...") {
+        buf.clear()
+        buf.append(t)
+        previewView.hint = hintText
+        updatePreview()
+    }
     fun currentText(): String = buf.toString()
     fun applyTypeface(tf: Typeface) {
         previewView.typeface = tf
@@ -291,6 +299,7 @@ class HeliumDashFrame(
     private val surfaceDisplayId: Int = Display.DEFAULT_DISPLAY,
     startSettingsTab: Int = -1
 ) : FrameLayout(context) {
+    private enum class KbTarget { MAP, TILE, WEB_TYPE, WEB_SEARCH }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val dash = HeliumDriveView(context, controller, forceTutorial, carMode, surfaceDisplayId, startSettingsTab)
     private val app = context.applicationContext as AmniDriveApp
@@ -299,6 +308,7 @@ class HeliumDashFrame(
     private var tileView: AppTileView? = null
     private var webPanelView: CarWebPanelView? = null
     private var keyboardView: CarKeyboardView? = null
+    private var kbTarget: KbTarget = KbTarget.MAP
     private var focusDockPill: TextView? = null
     private var mapInstalled = false
     private var lastKbPulse = 0L
@@ -315,6 +325,7 @@ class HeliumDashFrame(
         dash.onLayoutSnapshot = { snap -> lastOverlaySnap = snap; syncOverlays(snap) }
         dash.onTileOpen = { entry ->
             webModeActive = false
+            hideKeyboard()
             webPanelView?.let { it.pauseWeb(); it.visibility = View.GONE }
             val tv = ensureTileView()
             CarApps.open(context, CarApps.TILE, entry.packageName)
@@ -322,12 +333,21 @@ class HeliumDashFrame(
         }
         dash.onWebOpen = { entry, sourcePkg ->
             webModeActive = true
+            hideKeyboard()
             tileView?.visibility = View.GONE
             val wv = ensureWebPanelView()
             wv.applyStyle(currentPalette, AppFont.typefaceFor(context, currentFont))
             wv.openEntry(entry, sourcePkg)
             wv.resumeWeb()
             wv.visibility = View.VISIBLE
+        }
+        dash.onNavFocus = {
+            webModeActive = false
+            hideKeyboard()
+            webPanelView?.let { it.pauseWeb(); it.visibility = View.GONE }
+            tileView?.visibility = View.GONE
+            amniMapView?.reattach()
+            lastOverlaySnap?.let { s -> syncOverlays(s) }
         }
     }
     private fun ensureMapView(): View {
@@ -352,26 +372,58 @@ class HeliumDashFrame(
         addView(v, LayoutParams(0, 0))
     }
     private fun ensureWebPanelView(): CarWebPanelView = webPanelView ?: CarWebPanelView(context, carMode).also { v ->
+        v.onRequestKeyboard = { searchMode, initialText, hintText ->
+            showKeyboard(if (searchMode) KbTarget.WEB_SEARCH else KbTarget.WEB_TYPE, initialText, hintText)
+        }
         webPanelView = v
         addView(v, LayoutParams(0, 0))
     }
-    private fun showKeyboard(forTile: Boolean) {
+    private fun showKeyboard(target: KbTarget, initial: String = "", hintText: String = "Type or tap VOICE...") {
+        kbTarget = target
         val kb = keyboardView ?: CarKeyboardView(
             context,
             onChar = { s ->
-                if (forTile) android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(s.toCharArray())?.forEach { CarApps.key(CarApps.TILE, it) }
-                else CarEmbed.sendQuery(keyboardView?.currentText().orEmpty(), submit = false)
+                val cur = keyboardView?.currentText().orEmpty()
+                when (kbTarget) {
+                    KbTarget.TILE -> android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(s.toCharArray())?.forEach { CarApps.key(CarApps.TILE, it) }
+                    KbTarget.WEB_TYPE -> webPanelView?.setInputText(cur)
+                    KbTarget.WEB_SEARCH -> Unit
+                    KbTarget.MAP -> CarEmbed.sendQuery(cur, submit = false)
+                }
             },
-            onBack = { if (forTile) CarApps.key(CarApps.TILE, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)) else CarEmbed.sendQuery(keyboardView?.currentText().orEmpty(), submit = false) },
-            onClear = { if (!forTile) CarEmbed.sendQuery("", submit = false) },
+            onBack = {
+                val cur = keyboardView?.currentText().orEmpty()
+                when (kbTarget) {
+                    KbTarget.TILE -> CarApps.key(CarApps.TILE, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                    KbTarget.WEB_TYPE -> webPanelView?.setInputText(cur)
+                    KbTarget.WEB_SEARCH -> Unit
+                    KbTarget.MAP -> CarEmbed.sendQuery(cur, submit = false)
+                }
+            },
+            onClear = {
+                when (kbTarget) {
+                    KbTarget.WEB_TYPE -> webPanelView?.clearInput()
+                    KbTarget.MAP -> CarEmbed.sendQuery("", submit = false)
+                    else -> Unit
+                }
+            },
             onGo = {
-                if (forTile) CarApps.key(CarApps.TILE, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                else CarEmbed.sendQuery(keyboardView?.currentText().orEmpty(), submit = true, autoGo = false)
+                val cur = keyboardView?.currentText().orEmpty()
+                when (kbTarget) {
+                    KbTarget.TILE -> CarApps.key(CarApps.TILE, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                    KbTarget.WEB_TYPE -> webPanelView?.submitOrSearch(cur, forceSearch = false)
+                    KbTarget.WEB_SEARCH -> webPanelView?.submitOrSearch(cur, forceSearch = true)
+                    KbTarget.MAP -> CarEmbed.sendQuery(cur, submit = true, autoGo = false)
+                }
                 hideKeyboard()
             },
             onVoice = {
+                val mode = kbTarget
                 hideKeyboard()
-                dash.triggerVoiceSearch()
+                if (mode == KbTarget.WEB_SEARCH || mode == KbTarget.WEB_TYPE) VoiceSearch.listen(context, {}) { spoken ->
+                    val q = spoken?.trim().orEmpty()
+                    if (q.isNotEmpty()) webPanelView?.submitOrSearch(q, forceSearch = mode == KbTarget.WEB_SEARCH)
+                } else dash.triggerVoiceSearch()
             },
             onClose = { hideKeyboard() }
         ).also { v ->
@@ -379,7 +431,7 @@ class HeliumDashFrame(
             addView(v, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         }
         kb.applyTypeface(AppFont.typefaceFor(context, currentFont))
-        kb.resetText()
+        kb.resetText(initial, hintText)
         kb.visibility = View.VISIBLE
         kb.bringToFront()
         CarEmbed.tileKeyboardBlocking = true
@@ -443,7 +495,10 @@ class HeliumDashFrame(
             wv.resumeWeb()
         } else {
             webPanelView?.let { if (it.visibility == View.VISIBLE) { it.pauseWeb(); it.visibility = View.GONE } }
-            if (snap.screen != 5) webModeActive = false
+            if (snap.screen != 5) {
+                webModeActive = false
+                if (kbTarget != KbTarget.MAP) hideKeyboard()
+            }
             val showTile = tileAreaOk && CarApps.ready.value
             if (showTile) place(ensureTileView(), snap.tileRect) else tileView?.visibility = View.GONE
         }
@@ -505,7 +560,7 @@ class HeliumDashFrame(
             CarEmbed.kbPulse.collectLatest { ts ->
                 if (ts > 0L && ts != lastKbPulse) {
                     lastKbPulse = ts
-                    if (carMode || !CarEmbed.carMap.value) showKeyboard(forTile = false)
+                    if (carMode || !CarEmbed.carMap.value) showKeyboard(KbTarget.MAP, "", "Search Amni-Map or tap VOICE...")
                 }
             }
         }
@@ -519,7 +574,7 @@ class HeliumDashFrame(
         }
         if (carMode) {
             scope.launch {
-                CarApps.editor.collectLatest { ed -> if (ed != null) showKeyboard(forTile = true) }
+                CarApps.editor.collectLatest { ed -> if (ed != null) showKeyboard(KbTarget.TILE, "", "Type into app...") }
             }
         } else {
             scope.launch {

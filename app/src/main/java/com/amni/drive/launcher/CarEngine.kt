@@ -16,8 +16,8 @@ object CarEngine {
     const val HELPER = "moe.shizuku.privileged.api"
     enum class Step(val button: String, val hint: String) {
         RUNNING("READY", "Apps open inside the car windows."),
-        PAIR("SET UP ONCE", "Optional one-time Wireless debugging setup for non-web apps. Spotify, YouTube, and Netflix already play without this."),
-        NO_HELPER("SET UP ONCE", "Optional one-time Wireless debugging setup for non-web apps. Spotify, YouTube, and Netflix already play without this."),
+        PAIR("SET UP ONCE", "Optional one-time Wireless debugging setup to mirror full app windows. Native music apps and video already play without this."),
+        NO_HELPER("SET UP ONCE", "Optional one-time Wireless debugging setup to mirror full app windows. Native music apps and video already play without this."),
         HELPER_OFF("OPEN SHIZUKU", "Shizuku is installed but stopped. Start it once, then come back."),
         NEEDS_OK("ALLOW IN SHIZUKU", "Tap Allow so apps can open inside the car windows."),
         WIRELESS_ON("CONNECT NOW", "Wireless debugging is ON — tap to connect car windows, or pair once if not yet paired."),

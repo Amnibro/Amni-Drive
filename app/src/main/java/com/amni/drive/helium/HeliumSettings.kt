@@ -259,10 +259,10 @@ object HeliumSettings {
         r.c("Fallback map style", listOf("AUTO - MATCH THEME", "DARK", "LIGHT", "SATELLITE"), th.basemap + 1) { ts.setBasemap(it - 1) }
     }
     private fun apps(r: Rows, ctx: Context, slot: Int) {
-        r.h("DRM-safe in-panel media browser")
-        r.c("DRM-safe streaming browser (EME)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> (webOpeners[slot] ?: onOpenWebApp)?.invoke(WebAppEntry.CATALOG[i]) }
-        r.n("Runs Netflix, Disney+, Prime Video, Max, Hulu, YouTube, Twitch, Plex, Tubi, Pluto, and Spotify Web inside Amni-Drive's W3C EME browser instead of black-screen display capture.")
-        r.c("Sign in on phone (DRM shared cookies)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> WebAppEntry.CATALOG[i].let { WebLoginActivity.open(ctx, it.url, it.label) } }
+        r.h("DRM-safe in-panel video & web browser")
+        r.c("DRM-safe video & web browser (EME)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> (webOpeners[slot] ?: onOpenWebApp)?.invoke(WebAppEntry.CATALOG[i]) }
+        r.n("Music apps play natively via MediaSession & MediaBrowserService. Video services (Netflix, Disney+, Prime Video, Max, Hulu, YouTube, Twitch, Plex, Tubi, Pluto TV) run in Amni-Drive's W3C EME browser.")
+        r.c("Sign in on phone (shared video cookies)", WebAppEntry.CATALOG.map { it.label }, -1) { i -> WebAppEntry.CATALOG[i].let { WebLoginActivity.open(ctx, it.url, it.label) } }
         val st = CarEngine.refresh(ctx)
         val on = st == CarEngine.Step.RUNNING
         val wifiOn = com.amni.drive.shell.SelfAdb.wirelessSettingOn(ctx)

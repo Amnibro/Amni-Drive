@@ -40,12 +40,20 @@
         <intent>
             <action android:name="android.intent.action.MEDIA_BUTTON" />
         </intent>
+        <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        </intent>
+        <package android:name="com.amniscient.map" />
         <package android:name="com.spotify.music" />
         <package android:name="com.google.android.apps.youtube.music" />
         <package android:name="com.apple.android.music" />
         <package android:name="com.amazon.mp3" />
         <package android:name="com.audible.application" />
         <package android:name="com.pandora.android" />
+        <package android:name="com.aspiro.tidal" />
+        <package android:name="com.soundcloud.android" />
+        <package android:name="au.com.shiftyjelly.pocketcasts" />
+        <package android:name="org.videolan.vlc" />
     </queries>
     <application
         android:name=".AmniDriveApp"

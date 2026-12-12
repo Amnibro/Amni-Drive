@@ -119,7 +119,15 @@ fn polyline_dist_m(coords const real[:], point_count i32, lat real, lon real) re
 	}
 	best
 }
+fn is_audio_pkg(pkg const byte[:]) i32 {
+	let audio = ["youtube.music", "spotify", "apple.android.music", "amazon.mp3", "pandora", "soundcloud", "tidal", "deezer", "audible", "pocketcasts", "tunein", "iheart", "maxmpz", "poweramp", "musicolet", "bandcamp", "qobuz", "napster", ".music", "podcast", "audiobook", "radio"];
+	for a in audio {
+		if contains_ci(pkg, a) { return 1; }
+	}
+	0
+}
 fn is_drm_streaming_pkg(pkg const byte[:]) i32 {
+	if is_audio_pkg(pkg) != 0 { return 0; }
 	let toks = ["netflix", "disney", "hulu", "wbd.stream", "hbo", "primevideo", "amazon.avod", "peacock", "paramount", "cbs.ott", "apple.atve", "crunchyroll", "starz", "showtime", "discoveryplus", "espn", "youtube", "twitch", "plex", "tubi", "pluto"];
 	for t in toks {
 		if contains_ci(pkg, t) { return 1; }
@@ -127,22 +135,19 @@ fn is_drm_streaming_pkg(pkg const byte[:]) i32 {
 	0
 }
 fn web_app_id_for_pkg(pkg const byte[:]) i32 {
-	if contains_ci(pkg, "youtube.music") { return 1; }
+	if is_audio_pkg(pkg) != 0 { return -1; }
 	if contains_ci(pkg, "youtube") { return 0; }
-	if contains_ci(pkg, "spotify") { return 2; }
-	if contains_ci(pkg, "netflix") { return 3; }
-	if contains_ci(pkg, "disney") { return 4; }
-	if contains_ci(pkg, "primevideo") || contains_ci(pkg, "amazon.avod") { return 5; }
-	if contains_ci(pkg, "wbd.stream") || contains_ci(pkg, "hbo") { return 6; }
-	if contains_ci(pkg, "hulu") { return 7; }
-	if contains_ci(pkg, "twitch") { return 8; }
-	if contains_ci(pkg, "plex") { return 9; }
-	if contains_ci(pkg, "tubi") { return 10; }
-	if contains_ci(pkg, "pluto") { return 11; }
-	if contains_ci(pkg, "soundcloud") { return 12; }
-	if contains_ci(pkg, "radio") { return 13; }
-	if contains_ci(pkg, "weather") { return 14; }
-	if contains_ci(pkg, "amniscient.chat") { return 15; }
+	if contains_ci(pkg, "netflix") { return 1; }
+	if contains_ci(pkg, "disney") { return 2; }
+	if contains_ci(pkg, "primevideo") || contains_ci(pkg, "amazon.avod") { return 3; }
+	if contains_ci(pkg, "wbd.stream") || contains_ci(pkg, "hbo") { return 4; }
+	if contains_ci(pkg, "hulu") { return 5; }
+	if contains_ci(pkg, "twitch") { return 6; }
+	if contains_ci(pkg, "plex") { return 7; }
+	if contains_ci(pkg, "tubi") { return 8; }
+	if contains_ci(pkg, "pluto") { return 9; }
+	if contains_ci(pkg, "weather") { return 10; }
+	if contains_ci(pkg, "amniscient.chat") { return 11; }
 	-1
 }
 fn clean_chrome_ua(raw const byte[:]) byte[>..] {
@@ -186,8 +191,10 @@ fn main() {
 	if pd > 1.0 { ok = false; }
 	if is_drm_streaming_pkg("com.netflix.mediaclient") != 1 { ok = false; }
 	if is_drm_streaming_pkg("com.spotify.music") != 0 { ok = false; }
-	if web_app_id_for_pkg("com.netflix.mediaclient") != 3 { ok = false; }
-	if web_app_id_for_pkg("com.google.android.apps.youtube.music") != 1 { ok = false; }
+	if is_drm_streaming_pkg("com.google.android.apps.youtube.music") != 0 { ok = false; }
+	if web_app_id_for_pkg("com.netflix.mediaclient") != 1 { ok = false; }
+	if web_app_id_for_pkg("com.spotify.music") != -1 { ok = false; }
+	if web_app_id_for_pkg("com.google.android.apps.youtube.music") != -1 { ok = false; }
 	let ua = clean_chrome_ua("Mozilla/5.0 (Linux; Android 12; wv) Version/4.0 Chrome/100");
 	if ua != "Mozilla/5.0 (Linux; Android 12) Chrome/100" { ok = false; }
 	if settings_query_match("night car", "Car night mode") != 1 { ok = false; }

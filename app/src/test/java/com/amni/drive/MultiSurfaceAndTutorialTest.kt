@@ -177,14 +177,14 @@ class MultiSurfaceAndTutorialTest {
                 tapHit(catTabs[2], w, h, slot)
                 assertEquals(2, HeliumCore.uiGetPref(27, slot))
                 assertTrue(HeliumCore.uiRenderInset(buf, w, h, inTop, inBot, slot) == w * h * 4)
-                val netflixHit = hitsFor(slot).firstOrNull { it.kind == 48 && it.arg == 3 }
+                val netflixHit = hitsFor(slot).firstOrNull { it.kind == 48 && it.arg == 1 }
                 assertNotNull("Netflix streaming card missing on $name fs=$fs", netflixHit)
                 tapHit(netflixHit!!, w, h, slot)
                 assertEquals(5, HeliumCore.uiGetPref(4, slot))
-                assertEquals(-103, HeliumCore.uiGetPref(10, slot))
+                assertEquals(-101, HeliumCore.uiGetPref(10, slot))
                 val act = HeliumCore.uiPollAction(slot)
                 assertEquals(20, act ushr 16)
-                assertEquals(3, act and 0xFFFF)
+                assertEquals(1, act and 0xFFFF)
                 assertTrue(HeliumCore.uiRenderInset(buf, w, h, inTop, inBot, slot) == w * h * 4)
                 HeliumCore.uiOpenSettings(0, slot)
                 assertTrue(HeliumCore.uiRenderInset(buf, w, h, inTop, inBot, slot) == w * h * 4)

@@ -118,6 +118,7 @@ class HeliumDriveView(
     var onLayoutSnapshot: ((LayoutSnapshot) -> Unit)? = null
     var onTileOpen: ((AppEntry) -> Unit)? = null
     var onWebOpen: ((WebAppEntry, String?) -> Unit)? = null
+    var onNavFocus: (() -> Unit)? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val main = Handler(Looper.getMainLooper())
     private val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
@@ -153,11 +154,12 @@ class HeliumDriveView(
     private var sensorJob: Job? = null
     private var liveStateJob: Job? = null
     private var tileApp: AppEntry? = null
+    private var tileNativeMedia = false
     private val mediaPkgs = listOf(
         "com.spotify.music", "com.google.android.apps.youtube.music", "com.apple.android.music",
-        "com.audible.application", "au.com.shiftyjelly.pocketcasts", "com.google.android.youtube",
+        "com.audible.application", "au.com.shiftyjelly.pocketcasts",
         "com.aspiro.tidal", "com.pandora.android", "com.amazon.mp3", "com.soundcloud.android",
-        "org.videolan.vlc", "com.amniscient.map"
+        "deezer.android.app", "com.maxmpz.audioplayer", "org.videolan.vlc", "com.amniscient.map"
     )
     init {
         holder.addCallback(this)
@@ -266,6 +268,12 @@ class HeliumDriveView(
         val app = context.applicationContext as AmniDriveApp
         MediaSessionBridge.start(context)
         HeliumSettings.registerSlot(uiSlot, onWeb = { entry -> openWebEntry(entry, null) }, onTutorial = { openTutorial() })
+        MediaBrowserHub.browseActionHook = { slot, kind, _ ->
+            if (slot == uiSlot) {
+                if (kind == 1) triggerVoiceSearch()
+                else if (kind == 2) { CarEngine.turnOn(context); dirty = true }
+            }
+        }
         if (carMode) {
             CarEmbed.interceptHit = { x, y ->
                 val winLoc = IntArray(2)
@@ -277,7 +285,15 @@ class HeliumDriveView(
         liveStateJob = scope.launch {
             launch { OtaUpdater.state.collectLatest { if (initialized) { syncTelemetry(); dirty = true } } }
             launch { VoiceSearch.status.collectLatest { if (initialized) { syncTelemetry(); dirty = true } } }
-            launch { MediaSessionBridge.nowPlaying.collectLatest { if (initialized) { syncTelemetry(); dirty = true } } }
+            launch {
+                MediaSessionBridge.nowPlaying.collectLatest {
+                    if (initialized) {
+                        syncTelemetry()
+                        if (tileNativeMedia && HeliumCore.uiGetPref(4, uiSlot) == 5) MediaBrowserHub.refreshBrowseSlot(context, uiSlot)
+                        dirty = true
+                    }
+                }
+            }
         }
         scope.launch {
             val theme = runCatching { app.themeStore.theme.first() }.getOrNull() ?: UiTheme()
@@ -339,10 +355,13 @@ class HeliumDriveView(
         }
     }
     fun openTutorial() {
+        tileNativeMedia = false
         HeliumCore.uiOpenTutorial(uiSlot)
         dirty = true
     }
     fun openAllSettingsTab(tab: Int) {
+        tileNativeMedia = false
+        MediaBrowserHub.closeBrowseSession(uiSlot)
         HeliumCore.uiSetText(7, HeliumSettings.tabsText(), uiSlot)
         HeliumCore.uiSetText(11, HeliumSettings.themeNamesText(), uiSlot)
         HeliumCore.uiOpenSettings(tab, uiSlot)
@@ -354,10 +373,29 @@ class HeliumDriveView(
     }
     fun openWebEntry(entry: WebAppEntry, sourcePkg: String?) {
         tileApp = null
+        tileNativeMedia = false
+        MediaBrowserHub.closeBrowseSession(uiSlot)
         HeliumCore.uiSetText(10, "", uiSlot)
         val sIdx = WebAppEntry.CATALOG.indexOfFirst { it.id == entry.id }
         HeliumCore.uiOpenTile(if (sIdx >= 0) -100 - sIdx else -2, uiSlot)
         onWebOpen?.invoke(entry, sourcePkg)
+        dirty = true
+    }
+    fun openNativeMediaTile(entry: AppEntry, appIdx: Int) {
+        tileApp = entry
+        tileNativeMedia = true
+        val cleanName = HeliumSettings.clean(entry.label).ifBlank { "Music" }
+        HeliumCore.uiSetText(10, "NATIVE_MEDIA\t$cleanName", uiSlot)
+        HeliumCore.uiSetText(6, "N\tConnecting to $cleanName...\n", uiSlot)
+        HeliumCore.uiOpenTile(appIdx, uiSlot)
+        onNavFocus?.invoke()
+        MediaBrowserHub.openBrowseSession(context, entry.packageName, uiSlot) { appLbl, rows ->
+            if (tileNativeMedia) {
+                HeliumCore.uiSetText(10, "NATIVE_MEDIA\t$appLbl", uiSlot)
+                HeliumCore.uiSetText(6, rows, uiSlot)
+                dirty = true
+            }
+        }
         dirty = true
     }
     fun stopHost() {
@@ -372,6 +410,7 @@ class HeliumDriveView(
     }
     fun destroyHost() {
         stopHost()
+        MediaBrowserHub.closeBrowseSession(uiSlot)
         HeliumSettings.unregisterSlot(uiSlot)
         freeSlot(uiSlot)
         scope.cancel()
@@ -391,10 +430,10 @@ class HeliumDriveView(
             sortedApps = shown
             val listText = shown.joinToString("\n") { appEntry ->
                 val isNav = appEntry.packageName == CarEmbed.MAP_PKG || appEntry.packageName.contains("maps") || appEntry.packageName.contains("waze")
-                val isDrm = HeliumCore.isDrmStreamingPkg(appEntry.packageName) == true
-                val isAudio = mediaPkgs.contains(appEntry.packageName) || WebAppEntry.matchPackage(appEntry.packageName) != null
-                val sub = if (isNav) "3D Navigation" else if (isDrm) "Streaming Video" else if (isAudio) "Music & Audio" else "Installed App"
-                val mediaTag = if (isNav || isDrm || isAudio) "1" else "0"
+                val isAudio = !isNav && (appEntry.category == com.amni.drive.gate.AppCategory.MEDIA || mediaPkgs.contains(appEntry.packageName) || MediaBrowserHub.isAudioApp(context, appEntry.packageName))
+                val isDrm = !isAudio && HeliumCore.isDrmStreamingPkg(appEntry.packageName) == true
+                val sub = if (isNav) "3D Navigation" else if (isAudio) "Music & Audio" else if (isDrm) "Streaming Video" else "Installed App"
+                val mediaTag = if (isNav || isAudio) "1" else "0"
                 "${HeliumSettings.clean(appEntry.label).take(24)}\t$sub\t$mediaTag"
             }
             HeliumCore.uiSetText(5, listText, uiSlot)
@@ -421,6 +460,7 @@ class HeliumDriveView(
         dirty = true
     }
     private fun refreshTileStatus() {
+        if (tileNativeMedia) return
         val app = tileApp
         if (app == null || CarApps.ready.value) { HeliumCore.uiSetText(10, "", uiSlot); return }
         val st = CarEngine.refresh(context)
@@ -643,21 +683,44 @@ class HeliumDriveView(
                     }
                 }
             }
-            14 -> { HeliumCore.uiSetText(7, HeliumSettings.tabsText(), uiSlot); HeliumCore.uiSetText(11, HeliumSettings.themeNamesText(), uiSlot); HeliumSettings.onShow(context, arg); scope.launch { refreshSettings() } }
-            15 -> scope.launch { HeliumSettings.tap(arg, uiSlot); refreshSettings(); applyTheme(app.themeStore.theme.first()); delay(700L); refreshSettings() }
+            14 -> { tileNativeMedia = false; MediaBrowserHub.closeBrowseSession(uiSlot); HeliumCore.uiSetText(7, HeliumSettings.tabsText(), uiSlot); HeliumCore.uiSetText(11, HeliumSettings.themeNamesText(), uiSlot); HeliumSettings.onShow(context, arg); scope.launch { refreshSettings() } }
+            15 -> {
+                if (tileNativeMedia && HeliumCore.uiGetPref(4, uiSlot) == 5) {
+                    MediaBrowserHub.tapBrowseRow(arg, uiSlot)
+                    syncTelemetry()
+                    dirty = true
+                } else {
+                    scope.launch { HeliumSettings.tap(arg, uiSlot); refreshSettings(); applyTheme(app.themeStore.theme.first()); delay(700L); refreshSettings() }
+                }
+            }
             16 -> { CarEngine.turnOn(context); refreshTileStatus(); dirty = true }
             17 -> scope.launch { app.themeStore.setSwapMapMedia(arg != 0) }
             18 -> scope.launch { app.themeStore.setFocusMode(arg != 0) }
             19 -> scope.launch { refreshSettings() }
             20 -> openWebEntry(WebAppEntry.CATALOG.getOrElse(arg) { WebAppEntry.CATALOG.first() }, null)
             21 -> {
-                tileApp?.let { entry ->
-                    DashChoices.setMediaPkg(context, entry.packageName)
-                    runCatching { MediaBrowserHub.wakeAndPlay(context, entry.packageName) }
+                if (tileNativeMedia && tileApp != null) {
+                    MediaBrowserHub.openNativeApp(context, tileApp!!.packageName)
+                    syncTelemetry()
+                    dirty = true
+                } else {
+                    tileApp?.let { entry ->
+                        DashChoices.setMediaPkg(context, entry.packageName)
+                        runCatching { MediaBrowserHub.wakeAndPlay(context, entry.packageName) }
+                    }
+                    goHome()
                 }
-                HeliumCore.uiTouch(0, 1f, 1f, 1f, 1f, uiSlot)
-                HeliumCore.uiInitHeadless(activePreset.ordinal, layoutToId(curTheme.tileLayout), curTheme.dockPosition.coerceIn(0, 2), true, uiSlot)
-                pushThemeFlags()
+            }
+            22 -> {
+                tileApp = null
+                tileNativeMedia = false
+                MediaBrowserHub.closeBrowseSession(uiSlot)
+                HeliumCore.uiSetText(10, "", uiSlot)
+                curTheme = curTheme.copy(tileLayout = idToLayout(arg))
+                val pal = paletteFor(activePreset, curTheme.accent, curTheme.highContrast)
+                AmniMapStudio.syncHostTheme(context, pal.isLight, curTheme.tileLayout.mapShape, if (curTheme.basemap == 2) "sat" else null)
+                onNavFocus?.invoke()
+                if (!carMode && CarEmbed.carMap.value) openOrInstallAmniMap(context, scope)
                 syncTelemetry()
                 dirty = true
             }
@@ -677,11 +740,14 @@ class HeliumDriveView(
     }
     private fun goHome() {
         tileApp = null
+        tileNativeMedia = false
+        MediaBrowserHub.closeBrowseSession(uiSlot)
         HeliumCore.uiSetText(10, "", uiSlot)
         HeliumCore.uiInitHeadless(activePreset.ordinal, layoutToId(curTheme.tileLayout), curTheme.dockPosition.coerceIn(0, 2), true, uiSlot)
         HeliumCore.uiSetFontScale(curTheme.fontScale, uiSlot)
         HeliumCore.uiSetInsets(insetTop, insetBottom, uiSlot)
         pushThemeFlags()
+        onNavFocus?.invoke()
         syncTelemetry()
         dirty = true
     }
@@ -689,31 +755,38 @@ class HeliumDriveView(
         val entry = sortedApps.getOrNull(index) ?: return
         tileApp = entry
         val isMap = entry.packageName == CarEmbed.MAP_PKG
-        val isDrm = HeliumCore.isDrmStreamingPkg(entry.packageName) == true
-        val webEntry = WebAppEntry.matchPackage(entry.packageName)
-        val isAudio = !isMap && (mediaPkgs.contains(entry.packageName) || MediaBrowserHub.isAudioApp(context, entry.packageName))
+        val isAudio = !isMap && (entry.category == com.amni.drive.gate.AppCategory.MEDIA || mediaPkgs.contains(entry.packageName) || MediaBrowserHub.isAudioApp(context, entry.packageName))
+        val isDrm = !isAudio && HeliumCore.isDrmStreamingPkg(entry.packageName) == true
+        val webEntry = if (isAudio) null else WebAppEntry.matchPackage(entry.packageName)
         if (isAudio) {
             DashChoices.setMediaPkg(context, entry.packageName)
-            runCatching { MediaBrowserHub.wakeAndPlay(context, entry.packageName) }
+            MediaBrowserHub.probeRecentMedia(context, force = true)
+            if (MediaSessionBridge.nowPlaying.value?.playing != true) runCatching { MediaBrowserHub.wakeAndPlay(context, entry.packageName) }
         }
-        if (!CarApps.ready.value) CarEngine.ensure(context) { ok -> if (ok && tileApp?.packageName == entry.packageName) main.post { HeliumCore.uiSetText(10, "", uiSlot); onTileOpen?.invoke(entry); dirty = true } }
+        if (!CarApps.ready.value && (!isAudio || carMode)) CarEngine.ensure(context) { ok -> if (ok && !tileNativeMedia && tileApp?.packageName == entry.packageName) main.post { HeliumCore.uiSetText(10, "", uiSlot); onTileOpen?.invoke(entry); dirty = true } }
         when (HeliumCore.tileOpenDecide(isMap, isDrm, webEntry != null, isAudio, CarApps.ready.value, carMode)) {
             0 -> {
                 if (carMode) CarEmbed.open(context, entry, surfaceDisplayId) else openOrInstallAmniMap(context, scope)
                 goHome()
             }
             1 -> {
+                tileNativeMedia = false
+                MediaBrowserHub.closeBrowseSession(uiSlot)
                 HeliumCore.uiSetText(10, "", uiSlot)
                 onTileOpen?.invoke(entry)
             }
             2 -> if (webEntry != null) openWebEntry(webEntry, entry.packageName)
-            3 -> goHome()
+            3 -> openNativeMediaTile(entry, index)
             4 -> {
-                val launch = context.packageManager.getLaunchIntentForPackage(entry.packageName)
-                if (launch != null && RealApps.openOnPhone(context, launch)) { goHome(); return }
+                val launched = if (isAudio) MediaBrowserHub.openNativeApp(context, entry.packageName)
+                else context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let { RealApps.openOnPhone(context, it) } == true
+                if (launched) { goHome(); return }
+                if (isAudio) openNativeMediaTile(entry, index) else { tileNativeMedia = false; refreshTileStatus() }
+            }
+            else -> {
+                tileNativeMedia = false
                 refreshTileStatus()
             }
-            else -> refreshTileStatus()
         }
         dirty = true
     }

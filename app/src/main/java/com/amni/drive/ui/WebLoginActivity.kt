@@ -40,23 +40,20 @@ data class WebAppEntry(val id: String, val label: String, val emoji: String, val
         val enc = URLEncoder.encode(query.trim(), "UTF-8")
         return when (id) {
             "youtube" -> "https://m.youtube.com/results?search_query=$enc"
-            "ytmusic" -> "https://music.youtube.com/search?q=$enc"
-            "spotify" -> "https://open.spotify.com/search/$enc"
             "netflix" -> "https://www.netflix.com/search?q=$enc"
             "disney" -> "https://www.disneyplus.com/search?q=$enc"
             "prime" -> "https://www.amazon.com/s?k=$enc&i=instant-video"
             "max" -> "https://play.max.com/search?q=$enc"
             "hulu" -> "https://www.hulu.com/search?q=$enc"
             "twitch" -> "https://m.twitch.tv/search?term=$enc"
-            "soundcloud" -> "https://m.soundcloud.com/search?q=$enc"
+            "plex" -> "https://watch.plex.tv/search?query=$enc"
+            "tubi" -> "https://tubitv.com/search/$enc"
             else -> "https://www.google.com/search?q=$enc"
         }
     }
     companion object {
         val CATALOG = listOf(
             WebAppEntry("youtube", "YouTube", "YT", "https://m.youtube.com", "youtube"),
-            WebAppEntry("ytmusic", "YT Music", "YM", "https://music.youtube.com", "youtube.music"),
-            WebAppEntry("spotify", "Spotify Web", "SP", "https://open.spotify.com", "spotify", desktop = true),
             WebAppEntry("netflix", "Netflix", "NF", "https://www.netflix.com/browse", "netflix", desktop = true, drmStrict = true),
             WebAppEntry("disney", "Disney+", "D+", "https://www.disneyplus.com", "disney", desktop = true, drmStrict = true),
             WebAppEntry("prime", "Prime Video", "PV", "https://www.amazon.com/gp/video/storefront", "primevideo", desktop = true, drmStrict = true),
@@ -66,22 +63,34 @@ data class WebAppEntry(val id: String, val label: String, val emoji: String, val
             WebAppEntry("plex", "Plex", "PX", "https://app.plex.tv/desktop", "plex", desktop = true),
             WebAppEntry("tubi", "Tubi", "TB", "https://tubitv.com", "tubi"),
             WebAppEntry("pluto", "Pluto TV", "PL", "https://pluto.tv", "pluto"),
-            WebAppEntry("soundcloud", "SoundCloud", "SC", "https://m.soundcloud.com", "soundcloud"),
-            WebAppEntry("radio", "Radio Garden", "RD", "https://radio.garden", "radio"),
             WebAppEntry("amni-weather", "Amni-Weather", "WX", "https://amni-scient.com/weather/", "weather"),
             WebAppEntry("amni-chat", "Amni-Chat Web", "CH", "https://chat.amni-scient.com", "amniscient.chat"),
-            WebAppEntry("google", "Web Search", "WW", "https://www.google.com", "chrome")
+            WebAppEntry("google", "Web Search", "WW", "https://www.google.com", "")
         )
         fun matchPackage(pkg: String): WebAppEntry? {
-            HeliumCore.webAppIdForPkg(pkg)?.let { idx -> if (idx in CATALOG.indices) return CATALOG[idx] }
+            val id = HeliumCore.webAppIdForPkg(pkg)
+            if (id != null) return CATALOG.getOrNull(id)
             val low = pkg.lowercase()
+            if (low.contains("music") || low.contains("spotify") || low.contains("soundcloud") || low.contains("pandora") || low.contains("audible") || low.contains("podcast") || low.contains("tidal") || low.contains("deezer") || low.contains("radio") || low.contains("amazon.mp3")) return null
             return CATALOG.firstOrNull { it.pkgHint.isNotBlank() && low.contains(it.pkgHint) }
         }
     }
 }
 fun openOrInstallAmniMap(ctx: Context, scope: CoroutineScope) {
     val launch = ctx.packageManager.getLaunchIntentForPackage(CarEmbed.MAP_PKG)
-    if (launch != null) { runCatching { ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }; return }
+    if (launch != null) {
+        var cur: Context? = ctx
+        var act: android.app.Activity? = null
+        while (cur is android.content.ContextWrapper) {
+            if (cur is android.app.Activity) { act = cur; break }
+            cur = cur.baseContext
+        }
+        runCatching {
+            if (act != null) act.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            else ctx.applicationContext.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle())
+        }
+        return
+    }
     val entry = OtaUpdater.state.value.apps.firstOrNull { it.app.id == "amni-map" }?.app ?: OtaUpdater.FALLBACK_CATALOG.first()
     scope.launch(Dispatchers.IO) { OtaUpdater.downloadAndInstall(ctx, entry.id, "${entry.name} ${entry.versionName}", entry.downloadUrl, entry.sha256) }
 }
