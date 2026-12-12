@@ -124,7 +124,7 @@ object ShellAngel {
     const val PORT = 37717
     val LOOPBACKS = arrayOf("127.0.0.1", "::1")
     const val PKG = "com.amni.drive"
-    const val VERSION = 7
+    const val VERSION = 8
     const val START = 1
     const val TOUCH = 2
     const val KEY = 3
@@ -134,6 +134,7 @@ object ShellAngel {
     const val TASKS = 7
     const val DISPLAY = 8
     const val RELINK = 9
+    const val INTENT = 10
     const val SH = "(CLASSPATH=\$(pm path com.amni.drive|head -1|cut -d: -f2) nohup setsid app_process / com.amni.drive.shell.ShellAngel </dev/null >/dev/null 2>&1 &); sleep 1"
     const val COMMAND = "adb shell '$SH'"
     private val inject: Pair<Any, Method> by lazy {
@@ -236,6 +237,18 @@ object ShellAngel {
                     RELINK -> {
                         log("usb relink: ${sh("svc", "usb", "resetUsbGadget").trim()}")
                         synchronized(dout) { dout.writeInt(1); dout.flush() }
+                    }
+                    INTENT -> {
+                        val disp = din.readInt()
+                        val act = din.readUTF()
+                        val uri = din.readUTF()
+                        val pkg = din.readUTF()
+                        val cmd = mutableListOf("am", "start", "--display", disp.toString(), "--windowingMode", "1", "-a", act, "-f", "0x14000000")
+                        if (uri.isNotEmpty()) { cmd += "-d"; cmd += uri }
+                        if (pkg.isNotEmpty()) { cmd += "-p"; cmd += pkg }
+                        val res = sh(*cmd.toTypedArray())
+                        log("intent $act $uri ($pkg) on $disp: ${res.trim().takeLast(150)}")
+                        synchronized(dout) { dout.writeUTF(res.takeLast(300)); dout.flush() }
                     }
                 }
             }

@@ -31,6 +31,7 @@ import com.amni.drive.ui.AmniMapStudio
 import com.amni.drive.ui.AmniPalette
 import com.amni.drive.ui.AmniPreset
 import com.amni.drive.ui.AppFont
+import com.amni.drive.ui.DashChoices
 import com.amni.drive.ui.WebAppEntry
 import com.amni.drive.ui.WebLoginActivity
 import com.amni.drive.ui.paletteFor
@@ -60,13 +61,14 @@ private fun applyPodOutline(view: View, shape: String) {
     view.clipToOutline = true
     view.invalidateOutline()
 }
-class AppTileView(context: Context, private val slotName: String = CarApps.TILE) : TextureView(context), TextureView.SurfaceTextureListener {
+class AppTileView(context: Context, private val slotName: String = CarApps.TILE, private val navDpi: Boolean = false) : TextureView(context), TextureView.SurfaceTextureListener {
     private var curSurface: Surface? = null
     private var curW = 0
     private var curH = 0
     private var lastDpi = 0
     private var curShape = "rect"
     var passThroughHit: ((Float, Float) -> Boolean)? = null
+    private fun computeDpi(w: Int, h: Int): Int = if (navDpi) MapEmbedDensity.dpi(w, h, 220).coerceIn(140, 320) else CarApps.phoneDpi(w, h)
     init {
         isOpaque = false
         surfaceTextureListener = this
@@ -93,7 +95,7 @@ class AppTileView(context: Context, private val slotName: String = CarApps.TILE)
     fun rebindSurface() {
         val s = curSurface
         if (visibility == VISIBLE && s != null && s.isValid && curW > 0 && curH > 0) {
-            val dpi = lastDpi.takeIf { it > 0 } ?: CarApps.phoneDpi(curW, curH)
+            val dpi = lastDpi.takeIf { it > 0 } ?: computeDpi(curW, curH)
             lastDpi = dpi
             CarApps.surface(context, slotName, s, curW, curH, dpi)
             updateArea()
@@ -106,7 +108,7 @@ class AppTileView(context: Context, private val slotName: String = CarApps.TILE)
         curSurface = s
         curW = w
         curH = h
-        val dpi = CarApps.phoneDpi(w, h)
+        val dpi = computeDpi(w, h)
         lastDpi = dpi
         if (visibility == VISIBLE) CarApps.surface(context, slotName, s, w, h, dpi)
         old?.let { if (it !== s) runCatching { it.release() } }
@@ -127,7 +129,7 @@ class AppTileView(context: Context, private val slotName: String = CarApps.TILE)
             if (s != null && s.isValid) {
                 curW = width
                 curH = height
-                lastDpi = CarApps.phoneDpi(width, height)
+                lastDpi = computeDpi(width, height)
                 if (visibility == VISIBLE) CarApps.surface(context, slotName, s, width, height, lastDpi)
                 updateArea()
             } else pushSurface(surface, width, height)
@@ -387,6 +389,7 @@ class HeliumDashFrame(
     private val app = context.applicationContext as AmniDriveApp
     private var amniMapView: AmniMapSurfaceView? = null
     private var fallbackMapView: HeliumMapView? = null
+    private var navTileView: AppTileView? = null
     private var mediaTileView: AppTileView? = null
     private var tileView: AppTileView? = null
     private var webPanelView: CarWebPanelView? = null
@@ -396,6 +399,7 @@ class HeliumDashFrame(
     private var mapInstalled = false
     private var lastKbPulse = 0L
     private var lastVoicePulse = 0L
+    private var lastGmapsPulse = 0L
     private var lastCookiePulse = 0L
     private var currentFont = AppFont.ATKINSON_BOLD
     private var currentPalette: AmniPalette = paletteFor(AmniPreset.AMNI_DARK, null)
@@ -434,7 +438,7 @@ class HeliumDashFrame(
             webPanelView?.let { it.pauseWeb(); it.visibility = View.GONE }
             tileView?.let { it.visibility = View.GONE; CarApps.area(CarApps.TILE, null) }
             CarApps.close(CarApps.TILE)
-            amniMapView?.reattach()
+            if (DashChoices.resolveMapPkg(context) == CarEmbed.MAP_PKG) amniMapView?.reattach()
             lastOverlaySnap?.let { s -> syncOverlays(s) }
         }
     }
@@ -454,6 +458,11 @@ class HeliumDashFrame(
             fallbackMapView = v
             addView(v, LayoutParams(0, 0))
         }
+    }
+    private fun ensureNavTileView(): AppTileView = navTileView ?: AppTileView(context, CarApps.NAV, navDpi = true).also { v ->
+        v.passThroughHit = { px, py -> dash.hasUiButtonAt(px, py) }
+        navTileView = v
+        addView(v, LayoutParams(0, 0))
     }
     private fun ensureMediaTileView(): AppTileView = mediaTileView ?: AppTileView(context, CarApps.MEDIA).also { v ->
         v.passThroughHit = { px, py -> dash.hasUiButtonAt(px, py) }
@@ -482,7 +491,7 @@ class HeliumDashFrame(
                     KbTarget.TILE -> CarApps.sendText(CarApps.lastEditorSlot, s)
                     KbTarget.WEB_TYPE -> webPanelView?.setInputText(cur)
                     KbTarget.WEB_SEARCH -> Unit
-                    KbTarget.MAP -> CarEmbed.sendQuery(cur, submit = false)
+                    KbTarget.MAP -> if (DashChoices.resolveMapPkg(context) == CarEmbed.MAP_PKG) CarEmbed.sendQuery(cur, submit = false)
                 }
             },
             onBack = {
@@ -491,13 +500,13 @@ class HeliumDashFrame(
                     KbTarget.TILE -> CarApps.sendKeyCode(CarApps.lastEditorSlot, KeyEvent.KEYCODE_DEL)
                     KbTarget.WEB_TYPE -> webPanelView?.setInputText(cur)
                     KbTarget.WEB_SEARCH -> Unit
-                    KbTarget.MAP -> CarEmbed.sendQuery(cur, submit = false)
+                    KbTarget.MAP -> if (DashChoices.resolveMapPkg(context) == CarEmbed.MAP_PKG) CarEmbed.sendQuery(cur, submit = false)
                 }
             },
             onClear = {
                 when (kbTarget) {
                     KbTarget.WEB_TYPE -> webPanelView?.clearInput()
-                    KbTarget.MAP -> CarEmbed.sendQuery("", submit = false)
+                    KbTarget.MAP -> if (DashChoices.resolveMapPkg(context) == CarEmbed.MAP_PKG) CarEmbed.sendQuery("", submit = false)
                     else -> Unit
                 }
             },
@@ -507,7 +516,11 @@ class HeliumDashFrame(
                     KbTarget.TILE -> CarApps.sendKeyCode(CarApps.lastEditorSlot, KeyEvent.KEYCODE_ENTER)
                     KbTarget.WEB_TYPE -> webPanelView?.submitOrSearch(cur, forceSearch = false)
                     KbTarget.WEB_SEARCH -> webPanelView?.submitOrSearch(cur, forceSearch = true)
-                    KbTarget.MAP -> CarEmbed.sendQuery(cur, submit = true, autoGo = false)
+                    KbTarget.MAP -> {
+                        val chosenMap = DashChoices.resolveMapPkg(context)
+                        if (chosenMap == CarEmbed.MAP_PKG) CarEmbed.sendQuery(cur, submit = true, autoGo = false)
+                        else if (cur.isNotBlank()) CarApps.openGeoQuery(context, CarApps.NAV, chosenMap, cur, navigate = false)
+                    }
                 }
                 hideKeyboard()
             },
@@ -562,8 +575,14 @@ class HeliumDashFrame(
         }
         currentPalette = snap.palette
         if (webPanelView != null) webPanelView?.applyStyle(currentPalette, AppFont.typefaceFor(context, currentFont))
-        val showMap = snap.screen == 0 && snap.mapRect.width() > 40 && snap.mapRect.height() > 40
-        if (showMap) {
+        val chosenMapPkg = DashChoices.resolveMapPkg(context)
+        val useThirdPartyNav = chosenMapPkg != CarEmbed.MAP_PKG
+        val allowLiveWindowHere = CarApps.ready.value && (carMode || !CarSession.live.value)
+        val mapRectOk = snap.screen == 0 && snap.mapRect.width() > 40 && snap.mapRect.height() > 40
+        val showMap = if (useThirdPartyNav) (mapRectOk && allowLiveWindowHere) else mapRectOk
+        if (!useThirdPartyNav && showMap) {
+            navTileView?.let { if (it.visibility == View.VISIBLE) { it.visibility = View.GONE; CarApps.area(CarApps.NAV, null) } }
+            CarApps.close(CarApps.NAV)
             val mv = ensureMapView()
             place(mv, snap.mapRect)
             if (mv is HeliumMapView) {
@@ -575,13 +594,21 @@ class HeliumDashFrame(
                 mv.setShape(snap.mapShape, snap.isLight)
                 mv.updateArea()
             }
-        } else {
-            amniMapView?.let { it.visibility = View.GONE; if (!carMode) Unit else CarEmbed.area(null) }
+        } else if (useThirdPartyNav && showMap) {
+            amniMapView?.let { it.visibility = View.GONE; if (carMode) CarEmbed.area(null) }
             fallbackMapView?.visibility = View.GONE
+            val ntv = ensureNavTileView()
+            ntv.setShape(snap.mapShape)
+            place(ntv, snap.mapRect)
+            ntv.rebindSurface()
+            CarApps.open(context, CarApps.NAV, chosenMapPkg)
+        } else {
+            amniMapView?.let { it.visibility = View.GONE; if (carMode) CarEmbed.area(null) }
+            fallbackMapView?.visibility = View.GONE
+            navTileView?.let { if (it.visibility == View.VISIBLE) { it.visibility = View.GONE; CarApps.area(CarApps.NAV, null) } }
         }
         val liveMediaPkg = dash.resolveDashMediaPkg()
-        val allowLiveMediaHere = CarApps.ready.value && (carMode || !CarSession.live.value)
-        val showMedia = snap.screen == 0 && allowLiveMediaHere && liveMediaPkg != null && snap.mediaRect.width() > 110 && snap.mediaRect.height() > 110
+        val showMedia = snap.screen == 0 && allowLiveWindowHere && liveMediaPkg != null && snap.mediaRect.width() > 110 && snap.mediaRect.height() > 110
         if (showMedia) {
             CarApps.close(CarApps.TILE)
             val mtv = ensureMediaTileView()
@@ -604,7 +631,7 @@ class HeliumDashFrame(
             webPanelView?.let { if (it.visibility == View.VISIBLE) { it.pauseWeb(); it.visibility = View.GONE } }
             if (snap.screen != 5) {
                 webModeActive = false
-                if (kbTarget != KbTarget.MAP && !(snap.screen == 0 && showMedia && kbTarget == KbTarget.TILE)) hideKeyboard()
+                if (kbTarget != KbTarget.MAP && !(snap.screen == 0 && (showMedia || (useThirdPartyNav && showMap)) && kbTarget == KbTarget.TILE)) hideKeyboard()
             }
             val showTile = tileAreaOk && CarApps.ready.value
             if (showTile) {
@@ -670,6 +697,7 @@ class HeliumDashFrame(
         }
         lastKbPulse = CarEmbed.kbPulse.value
         lastVoicePulse = CarEmbed.voicePulse.value
+        lastGmapsPulse = CarEmbed.gmapsPulse.value?.at ?: 0L
         scope.launch {
             CarEmbed.kbPulse.collectLatest { ts ->
                 if (ts > 0L && ts != lastKbPulse) {
@@ -686,6 +714,22 @@ class HeliumDashFrame(
                 }
             }
         }
+        scope.launch {
+            CarEmbed.gmapsPulse.collectLatest { req ->
+                if (req != null && req.at > 0L && req.at != lastGmapsPulse) {
+                    lastGmapsPulse = req.at
+                    if (carMode || !CarEmbed.carMap.value) {
+                        val gmapsOk = runCatching { context.packageManager.getLaunchIntentForPackage(DashChoices.GMAPS_PKG) != null }.getOrDefault(false)
+                        val targetPkg = if (gmapsOk) DashChoices.GMAPS_PKG else DashChoices.resolveMapPkg(context)
+                        if (targetPkg != CarEmbed.MAP_PKG) DashChoices.setMapPkg(context, targetPkg)
+                        CarApps.openGeoQuery(context, CarApps.NAV, if (targetPkg != CarEmbed.MAP_PKG) targetPkg else DashChoices.GMAPS_PKG, req.query, navigate = false)
+                        VoiceSearch.postStatus("Searching ${req.query} in Google Maps", 3800L)
+                        lastOverlaySnap?.let { s -> syncOverlays(s) }
+                    }
+                }
+            }
+        }
+        scope.launch { DashChoices.changed.collectLatest { lastOverlaySnap?.let { s -> syncOverlays(s) } } }
         scope.launch { CarApps.ready.collectLatest { lastOverlaySnap?.let { s -> syncOverlays(s) } } }
         scope.launch { dash.activeMediaPkg.collectLatest { lastOverlaySnap?.let { s -> syncOverlays(s) } } }
         scope.launch { CarSession.live.collectLatest { lastOverlaySnap?.let { s -> syncOverlays(s) } } }

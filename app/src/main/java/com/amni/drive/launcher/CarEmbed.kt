@@ -63,11 +63,14 @@ object CarEmbed {
     private const val VOICE_REQ = 8
     private const val KB_REQ = 9
     private const val CONFIG = 10
+    private const val GMAPS_REQ = 11
     private const val TAG = "Amni.Embed"
     data class Shown(val pkg: String, val label: String, val displayId: Int, val at: Long, val front: Boolean = true, val mirror: Boolean = false, val slot: String? = null)
+    data class GmapsReq(val query: String, val lat: Double?, val lon: Double?, val at: Long)
     val shown = MutableStateFlow<Shown?>(null)
     val voicePulse = MutableStateFlow(0L)
     val kbPulse = MutableStateFlow(0L)
+    val gmapsPulse = MutableStateFlow<GmapsReq?>(null)
     private var remote: Messenger? = null
     private var conn: ServiceConnection? = null
     private var bound: Context? = null
@@ -99,6 +102,13 @@ object CarEmbed {
             GONE -> if (shown.value?.let { SystemClock.uptimeMillis() - it.at > 777 } == true) { Log.i(TAG, "app asked to go back home"); home() }
             VOICE_REQ -> voicePulse.value = SystemClock.uptimeMillis()
             KB_REQ -> kbPulse.value = SystemClock.uptimeMillis()
+            GMAPS_REQ -> m.data?.let { b ->
+                val q = b.getString("q")?.trim().orEmpty()
+                if (q.isNotEmpty()) {
+                    val hasLoc = b.getBoolean("hasLoc", false)
+                    gmapsPulse.value = GmapsReq(q, if (hasLoc) b.getDouble("lat") else null, if (hasLoc) b.getDouble("lon") else null, SystemClock.uptimeMillis())
+                }
+            }
         }
         true
     })

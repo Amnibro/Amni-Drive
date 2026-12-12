@@ -1,9 +1,11 @@
 package com.amni.drive.launcher
 import android.content.Context
+import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -21,11 +23,13 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.URLEncoder
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 object CarApps {
     private const val TAG = "Amni.Apps"
     const val MAP = "map"
+    const val NAV = "nav"
     const val MEDIA = "media"
     const val TILE = "phone-tile"
     class Slot(val name: String) {
@@ -38,6 +42,7 @@ object CarApps {
         var keep = false
         var remote = -1
         var started: String? = null
+        var pendingUri: String? = null
         var dpi = 0
         var surf: Surface? = null
     }
@@ -224,11 +229,50 @@ object CarApps {
             Log.i(TAG, "start $comp on ${s.name}#$id: $res")
         }
     }
+    private fun startIntent(s: Slot, uri: String, pkg: String) {
+        val id = idOf(s) ?: return
+        s.started = pkg
+        s.pendingUri = null
+        tx { o ->
+            o.writeInt(ShellAngel.INTENT)
+            o.writeInt(id)
+            o.writeUTF(Intent.ACTION_VIEW)
+            o.writeUTF(uri)
+            o.writeUTF(pkg)
+            o.flush()
+            val res = inp?.readUTF()?.trim()?.takeLast(150)
+            Log.i(TAG, "intent $uri ($pkg) on ${s.name}#$id: $res")
+        }
+    }
+    fun openGeoQuery(ctx: Context, name: String, pkg: String, query: String, navigate: Boolean = false) {
+        val enc = URLEncoder.encode(query.trim(), "UTF-8")
+        val uri = when {
+            navigate && pkg == "com.google.android.apps.maps" -> "google.navigation:q=$enc"
+            pkg == "com.waze" -> "https://waze.com/ul?q=$enc${if (navigate) "&navigate=yes" else ""}"
+            else -> "geo:0,0?q=$enc"
+        }
+        val s = slot(name)
+        s.keep = true
+        s.pkg = pkg
+        if (shown.value[name] != pkg) shown.value = shown.value + (name to pkg)
+        if (ready.value && live(s)) {
+            startIntent(s, uri, pkg)
+            pin(s)
+        } else if (ready.value) {
+            s.pendingUri = uri
+        } else {
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {
+                if (runCatching { ctx.packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false)) setPackage(pkg)
+            }
+            RealApps.openOnPhone(ctx, i)
+        }
+    }
     fun close(name: String) {
         val s = slot(name)
         if (s.pkg == null && s.started == null && name !in shown.value) return
         s.pkg = null
         s.started = null
+        s.pendingUri = null
         pin(s)
         shown.value = shown.value - name
     }
@@ -306,7 +350,10 @@ object CarApps {
             s.attached = true
             if (!same) s.started = null
             Log.i(TAG, "$name ${w}x$h@$d trusted display=$id")
-            if (!same || s.started != s.pkg) {
+            val pend = s.pendingUri
+            if (pend != null && s.pkg != null) {
+                startIntent(s, pend, s.pkg!!)
+            } else if (!same || s.started != s.pkg) {
                 val comp = s.pkg?.let { ctx.packageManager.getLaunchIntentForPackage(it)?.component?.flattenToShortString() }
                 if (comp != null) start(s, comp, false)
             }

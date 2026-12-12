@@ -136,12 +136,24 @@ fun voicePlay(ctx: Context, onMapSearch: (() -> Unit)? = null, onState: (String)
             }
             else -> {
                 onMapSearch?.invoke()
-                CarEmbed.attach(ctx, CarEmbed.MAP_PKG)
-                val autoGo = kind == 2
-                CarEmbed.sendQuery(arg, submit = true, autoGo = autoGo)
-                val msg = if (autoGo) "Routing to $arg" else "Searching $arg"
-                VoiceSearch.postStatus(msg, 3800L)
-                onState(msg)
+                val explicitGmaps = kind == 11 || kind == 12
+                val gmapsInstalled = runCatching { ctx.packageManager.getLaunchIntentForPackage(DashChoices.GMAPS_PKG) != null }.getOrDefault(false)
+                val targetPkg = if (explicitGmaps && gmapsInstalled) DashChoices.GMAPS_PKG else DashChoices.resolveMapPkg(ctx)
+                val autoGo = kind == 2 || kind == 12
+                if (targetPkg != CarEmbed.MAP_PKG) {
+                    if (explicitGmaps) DashChoices.setMapPkg(ctx, targetPkg)
+                    com.amni.drive.launcher.CarApps.openGeoQuery(ctx, com.amni.drive.launcher.CarApps.NAV, targetPkg, arg, navigate = autoGo)
+                    val appLbl = DashChoices.mapLabel(ctx, targetPkg)
+                    val msg = if (autoGo) "Routing to $arg in $appLbl" else "Searching $arg in $appLbl"
+                    VoiceSearch.postStatus(msg, 3800L)
+                    onState(msg)
+                } else {
+                    CarEmbed.attach(ctx, CarEmbed.MAP_PKG)
+                    CarEmbed.sendQuery(arg, submit = true, autoGo = autoGo)
+                    val msg = if (autoGo) "Routing to $arg" else "Searching $arg"
+                    VoiceSearch.postStatus(msg, 3800L)
+                    onState(msg)
+                }
             }
         }
     }

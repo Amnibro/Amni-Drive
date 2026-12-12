@@ -292,10 +292,18 @@ object HeliumSettings {
         }
     }
     private suspend fun map(r: Rows, a: AmniDriveApp) {
+        r.h("Navigation app & Google Maps fallback")
+        val navApps = DashChoices.NAV_CANDIDATES.filter { it.first == DashChoices.AMNI_MAP_PKG || runCatching { a.packageManager.getLaunchIntentForPackage(it.first) != null }.getOrDefault(false) }
+        val curMap = DashChoices.resolveMapPkg(a)
+        if (navApps.isNotEmpty()) {
+            r.c("Car dash map app", navApps.map { it.second }, navApps.indexOfFirst { it.first == curMap }.coerceAtLeast(0)) { i -> DashChoices.setMapPkg(a, navApps[i].first) }
+        }
+        r.n("Amni-Map automatically falls back to your phone's Google/Android Geocoder for addresses and businesses missing from OpenStreetMap and adds a 1-tap 'Search in Google Maps' row. Or pick Google Maps / Waze above (or in Apps & Media) to run it live inside your car dash Map pane.")
         val th = a.themeStore.theme.first()
         val light = paletteFor(th.preset, th.accent).isLight
         val m = AmniMapStudio.ensureLoaded(a)
         val u = { f: (AmniMapPrefs) -> AmniMapPrefs -> AmniMapStudio.update(a, light, f) }
+        r.h("Amni-Map 3D Studio")
         r.c("Map theme", MAP_THEMES.map { it.second }, MAP_THEMES.indexOfFirst { it.first == m.themeMode }) { i -> u { it.copy(themeMode = MAP_THEMES[i].first) } }
         r.h("3D world & camera")
         r.t("Heading up", "3D view looks ahead in your direction instead of north up.", m.headingUp) { v -> u { it.copy(headingUp = v) } }

@@ -19,8 +19,34 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 object DashChoices {
+    const val AMNI_MAP_PKG = "com.amniscient.map"
+    const val GMAPS_PKG = "com.google.android.apps.maps"
+    val NAV_CANDIDATES = listOf(
+        AMNI_MAP_PKG to "Amni-Map",
+        GMAPS_PKG to "Google Maps",
+        "com.waze" to "Waze",
+        "app.organicmaps" to "Organic Maps",
+        "net.osmand.plus" to "OsmAnd+",
+        "net.osmand" to "OsmAnd",
+        "com.here.app.maps" to "HERE WeGo"
+    )
     val changed = MutableStateFlow(0)
     private fun sp(ctx: Context): SharedPreferences = ctx.applicationContext.getSharedPreferences("amni_dash_choices", Context.MODE_PRIVATE)
+    private fun installed(ctx: Context, pkg: String?): Boolean = !pkg.isNullOrBlank() && runCatching { ctx.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
+    fun isNavApp(pkg: String?): Boolean = !pkg.isNullOrBlank() && (NAV_CANDIDATES.any { it.first == pkg } || pkg.contains(".maps") || pkg.contains("waze"))
+    fun mapLabel(ctx: Context, pkg: String): String = NAV_CANDIDATES.firstOrNull { it.first == pkg }?.second ?: runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault("Navigation")
+    fun mapPkg(ctx: Context): String? = sp(ctx).getString("map_pkg", null)
+    fun setMapPkg(ctx: Context, pkg: String?) {
+        sp(ctx).edit().putString("map_pkg", pkg).apply()
+        changed.value++
+    }
+    fun resolveMapPkg(ctx: Context): String {
+        mapPkg(ctx)?.takeIf { it == AMNI_MAP_PKG || installed(ctx, it) }?.let { if (it != AMNI_MAP_PKG || installed(ctx, AMNI_MAP_PKG) || !installed(ctx, GMAPS_PKG)) return it }
+        if (installed(ctx, AMNI_MAP_PKG)) return AMNI_MAP_PKG
+        if (installed(ctx, GMAPS_PKG)) return GMAPS_PKG
+        if (installed(ctx, "com.waze")) return "com.waze"
+        return AMNI_MAP_PKG
+    }
     fun mediaPkg(ctx: Context): String? = sp(ctx).getString("media_pkg", null)
     fun setMediaPkg(ctx: Context, pkg: String?) {
         sp(ctx).edit().putString("media_pkg", pkg).apply()

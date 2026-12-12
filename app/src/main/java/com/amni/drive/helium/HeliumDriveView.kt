@@ -53,6 +53,7 @@ import com.amni.drive.weather.WeatherService
 import com.amni.drive.wire.AaAudioStreamer
 import com.amni.drive.wire.AaPostTls
 import com.amni.drive.wire.AoaProbeService
+import com.amni.drive.wire.CarSession
 import com.amni.drive.wire.WirelessAaService
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
@@ -168,7 +169,7 @@ class HeliumDriveView(
         "com.spotify.music", "com.google.android.apps.youtube.music", "com.apple.android.music",
         "com.audible.application", "au.com.shiftyjelly.pocketcasts",
         "com.aspiro.tidal", "com.pandora.android", "com.amazon.mp3", "com.soundcloud.android",
-        "deezer.android.app", "com.maxmpz.audioplayer", "org.videolan.vlc", "com.amniscient.map"
+        "deezer.android.app", "com.maxmpz.audioplayer", "org.videolan.vlc"
     )
     init {
         holder.addCallback(this)
@@ -273,13 +274,14 @@ class HeliumDriveView(
         val th = curTheme
         HeliumCore.uiSetFlags(th.swapMapMedia, th.focusMode, th.dockMask.takeIf { it != 0 } ?: DockButtons.DEFAULT_MASK, th.highContrast, th.accent?.toInt() ?: 0, embedFlags, uiSlot)
     }
+    private fun isLaunchableMediaPkg(pkg: String?): Boolean = !pkg.isNullOrBlank() && !DashChoices.isNavApp(pkg) && runCatching { context.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
     private fun isLaunchablePkg(pkg: String?): Boolean = !pkg.isNullOrBlank() && runCatching { context.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
     fun resolveDashMediaPkg(): String? {
-        _activeMediaPkg.value?.takeIf { isLaunchablePkg(it) }?.let { return it }
-        DashChoices.mediaPkg(context)?.takeIf { isLaunchablePkg(it) }?.let { return it }
-        MediaSessionBridge.nowPlaying.value?.pkg?.takeIf { HeliumCore.isDrmStreamingPkg(it) != true && isLaunchablePkg(it) }?.let { return it }
+        _activeMediaPkg.value?.takeIf { isLaunchableMediaPkg(it) }?.let { return it }
+        DashChoices.mediaPkg(context)?.takeIf { isLaunchableMediaPkg(it) }?.let { return it }
+        MediaSessionBridge.nowPlaying.value?.pkg?.takeIf { HeliumCore.isDrmStreamingPkg(it) != true && isLaunchableMediaPkg(it) }?.let { return it }
         val (pref, inst) = MediaBrowserHub.resolveTargetAudioPkg(context)
-        return (pref ?: inst)?.takeIf { isLaunchablePkg(it) }
+        return (pref ?: inst)?.takeIf { isLaunchableMediaPkg(it) }
     }
     private fun triggerLiveAppConnect() {
         val step = CarEngine.refresh(context)
@@ -317,6 +319,7 @@ class HeliumDriveView(
         liveStateJob = scope.launch {
             launch { OtaUpdater.state.collectLatest { if (initialized) { syncTelemetry(); dirty = true } } }
             launch { VoiceSearch.status.collectLatest { if (initialized) { syncTelemetry(); dirty = true } } }
+            launch { DashChoices.changed.collectLatest { if (initialized) { syncTelemetry(); dirty = true } } }
             launch {
                 CarApps.ready.collectLatest { rdy ->
                     if (initialized) {
@@ -510,16 +513,25 @@ class HeliumDriveView(
         scope.launch(Dispatchers.IO) {
             val raw = runCatching { controller.apps() }.getOrDefault(emptyList())
             val ranked = raw.sortedWith(compareBy<AppEntry>(
-                { val idx = mediaPkgs.indexOf(it.packageName); if (idx >= 0) idx else 1000 },
+                { entry ->
+                    val navIdx = DashChoices.NAV_CANDIDATES.indexOfFirst { it.first == entry.packageName }
+                    val audIdx = mediaPkgs.indexOf(entry.packageName)
+                    when {
+                        audIdx >= 0 -> audIdx
+                        navIdx >= 0 -> 20 + navIdx
+                        DashChoices.isNavApp(entry.packageName) -> 35
+                        else -> 1000
+                    }
+                },
                 { it.label.lowercase(Locale.US) }
             ))
             val shown = ranked.take(48)
             sortedApps = shown
             val listText = shown.joinToString("\n") { appEntry ->
-                val isNav = appEntry.packageName == CarEmbed.MAP_PKG || appEntry.packageName.contains("maps") || appEntry.packageName.contains("waze")
+                val isNav = DashChoices.isNavApp(appEntry.packageName)
                 val isAudio = !isNav && (appEntry.category == com.amni.drive.gate.AppCategory.MEDIA || mediaPkgs.contains(appEntry.packageName) || MediaBrowserHub.isAudioApp(context, appEntry.packageName))
                 val isDrm = !isAudio && HeliumCore.isDrmStreamingPkg(appEntry.packageName) == true
-                val sub = if (isNav) "3D Navigation" else if (isAudio) "Music & Audio" else if (isDrm) "Streaming Video" else "Installed App"
+                val sub = if (isNav) "Navigation" else if (isAudio) "Music & Audio" else if (isDrm) "Streaming Video" else "Installed App"
                 val mediaTag = if (isNav || isAudio) "1" else "0"
                 "${HeliumSettings.clean(appEntry.label).take(24)}\t$sub\t$mediaTag"
             }
@@ -587,7 +599,9 @@ class HeliumDriveView(
         val (prefPkg, instPkg) = MediaBrowserHub.resolveTargetAudioPkg(context)
         val fallbackPkg = prefPkg ?: instPkg
         val fallbackLabel = fallbackPkg?.let { p -> runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(p, 0)).toString() }.getOrNull() }
-        val mapOk = runCatching { context.packageManager.getPackageInfo(CarEmbed.MAP_PKG, 0); true }.getOrDefault(false)
+        val chosenMap = DashChoices.resolveMapPkg(context)
+        val mapOk = runCatching { context.packageManager.getPackageInfo(chosenMap, 0); true }.getOrDefault(false)
+        val chosenMapLabel = DashChoices.mapLabel(context, chosenMap)
         val wirelessOn = WirelessAaService.state.value.running
         val ota = OtaUpdater.state.value
         val voiceMsg = VoiceSearch.status.value
@@ -603,7 +617,14 @@ class HeliumDriveView(
         HeliumCore.uiSetText(13, np?.album?.takeIf { it.isNotBlank() } ?: "", uiSlot)
         pushArt(np?.art)
         HeliumCore.uiSetText(8, HeliumLive.navLine(loc != null, heading, if (speedKnown) mph else null), uiSlot)
-        HeliumCore.uiSetText(9, if (!mapOk) "Tap to install Amni-Map" else if (!carMode && CarEmbed.carMap.value) "Map is on the car screen" else "Tap to open Amni-Map", uiSlot)
+        val mapSub = when {
+            chosenMap != CarEmbed.MAP_PKG && !CarApps.ready.value -> "$chosenMapLabel · Tap here to show live on car dash"
+            chosenMap != CarEmbed.MAP_PKG -> "Tap to open $chosenMapLabel"
+            !mapOk -> "Tap to install Amni-Map"
+            !carMode && CarEmbed.carMap.value -> "Map is on the car screen"
+            else -> "Tap to open Amni-Map"
+        }
+        HeliumCore.uiSetText(9, mapSub, uiSlot)
         val otaTxt = when {
             voiceMsg != null -> "VOICE: $voiceMsg"
             ota.downloadingId != null -> "DOWNLOADING UPDATE ${(ota.downloadProgress * 100f).toInt().coerceIn(0, 100)}%"
@@ -752,7 +773,15 @@ class HeliumDriveView(
             2 -> { MediaBrowserHub.triggerPrev(context); syncTelemetry(); dirty = true }
             3 -> { MediaBrowserHub.triggerNext(context); syncTelemetry(); dirty = true }
             4 -> openApp(arg)
-            5 -> openOrInstallAmniMap(context, scope)
+            5 -> {
+                val chosenMap = DashChoices.resolveMapPkg(context)
+                if (chosenMap == CarEmbed.MAP_PKG) {
+                    openOrInstallAmniMap(context, scope)
+                } else {
+                    context.packageManager.getLaunchIntentForPackage(chosenMap)?.let { RealApps.openOnPhone(context, it) }
+                    if (!CarApps.ready.value) triggerLiveAppConnect()
+                }
+            }
             6 -> openSystemAudioPanel()
             7 -> runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             8 -> runCatching { AoaProbeService.claim(context) }
@@ -863,6 +892,26 @@ class HeliumDriveView(
     private fun launchEntryDecision(entry: AppEntry, tileIdx: Int) {
         tileApp = entry
         val isMap = entry.packageName == CarEmbed.MAP_PKG
+        val isThirdPartyNav = !isMap && DashChoices.isNavApp(entry.packageName)
+        if (isMap) {
+            DashChoices.setMapPkg(context, CarEmbed.MAP_PKG)
+            if (carMode) CarEmbed.open(context, entry, surfaceDisplayId) else openOrInstallAmniMap(context, scope)
+            goHome()
+            dirty = true
+            return
+        }
+        if (isThirdPartyNav) {
+            DashChoices.setMapPkg(context, entry.packageName)
+            if (!CarApps.ready.value) {
+                if (carMode) triggerLiveAppConnect() else CarEngine.ensure(context)
+                context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let { RealApps.openOnPhone(context, it) }
+            } else if (!carMode && CarSession.live.value) {
+                context.packageManager.getLaunchIntentForPackage(entry.packageName)?.let { RealApps.openOnPhone(context, it) }
+            }
+            goHome()
+            dirty = true
+            return
+        }
         val isAudio = !isMap && (entry.category == AppCategory.MEDIA || mediaPkgs.contains(entry.packageName) || MediaBrowserHub.isAudioApp(context, entry.packageName))
         val isDrm = !isAudio && HeliumCore.isDrmStreamingPkg(entry.packageName) == true
         val webEntry = if (isAudio || isDrm) null else WebAppEntry.matchPackage(entry.packageName)

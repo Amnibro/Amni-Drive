@@ -115,8 +115,26 @@ fn trim_ws(s const byte[:]) const byte[:] {
 fn starts_ci(s const byte[:], p const byte[:]) bool {
 	s.len >= p.len && equals_ci(s[..p.len], p)
 }
+fn ends_ci(s const byte[:], suf const byte[:]) bool {
+	s.len >= suf.len && equals_ci(s[s.len - suf.len..], suf)
+}
 fn strip_ci_prefix(s const byte[:], p const byte[:]) const byte[:] {
 	if starts_ci(s, p) { trim_ws(s[p.len..]) } else { "" }
+}
+fn has_gmaps_tag(s const byte[:]) bool {
+	starts_ci(s, "google maps ") || ends_ci(s, " on google maps") || ends_ci(s, " in google maps") || ends_ci(s, " with google maps") || ends_ci(s, " using google maps") || ends_ci(s, " via google maps")
+}
+fn strip_gmaps_tag(s const byte[:]) const byte[:] {
+	var cur = trim_ws(s);
+	if starts_ci(cur, "google maps ") { cur = trim_ws(cur["google maps ".len..]); }
+	let sufs const byte[:][5] = [" using google maps", " with google maps", " on google maps", " in google maps", " via google maps"];
+	for suf in sufs {
+		if ends_ci(cur, suf) {
+			cur = trim_ws(cur[..cur.len - suf.len]);
+			break;
+		}
+	}
+	cur
 }
 fn voice_intent_kind(raw const byte[:]) i32 {
 	let t = trim_ws(raw);
@@ -137,24 +155,28 @@ fn voice_intent_kind(raw const byte[:]) i32 {
 		let r = trim_ws(t["put on ".len..]);
 		return if r.len == 0 || equals_ci(r, "music") { 4 } else { 3 };
 	}
-	if strip_ci_prefix(t, "navigate to ").len > 0 || strip_ci_prefix(t, "directions to ").len > 0 || strip_ci_prefix(t, "go to ").len > 0 || strip_ci_prefix(t, "drive to ").len > 0 || strip_ci_prefix(t, "take me to ").len > 0 || strip_ci_prefix(t, "route to ").len > 0 { return 2; }
+	let gm = has_gmaps_tag(t);
+	let u = strip_gmaps_tag(t);
+	let is_nav = strip_ci_prefix(u, "navigate to ").len > 0 || strip_ci_prefix(u, "directions to ").len > 0 || strip_ci_prefix(u, "go to ").len > 0 || strip_ci_prefix(u, "drive to ").len > 0 || strip_ci_prefix(u, "take me to ").len > 0 || strip_ci_prefix(u, "route to ").len > 0;
+	if gm { return if is_nav { 12 } else { 11 }; }
+	if is_nav { return 2; }
 	1
 }
 fn voice_intent_query(raw const byte[:]) byte[>..] {
-	let t = trim_ws(raw);
+	var cur = strip_gmaps_tag(raw);
 	var out byte[>..] = [];
-	if t.len == 0 { return out; }
+	if cur.len == 0 { return out; }
 	let prefs const byte[:][15] = ["navigate to ", "directions to ", "take me to ", "drive to ", "route to ", "go to ", "search for ", "listen to ", "put on ", "show me ", "look up ", "where is ", "search ", "play ", "find "];
 	for p in prefs {
-		if starts_ci(t, p) {
-			let r = trim_ws(t[p.len..]);
+		if starts_ci(cur, p) {
+			let r = strip_gmaps_tag(cur[p.len..]);
 			if r.len > 0 {
 				out.append(r);
 				return out;
 			}
 		}
 	}
-	out.append(t);
+	out.append(cur);
 	out
 }
 fn ota_banner_state(downloading i32, has_pending i32, has_notice i32, actionable i32) i32 {

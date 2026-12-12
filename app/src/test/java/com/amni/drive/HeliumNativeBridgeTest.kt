@@ -132,7 +132,13 @@ class HeliumNativeBridgeTest {
     }
     @Test fun nativeMediaPodEmbedFlagsAndPhoneTileDpi() {
         assertTrue(HeliumCore.available)
-        assertEquals(7, com.amni.drive.shell.ShellAngel.VERSION)
+        assertEquals(8, com.amni.drive.shell.ShellAngel.VERSION)
+        assertEquals(11, HeliumCore.voiceIntentKind("Costco in Google Maps"))
+        assertEquals("Costco", HeliumCore.voiceIntentQuery("Costco in Google Maps"))
+        assertEquals(12, HeliumCore.voiceIntentKind("Navigate to 123 Oak St on Google Maps"))
+        assertEquals("123 Oak St", HeliumCore.voiceIntentQuery("Navigate to 123 Oak St on Google Maps"))
+        assertTrue(com.amni.drive.ui.DashChoices.isNavApp("com.google.android.apps.maps"))
+        assertTrue(com.amni.drive.ui.DashChoices.isNavApp("com.waze"))
         assertEquals(134, HeliumCore.phoneTileDpi(320, 700))
         assertEquals(120, HeliumCore.phoneTileDpi(200, 500))
         assertEquals(420, HeliumCore.phoneTileDpi(1080, 2000))
