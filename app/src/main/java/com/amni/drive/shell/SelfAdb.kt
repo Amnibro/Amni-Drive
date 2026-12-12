@@ -6,9 +6,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -85,21 +87,41 @@ object SelfAdb {
     fun paired(ctx: Context): Boolean = File(dir(ctx), "paired").exists()
     fun wssGranted(ctx: Context): Boolean = ContextCompat.checkSelfPermission(ctx, "android.permission.WRITE_SECURE_SETTINGS") == 0
     fun wirelessSettingOn(ctx: Context): Boolean = runCatching { Settings.Global.getInt(ctx.contentResolver, "adb_wifi_enabled") != 0 }.getOrDefault(false)
+    @Suppress("DEPRECATION")
+    private fun wifiNetworks(ctx: Context): List<Network> = runCatching {
+        val cm = ctx.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching emptyList()
+        cm.allNetworks.filter { n ->
+            val nc = cm.getNetworkCapabilities(n)
+            nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        }
+    }.getOrDefault(emptyList())
+    @Suppress("DEPRECATION")
     fun wifiConnected(ctx: Context): Boolean = runCatching {
-        val cm = ctx.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching false
-        cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val app = ctx.applicationContext
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val anyWifi = wifiNetworks(app).isNotEmpty()
+        val activeWifi = cm?.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val wm = app.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val mgrOn = wm != null && wm.isWifiEnabled && runCatching { wm.connectionInfo?.networkId != -1 }.getOrDefault(false)
+        HeliumCore.adbWifiAvailable(anyWifi, activeWifi, mgrOn)
     }.getOrDefault(false)
     private fun localIpsCsv(): String = runCatching {
         Collections.list(NetworkInterface.getNetworkInterfaces()).flatMap { Collections.list(it.inetAddresses) }.mapNotNull { it.hostAddress }.joinToString(",")
     }.getOrDefault("127.0.0.1,::1")
+    private fun connectHosts(host: String): List<String> =
+        listOf("127.0.0.1", "::1", host.substringBefore('%')).filter { it.isNotBlank() }.distinct()
     private fun portReachable(host: String, port: Int): Boolean {
         if (port <= 0) return false
-        val cleanHost = host.substringBefore('%')
-        for (h in listOf(cleanHost, "127.0.0.1", "::1").distinct()) {
+        for (h in connectHosts(host)) {
             if (runCatching { Socket().use { it.connect(InetSocketAddress(h, port), 550); true } }.getOrDefault(false)) return true
         }
         return false
     }
+    private fun sysPropPort(): Int = runCatching {
+        val v = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java).invoke(null, "service.adb.tls.port", "") as? String
+        val p = v?.trim()?.toIntOrNull() ?: -1
+        if (p in 1024..65535 && portReachable("127.0.0.1", p)) p else -1
+    }.getOrDefault(-1)
     private fun tryResolved(si: NsdServiceInfo, csv: String, onHit: (String, Int) -> Unit) {
         val p = si.port
         if (p <= 0) return
@@ -109,19 +131,27 @@ object SelfAdb {
             @Suppress("DEPRECATION")
             listOfNotNull(si.host?.hostAddress?.substringBefore('%'))
         }
+        val anyLocal = addrs.any { it.isNotEmpty() && HeliumCore.adbIsLocalIp(it, csv) }
+        if ((anyLocal || addrs.isEmpty()) && portReachable("127.0.0.1", p)) {
+            onHit("127.0.0.1", p)
+            return
+        }
         for (h in addrs) {
             if (h.isNotEmpty() && (HeliumCore.adbIsLocalIp(h, csv) || portReachable(h, p)) && portReachable(h, p)) {
-                onHit(h, p)
+                onHit(if (portReachable("127.0.0.1", p)) "127.0.0.1" else h, p)
                 return
             }
         }
     }
     @Suppress("DEPRECATION")
     private fun watchNsd(ctx: Context, type: String, onHit: (String, Int) -> Unit): () -> Unit {
-        val nsd = ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return {}
+        val app = ctx.applicationContext
+        val nsd = app.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return {}
+        val mlock = runCatching { (app.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.createMulticastLock("amni_selfadb_nsd")?.apply { setReferenceCounted(false); acquire() } }.getOrNull()
         val csv = localIpsCsv()
         val infoCbs = CopyOnWriteArrayList<Any>()
-        val disc = object : NsdManager.DiscoveryListener {
+        val discs = CopyOnWriteArrayList<NsdManager.DiscoveryListener>()
+        fun makeDisc() = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {}
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
             override fun onDiscoveryStopped(serviceType: String) {}
@@ -147,13 +177,23 @@ object SelfAdb {
                 }
             }
         }
-        runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, disc) }
+        val dDef = makeDisc()
+        if (runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, dDef); true }.getOrDefault(false)) discs.add(dDef)
+        if (Build.VERSION.SDK_INT >= 33) {
+            for (net in wifiNetworks(app)) {
+                val dn = makeDisc()
+                if (runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, net, nsdExec, dn); true }.getOrDefault(false)) discs.add(dn)
+            }
+        }
         return {
             if (Build.VERSION.SDK_INT >= 34) infoCbs.forEach { cb -> runCatching { nsd.unregisterServiceInfoCallback(cb as NsdManager.ServiceInfoCallback) } }
-            runCatching { nsd.stopServiceDiscovery(disc) }
+            discs.forEach { d -> runCatching { nsd.stopServiceDiscovery(d) } }
+            runCatching { if (mlock?.isHeld == true) mlock.release() }
         }
     }
     private fun discoverEndpoint(ctx: Context, waitMs: Long): Pair<String, Int>? {
+        val spProp = sysPropPort()
+        if (spProp > 0) return "127.0.0.1" to spProp
         val hit = AtomicReference<Pair<String, Int>?>(null)
         val latch = CountDownLatch(1)
         val s1 = watchNsd(ctx, TLS_CONN) { h, p -> if (hit.compareAndSet(null, h to p)) latch.countDown() }
@@ -164,12 +204,12 @@ object SelfAdb {
             s1()
             s2()
         }
-        hit.get()?.let { return it }
+        hit.get()?.let { ep -> return (if (portReachable("127.0.0.1", ep.second)) "127.0.0.1" else ep.first) to ep.second }
         val saved = runCatching { File(dir(ctx), "endpoint").readText().trim() }.getOrDefault("")
         val sh = saved.substringBefore(':', "127.0.0.1")
         val sp = saved.substringAfter(':', "-1").toIntOrNull() ?: -1
         val picked = HeliumCore.adbPickPort(-1, if (portReachable("127.0.0.1", 5555)) 5555 else -1, if (portReachable(sh, sp)) sp else -1)
-        return if (picked > 0) (if (picked == sp) sh else "127.0.0.1") to picked else null
+        return if (picked > 0) (if (portReachable("127.0.0.1", picked)) "127.0.0.1" else if (picked == sp) sh else "127.0.0.1") to picked else null
     }
     fun refresh(ctx: Context) {
         if (state.value == State.PAIRING || state.value == State.CONNECTING) return
@@ -195,7 +235,7 @@ object SelfAdb {
         val app = ctx.applicationContext
         state.value = State.PAIRING
         val onWifi = wifiConnected(app)
-        detail.value = if (onWifi) "Open Wireless debugging, tap Pair device with pairing code, then type the code in the Amni-Drive notification." else "Connect phone to Wi-Fi once, open Wireless debugging -> Pair device with pairing code, then enter the code in the Amni-Drive notification."
+        detail.value = if (onWifi) "Open Wireless debugging, tap Pair device with pairing code, then type the 6-digit code in the Amni-Drive notification (or CODE:PORT if VPN blocks discovery)." else "Connect phone to Wi-Fi once, open Wireless debugging -> Pair device with pairing code, then enter the code in the Amni-Drive notification."
         pairStop?.invoke()
         pairPort = -1
         pairStop = watchNsd(app, TLS_PAIR) { host, port ->
@@ -216,7 +256,7 @@ object SelfAdb {
         val immFlags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val pi = PendingIntent.getBroadcast(ctx, 1, Intent(ctx, CodeReceiver::class.java).setAction(ACTION_CODE), mutFlags)
         val openPi = PendingIntent.getActivity(ctx, 2, Intent(settingsIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), immFlags)
-        val ri = RemoteInput.Builder(KEY_CODE).setLabel("Pairing code").build()
+        val ri = RemoteInput.Builder(KEY_CODE).setLabel("Pairing code (or code:port)").build()
         val act = NotificationCompat.Action.Builder(android.R.drawable.ic_menu_edit, "Enter code", pi).addRemoteInput(ri).build()
         val openAct = NotificationCompat.Action.Builder(android.R.drawable.ic_menu_preferences, "Open Wireless Debugging", openPi).build()
         val n = NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setContentTitle("Pair Amni-Drive with Wireless debugging").setContentText("Tap to open Wireless debugging -> Pair device with pairing code, then enter the code here. One time only.").setContentIntent(openPi).setOngoing(true).setOnlyAlertOnce(true).addAction(openAct).addAction(act).build()
@@ -230,8 +270,10 @@ object SelfAdb {
         val app = ctx.applicationContext
         scope.launch {
             lock.withLock {
-                val clean = code.filter { it.isDigit() }
-                var port = pairPort
+                val manualPort = HeliumCore.adbExtractPort(code)
+                val tokens = Regex("\\d+").findAll(code).map { it.value }.toList()
+                val clean = tokens.firstOrNull { it.length == 6 } ?: tokens.firstOrNull { it != manualPort.toString() } ?: code.filter { it.isDigit() }
+                var port = if (manualPort > 0) manualPort else pairPort
                 var waited = 0
                 while (port <= 0 && waited < 24) {
                     delay(500L)
@@ -239,10 +281,9 @@ object SelfAdb {
                     port = pairPort
                 }
                 val host = pairHost ?: "127.0.0.1"
-                val ok = if (port > 0) (
-                    runCatching { manager(app).use { it.pair(host, port, clean) } }.getOrDefault(false) ||
-                    (host != "127.0.0.1" && runCatching { manager(app).use { it.pair("127.0.0.1", port, clean) } }.getOrDefault(false))
-                ) else false
+                val ok = if (port > 0) connectHosts(host).any { h ->
+                    runCatching { manager(app).use { it.pair(h, port, clean) } }.getOrDefault(false)
+                } else false
                 pairStop?.invoke()
                 pairStop = null
                 if (ok) {
@@ -251,7 +292,7 @@ object SelfAdb {
                     note(app, "Paired. Apps now open inside the car windows by themselves.")
                 } else {
                     state.value = State.FAILED
-                    detail.value = if (port <= 0) "Pairing service not found. Keep the Pair device dialog open and try again." else "That code didn't pair. Get a fresh code and try again."
+                    detail.value = if (port <= 0) "Pairing service not found. Keep the Pair device dialog open or enter CODE:PORT if VPN blocks local discovery." else "That code didn't pair. Get a fresh code and try again."
                     note(app, detail.value)
                 }
             }
@@ -261,6 +302,7 @@ object SelfAdb {
     fun startAngel(ctx: Context, onDone: ((Boolean) -> Unit)? = null) {
         val app = ctx.applicationContext
         if (!paired(app) && !portReachable("127.0.0.1", 5555)) {
+            if (wirelessSettingOn(app)) detail.value = "Wireless debugging is ON - pair Amni-Drive once in Settings > Apps using a 6-digit pairing code."
             onDone?.invoke(false)
             return
         }
@@ -271,7 +313,10 @@ object SelfAdb {
     }
     private suspend fun runAngel(app: Context): Boolean {
         val curVer = CarApps.angelVersion()
-        if (HeliumCore.angelVersionUsable(curVer, ShellAngel.MIN_COMPAT) && (curVer >= ShellAngel.VERSION || !wifiConnected(app))) {
+        val hasWifi = wifiConnected(app)
+        val wirelessOn = wirelessSettingOn(app)
+        val tcp5555 = portReachable("127.0.0.1", 5555)
+        if (!HeliumCore.adbShouldUpgradeAngel(curVer, ShellAngel.VERSION, ShellAngel.MIN_COMPAT, hasWifi, wirelessOn, tcp5555)) {
             CarApps.probe()
             CarMirror.setup(app)
             state.value = State.RUNNING
@@ -279,23 +324,39 @@ object SelfAdb {
         }
         state.value = State.CONNECTING
         val cr = app.contentResolver
-        if (wssGranted(app) && !wirelessSettingOn(app) && wifiConnected(app)) {
+        if (wssGranted(app) && !wirelessOn && hasWifi) {
             runCatching { Settings.Global.putInt(cr, "adb_wifi_enabled", 1) }.onFailure { Log.w(TAG, "adb_wifi on: ${it.message}") }
             delay(2500L)
         }
         val ep = discoverEndpoint(app, 7500L)
         val sent = runCatching {
-            manager(app).use { m ->
-                val connected = if (ep != null) {
-                    runCatching { m.connect(ep.first, ep.second) }.getOrDefault(false) ||
-                    (ep.first != "127.0.0.1" && runCatching { m.connect("127.0.0.1", ep.second) }.getOrDefault(false))
-                } else m.autoConnect(app, 5500L)
-                check(connected) { if (!wifiConnected(app)) "Connect phone to Wi-Fi once to start live car app windows (persists across drives)" else if (wirelessSettingOn(app)) "Wireless debugging is ON, waiting for local ADB port - toggle Wireless debugging off/on once if needed" else "Turn on Wireless debugging once to start car windows" }
-                if (ep != null) runCatching { File(dir(app), "endpoint").writeText("${ep.first}:${ep.second}") }
+            val hosts = if (ep != null) connectHosts(ep.first) else emptyList()
+            var activeMgr: Manager? = null
+            var usedHost = "127.0.0.1"
+            try {
+                if (ep != null) {
+                    for (h in hosts) {
+                        val cand = manager(app)
+                        val ok = runCatching { cand.connect(h, ep.second) }.getOrDefault(false)
+                        if (ok) {
+                            activeMgr = cand
+                            usedHost = h
+                            break
+                        }
+                        runCatching { cand.close() }
+                    }
+                } else {
+                    val cand = manager(app)
+                    if (runCatching { cand.autoConnect(app, 5500L) }.getOrDefault(false)) activeMgr = cand else runCatching { cand.close() }
+                }
+                val m = activeMgr ?: error(if (!wifiConnected(app)) "Connect phone to Wi-Fi once to start live car app windows (persists across drives)" else if (wirelessSettingOn(app)) "Wireless debugging is ON, waiting for local ADB port - toggle Wireless debugging off/on once if VPN blocked discovery" else "Turn on Wireless debugging once to start car windows")
+                if (ep != null) runCatching { File(dir(app), "endpoint").writeText("$usedHost:${ep.second}") }
                 if (curVer in 0 until ShellAngel.VERSION) shell(m, "kill \$(cat /data/local/tmp/amni_angel.pid 2>/dev/null) \$(ps -ef | awk '/ShellAngel/{print \$2}') 2>/dev/null; rm -f /data/local/tmp/amni_angel.pid; sleep 1")
                 shell(m, ShellAngel.SH)
                 if (!wssGranted(app)) runCatching { shell(m, "pm grant ${app.packageName} android.permission.WRITE_SECURE_SETTINGS") }.onFailure { Log.w(TAG, "grant: ${it.message}") }
                 true
+            } finally {
+                runCatching { activeMgr?.close() }
             }
         }.onFailure {
             Log.w(TAG, "angel start failed: ${it.message}")

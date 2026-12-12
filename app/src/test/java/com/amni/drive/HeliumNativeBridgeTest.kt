@@ -132,7 +132,7 @@ class HeliumNativeBridgeTest {
     }
     @Test fun nativeMediaPodEmbedFlagsAndPhoneTileDpi() {
         assertTrue(HeliumCore.available)
-        assertEquals(9, com.amni.drive.shell.ShellAngel.VERSION)
+        assertEquals(10, com.amni.drive.shell.ShellAngel.VERSION)
         assertEquals(7, com.amni.drive.shell.ShellAngel.MIN_COMPAT)
         assertEquals(11, com.amni.drive.shell.ShellAngel.DIAG)
         assertEquals(12, com.amni.drive.shell.ShellAngel.AUTH)

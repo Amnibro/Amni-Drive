@@ -86,7 +86,7 @@ object CarApps {
     }
     private fun openAuthTcp(connectMs: Int, readMs: Int): Conn? = runCatching {
         val s = tcp(connectMs)
-        s.soTimeout = 750
+        s.soTimeout = 2500
         val o = DataOutputStream(BufferedOutputStream(s.getOutputStream(), 8192))
         val i = DataInputStream(s.getInputStream())
         o.writeInt(ShellAngel.AUTH)
@@ -147,7 +147,7 @@ object CarApps {
     fun pingNow(): Boolean = HeliumCore.angelVersionUsable(angelVersion(), ShellAngel.MIN_COMPAT)
     fun angelVersion(): Int {
         val v = runCatching {
-            rpc(750) { o, i ->
+            rpc(1500) { o, i ->
                 o.writeInt(ShellAngel.HELLO)
                 o.flush()
                 runCatching { i.readInt() }.getOrDefault(0)

@@ -117,6 +117,9 @@ extern int32_t he_drive_virtual_display_flag_tier(int32_t sdk, int32_t tier);
 extern int32_t he_drive_angel_version_usable(int32_t version, int32_t min_compat);
 extern int32_t he_drive_embed_mask_for_slots(int32_t map_ready, int32_t media_ready);
 extern float he_drive_clamp_touch_coord(float pos, float origin, float span, int32_t target_px);
+extern int32_t he_drive_adb_wifi_available(int32_t has_wifi_any_net, int32_t active_wifi, int32_t wifi_mgr_on);
+extern int32_t he_drive_adb_should_upgrade_angel(int32_t cur_ver, int32_t target_ver, int32_t min_compat, int32_t has_wifi, int32_t wireless_on, int32_t tcp_5555);
+extern int32_t he_drive_adb_extract_port(uint64_t in_ptr, int32_t in_len);
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeGate(JNIEnv *env, jclass cls, jint ds, jint on, jint pass, jint cat) {
     (void)env; (void)cls;
     return he_drive_gate(ds, on, pass, cat);
@@ -871,4 +874,23 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeEmbedMaskForS
 JNIEXPORT jfloat JNICALL Java_com_amni_drive_helium_HeliumCore_nativeClampTouchCoord(JNIEnv *env, jclass cls, jfloat pos, jfloat origin, jfloat span, jint targetPx) {
     (void)env; (void)cls;
     return he_drive_clamp_touch_coord(pos, origin, span, targetPx);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAdbWifiAvailable(JNIEnv *env, jclass cls, jint hasWifiAnyNet, jint activeWifi, jint wifiMgrOn) {
+    (void)env; (void)cls;
+    return he_drive_adb_wifi_available(hasWifiAnyNet, activeWifi, wifiMgrOn);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAdbShouldUpgradeAngel(JNIEnv *env, jclass cls, jint curVer, jint targetVer, jint minCompat, jint hasWifi, jint wirelessOn, jint tcp5555) {
+    (void)env; (void)cls;
+    return he_drive_adb_should_upgrade_angel(curVer, targetVer, minCompat, hasWifi, wirelessOn, tcp5555);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAdbExtractPort(JNIEnv *env, jclass cls, jbyteArray raw) {
+    (void)cls;
+    if (!raw) return -1;
+    jsize n = (*env)->GetArrayLength(env, raw);
+    if (n <= 0) return -1;
+    jbyte *p = (*env)->GetByteArrayElements(env, raw, NULL);
+    if (!p) return -1;
+    int32_t r = he_drive_adb_extract_port((uint64_t)(uintptr_t)p, (int32_t)n);
+    (*env)->ReleaseByteArrayElements(env, raw, p, JNI_ABORT);
+    return r;
 }

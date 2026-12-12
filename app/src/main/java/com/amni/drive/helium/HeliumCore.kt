@@ -132,6 +132,9 @@ object HeliumCore {
     @JvmStatic private external fun nativeAngelVersionUsable(version: Int, minCompat: Int): Int
     @JvmStatic private external fun nativeEmbedMaskForSlots(mapReady: Int, mediaReady: Int): Int
     @JvmStatic private external fun nativeClampTouchCoord(pos: Float, origin: Float, span: Float, targetPx: Int): Float
+    @JvmStatic private external fun nativeAdbWifiAvailable(hasWifiAnyNet: Int, activeWifi: Int, wifiMgrOn: Int): Int
+    @JvmStatic private external fun nativeAdbShouldUpgradeAngel(curVer: Int, targetVer: Int, minCompat: Int, hasWifi: Int, wirelessOn: Int, tcp5555: Int): Int
+    @JvmStatic private external fun nativeAdbExtractPort(raw: ByteArray): Int
     fun <T> withUiSlot(uiSlot: Int, block: () -> T): T = synchronized(renderLock) {
         if (available) runCatching { nativeUiSelect(uiSlot) }
         block()
@@ -458,7 +461,13 @@ object HeliumCore {
     fun disconnectPauseBt(kind: Int, majorClass: Int, btAudioActive: Boolean, usbAudioStreaming: Boolean): Boolean =
         if (!available) (if (kind == 1) true else if (kind == 3) majorClass == 1024 else if (kind == 2 || kind == 4) (!btAudioActive || usbAudioStreaming) else false) else runCatching { nativeDisconnectPauseBt(kind, majorClass, if (btAudioActive) 1 else 0, if (usbAudioStreaming) 1 else 0) != 0 }.getOrDefault(false)
     fun virtualDisplayFlagTier(sdk: Int, tier: Int): Int =
-        if (!available) (when (tier) { 0 -> if (sdk >= 34) 29163 else if (sdk >= 33) 12779 else 459; 1 -> if (sdk >= 33) 11755 else 459; 2 -> 8651; 3 -> 331; 4 -> 11; else -> -1 }) else runCatching { nativeVirtualDisplayFlagTier(sdk, tier) }.getOrDefault(-1)
+        if (!available) (when (tier) { 0 -> if (sdk >= 37) 196035 else if (sdk >= 34) 64971 else if (sdk >= 33) 15819 else 459; 1 -> if (sdk >= 34) 64971 else if (sdk >= 33) 11723 else 459; 2 -> if (sdk >= 33) 11723 else 8651; 3 -> 8651; 4 -> 331; 5 -> 11; else -> -1 }) else runCatching { nativeVirtualDisplayFlagTier(sdk, tier) }.getOrDefault(-1)
+    fun adbWifiAvailable(hasWifiAnyNet: Boolean, activeWifi: Boolean, wifiMgrOn: Boolean): Boolean =
+        if (!available) (hasWifiAnyNet || activeWifi || wifiMgrOn) else runCatching { nativeAdbWifiAvailable(if (hasWifiAnyNet) 1 else 0, if (activeWifi) 1 else 0, if (wifiMgrOn) 1 else 0) != 0 }.getOrDefault(hasWifiAnyNet || activeWifi || wifiMgrOn)
+    fun adbShouldUpgradeAngel(curVer: Int, targetVer: Int, minCompat: Int, hasWifi: Boolean, wirelessOn: Boolean, tcp5555: Boolean): Boolean =
+        if (!available) (curVer < minCompat || minCompat <= 0 || (curVer < targetVer && (hasWifi || wirelessOn || tcp5555))) else runCatching { nativeAdbShouldUpgradeAngel(curVer, targetVer, minCompat, if (hasWifi) 1 else 0, if (wirelessOn) 1 else 0, if (tcp5555) 1 else 0) != 0 }.getOrDefault(curVer < minCompat)
+    fun adbExtractPort(raw: String): Int =
+        if (!available) -1 else runCatching { nativeAdbExtractPort(raw.toByteArray(Charsets.UTF_8)) }.getOrDefault(-1)
     fun angelVersionUsable(version: Int, minCompat: Int): Boolean =
         if (!available) (version >= minCompat && minCompat > 0) else runCatching { nativeAngelVersionUsable(version, minCompat) != 0 }.getOrDefault(version >= minCompat && minCompat > 0)
     fun embedMaskForSlots(mapReady: Boolean, mediaReady: Boolean): Int =

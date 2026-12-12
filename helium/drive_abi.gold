@@ -177,4 +177,14 @@ export fn he_drive_embed_mask_for_slots(map_ready i32, media_ready i32) i32 {
 export fn he_drive_clamp_touch_coord(pos f32, origin f32, span f32, target_px i32) f32 {
 	clamp_touch_coord(pos, origin, span, target_px)
 }
+export fn he_drive_adb_wifi_available(has_wifi_any_net i32, active_wifi i32, wifi_mgr_on i32) i32 {
+	adb_wifi_available(has_wifi_any_net, active_wifi, wifi_mgr_on)
+}
+export fn he_drive_adb_should_upgrade_angel(cur_ver i32, target_ver i32, min_compat i32, has_wifi i32, wireless_on i32, tcp_5555 i32) i32 {
+	adb_should_upgrade_angel(cur_ver, target_ver, min_compat, has_wifi, wireless_on, tcp_5555)
+}
+export fn he_drive_adb_extract_port(in_ptr uint, in_len i32) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	adb_extract_port(raw[..])
+}
 ```

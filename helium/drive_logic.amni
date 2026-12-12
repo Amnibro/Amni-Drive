@@ -386,14 +386,27 @@ fn main() {
 	chk(disconnect_pause_bt(2, -1, 1, 0) == 0);
 	chk(disconnect_pause_bt(2, -1, 0, 0) == 1);
 	chk(disconnect_pause_bt(3, 1024, 0, 0) == 1);
-	chk(virtual_display_flag_tier(36, 0) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384));
-	chk(virtual_display_flag_tier(36, 1) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 8192));
-	chk(virtual_display_flag_tier(36, 2) == (1 | 2 | 8 | 64 | 128 | 256 | 8192));
-	chk(virtual_display_flag_tier(36, 3) == (1 | 2 | 8 | 64 | 256));
-	chk(virtual_display_flag_tier(36, 4) == (1 | 2 | 8));
-	chk(virtual_display_flag_tier(36, 5) == -1);
+	chk(virtual_display_flag_tier(37, 0) == (1 | 2 | 64 | 128 | 256 | 131072 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768));
+	chk(virtual_display_flag_tier(36, 0) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768));
+	chk(virtual_display_flag_tier(37, 1) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768));
+	chk(virtual_display_flag_tier(37, 2) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 8192));
+	chk(virtual_display_flag_tier(37, 3) == (1 | 2 | 8 | 64 | 128 | 256 | 8192));
+	chk(virtual_display_flag_tier(37, 4) == (1 | 2 | 8 | 64 | 256));
+	chk(virtual_display_flag_tier(37, 5) == (1 | 2 | 8));
+	chk(virtual_display_flag_tier(37, 7) == -1);
+	chk(adb_wifi_available(1, 0, 0) == 1);
+	chk(adb_wifi_available(0, 0, 1) == 1);
+	chk(adb_wifi_available(0, 0, 0) == 0);
+	chk(adb_should_upgrade_angel(-1, 10, 7, 0, 0, 0) == 1);
+	chk(adb_should_upgrade_angel(9, 10, 7, 0, 1, 0) == 1);
+	chk(adb_should_upgrade_angel(9, 10, 7, 0, 0, 0) == 0);
+	chk(adb_should_upgrade_angel(10, 10, 7, 1, 1, 1) == 0);
+	chk(adb_extract_port("482913") == -1);
+	chk(adb_extract_port("482913:41237") == 41237);
+	chk(adb_extract_port("45155 482913") == 45155);
+	chk(adb_extract_port("5555") == 5555);
 	chk(angel_version_usable(7, 7) == 1);
-	chk(angel_version_usable(9, 7) == 1);
+	chk(angel_version_usable(10, 7) == 1);
 	chk(angel_version_usable(5, 7) == 0);
 	chk(embed_mask_for_slots(0, 0) == 0);
 	chk(embed_mask_for_slots(1, 0) == 1);
@@ -561,14 +574,39 @@ fn disconnect_pause_bt(kind i32, major_class i32, bt_audio_active i32, usb_audio
 fn virtual_display_flag_tier(sdk i32, tier i32) i32 {
 	let pub_base i32 = 1 | 2 | 8 | 64 | 128 | 256;
 	let api33_ext i32 = 1024 | 2048 | 4096 | 8192;
+	let api34_ext i32 = 16384 | 32768;
+	let api37_base i32 = 1 | 2 | 64 | 128 | 256 | 131072;
 	match tier {
-		0 => if sdk >= 34 { pub_base | api33_ext | 16384 } else if sdk >= 33 { pub_base | api33_ext } else { pub_base },
-		1 => if sdk >= 33 { pub_base | 1024 | 2048 | 8192 } else { pub_base },
-		2 => pub_base | 8192,
-		3 => 1 | 2 | 8 | 64 | 256,
-		4 => 1 | 2 | 8,
+		0 => if sdk >= 37 { api37_base | api33_ext | api34_ext } else if sdk >= 34 { pub_base | api33_ext | api34_ext } else if sdk >= 33 { pub_base | api33_ext } else { pub_base },
+		1 => if sdk >= 34 { pub_base | api33_ext | api34_ext } else if sdk >= 33 { pub_base | 1024 | 2048 | 8192 } else { pub_base },
+		2 => if sdk >= 33 { pub_base | 1024 | 2048 | 8192 } else { pub_base | 8192 },
+		3 => pub_base | 8192,
+		4 => 1 | 2 | 8 | 64 | 256,
+		5 => 1 | 2 | 8,
 		_ => -1,
 	}
+}
+fn adb_wifi_available(has_wifi_any_net i32, active_wifi i32, wifi_mgr_on i32) i32 {
+	if has_wifi_any_net != 0 || active_wifi != 0 || wifi_mgr_on != 0 { 1 } else { 0 }
+}
+fn adb_should_upgrade_angel(cur_ver i32, target_ver i32, min_compat i32, has_wifi i32, wireless_on i32, tcp_5555 i32) i32 {
+	if cur_ver < min_compat || min_compat <= 0 { 1 } else if cur_ver >= target_ver { 0 } else if has_wifi != 0 || wireless_on != 0 || tcp_5555 != 0 { 1 } else { 0 }
+}
+fn adb_extract_port(raw const byte[:]) i32 {
+	var cur i32 = 0;
+	var digits = 0;
+	for i in raw.len + 1 {
+		let is_dig = i < raw.len && raw[i] >= '0' && raw[i] <= '9';
+		if is_dig {
+			if digits < 7 { cur = cur * 10 + ((raw[i] - '0') as i32); }
+			digits += 1;
+		} else {
+			if (digits == 4 || digits == 5) && cur >= 1024 && cur <= 65535 { return cur; }
+			cur = 0;
+			digits = 0;
+		}
+	}
+	-1
 }
 fn angel_version_usable(version i32, min_compat i32) i32 {
 	if version >= min_compat && min_compat > 0 { 1 } else { 0 }

@@ -69,25 +69,42 @@ internal object AngelDisplays {
     private const val FLAG_ALWAYS_UNLOCKED = 4096
     private const val FLAG_TOUCH_FEEDBACK_DISABLED = 8192
     private const val FLAG_OWN_FOCUS = 16384
+    private const val FLAG_DEVICE_DISPLAY_GROUP = 32768
+    private const val FLAG_ALLOWS_CONTENT_MODE_SWITCH = 131072
     private val displays = HashMap<String, VirtualDisplay>()
-    private val context: Context by lazy {
+    val context: Context by lazy {
         if (Looper.getMainLooper() == null) runCatching { Looper.prepareMainLooper() }
         val cls = Class.forName("android.app.ActivityThread")
         val at = runCatching { cls.getMethod("systemMain").invoke(null) }.getOrNull() ?: run {
             val inst = cls.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
             cls.getDeclaredField("sCurrentActivityThread").apply { isAccessible = true }.set(null, inst)
             runCatching { cls.getDeclaredField("mSystemThread").apply { isAccessible = true }.setBoolean(inst, true) }
-            runCatching {
-                val cc = Class.forName("android.app.ConfigurationController").getDeclaredConstructor(Class.forName("android.app.ActivityThreadInternal")).apply { isAccessible = true }.newInstance(inst)
-                cls.getDeclaredField("mConfigurationController").apply { isAccessible = true }.set(inst, cc)
-            }
             inst
+        }
+        runCatching {
+            val ccField = cls.getDeclaredField("mConfigurationController").apply { isAccessible = true }
+            if (ccField.get(at) == null) {
+                val cc = Class.forName("android.app.ConfigurationController").getDeclaredConstructor(Class.forName("android.app.ActivityThreadInternal")).apply { isAccessible = true }.newInstance(at)
+                ccField.set(at, cc)
+            }
+        }
+        runCatching {
+            val baField = cls.getDeclaredField("mBoundApplication").apply { isAccessible = true }
+            if (baField.get(at) == null) {
+                val bindCls = Class.forName("android.app.ActivityThread\$AppBindData")
+                val bind = bindCls.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+                val ai = android.content.pm.ApplicationInfo().apply { packageName = SHELL }
+                bindCls.getDeclaredField("appInfo").apply { isAccessible = true }.set(bind, ai)
+                baField.set(at, bind)
+            }
         }
         val sys = cls.getDeclaredMethod("getSystemContext").invoke(at) as Context
         object : ContextWrapper(sys) {
             override fun getPackageName() = SHELL
             override fun getOpPackageName() = SHELL
             override fun getAttributionSource() = AttributionSource.Builder(Process.myUid()).setPackageName(SHELL).build()
+            override fun getDeviceId(): Int = 0
+            override fun createPackageContext(packageName: String?, flags: Int): Context = this
             override fun getApplicationContext(): Context = this
         }
     }
@@ -121,12 +138,15 @@ internal object AngelDisplays {
     private fun flagTier(tier: Int): Int {
         val pubBase = FLAG_PUBLIC or FLAG_PRESENTATION or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH or FLAG_ROTATES_WITH_CONTENT or FLAG_DESTROY_CONTENT_ON_REMOVAL
         val api33Ext = FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED or FLAG_TOUCH_FEEDBACK_DISABLED
+        val api34Ext = FLAG_OWN_FOCUS or FLAG_DEVICE_DISPLAY_GROUP
+        val api37Base = FLAG_PUBLIC or FLAG_PRESENTATION or FLAG_SUPPORTS_TOUCH or FLAG_ROTATES_WITH_CONTENT or FLAG_DESTROY_CONTENT_ON_REMOVAL or FLAG_ALLOWS_CONTENT_MODE_SWITCH
         return when (tier) {
-            0 -> if (Build.VERSION.SDK_INT >= 34) (pubBase or api33Ext or FLAG_OWN_FOCUS) else if (Build.VERSION.SDK_INT >= 33) (pubBase or api33Ext) else pubBase
-            1 -> if (Build.VERSION.SDK_INT >= 33) (pubBase or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or FLAG_TOUCH_FEEDBACK_DISABLED) else pubBase
-            2 -> pubBase or FLAG_TOUCH_FEEDBACK_DISABLED
-            3 -> FLAG_PUBLIC or FLAG_PRESENTATION or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH or FLAG_DESTROY_CONTENT_ON_REMOVAL
-            4 -> FLAG_PUBLIC or FLAG_PRESENTATION or FLAG_OWN_CONTENT_ONLY
+            0 -> if (Build.VERSION.SDK_INT >= 37) (api37Base or api33Ext or api34Ext) else if (Build.VERSION.SDK_INT >= 34) (pubBase or api33Ext or api34Ext) else if (Build.VERSION.SDK_INT >= 33) (pubBase or api33Ext) else pubBase
+            1 -> if (Build.VERSION.SDK_INT >= 34) (pubBase or api33Ext or api34Ext) else if (Build.VERSION.SDK_INT >= 33) (pubBase or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or FLAG_TOUCH_FEEDBACK_DISABLED) else pubBase
+            2 -> if (Build.VERSION.SDK_INT >= 33) (pubBase or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or FLAG_TOUCH_FEEDBACK_DISABLED) else (pubBase or FLAG_TOUCH_FEEDBACK_DISABLED)
+            3 -> pubBase or FLAG_TOUCH_FEEDBACK_DISABLED
+            4 -> FLAG_PUBLIC or FLAG_PRESENTATION or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH or FLAG_DESTROY_CONTENT_ON_REMOVAL
+            5 -> FLAG_PUBLIC or FLAG_PRESENTATION or FLAG_OWN_CONTENT_ONLY
             else -> -1
         }
     }
@@ -140,9 +160,11 @@ internal object AngelDisplays {
         val surf = fetchSurface(name) ?: run { AngelLog.err("no surface for $name"); return@runCatching -1 }
         if (existing != null) {
             val reused = runCatching {
-                existing.resize(w, h, dpi)
-                existing.surface = surf
-                existing.display.displayId
+                if (existing.display?.isValid != true) -1 else {
+                    existing.resize(w, h, dpi)
+                    existing.surface = surf
+                    existing.display.displayId
+                }
             }.getOrDefault(-1)
             if (reused >= 0) return@runCatching reused
             runCatching { existing.release() }
@@ -151,7 +173,7 @@ internal object AngelDisplays {
         val dm = DisplayManager::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(context)
         var lastEx: Throwable? = null
         var tier = 0
-        while (tier <= 4) {
+        while (tier <= 5) {
             val flags = flagTier(tier)
             if (flags < 0) break
             val vd = runCatching { dm.createVirtualDisplay("AmniDriveTile-$name", w, h, dpi, surf, flags) }.onFailure { lastEx = it; AngelLog.log("display $name tier $tier flags=$flags failed: ${AngelLog.root(it)}") }.getOrNull()
@@ -174,7 +196,7 @@ object ShellAngel {
     const val PORT = 37717
     val LOOPBACKS = arrayOf("127.0.0.1", "::1")
     const val PKG = "com.amni.drive"
-    const val VERSION = 9
+    const val VERSION = 10
     const val MIN_COMPAT = 7
     const val START = 1
     const val TOUCH = 2
@@ -195,8 +217,13 @@ object ShellAngel {
             val c = Class.forName("android.hardware.input.InputManagerGlobal")
             c.getMethod("getInstance").invoke(null)!! to c.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
         }.getOrElse {
-            val c = Class.forName("android.hardware.input.InputManager")
-            c.getMethod("getInstance").invoke(null)!! to c.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+            runCatching {
+                val c = Class.forName("android.hardware.input.InputManager")
+                c.getMethod("getInstance").invoke(null)!! to c.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+            }.getOrElse {
+                val im = AngelDisplays.context.getSystemService(Context.INPUT_SERVICE)!!
+                im to im.javaClass.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+            }
         }
     }
     private val setDisplay: Method by lazy { InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType) }

@@ -20,7 +20,7 @@ object CarEngine {
         NO_HELPER("SET UP ONCE", "Optional one-time Wireless debugging setup to mirror full app windows. Native music apps and video already play without this."),
         HELPER_OFF("OPEN SHIZUKU", "Shizuku is installed but stopped. Start it once, then come back."),
         NEEDS_OK("ALLOW IN SHIZUKU", "Tap Allow so apps can open inside the car windows."),
-        WIRELESS_ON("CONNECT NOW", "Wireless debugging is ON — tap to connect car windows, or pair once if not yet paired."),
+        WIRELESS_ON("PAIR ONCE", "Wireless debugging is ON — tap to pair Amni-Drive once with a 6-digit pairing code (works over VPN)."),
         READY("CONNECT NOW", "Wireless debugging is paired — tap to start car windows."),
         STARTING("STARTING", "Getting the car windows ready.")
     }

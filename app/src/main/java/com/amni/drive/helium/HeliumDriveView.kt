@@ -289,7 +289,7 @@ class HeliumDriveView(
     private fun triggerLiveAppConnect() {
         val step = CarEngine.refresh(context)
         val msg = when (step) {
-            CarEngine.Step.PAIR, CarEngine.Step.NO_HELPER -> "CHECK PHONE: Open Wireless debugging -> Pair device with pairing code"
+            CarEngine.Step.PAIR, CarEngine.Step.NO_HELPER, CarEngine.Step.WIRELESS_ON -> "CHECK PHONE: Open Wireless debugging -> Pair device with pairing code"
             CarEngine.Step.NEEDS_OK, CarEngine.Step.HELPER_OFF -> "CHECK PHONE: Tap Allow in Shizuku"
             else -> "Connecting live native app window..."
         }
