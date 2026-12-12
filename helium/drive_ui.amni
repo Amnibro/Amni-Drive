@@ -796,7 +796,7 @@ fn draw_apps_screen(c Canvas&, pal Palette) {
 	if UI.apps_tab == 0 || UI.apps_tab == 2 {
 		if cur_y > list_top - 32.0 * s && cur_y < list_bot {
 			fill_round_rect(c, margin, cur_y + 4.0 * s, 3.5 * s, 14.0 * s, 2.0 * s, pal.acc, 0, 0.0);
-			draw_ui_label(c, "VIDEO & WEB", margin + 10.0 * s, cur_y + 11.0 * s, 12.5 * s, sw - margin * 2.0, pal.acc, false);
+			draw_ui_label(c, "STREAM & WEB", margin + 10.0 * s, cur_y + 11.0 * s, 12.5 * s, sw - margin * 2.0, pal.acc, false);
 		}
 		cur_y += 27.0 * s;
 		let cat = stream_catalog();
@@ -825,7 +825,7 @@ fn draw_apps_screen(c Canvas&, pal Palette) {
 	let seg_w f32 = (track_w - 8.0 * s - seg_gap * 2.0) / 3.0;
 	draw_pill_btn(c, margin + 4.0 * s, track_y + 3.0 * s, seg_w, 32.0 * s, "ALL APPS", UI.apps_tab == 0, pal, 49, 0);
 	draw_pill_btn(c, margin + 4.0 * s + seg_w + seg_gap, track_y + 3.0 * s, seg_w, 32.0 * s, "MUSIC & NAV", UI.apps_tab == 1, pal, 49, 1);
-	draw_pill_btn(c, margin + 4.0 * s + (seg_w + seg_gap) * 2.0, track_y + 3.0 * s, seg_w, 32.0 * s, "VIDEO & WEB", UI.apps_tab == 2, pal, 49, 2);
+	draw_pill_btn(c, margin + 4.0 * s + (seg_w + seg_gap) * 2.0, track_y + 3.0 * s, seg_w, 32.0 * s, "STREAM & WEB", UI.apps_tab == 2, pal, 49, 2);
 	if has_pg {
 		draw_pill_btn(c, sw - margin - 85.0 * s, track_y, 40.0 * s, 38.0 * s, "^", false, pal, 50, -1);
 		draw_pill_btn(c, sw - margin - 40.0 * s, track_y, 40.0 * s, 38.0 * s, "v", false, pal, 50, 1);
@@ -866,7 +866,7 @@ fn draw_tile_screen(c Canvas&, pal Palette) {
 		draw_pill_btn(c, sw - margin - 10.0 * s - act_w, act_y, act_w, act_h, "OPEN APP", false, pal, 37, 0);
 		draw_icon_pill(c, sw - margin - 18.0 * s - act_w * 2.0, act_y, act_w, act_h, 4, "VOICE", false, pal, 22, 0);
 		let text_w f32 = max(dw - act_w * 2.0 - 38.0 * s, 50.0 * s);
-		let trk const byte[:] = if UI.media_title.len > 0 { UI.media_title[..] } else { "Native music ready" };
+		let trk const byte[:] = if UI.media_title.len > 0 { UI.media_title[..] } else { "Native playback ready" };
 		draw_ui_label(c, trk, margin + 14.0 * s, deck_top + 20.0 * s, 17.5 * s, text_w, pal.ink, false);
 		var sub byte[>..] = [];
 		sub.append(UI.media_artist[..]);

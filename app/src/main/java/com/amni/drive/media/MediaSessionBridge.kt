@@ -34,6 +34,7 @@ import com.amni.drive.helium.HeliumCore
 import com.amni.drive.helium.HeliumSettings
 import com.amni.drive.launcher.CarApps
 import com.amni.drive.ui.DashChoices
+import com.amni.drive.ui.WebAppEntry
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -285,20 +286,31 @@ object MediaBrowserHub {
     }
     private fun emitBrowseRows(app: Context, slot: Int, st: BrowseSlotState) {
         val label = HeliumSettings.clean(appLabelFor(app, st.pkg))
+        val isDrmStream = HeliumCore.isDrmStreamingPkg(st.pkg) == true
         val sb = StringBuilder()
         val acts = ArrayList<(Int) -> Unit>()
-        val installed = discoverInstalledAudioPackages(app).toList().take(8)
+        val installed = if (isDrmStream) {
+            (WebAppEntry.CATALOG.mapNotNull { it.findInstalledPackage(app) } + st.pkg).distinct().take(8)
+        } else {
+            discoverInstalledAudioPackages(app).toList().take(8)
+        }
         if (installed.size >= 2) {
             val labels = installed.map { HeliumSettings.clean(appLabelFor(app, it)).replace('|', '/').take(18) }
             val sel = installed.indexOf(st.pkg).coerceAtLeast(0)
-            sb.append("C\tNative music app\t").append(labels.joinToString("|")).append('\t').append(sel).append('\n')
+            val rowTitle = if (isDrmStream) "Native streaming app" else "Native music app"
+            sb.append("C\t").append(rowTitle).append('\t').append(labels.joinToString("|")).append('\t').append(sel).append('\n')
             acts += { k ->
                 val nextPkg = installed.getOrNull(k)
                 if (nextPkg != null && nextPkg != st.pkg) {
+                    if (isDrmStream) openNativeApp(app, nextPkg)
                     val cb = st.onRows
                     if (cb != null) openBrowseSession(app, nextPkg, slot, cb)
                 }
             }
+        }
+        if (isDrmStream) {
+            sb.append("N\t").append(label).append(" is running natively with car speaker audio. Android DRM blocks screen-sharing on streaming video, so playback runs directly in the native app with live dash controls.\n")
+            acts += {}
         }
         if (st.folderStack.size > 1) {
             val curFolder = HeliumSettings.clean(st.folderStack.last().second)
@@ -347,13 +359,15 @@ object MediaBrowserHub {
         }
         sb.append("H\tNATIVE ").append(label.uppercase()).append(" ACTIONS\n")
         acts += {}
-        sb.append("B\tPlay any song, artist, or playlist by voice\tSay \"Play <name>\" to search and play natively in ").append(label).append(".\tVOICE\n")
-        acts += { browseActionHook?.invoke(slot, 1, st.pkg) }
         sb.append("B\tOpen ").append(label).append(" native app\tLaunches the installed ").append(label).append(" Android app directly.\tOPEN APP\n")
         acts += { openNativeApp(app, st.pkg) }
-        if (!CarApps.ready.value) {
-            sb.append("B\tMirror full ").append(label).append(" UI in car window\tOptional one-time Wireless Debugging setup for full interactive app window.\tSET UP\n")
-            acts += { browseActionHook?.invoke(slot, 2, st.pkg) }
+        if (!isDrmStream) {
+            sb.append("B\tPlay any song, artist, or playlist by voice\tSay \"Play <name>\" to search and play natively in ").append(label).append(".\tVOICE\n")
+            acts += { browseActionHook?.invoke(slot, 1, st.pkg) }
+            if (!CarApps.ready.value) {
+                sb.append("B\tOpen full ").append(label).append(" UI in car window\tOptional one-time Wireless Debugging setup for full interactive app window.\tSET UP\n")
+                acts += { browseActionHook?.invoke(slot, 2, st.pkg) }
+            }
         }
         st.rowActions = acts
         st.onRows?.invoke(label, sb.toString())

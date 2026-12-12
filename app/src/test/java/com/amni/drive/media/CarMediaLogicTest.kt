@@ -59,8 +59,10 @@ class CarMediaLogicTest {
         assertEquals(1, HeliumCore.tileOpenDecide(isMap = false, isDrm = true, hasWeb = true, isAudio = true, engineReady = true, carMode = true))
         assertEquals(4, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = true, isAudio = true, engineReady = false, carMode = false))
         assertEquals(4, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = false, isAudio = true, engineReady = true, carMode = false))
-        assertEquals(3, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = false, isAudio = true, engineReady = false, carMode = true))
-        assertEquals(2, HeliumCore.tileOpenDecide(isMap = false, isDrm = true, hasWeb = true, isAudio = false, engineReady = true, carMode = true))
+        assertEquals(3, HeliumCore.tileOpenDecide(isMap = false, isDrm = true, hasWeb = false, isAudio = false, engineReady = true, carMode = true))
+        assertEquals(4, HeliumCore.tileOpenDecide(isMap = false, isDrm = true, hasWeb = false, isAudio = false, engineReady = true, carMode = false))
+        assertEquals(1, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = false, isAudio = false, engineReady = true, carMode = true))
+        assertEquals(2, HeliumCore.tileOpenDecide(isMap = false, isDrm = false, hasWeb = true, isAudio = false, engineReady = false, carMode = true))
     }
     @Test fun tappingMediaPodArtworkOpensMusicPickerWhilePlayPillStillToggles() {
         val slot = 7

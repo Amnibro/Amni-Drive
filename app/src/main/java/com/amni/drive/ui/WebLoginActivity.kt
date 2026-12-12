@@ -35,7 +35,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-data class WebAppEntry(val id: String, val label: String, val emoji: String, val url: String, val pkgHint: String = "", val desktop: Boolean = false, val drmStrict: Boolean = false) {
+data class WebAppEntry(val id: String, val label: String, val emoji: String, val url: String, val pkgHint: String = "", val desktop: Boolean = false, val drmStrict: Boolean = false, val nativePkgs: List<String> = emptyList()) {
+    fun isStreamingApp(): Boolean = nativePkgs.isNotEmpty()
+    fun findInstalledPackage(ctx: Context): String? = nativePkgs.firstOrNull { runCatching { ctx.packageManager.getLaunchIntentForPackage(it) != null }.getOrDefault(false) }
     fun buildSearchUrl(query: String): String {
         val enc = URLEncoder.encode(query.trim(), "UTF-8")
         return when (id) {
@@ -53,26 +55,29 @@ data class WebAppEntry(val id: String, val label: String, val emoji: String, val
     }
     companion object {
         val CATALOG = listOf(
-            WebAppEntry("youtube", "YouTube", "YT", "https://m.youtube.com", "youtube"),
-            WebAppEntry("netflix", "Netflix", "NF", "https://www.netflix.com/browse", "netflix", desktop = true, drmStrict = true),
-            WebAppEntry("disney", "Disney+", "D+", "https://www.disneyplus.com", "disney", desktop = true, drmStrict = true),
-            WebAppEntry("prime", "Prime Video", "PV", "https://www.amazon.com/gp/video/storefront", "primevideo", desktop = true, drmStrict = true),
-            WebAppEntry("max", "Max", "MX", "https://play.max.com", "wbd.stream", desktop = true, drmStrict = true),
-            WebAppEntry("hulu", "Hulu", "HL", "https://www.hulu.com", "hulu", desktop = true, drmStrict = true),
-            WebAppEntry("twitch", "Twitch", "TW", "https://m.twitch.tv", "twitch"),
-            WebAppEntry("plex", "Plex", "PX", "https://app.plex.tv/desktop", "plex", desktop = true),
-            WebAppEntry("tubi", "Tubi", "TB", "https://tubitv.com", "tubi"),
-            WebAppEntry("pluto", "Pluto TV", "PL", "https://pluto.tv", "pluto"),
+            WebAppEntry("youtube", "YouTube", "YT", "https://m.youtube.com", "youtube", nativePkgs = listOf("com.google.android.youtube")),
+            WebAppEntry("netflix", "Netflix", "NF", "https://www.netflix.com/browse", "netflix", desktop = true, drmStrict = true, nativePkgs = listOf("com.netflix.mediaclient")),
+            WebAppEntry("disney", "Disney+", "D+", "https://www.disneyplus.com", "disney", desktop = true, drmStrict = true, nativePkgs = listOf("com.disney.disneyplus")),
+            WebAppEntry("prime", "Prime Video", "PV", "https://www.amazon.com/gp/video/storefront", "primevideo", desktop = true, drmStrict = true, nativePkgs = listOf("com.amazon.avod.thirdpartyclient")),
+            WebAppEntry("max", "Max", "MX", "https://play.max.com", "wbd.stream", desktop = true, drmStrict = true, nativePkgs = listOf("com.wbd.stream", "com.hbo.hbonow")),
+            WebAppEntry("hulu", "Hulu", "HL", "https://www.hulu.com", "hulu", desktop = true, drmStrict = true, nativePkgs = listOf("com.hulu.plus", "com.hulu.livingroomplus")),
+            WebAppEntry("twitch", "Twitch", "TW", "https://m.twitch.tv", "twitch", nativePkgs = listOf("tv.twitch.android.app")),
+            WebAppEntry("plex", "Plex", "PX", "https://app.plex.tv/desktop", "plex", desktop = true, nativePkgs = listOf("com.plexapp.android")),
+            WebAppEntry("tubi", "Tubi", "TB", "https://tubitv.com", "tubi", nativePkgs = listOf("com.tubitv")),
+            WebAppEntry("pluto", "Pluto TV", "PL", "https://pluto.tv", "pluto", nativePkgs = listOf("tv.pluto.android")),
             WebAppEntry("amni-weather", "Amni-Weather", "WX", "https://amni-scient.com/weather/", "weather"),
             WebAppEntry("amni-chat", "Amni-Chat Web", "CH", "https://chat.amni-scient.com", "amniscient.chat"),
             WebAppEntry("google", "Web Search", "WW", "https://www.google.com", "")
         )
         fun matchPackage(pkg: String): WebAppEntry? {
             val id = HeliumCore.webAppIdForPkg(pkg)
-            if (id != null) return CATALOG.getOrNull(id)
+            if (HeliumCore.available) return if (id != null && id >= 0) CATALOG.getOrNull(id) else null
             val low = pkg.lowercase()
-            if (low.contains("music") || low.contains("spotify") || low.contains("soundcloud") || low.contains("pandora") || low.contains("audible") || low.contains("podcast") || low.contains("tidal") || low.contains("deezer") || low.contains("radio") || low.contains("amazon.mp3")) return null
-            return CATALOG.firstOrNull { it.pkgHint.isNotBlank() && low.contains(it.pkgHint) }
+            return when {
+                low.contains("weather") -> CATALOG.firstOrNull { it.id == "amni-weather" }
+                low.contains("amniscient.chat") -> CATALOG.firstOrNull { it.id == "amni-chat" }
+                else -> null
+            }
         }
     }
 }

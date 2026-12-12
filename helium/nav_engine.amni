@@ -128,24 +128,14 @@ fn is_audio_pkg(pkg const byte[:]) i32 {
 }
 fn is_drm_streaming_pkg(pkg const byte[:]) i32 {
 	if is_audio_pkg(pkg) != 0 { return 0; }
-	let toks = ["netflix", "disney", "hulu", "wbd.stream", "hbo", "primevideo", "amazon.avod", "peacock", "paramount", "cbs.ott", "apple.atve", "crunchyroll", "starz", "showtime", "discoveryplus", "espn", "youtube", "twitch", "plex", "tubi", "pluto"];
+	let toks = ["netflix", "disney", "hulu", "wbd.stream", "hbo", "primevideo", "amazon.avod", "peacock", "paramount", "cbs.ott", "apple.atve", "crunchyroll", "starz", "showtime", "discoveryplus", "espn"];
 	for t in toks {
 		if contains_ci(pkg, t) { return 1; }
 	}
 	0
 }
 fn web_app_id_for_pkg(pkg const byte[:]) i32 {
-	if is_audio_pkg(pkg) != 0 { return -1; }
-	if contains_ci(pkg, "youtube") { return 0; }
-	if contains_ci(pkg, "netflix") { return 1; }
-	if contains_ci(pkg, "disney") { return 2; }
-	if contains_ci(pkg, "primevideo") || contains_ci(pkg, "amazon.avod") { return 3; }
-	if contains_ci(pkg, "wbd.stream") || contains_ci(pkg, "hbo") { return 4; }
-	if contains_ci(pkg, "hulu") { return 5; }
-	if contains_ci(pkg, "twitch") { return 6; }
-	if contains_ci(pkg, "plex") { return 7; }
-	if contains_ci(pkg, "tubi") { return 8; }
-	if contains_ci(pkg, "pluto") { return 9; }
+	if is_audio_pkg(pkg) != 0 || is_drm_streaming_pkg(pkg) != 0 { return -1; }
 	if contains_ci(pkg, "weather") { return 10; }
 	if contains_ci(pkg, "amniscient.chat") { return 11; }
 	-1
@@ -190,11 +180,14 @@ fn main() {
 	let pd = polyline_dist_m(coords, 2, 0.0, 0.001);
 	if pd > 1.0 { ok = false; }
 	if is_drm_streaming_pkg("com.netflix.mediaclient") != 1 { ok = false; }
+	if is_drm_streaming_pkg("com.google.android.youtube") != 0 { ok = false; }
 	if is_drm_streaming_pkg("com.spotify.music") != 0 { ok = false; }
 	if is_drm_streaming_pkg("com.google.android.apps.youtube.music") != 0 { ok = false; }
-	if web_app_id_for_pkg("com.netflix.mediaclient") != 1 { ok = false; }
+	if web_app_id_for_pkg("com.netflix.mediaclient") != -1 { ok = false; }
+	if web_app_id_for_pkg("com.google.android.youtube") != -1 { ok = false; }
 	if web_app_id_for_pkg("com.spotify.music") != -1 { ok = false; }
 	if web_app_id_for_pkg("com.google.android.apps.youtube.music") != -1 { ok = false; }
+	if web_app_id_for_pkg("com.amni.weather") != 10 { ok = false; }
 	let ua = clean_chrome_ua("Mozilla/5.0 (Linux; Android 12; wv) Version/4.0 Chrome/100");
 	if ua != "Mozilla/5.0 (Linux; Android 12) Chrome/100" { ok = false; }
 	if settings_query_match("night car", "Car night mode") != 1 { ok = false; }

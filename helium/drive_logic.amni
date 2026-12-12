@@ -421,7 +421,7 @@ fn media_play_fallback(bridged i32, has_preferred i32, has_installed i32) i32 {
 	if bridged != 0 { 0 } else if has_preferred != 0 { 1 } else if has_installed != 0 { 2 } else { 3 }
 }
 fn tile_open_decide(is_map i32, is_drm i32, has_web i32, is_audio i32, engine_ready i32, car_mode i32) i32 {
-	if is_map != 0 { 0 } else if is_audio != 0 { if car_mode != 0 && engine_ready != 0 { 1 } else if car_mode == 0 { 4 } else { 3 } } else if is_drm != 0 && has_web != 0 { 2 } else if engine_ready != 0 { 1 } else if has_web != 0 { 2 } else if car_mode == 0 { 4 } else { 5 }
+	if is_map != 0 { 0 } else if car_mode == 0 { if has_web != 0 && is_audio == 0 && is_drm == 0 { 2 } else { 4 } } else if is_audio != 0 { if engine_ready != 0 { 1 } else { 3 } } else if is_drm != 0 { 3 } else if engine_ready != 0 { 1 } else if has_web != 0 { 2 } else { 5 }
 }
 fn trim_ws(s const byte[:]) const byte[:] {
 	var a = 0;

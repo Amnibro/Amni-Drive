@@ -86,7 +86,7 @@ object PhoneAudioMute {
         val app = c as? AmniDriveApp ?: return
         scope.launch {
             val enabled = runCatching { app.configStore.config.first().autoMutePhoneOnCarAudio }.getOrDefault(true)
-            applyState(c, CarSession.live.value, CarSession.speakers, enabled)
+            applyState(c, CarSession.live.value, AaAudioStreamer.streaming.value, enabled)
         }
     }
     @Synchronized fun applyState(ctx: Context, connected: Boolean, speakers: Boolean, enabled: Boolean) {
@@ -131,13 +131,7 @@ object CarSession {
             CarApps.probe()
             val ps = paths(live.value, speakers, CarMic.available.value, CarApps.angelVersion(), ShellAngel.VERSION, MirrorTouch.me != null, VoiceSearch.hasMicPermission(c))
             ps.forEach { Log.i(TAG, "${if (it.ok) "PASS" else "FAIL"} ${it.name}: ${it.detail}") }
-            if (speakers && !AaAudioStreamer.armed.value && VoiceSearch.hasMicPermission(c)) {
-                runCatching { AudioCaptureGrantActivity.launch(c) }.onFailure { Log.w(TAG, "audio bridge: ${it.message}") }
-                delay(3000L)
-                Log.i(TAG, "${if (AaAudioStreamer.armed.value) "PASS" else "FAIL"} audio-bridge: ${if (AaAudioStreamer.armed.value) "app sound streaming to car" else "capture not granted"}")
-            } else {
-                Log.i(TAG, "${if (AaAudioStreamer.armed.value) "PASS" else "FAIL"} audio-bridge: armed=${AaAudioStreamer.armed.value}")
-            }
+            Log.i(TAG, "audio-bridge: armed=${AaAudioStreamer.armed.value}")
             if (ps.any { it.name == "apps-in-windows" && !it.ok }) CarEngine.ensure(c)
             if (ps.any { it.name == "keyboard" && !it.ok }) CarMirror.setup(c)
         }
