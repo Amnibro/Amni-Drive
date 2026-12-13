@@ -253,6 +253,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         String p = pair[0] != null ? pair[0] : pair[1];
         return isLaunchableMediaPkg(p) ? p : null;
     }
+    public String currentTilePkg() { AppEntry a = tileApp; return (a != null && !tileNativeMedia) ? a.packageName : null; }
     private void triggerLiveAppConnect() {
         CarEngine.Step step = CarEngine.refresh(getContext());
         String msg = (step == CarEngine.Step.PAIR || step == CarEngine.Step.NO_HELPER || step == CarEngine.Step.WIRELESS_ON) ? "CHECK PHONE: Open Wireless debugging -> Pair device with pairing code"

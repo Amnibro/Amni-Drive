@@ -57,29 +57,31 @@ public final class HeliumDashFrame extends FrameLayout {
     }
     public static final class AppTileView extends TextureView implements TextureView.SurfaceTextureListener {
         private final String slotName;
-        private final boolean navDpi;
+        private final boolean navDpi, carOwned;
         private Surface curSurface;
         private int curW, curH, lastDpi;
         private String curShape = "rect";
         public BiPredicate<Float, Float> passThroughHit;
-        public AppTileView(Context context, String slotName, boolean navDpi) {
+        public AppTileView(Context context, String slotName, boolean navDpi) { this(context, slotName, navDpi, false); }
+        public AppTileView(Context context, String slotName, boolean navDpi, boolean carOwned) {
             super(context);
-            this.slotName = slotName; this.navDpi = navDpi;
+            this.slotName = slotName; this.navDpi = navDpi; this.carOwned = carOwned;
             setOpaque(false); setSurfaceTextureListener(this); setVisibility(GONE);
             setTag("helium_app_" + slotName); setContentDescription("App window " + slotName);
             applyPodOutline(this, curShape);
         }
+        public Surface currentSurface() { return curSurface; }
         private int computeDpi(int w, int h) { return navDpi ? Math.max(140, Math.min(320, MapEmbedDensity.dpi(w, h, 220))) : CarApps.phoneDpi(w, h); }
         public void setShape(String shape) { if (!shape.equals(curShape)) { curShape = shape; applyPodOutline(this, shape); } }
         public void updateArea() {
-            if (getVisibility() != VISIBLE || getWidth() <= 0 || getHeight() <= 0) { CarApps.area(slotName, null); return; }
+            if (getVisibility() != VISIBLE || getWidth() <= 0 || getHeight() <= 0) { CarApps.clearArea(slotName, curSurface); return; }
             int[] loc = new int[2]; getLocationInWindow(loc);
-            CarApps.area(slotName, new int[] { loc[0], loc[1], loc[0] + getWidth(), loc[1] + getHeight() });
+            CarApps.area(slotName, new int[] { loc[0], loc[1], loc[0] + getWidth(), loc[1] + getHeight() }, curSurface);
         }
         public void rebindSurface() {
             if (getVisibility() == VISIBLE && curSurface != null && curSurface.isValid() && curW > 0 && curH > 0) {
                 if (lastDpi <= 0) lastDpi = computeDpi(curW, curH);
-                CarApps.surface(getContext(), slotName, curSurface, curW, curH, lastDpi);
+                CarApps.surface(getContext(), slotName, curSurface, curW, curH, lastDpi, carOwned);
                 updateArea();
             }
         }
@@ -87,14 +89,14 @@ public final class HeliumDashFrame extends FrameLayout {
             st.setDefaultBufferSize(w, h);
             Surface old = curSurface, s = new Surface(st);
             curSurface = s; curW = w; curH = h; lastDpi = computeDpi(w, h);
-            if (getVisibility() == VISIBLE) CarApps.surface(getContext(), slotName, s, w, h, lastDpi);
-            if (old != null && old != s) { try { old.release(); } catch (Throwable ignored) {} }
+            if (getVisibility() == VISIBLE) CarApps.surface(getContext(), slotName, s, w, h, lastDpi, carOwned);
+            if (old != null && old != s) { CarApps.detachSurface(getContext(), slotName, old); try { old.release(); } catch (Throwable ignored) {} }
             updateArea();
         }
         @Override protected void onVisibilityChanged(View changedView, int visibility) {
             super.onVisibilityChanged(changedView, visibility);
             if (changedView != this) return;
-            if (visibility != VISIBLE) CarApps.area(slotName, null); else rebindSurface();
+            if (visibility != VISIBLE) CarApps.clearArea(slotName, curSurface); else rebindSurface();
         }
         @Override public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) { if (width > 0 && height > 0) pushSurface(surface, width, height); }
         @Override public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
@@ -102,13 +104,16 @@ public final class HeliumDashFrame extends FrameLayout {
             surface.setDefaultBufferSize(width, height);
             if (curSurface != null && curSurface.isValid()) {
                 curW = width; curH = height; lastDpi = computeDpi(width, height);
-                if (getVisibility() == VISIBLE) CarApps.surface(getContext(), slotName, curSurface, width, height, lastDpi);
+                if (getVisibility() == VISIBLE) CarApps.surface(getContext(), slotName, curSurface, width, height, lastDpi, carOwned);
                 updateArea();
             } else pushSurface(surface, width, height);
         }
         @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
-            CarApps.surface(getContext(), slotName, null, 0, 0, 0); CarApps.area(slotName, null);
-            if (curSurface != null) { try { curSurface.release(); } catch (Throwable ignored) {} curSurface = null; }
+            Surface dead = curSurface;
+            curSurface = null;
+            CarApps.clearArea(slotName, dead);
+            CarApps.detachSurface(getContext(), slotName, dead);
+            if (dead != null) { try { dead.release(); } catch (Throwable ignored) {} }
             return true;
         }
         @Override public void onSurfaceTextureUpdated(SurfaceTexture surface) {}
@@ -230,25 +235,26 @@ public final class HeliumDashFrame extends FrameLayout {
         dash.onTileOpen = entry -> {
             webModeActive = false; hideKeyboard();
             if (webPanelView != null) { webPanelView.pauseWeb(); webPanelView.setVisibility(View.GONE); }
-            if (mediaTileView != null) { mediaTileView.setVisibility(View.GONE); CarApps.area(CarApps.MEDIA, null); }
-            CarApps.close(CarApps.MEDIA);
+            hideTile(mediaTileView, CarApps.MEDIA);
+            CarApps.close(CarApps.MEDIA, carMode);
             AppTileView tv = ensureTileView(); tv.setShape("rect");
-            if (lastOverlaySnap != null && lastOverlaySnap.tileRect.width() > 40 && lastOverlaySnap.tileRect.height() > 40) place(tv, lastOverlaySnap.tileRect);
-            else tv.setVisibility(View.VISIBLE);
-            tv.rebindSurface();
-            CarApps.open(context, CarApps.TILE, entry.packageName);
+            if (lastOverlaySnap != null && lastOverlaySnap.screen == 5 && lastOverlaySnap.tileRect.width() > 40 && lastOverlaySnap.tileRect.height() > 40) {
+                place(tv, adjustForKeyboard(lastOverlaySnap.tileRect));
+                tv.rebindSurface();
+            }
+            CarApps.open(context, CarApps.TILE, entry.packageName, carMode);
         };
         dash.onWebOpen = (entry, sourcePkg) -> {
             webModeActive = true; hideKeyboard();
-            if (tileView != null) { tileView.setVisibility(View.GONE); CarApps.area(CarApps.TILE, null); }
+            hideTile(tileView, CarApps.TILE);
             CarWebPanelView wv = ensureWebPanelView(); wv.applyStyle(currentPalette, AppFont.typefaceFor(context, currentFont));
             wv.openEntry(entry, sourcePkg); wv.resumeWeb(); wv.setVisibility(View.VISIBLE);
         };
         dash.onNavFocus = () -> {
             webModeActive = false; hideKeyboard();
             if (webPanelView != null) { webPanelView.pauseWeb(); webPanelView.setVisibility(View.GONE); }
-            if (tileView != null) { tileView.setVisibility(View.GONE); CarApps.area(CarApps.TILE, null); }
-            CarApps.close(CarApps.TILE);
+            hideTile(tileView, CarApps.TILE);
+            CarApps.close(CarApps.TILE, carMode);
             if (CarEmbed.MAP_PKG.equals(DashChoices.resolveMapPkg(context)) && amniMapView != null) amniMapView.reattach();
             if (lastOverlaySnap != null) syncOverlays(lastOverlaySnap);
         };
@@ -259,6 +265,7 @@ public final class HeliumDashFrame extends FrameLayout {
         };
         dash.onPhoneSearch = () -> showKeyboard(KbTarget.PHONE_SEARCH, "", "Search contacts or recents...");
     }
+    private static void hideTile(AppTileView tv, String slot) { if (tv != null) { tv.setVisibility(View.GONE); CarApps.clearArea(slot, tv.currentSurface()); } }
     private View ensureMapView() {
         boolean useAmniMap = mapInstalled && (carMode || !Boolean.TRUE.equals(CarEmbed.carMap.get()));
         if (useAmniMap) {
@@ -270,9 +277,9 @@ public final class HeliumDashFrame extends FrameLayout {
         if (fallbackMapView == null) { fallbackMapView = new HeliumMapView(getContext(), app.tileStore); fallbackMapView.passThroughHit = dash::hasUiButtonAt; addView(fallbackMapView, new LayoutParams(0, 0)); }
         return fallbackMapView;
     }
-    private AppTileView ensureNavTileView() { if (navTileView == null) { navTileView = new AppTileView(getContext(), CarApps.NAV, true); navTileView.passThroughHit = dash::hasUiButtonAt; addView(navTileView, new LayoutParams(0, 0)); } return navTileView; }
-    private AppTileView ensureMediaTileView() { if (mediaTileView == null) { mediaTileView = new AppTileView(getContext(), CarApps.MEDIA, false); mediaTileView.passThroughHit = dash::hasUiButtonAt; addView(mediaTileView, new LayoutParams(0, 0)); } return mediaTileView; }
-    private AppTileView ensureTileView() { if (tileView == null) { tileView = new AppTileView(getContext(), CarApps.TILE, false); tileView.passThroughHit = dash::hasUiButtonAt; addView(tileView, new LayoutParams(0, 0)); } return tileView; }
+    private AppTileView ensureNavTileView() { if (navTileView == null) { navTileView = new AppTileView(getContext(), CarApps.NAV, true, carMode); navTileView.passThroughHit = dash::hasUiButtonAt; addView(navTileView, new LayoutParams(0, 0)); } return navTileView; }
+    private AppTileView ensureMediaTileView() { if (mediaTileView == null) { mediaTileView = new AppTileView(getContext(), CarApps.MEDIA, false, carMode); mediaTileView.passThroughHit = dash::hasUiButtonAt; addView(mediaTileView, new LayoutParams(0, 0)); } return mediaTileView; }
+    private AppTileView ensureTileView() { if (tileView == null) { tileView = new AppTileView(getContext(), CarApps.TILE, false, carMode); tileView.passThroughHit = dash::hasUiButtonAt; addView(tileView, new LayoutParams(0, 0)); } return tileView; }
     private CarWebPanelView ensureWebPanelView() {
         if (webPanelView == null) {
             webPanelView = new CarWebPanelView(getContext(), carMode);
@@ -364,9 +371,9 @@ public final class HeliumDashFrame extends FrameLayout {
     private void hideAllSurfaceOverlays() {
         if (amniMapView != null) { amniMapView.setVisibility(View.GONE); if (carMode) CarEmbed.area(null); }
         if (fallbackMapView != null) fallbackMapView.setVisibility(View.GONE);
-        if (navTileView != null) { navTileView.setVisibility(View.GONE); CarApps.area(CarApps.NAV, null); }
-        if (mediaTileView != null) { mediaTileView.setVisibility(View.GONE); CarApps.area(CarApps.MEDIA, null); }
-        if (tileView != null) { tileView.setVisibility(View.GONE); CarApps.area(CarApps.TILE, null); }
+        hideTile(navTileView, CarApps.NAV);
+        hideTile(mediaTileView, CarApps.MEDIA);
+        hideTile(tileView, CarApps.TILE);
         if (webPanelView != null) webPanelView.setVisibility(View.GONE);
         if (focusDockPill != null) focusDockPill.setVisibility(View.GONE);
     }
@@ -387,8 +394,8 @@ public final class HeliumDashFrame extends FrameLayout {
         boolean mapRectOk = snap.screen == 0 && snap.mapRect.width() > 40 && snap.mapRect.height() > 40;
         boolean showMap = useThirdPartyNav ? (mapRectOk && allowLive) : mapRectOk;
         if (!useThirdPartyNav && showMap) {
-            if (navTileView != null && navTileView.getVisibility() == View.VISIBLE) { navTileView.setVisibility(View.GONE); CarApps.area(CarApps.NAV, null); }
-            CarApps.close(CarApps.NAV);
+            if (navTileView != null && navTileView.getVisibility() == View.VISIBLE) hideTile(navTileView, CarApps.NAV);
+            if (allowLive) CarApps.close(CarApps.NAV, carMode);
             View mv = ensureMapView(); place(mv, adjustForKeyboard(snap.mapRect));
             if (mv instanceof HeliumMapView) {
                 applyPodOutline(mv, snap.mapShape);
@@ -401,26 +408,26 @@ public final class HeliumDashFrame extends FrameLayout {
             if (amniMapView != null) { amniMapView.setVisibility(View.GONE); if (carMode) CarEmbed.area(null); }
             if (fallbackMapView != null) fallbackMapView.setVisibility(View.GONE);
             AppTileView ntv = ensureNavTileView(); ntv.setShape(snap.mapShape); place(ntv, adjustForKeyboard(snap.mapRect)); ntv.rebindSurface();
-            CarApps.open(getContext(), CarApps.NAV, chosenMapPkg);
+            CarApps.open(getContext(), CarApps.NAV, chosenMapPkg, carMode);
         } else {
             if (amniMapView != null) { amniMapView.setVisibility(View.GONE); if (carMode) CarEmbed.area(null); }
             if (fallbackMapView != null) fallbackMapView.setVisibility(View.GONE);
-            if (navTileView != null && navTileView.getVisibility() == View.VISIBLE) { navTileView.setVisibility(View.GONE); CarApps.area(CarApps.NAV, null); }
+            if (navTileView != null && navTileView.getVisibility() == View.VISIBLE) hideTile(navTileView, CarApps.NAV);
         }
         String liveMediaPkg = dash.resolveDashMediaPkg();
         boolean showMedia = snap.screen == 0 && allowLive && liveMediaPkg != null && snap.mediaRect.width() > 110 && snap.mediaRect.height() > 110;
         if (showMedia) {
-            CarApps.close(CarApps.TILE);
+            CarApps.close(CarApps.TILE, carMode);
             AppTileView mtv = ensureMediaTileView(); mtv.setShape(snap.mediaShape); place(mtv, adjustForKeyboard(snap.mediaRect)); mtv.rebindSurface();
-            CarApps.open(getContext(), CarApps.MEDIA, liveMediaPkg);
+            CarApps.open(getContext(), CarApps.MEDIA, liveMediaPkg, carMode);
         } else {
-            if (mediaTileView != null && mediaTileView.getVisibility() == View.VISIBLE) { mediaTileView.setVisibility(View.GONE); CarApps.area(CarApps.MEDIA, null); }
-            if (snap.screen == 5) CarApps.close(CarApps.MEDIA);
+            if (mediaTileView != null && mediaTileView.getVisibility() == View.VISIBLE) hideTile(mediaTileView, CarApps.MEDIA);
+            if (snap.screen == 5 && allowLive) CarApps.close(CarApps.MEDIA, carMode);
         }
         dash.setEmbedFlags(HeliumCore.embedMaskForSlots(useThirdPartyNav ? (showMap && CarApps.attached(CarApps.NAV)) : showMap, showMedia && CarApps.attached(CarApps.MEDIA)));
         boolean tileAreaOk = snap.screen == 5 && snap.tileRect.width() > 40 && snap.tileRect.height() > 40;
         if (tileAreaOk && webModeActive) {
-            if (tileView != null) { tileView.setVisibility(View.GONE); CarApps.area(CarApps.TILE, null); }
+            hideTile(tileView, CarApps.TILE);
             CarWebPanelView wv = ensureWebPanelView(); place(wv, adjustForKeyboard(snap.tileRect)); wv.resumeWeb();
         } else {
             if (webPanelView != null && webPanelView.getVisibility() == View.VISIBLE) { webPanelView.pauseWeb(); webPanelView.setVisibility(View.GONE); }
@@ -428,8 +435,12 @@ public final class HeliumDashFrame extends FrameLayout {
                 webModeActive = false;
                 if (kbTarget != KbTarget.MAP && kbTarget != KbTarget.PHONE_SEARCH && !(snap.screen == 0 && (showMedia || (useThirdPartyNav && showMap)) && kbTarget == KbTarget.TILE)) hideKeyboard();
             }
-            if (tileAreaOk && Boolean.TRUE.equals(CarApps.ready.get())) { AppTileView tv = ensureTileView(); tv.setShape("rect"); place(tv, adjustForKeyboard(snap.tileRect)); tv.rebindSurface(); }
-            else if (tileView != null) { tileView.setVisibility(View.GONE); CarApps.area(CarApps.TILE, null); }
+            if (tileAreaOk && allowLive) {
+                CarApps.close(CarApps.MEDIA, carMode);
+                AppTileView tv = ensureTileView(); tv.setShape("rect"); place(tv, adjustForKeyboard(snap.tileRect)); tv.rebindSurface();
+                String tp = dash.currentTilePkg();
+                if (tp != null) CarApps.open(getContext(), CarApps.TILE, tp, carMode);
+            } else hideTile(tileView, CarApps.TILE);
         }
         if (snap.screen == 0 && snap.focusMode) {
             TextView pill = ensureFocusDockPill();

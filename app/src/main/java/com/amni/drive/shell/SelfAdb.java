@@ -411,7 +411,7 @@ public final class SelfAdb {
             if (curVer >= 0 && curVer < ShellAngel.VERSION) {
                 active.execShell("kill $(cat /data/local/tmp/amni_angel.pid 2>/dev/null) $(ps -ef | awk '/ShellAngel/{print $2}') 2>/dev/null; rm -f /data/local/tmp/amni_angel.pid; sleep 1");
             }
-            active.execShell(ShellAngel.SH);
+            active.execShell(ShellAngel.launchSh(app.getPackageName()));
             if (!wssGranted(app)) { try { active.execShell("pm grant " + app.getPackageName() + " android.permission.WRITE_SECURE_SETTINGS"); } catch (Throwable ignored) {} }
             sent = true;
         } catch (Throwable t) {

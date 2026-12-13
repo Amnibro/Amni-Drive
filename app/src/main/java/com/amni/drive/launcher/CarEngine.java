@@ -5,6 +5,7 @@ import android.content.pm.PackageManager;
 import android.util.Log;
 import com.amni.drive.Bg;
 import com.amni.drive.StateBox;
+import com.amni.drive.helium.HeliumCore;
 import com.amni.drive.shell.SelfAdb;
 import com.amni.drive.shell.ShellAngel;
 import java.lang.reflect.Method;
@@ -47,16 +48,20 @@ public final class CarEngine {
         init(ctx);
         Context c = ctx.getApplicationContext();
         Bg.io(() -> {
-            if (CarApps.pingNow()) { CarApps.probe(); if (onDone != null) onDone.accept(true); return; }
+            int ver = CarApps.angelVersion();
+            boolean usable = HeliumCore.angelVersionUsable(ver, ShellAngel.MIN_COMPAT);
+            if (ver >= ShellAngel.VERSION) { CarApps.probe(); if (onDone != null) onDone.accept(true); return; }
+            if (usable) CarApps.probe();
             if (alive() && allowed()) {
-                start(c);
+                start(c, ver >= 0 && ver < ShellAngel.VERSION);
                 for (int i = 0; i < 17 && !Boolean.TRUE.equals(CarApps.ready.get()); i++) Bg.sleepQuiet(400L);
-                if (onDone != null) onDone.accept(Boolean.TRUE.equals(CarApps.ready.get()));
+                if (onDone != null) onDone.accept(Boolean.TRUE.equals(CarApps.ready.get()) || usable);
                 return;
             }
-            if (SelfAdb.paired(c) || SelfAdb.wirelessSettingOn(c)) {
-                SelfAdb.startAngel(c, ok -> { CarApps.probe(); refresh(c); if (onDone != null) onDone.accept(ok); });
-            } else { refresh(c); if (onDone != null) onDone.accept(false); }
+            boolean wantUpgrade = HeliumCore.adbShouldUpgradeAngel(ver, ShellAngel.VERSION, ShellAngel.MIN_COMPAT, SelfAdb.wifiConnected(c), SelfAdb.wirelessSettingOn(c), false);
+            if (wantUpgrade && (SelfAdb.paired(c) || SelfAdb.wirelessSettingOn(c))) {
+                SelfAdb.startAngel(c, ok -> { CarApps.probe(); refresh(c); if (onDone != null) onDone.accept(ok || usable); });
+            } else { refresh(c); if (onDone != null) onDone.accept(usable); }
         });
     }
     public static void init(Context ctx) {
@@ -96,13 +101,15 @@ public final class CarEngine {
             else ensure(ctx, ok -> { if (!ok && !SelfAdb.wirelessSettingOn(ctx)) SelfAdb.beginPairing(ctx); });
         } else CarApps.probe();
     }
-    private static void start(Context ctx) {
+    private static void start(Context ctx) { start(ctx, false); }
+    private static void start(Context ctx, boolean killOld) {
         step.set(Step.STARTING);
         Bg.io(() -> {
             try {
                 Method m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
                 m.setAccessible(true);
-                Process p = (Process) m.invoke(null, new String[] { "sh", "-c", ShellAngel.SH }, null, null);
+                String cmd = (killOld ? "kill $(cat /data/local/tmp/amni_angel.pid 2>/dev/null) $(ps -ef | awk '/ShellAngel/{print $2}') 2>/dev/null; rm -f /data/local/tmp/amni_angel.pid; sleep 1; " : "") + ShellAngel.launchSh(ctx.getPackageName());
+                Process p = (Process) m.invoke(null, new String[] { "sh", "-c", cmd }, null, null);
                 if (p != null) { p.waitFor(); Log.i(TAG, "engine start via helper: " + p.exitValue()); }
             } catch (Throwable t) { Log.i(TAG, "engine start via helper: " + t); }
             for (int i = 0; i < 14; i++) if (!Boolean.TRUE.equals(CarApps.ready.get())) { CarApps.probe(); Bg.sleepQuiet(500L); }

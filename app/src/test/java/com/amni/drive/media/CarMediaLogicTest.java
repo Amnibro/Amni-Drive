@@ -1,9 +1,11 @@
 package com.amni.drive.media;
 import com.amni.drive.helium.HeliumCore;
 import com.amni.drive.launcher.CarApps;
+import com.amni.drive.shell.ShellAngel;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -11,6 +13,8 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 public final class CarMediaLogicTest {
     private static List<int[]> hitsFor(int slot) {
@@ -251,5 +255,33 @@ public final class CarMediaLogicTest {
         HeliumCore.uiTouch(2, typeHit[0] + typeHit[2] * 0.5f, typeHit[1] + typeHit[3] * 0.5f, w, h, slot);
         assertEquals(24, HeliumCore.uiPollAction(slot) >>> 16);
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0);
+    }
+    @Test public void shellAngelApi37FlagsFlavorLaunchAndCarSurfaceOwnershipWork() {
+        int[] sdks = { 31, 33, 34, 36, 37 };
+        for (int sdk : sdks) {
+            for (int tier = 0; tier <= 5; tier++) {
+                assertEquals("ShellAngel.flagTierForSdk mismatch sdk=" + sdk + " tier=" + tier, HeliumCore.virtualDisplayFlagTier(sdk, tier), ShellAngel.flagTierForSdk(sdk, tier));
+            }
+            assertEquals(-1, ShellAngel.flagTierForSdk(sdk, 7));
+        }
+        int api37Tier0 = ShellAngel.flagTierForSdk(37, 0);
+        assertTrue((api37Tier0 & 131072) != 0);
+        assertTrue((api37Tier0 & 32768) != 0);
+        assertEquals(0, api37Tier0 & 8);
+        assertTrue(ShellAngel.VERSION >= 12);
+        assertTrue(HeliumCore.adbShouldUpgradeAngel(11, ShellAngel.VERSION, ShellAngel.MIN_COMPAT, true, false, false));
+        assertFalse(HeliumCore.adbShouldUpgradeAngel(11, ShellAngel.VERSION, ShellAngel.MIN_COMPAT, false, false, false));
+        String stdSh = ShellAngel.launchSh(ShellAngel.PKG);
+        String drmSh = ShellAngel.launchSh(ShellAngel.DRM_PKG);
+        assertTrue(stdSh.indexOf("pm path com.amni.drive ") < stdSh.indexOf("pm path com.amni.drive.drm "));
+        assertTrue(drmSh.indexOf("pm path com.amni.drive.drm ") < drmSh.indexOf("pm path com.amni.drive "));
+        CarApps.SurfaceOffer phone = new CarApps.SurfaceOffer(null, 500, 400, 200, false);
+        CarApps.SurfaceOffer car = new CarApps.SurfaceOffer(null, 720, 480, 240, true);
+        CarApps.SurfaceOffer invalid = new CarApps.SurfaceOffer(null, 0, 0, 200, true);
+        assertSame(car, CarApps.pickOwnerOffer(Arrays.asList(phone, car), s -> true));
+        assertSame(car, CarApps.pickOwnerOffer(Arrays.asList(car, phone), s -> true));
+        assertSame(phone, CarApps.pickOwnerOffer(Arrays.asList(phone, invalid), s -> true));
+        assertSame(phone, CarApps.pickOwnerOffer(Collections.singletonList(phone), s -> true));
+        assertNull(CarApps.pickOwnerOffer(Collections.singletonList(invalid), s -> true));
     }
 }
