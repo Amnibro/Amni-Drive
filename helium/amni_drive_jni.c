@@ -119,6 +119,7 @@ extern int32_t he_drive_disconnect_pause_bt(int32_t kind, int32_t major_class, i
 extern int32_t he_drive_virtual_display_flag_tier(int32_t sdk, int32_t tier);
 extern int32_t he_drive_angel_version_usable(int32_t version, int32_t min_compat);
 extern int32_t he_drive_embed_mask_for_slots(int32_t map_ready, int32_t media_ready);
+extern int32_t he_drive_slot_display_id(int32_t remote, int32_t local_display);
 extern float he_drive_clamp_touch_coord(float pos, float origin, float span, int32_t target_px);
 extern int32_t he_drive_adb_wifi_available(int32_t has_wifi_any_net, int32_t active_wifi, int32_t wifi_mgr_on);
 extern int32_t he_drive_adb_should_upgrade_angel(int32_t cur_ver, int32_t target_ver, int32_t min_compat, int32_t has_wifi, int32_t wireless_on, int32_t tcp_5555);
@@ -892,6 +893,10 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAngelVersionU
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeEmbedMaskForSlots(JNIEnv *env, jclass cls, jint mapReady, jint mediaReady) {
     (void)env; (void)cls;
     return he_drive_embed_mask_for_slots(mapReady, mediaReady);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeSlotDisplayId(JNIEnv *env, jclass cls, jint remote, jint localDisplay) {
+    (void)env; (void)cls;
+    return he_drive_slot_display_id(remote, localDisplay);
 }
 JNIEXPORT jfloat JNICALL Java_com_amni_drive_helium_HeliumCore_nativeClampTouchCoord(JNIEnv *env, jclass cls, jfloat pos, jfloat origin, jfloat span, jint targetPx) {
     (void)env; (void)cls;

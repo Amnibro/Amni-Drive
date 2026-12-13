@@ -321,6 +321,9 @@ fn angel_version_usable(version i32, min_compat i32) i32 {
 fn embed_mask_for_slots(map_ready i32, media_ready i32) i32 {
 	(if map_ready != 0 { 1 } else { 0 }) | (if media_ready != 0 { 2 } else { 0 })
 }
+fn slot_display_id(remote i32, local_display i32) i32 {
+	if remote >= 0 { remote } else if local_display >= 0 { local_display } else { -1 }
+}
 fn clamp_touch_coord(pos f32, origin f32, span f32, target_px i32) f32 {
 	if target_px <= 1 { return 0.0; }
 	let raw f32 = if span > 1.0 { (pos - origin) * (target_px as f32) / span } else { pos - origin };

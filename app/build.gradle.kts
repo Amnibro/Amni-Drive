@@ -15,8 +15,8 @@ android {
         applicationId = "com.amni.drive"
         minSdk = 26
         targetSdk = 36
-        versionCode = 144
-        versionName = "3.1.0"
+        versionCode = 145
+        versionName = "3.1.1"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     flavorDimensions += "edition"
@@ -63,6 +63,7 @@ android {
         buildConfig = true
     }
     testOptions {
+        unitTests.isReturnDefaultValues = true
         unitTests.all { it.systemProperty("java.library.path", "${projectDir}/build/helium-host") }
     }
     packaging {

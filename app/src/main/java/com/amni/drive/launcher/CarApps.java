@@ -10,6 +10,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.Display;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -65,12 +66,12 @@ public final class CarApps {
     public static final class Slot {
         public final String name;
         public final LinkedHashMap<Surface, SurfaceOffer> owners = new LinkedHashMap<>();
-        public VirtualDisplay vd;
-        public String pkg, started, pendingUri;
-        public int[] area;
-        public int w, h, dpi, remote = -1, startedDisplay = -1;
-        public boolean attached, keep, carOwned;
-        public Surface surf;
+        public volatile VirtualDisplay vd;
+        public volatile String pkg, started, pendingUri;
+        public volatile int[] area;
+        public volatile int w, h, dpi, remote = -1, startedDisplay = -1;
+        public volatile boolean attached, keep, carOwned;
+        public volatile Surface surf;
         public Slot(String name) { this.name = name; }
     }
     public static final class EditorEvt {
@@ -119,8 +120,17 @@ public final class CarApps {
     public static Surface offered(String name) {
         synchronized (offers) { Surface s = offers.get(name); return s != null && s.isValid() ? s : null; }
     }
+    public interface Launchables { String componentOf(Context ctx, String pkg); }
+    static volatile Launchables launchables = (ctx, pkg) -> {
+        Intent li = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+        return li != null && li.getComponent() != null ? li.getComponent().flattenToShortString() : null;
+    };
+    private static String componentOf(Context ctx, String pkg) { return pkg == null ? null : launchables.componentOf(ctx, pkg); }
     private static Integer idOf(Slot s) {
-        return s.remote >= 0 ? s.remote : (s.vd != null && s.vd.getDisplay() != null ? s.vd.getDisplay().getDisplayId() : null);
+        VirtualDisplay local = s.vd;
+        Display shown = local != null ? local.getDisplay() : null;
+        int id = HeliumCore.slotDisplayId(s.remote, shown != null ? shown.getDisplayId() : -1);
+        return id >= 0 ? Integer.valueOf(id) : null;
     }
     private static boolean live(Slot s) { return s.attached && (s.remote >= 0 || s.vd != null); }
     private static void syncAttached() {
@@ -268,8 +278,8 @@ public final class CarApps {
         List<Slot> copy = new ArrayList<>();
         synchronized (slots) { for (Slot s : slots.values()) if (live(s) && s.pkg != null) copy.add(s); }
         for (Slot s : copy) {
-            Intent li = ctx.getPackageManager().getLaunchIntentForPackage(s.pkg);
-            if (li != null && li.getComponent() != null) start(s, li.getComponent().flattenToShortString(), false);
+            String comp = componentOf(ctx, s.pkg);
+            if (comp != null) start(s, comp, false);
         }
     }
     public static void touchIn(String name, MotionEvent ev) {
@@ -315,8 +325,7 @@ public final class CarApps {
         if (!carOwned && isCarOwned(name)) return;
         Slot s = slot(name);
         s.keep = true;
-        Intent li = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
-        String comp = li != null && li.getComponent() != null ? li.getComponent().flattenToShortString() : null;
+        String comp = componentOf(ctx, pkg);
         if (comp == null) return;
         Integer curId = idOf(s);
         boolean same = pkg.equals(s.pkg) && live(s) && curId != null && curId == s.startedDisplay;
@@ -327,8 +336,8 @@ public final class CarApps {
         if (live(s) && (!same || !pkg.equals(s.started))) start(s, comp, false);
     }
     private static void pin(Slot s) {
-        if (s.remote < 0) return;
         int id = s.remote;
+        if (id < 0) return;
         String pkg = s.pkg != null ? s.pkg : "";
         tx(o -> { o.writeInt(ShellAngel.KEEP); o.writeInt(id); o.writeUTF(pkg); });
     }
@@ -458,8 +467,8 @@ public final class CarApps {
         } catch (Throwable t) { Log.w(TAG, "panel " + name + " failed: " + t.getMessage()); }
         s.w = w; s.h = h; s.attached = s.vd != null; syncAttached();
         if (fresh && s.attached && s.pkg != null) {
-            Intent li = ctx.getPackageManager().getLaunchIntentForPackage(s.pkg);
-            if (li != null && li.getComponent() != null) start(s, li.getComponent().flattenToShortString(), false);
+            String comp = componentOf(ctx, s.pkg);
+            if (comp != null) start(s, comp, false);
         }
     }
     private static void clearRemoteSlot(Context ctx, Slot s) {
@@ -502,9 +511,10 @@ public final class CarApps {
             synchronized (gens) { if (!Integer.valueOf(gen).equals(gens.get(name))) return; }
             boolean sameGeom = s.remote >= 0 && s.attached && s.w == w && s.h == h && s.dpi == d && s.surf == surface && s.carOwned == carOwned;
             if (sameGeom) {
-                if (s.pkg != null && (!s.pkg.equals(s.started) || s.startedDisplay != s.remote)) {
-                    Intent li = ctx.getPackageManager().getLaunchIntentForPackage(s.pkg);
-                    if (li != null && li.getComponent() != null) { pin(s); start(s, li.getComponent().flattenToShortString(), false); }
+                String want = s.pkg;
+                if (want != null && (!want.equals(s.started) || s.startedDisplay != s.remote)) {
+                    String comp = componentOf(ctx, want);
+                    if (comp != null) { pin(s); start(s, comp, false); }
                 }
                 return;
             }
@@ -527,10 +537,11 @@ public final class CarApps {
             Log.i(TAG, name + " " + w + "x" + h + "@" + d + " display=" + id + " car=" + carOwned);
             pin(s);
             String pend = s.pendingUri;
-            if (pend != null && s.pkg != null) startIntent(s, pend, s.pkg);
-            else if (s.pkg != null && (!same || changedSurfaceOrSize || !s.pkg.equals(s.started) || s.startedDisplay != id)) {
-                Intent li = ctx.getPackageManager().getLaunchIntentForPackage(s.pkg);
-                if (li != null && li.getComponent() != null) start(s, li.getComponent().flattenToShortString(), false);
+            String want = s.pkg;
+            if (pend != null && want != null) startIntent(s, pend, want);
+            else if (want != null && (!same || changedSurfaceOrSize || !want.equals(s.started) || s.startedDisplay != id)) {
+                String comp = componentOf(ctx, want);
+                if (comp != null) start(s, comp, false);
             }
         });
     }

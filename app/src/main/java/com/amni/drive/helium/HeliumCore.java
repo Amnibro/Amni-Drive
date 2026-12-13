@@ -148,6 +148,7 @@ public final class HeliumCore {
     private static native int nativeVirtualDisplayFlagTier(int sdk, int tier);
     private static native int nativeAngelVersionUsable(int version, int minCompat);
     private static native int nativeEmbedMaskForSlots(int mapReady, int mediaReady);
+    private static native int nativeSlotDisplayId(int remote, int localDisplay);
     private static native float nativeClampTouchCoord(float pos, float origin, float span, int targetPx);
     private static native int nativeAdbWifiAvailable(int hasWifiAnyNet, int activeWifi, int wifiMgrOn);
     private static native int nativeAdbShouldUpgradeAngel(int curVer, int targetVer, int minCompat, int hasWifi, int wirelessOn, int tcp5555);
@@ -612,6 +613,10 @@ public final class HeliumCore {
     public static boolean angelVersionUsable(int version, int minCompat) {
         if (!available) return version >= minCompat && minCompat > 0;
         try { return nativeAngelVersionUsable(version, minCompat) != 0; } catch (Throwable ignored) { return version >= minCompat && minCompat > 0; }
+    }
+    public static int slotDisplayId(int remote, int localDisplay) {
+        if (!available) return remote >= 0 ? remote : localDisplay >= 0 ? localDisplay : -1;
+        try { return nativeSlotDisplayId(remote, localDisplay); } catch (Throwable ignored) { return remote >= 0 ? remote : localDisplay >= 0 ? localDisplay : -1; }
     }
     public static int embedMaskForSlots(boolean mapReady, boolean mediaReady) {
         if (!available) return (mapReady ? 1 : 0) | (mediaReady ? 2 : 0);
