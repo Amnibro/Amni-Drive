@@ -108,7 +108,7 @@ public final class CarEngine {
             try {
                 Method m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
                 m.setAccessible(true);
-                String cmd = (killOld ? "kill $(cat /data/local/tmp/amni_angel.pid 2>/dev/null) $(ps -ef | awk '/ShellAngel/{print $2}') 2>/dev/null; rm -f /data/local/tmp/amni_angel.pid; sleep 1; " : "") + ShellAngel.launchSh(ctx.getPackageName());
+                String cmd = (killOld ? ShellAngel.KILL_SH + "; " : "") + ShellAngel.launchSh(ctx.getPackageName());
                 Process p = (Process) m.invoke(null, new String[] { "sh", "-c", cmd }, null, null);
                 if (p != null) { p.waitFor(); Log.i(TAG, "engine start via helper: " + p.exitValue()); }
             } catch (Throwable t) { Log.i(TAG, "engine start via helper: " + t); }

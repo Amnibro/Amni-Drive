@@ -63,6 +63,7 @@ public final class ShellAngel {
     public static final int MIN_COMPAT = 7;
     public static final int START = 1, TOUCH = 2, KEY = 3, STOP = 4, KEEP = 5, HELLO = 6, TASKS = 7, DISPLAY = 8, RELINK = 9, INTENT = 10, DIAG = 11, AUTH = 12, TEXT = 13, KEY_META = 14;
     public static final String SH = launchSh(PKG);
+    public static final String KILL_SH = "kill $(cat /data/local/tmp/amni_angel.pid 2>/dev/null) 2>/dev/null; for p in $(pidof app_process64 app_process32 app_process 2>/dev/null); do grep -q ShellAngel /proc/$p/cmdline 2>/dev/null && kill $p 2>/dev/null; done; rm -f /data/local/tmp/amni_angel.pid; sleep 1";
     public static final String COMMAND = "adb shell '" + SH + "'";
     public static String launchSh(String preferredPkg) {
         String first = DRM_PKG.equals(preferredPkg) ? DRM_PKG : PKG;
