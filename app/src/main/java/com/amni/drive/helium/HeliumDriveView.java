@@ -414,6 +414,11 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         if (!entry.isStreamingApp()) { openWebEntry(entry, null); return; }
         stopScreenShareForStreaming();
         String instPkg = entry.findInstalledPackage(getContext());
+        if (!entry.drmStrict && instPkg != null && Boolean.TRUE.equals(CarApps.ready.get())) {
+            for (int i = 0; i < sortedApps.size(); i++) {
+                if (instPkg.equals(sortedApps.get(i).packageName)) { launchEntryDecision(sortedApps.get(i), i); return; }
+            }
+        }
         boolean physExt = PhysicalDisplayHost.isPhysicalExternalConnected();
         int drmMode = HeliumCore.drmPlayMode(physExt, entry.drmStrict, BuildConfig.NON_SCREENSHARE_DRM, true);
         if (drmMode == 0 && instPkg != null && PhysicalDisplayHost.launchNativeL1(getContext(), instPkg)) return;

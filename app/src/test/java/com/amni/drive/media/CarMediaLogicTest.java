@@ -202,7 +202,7 @@ public final class CarMediaLogicTest {
         assertTrue(HeliumCore.disconnectPauseBt(CarDisconnectPause.NOISY, -1, true, false));
     }
     @Test public void nativeAppWindowFlagCascadeAuthEmbedMaskTouchClampAndTileTopControlsWork() {
-        assertEquals(1 | 2 | 64 | 128 | 256 | 131072 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768, HeliumCore.virtualDisplayFlagTier(37, 0));
+        assertEquals(1 | 2 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384, HeliumCore.virtualDisplayFlagTier(37, 0));
         assertEquals(1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768, HeliumCore.virtualDisplayFlagTier(36, 0));
         assertEquals(1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768, HeliumCore.virtualDisplayFlagTier(37, 1));
         assertEquals(1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 8192, HeliumCore.virtualDisplayFlagTier(37, 2));
@@ -265,10 +265,11 @@ public final class CarMediaLogicTest {
             assertEquals(-1, ShellAngel.flagTierForSdk(sdk, 7));
         }
         int api37Tier0 = ShellAngel.flagTierForSdk(37, 0);
-        assertTrue((api37Tier0 & 131072) != 0);
-        assertTrue((api37Tier0 & 32768) != 0);
+        assertEquals(32195, api37Tier0);
+        assertEquals(0, api37Tier0 & 131072);
         assertEquals(0, api37Tier0 & 8);
-        assertTrue(ShellAngel.VERSION >= 12);
+        assertTrue((api37Tier0 & 16384) != 0);
+        assertTrue(ShellAngel.VERSION >= 13);
         assertTrue(HeliumCore.adbShouldUpgradeAngel(11, ShellAngel.VERSION, ShellAngel.MIN_COMPAT, true, false, false));
         assertFalse(HeliumCore.adbShouldUpgradeAngel(11, ShellAngel.VERSION, ShellAngel.MIN_COMPAT, false, false, false));
         String stdSh = ShellAngel.launchSh(ShellAngel.PKG);
