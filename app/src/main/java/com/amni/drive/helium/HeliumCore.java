@@ -190,6 +190,25 @@ public final class HeliumCore {
     private static native int nativeAapxWaaParseVer(byte[] body);
     private static native int nativeAapxHasAudible(byte[] pcm, int len);
     private static native int nativeUiBlitSurface(Surface surface, int w, int h, int topInset, int bottomInset);
+    private static native int nativeKbdSetStyle(int presetIdx, int customAcc, int hc, float fontScale);
+    private static native int nativeKbdReset(int mode, byte[] initial, byte[] hint);
+    private static native int nativeKbdSetText(byte[] text);
+    private static native byte[] nativeKbdGetText();
+    private static native byte[] nativeKbdGetChunk();
+    private static native int nativeKbdPollEvent();
+    private static native int nativeKbdBackspace();
+    private static native int nativeKbdRender(ByteBuffer outDirect, int w, int h);
+    private static native int nativeKbdTouch(int action, float x, float y);
+    private static native int nativeKbdPressedIsBksp();
+    private static native int nativeUiOpenPhone(int tab);
+    private static native int nativeUiSetCall(int state, int muted, int speaker, int secs);
+    private static native int nativeUiSetVoice(int active);
+    private static native byte[] nativeUiGetDial();
+    private static native int nativeDrmPlayMode(int isPhysical, int isDrmPkg, int nonScreenshare, int hasWeb);
+    private static native int nativeDrmWebIdForPkg(byte[] pkg);
+    private static native byte[] nativePhoneDigits(byte[] raw);
+    private static native byte[] nativePhoneFormat(byte[] raw);
+    private static native int nativeContactScore(byte[] query, byte[] name);
     private static byte[] utf8(String s) { return s == null ? new byte[0] : s.getBytes(StandardCharsets.UTF_8); }
     private static String fromUtf8(byte[] b) { return b == null ? null : new String(b, StandardCharsets.UTF_8); }
     private static byte[] readAll(InputStream in) throws Exception {
@@ -654,4 +673,23 @@ public final class HeliumCore {
     public static String aapxWaaParseInfo(byte[] body) { if (!available) return null; try { return fromUtf8(nativeAapxWaaParseInfo(body)); } catch (Throwable ignored) { return null; } }
     public static int aapxWaaParseVer(byte[] body) { if (!available) return (1 << 16) | 7; try { return nativeAapxWaaParseVer(body); } catch (Throwable ignored) { return (1 << 16) | 7; } }
     public static boolean aapxHasAudible(byte[] pcm, int len) { if (!available) return false; try { return nativeAapxHasAudible(pcm, len) != 0; } catch (Throwable ignored) { return false; } }
+    public static int kbdSetStyle(int presetIdx, int customAcc, boolean hc, float fontScale) { synchronized (renderLock) { if (!available) return 0; try { return nativeKbdSetStyle(presetIdx, customAcc, hc ? 1 : 0, fontScale); } catch (Throwable ignored) { return 0; } } }
+    public static int kbdReset(int mode, String initial, String hint) { synchronized (renderLock) { if (!available) return 0; try { return nativeKbdReset(mode, latin1(initial), latin1(hint)); } catch (Throwable ignored) { return 0; } } }
+    public static int kbdSetText(String text) { synchronized (renderLock) { if (!available) return 0; try { return nativeKbdSetText(latin1(text)); } catch (Throwable ignored) { return 0; } } }
+    public static String kbdGetText() { synchronized (renderLock) { if (!available) return ""; try { String s = fromUtf8(nativeKbdGetText()); return s == null ? "" : s; } catch (Throwable ignored) { return ""; } } }
+    public static String kbdGetChunk() { synchronized (renderLock) { if (!available) return ""; try { String s = fromUtf8(nativeKbdGetChunk()); return s == null ? "" : s; } catch (Throwable ignored) { return ""; } } }
+    public static int kbdPollEvent() { synchronized (renderLock) { if (!available) return 0; try { return nativeKbdPollEvent(); } catch (Throwable ignored) { return 0; } } }
+    public static int kbdBackspace() { synchronized (renderLock) { if (!available) return 0; try { return nativeKbdBackspace(); } catch (Throwable ignored) { return 0; } } }
+    public static int kbdRender(ByteBuffer outDirect, int w, int h) { synchronized (renderLock) { if (!available || outDirect == null || !outDirect.isDirect()) return 0; try { return nativeKbdRender(outDirect, w, h); } catch (Throwable ignored) { return 0; } } }
+    public static int kbdTouch(int action, float x, float y) { synchronized (renderLock) { if (!available) return 0; try { return nativeKbdTouch(action, x, y); } catch (Throwable ignored) { return 0; } } }
+    public static boolean kbdPressedIsBksp() { synchronized (renderLock) { if (!available) return false; try { return nativeKbdPressedIsBksp() != 0; } catch (Throwable ignored) { return false; } } }
+    public static int uiOpenPhone(int tab, int uiSlot) { return withUiSlot(uiSlot, () -> { if (!available) return 0; try { return nativeUiOpenPhone(tab); } catch (Throwable ignored) { return 0; } }); }
+    public static int uiSetCall(int state, boolean muted, boolean speaker, int secs, int uiSlot) { return withUiSlot(uiSlot, () -> { if (!available) return 0; try { return nativeUiSetCall(state, muted ? 1 : 0, speaker ? 1 : 0, secs); } catch (Throwable ignored) { return 0; } }); }
+    public static int uiSetVoice(boolean active, int uiSlot) { return withUiSlot(uiSlot, () -> { if (!available) return 0; try { return nativeUiSetVoice(active ? 1 : 0); } catch (Throwable ignored) { return 0; } }); }
+    public static String uiGetDial(int uiSlot) { return withUiSlot(uiSlot, () -> { if (!available) return ""; try { String s = fromUtf8(nativeUiGetDial()); return s == null ? "" : s; } catch (Throwable ignored) { return ""; } }); }
+    public static int drmPlayMode(boolean isPhysical, boolean isDrmPkg, boolean nonScreenshare, boolean hasWeb) { if (!available) return isPhysical ? 0 : (hasWeb ? 1 : 2); try { return nativeDrmPlayMode(isPhysical ? 1 : 0, isDrmPkg ? 1 : 0, nonScreenshare ? 1 : 0, hasWeb ? 1 : 0); } catch (Throwable ignored) { return 1; } }
+    public static int drmWebIdForPkg(String pkg) { if (!available || pkg == null) return -1; try { return nativeDrmWebIdForPkg(utf8(pkg)); } catch (Throwable ignored) { return -1; } }
+    public static String phoneDigits(String raw) { if (!available || raw == null) return ""; try { String s = fromUtf8(nativePhoneDigits(utf8(raw))); return s == null ? "" : s; } catch (Throwable ignored) { return ""; } }
+    public static String phoneFormat(String raw) { if (!available || raw == null) return ""; try { String s = fromUtf8(nativePhoneFormat(utf8(raw))); return s == null ? "" : s; } catch (Throwable ignored) { return ""; } }
+    public static int contactScore(String query, String name) { if (!available || query == null || name == null) return 0; try { return nativeContactScore(utf8(query), utf8(name)); } catch (Throwable ignored) { return 0; } }
 }

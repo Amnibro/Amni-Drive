@@ -10,6 +10,8 @@ import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -20,6 +22,7 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.util.Log;
 import android.view.Display;
+import com.amni.drive.Bg;
 import com.amni.drive.MainActivity;
 import com.amni.drive.StateBox;
 import com.amni.drive.wire.CarMic;
@@ -39,12 +42,24 @@ public final class VoiceSearch {
     private static volatile VoiceCaptureActivity trampoline;
     private static int listenGen = 0, awaitingTrampolineGen = -1;
     public static final StateBox<String> status = new StateBox<>(null);
+    public static final StateBox<Boolean> listening = new StateBox<>(false);
     private static final class Pending {
         final Consumer<String> onState, onResult;
         Pending(Consumer<String> onState, Consumer<String> onResult) { this.onState = onState; this.onResult = onResult; }
     }
     private static Pending pendingCallbacks;
     private static final Runnable clearStatusRun = () -> status.set(null);
+    private static void playChime(boolean start) {
+        Bg.io(() -> {
+            ToneGenerator tg = null;
+            try {
+                tg = new ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70);
+                tg.startTone(start ? ToneGenerator.TONE_PROP_BEEP : ToneGenerator.TONE_PROP_ACK, start ? 90 : 75);
+                Thread.sleep(110L);
+            } catch (Throwable ignored) {}
+            finally { if (tg != null) { try { tg.release(); } catch (Throwable ignored) {} } }
+        });
+    }
     public static void onMainResumed(MainActivity act) {
         activeMain = act;
         main.post(() -> {
@@ -94,6 +109,7 @@ public final class VoiceSearch {
         pendingCallbacks = null;
         if (granted && cb != null) listen(ctx, cb.onState, cb.onResult);
         else if (!granted) {
+            listening.set(false);
             String msg = "Microphone permission denied";
             postStatus(msg, 4000L);
             if (cb != null) { cb.onState.accept(msg); cb.onResult.accept(null); }
@@ -103,8 +119,9 @@ public final class VoiceSearch {
     public static void onSystemDialogResult(String spoken) {
         Pending cb = pendingCallbacks;
         pendingCallbacks = null;
+        listening.set(false);
         String clean = spoken != null && !spoken.trim().isEmpty() ? spoken.trim() : null;
-        if (clean != null) { postStatus("\"" + clean + "\"", 2500L); if (cb != null) cb.onResult.accept(clean); }
+        if (clean != null) { playChime(false); postStatus("\"" + clean + "\"", 2500L); if (cb != null) cb.onResult.accept(clean); }
         else { postStatus("Didn't catch that", 3000L); if (cb != null) cb.onResult.accept(null); }
         closeTrampoline();
     }
@@ -119,6 +136,7 @@ public final class VoiceSearch {
     }
     private static void promptMicPermission(Context ctx, Context appCtx, Consumer<String> onState, Consumer<String> onResult) {
         pendingCallbacks = new Pending(onState, onResult);
+        listening.set(false);
         Activity act = topPhoneActivity(ctx);
         if (act != null) {
             String msg = "Allow microphone prompt to speak";
@@ -145,6 +163,7 @@ public final class VoiceSearch {
     private static boolean launchSystemSpeechDialog(Context ctx, Context appCtx, Consumer<String> onState, Consumer<String> onResult) {
         if (trampoline != null && !trampoline.isFinishing()) {
             pendingCallbacks = new Pending(onState, onResult);
+            listening.set(true);
             postStatus("Listening...", 10_000L);
             onState.accept("Listening...");
             if (trampoline.launchSystemSpeechPrompt()) return true;
@@ -153,6 +172,7 @@ public final class VoiceSearch {
         if (top instanceof MainActivity) {
             try {
                 pendingCallbacks = new Pending(onState, onResult);
+                listening.set(true);
                 postStatus("Listening...", 10_000L);
                 onState.accept("Listening...");
                 ((MainActivity) top).launchSpeechPrompt();
@@ -163,6 +183,7 @@ public final class VoiceSearch {
         try { canResolve = !appCtx.getPackageManager().queryIntentActivities(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH), 0).isEmpty(); } catch (Throwable ignored) {}
         if (!canResolve) return false;
         pendingCallbacks = new Pending(onState, onResult);
+        listening.set(true);
         postStatus("Listening...", 10_000L);
         onState.accept("Listening...");
         return VoiceCaptureActivity.launch(appCtx, VoiceCaptureActivity.MODE_PROMPT);
@@ -178,6 +199,8 @@ public final class VoiceSearch {
             };
             if (!hasMicPermission(appCtx)) { promptMicPermission(ctx, appCtx, emitState, onResult); return; }
             pendingCallbacks = new Pending(emitState, onResult);
+            listening.set(true);
+            playChime(true);
             Activity hostAct = topPhoneActivity(ctx);
             if (hostAct != null) {
                 awaitingTrampolineGen = -1;
@@ -205,11 +228,11 @@ public final class VoiceSearch {
         try { recAvail = SpeechRecognizer.isRecognitionAvailable(appCtx); } catch (Throwable ignored) {}
         try { onDevAvail = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && SpeechRecognizer.isOnDeviceRecognitionAvailable(appCtx); } catch (Throwable ignored) {}
         List<Integer> stages = new ArrayList<>(3);
-        if (recAvail) stages.add(STAGE_CLOUD);
-        if (onDevAvail) stages.add(STAGE_ON_DEVICE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && Boolean.TRUE.equals(CarMic.available.get())) stages.add(STAGE_CAR_MIC);
+        if (onDevAvail) stages.add(STAGE_ON_DEVICE);
+        if (recAvail) stages.add(STAGE_CLOUD);
         if (stages.isEmpty()) {
-            if (!launchSystemSpeechDialog(recCtx, appCtx, onState, onResult)) { onState.accept("No speech service installed on phone"); onResult.accept(null); closeTrampoline(); }
+            if (!launchSystemSpeechDialog(recCtx, appCtx, onState, onResult)) { listening.set(false); onState.accept("No speech service installed on phone"); onResult.accept(null); closeTrampoline(); }
             return;
         }
         runStageOnMain(recCtx, appCtx, stages, 0, onState, onResult);
@@ -217,7 +240,7 @@ public final class VoiceSearch {
     private static void runStageOnMain(Context recCtx, Context appCtx, List<Integer> stages, int idx, Consumer<String> onState, Consumer<String> onResult) {
         stopRecognizerOnly();
         if (idx >= stages.size()) {
-            if (!launchSystemSpeechDialog(recCtx, appCtx, onState, onResult)) { onState.accept("Voice search unavailable"); onResult.accept(null); closeTrampoline(); }
+            if (!launchSystemSpeechDialog(recCtx, appCtx, onState, onResult)) { listening.set(false); onState.accept("Voice search unavailable"); onResult.accept(null); closeTrampoline(); }
             return;
         }
         int stage = stages.get(idx);
@@ -229,11 +252,11 @@ public final class VoiceSearch {
         } catch (Exception e) {
             Log.w(TAG, "createSpeechRecognizer stage=" + stage + " failed: " + e.getMessage());
             if (idx + 1 < stages.size()) runStageOnMain(recCtx, appCtx, stages, idx + 1, onState, onResult);
-            else if (!launchSystemSpeechDialog(recCtx, appCtx, onState, onResult)) { onState.accept("No speech service installed on phone"); onResult.accept(null); closeTrampoline(); }
+            else if (!launchSystemSpeechDialog(recCtx, appCtx, onState, onResult)) { listening.set(false); onState.accept("No speech service installed on phone"); onResult.accept(null); closeTrampoline(); }
             return;
         }
         sr = r;
-        onState.accept(onDevice ? "Listening (offline)..." : "Listening...");
+        onState.accept(useCarMic ? "Listening (car mic)..." : onDevice ? "Listening (offline)..." : "Listening...");
         boolean[] flags = { false, false, false };
         String[] lastPartial = { null };
         r.setRecognitionListener(new RecognitionListener() {
@@ -250,9 +273,10 @@ public final class VoiceSearch {
             }
             @Override public void onResults(Bundle results) {
                 if (flags[0] || g != listenGen) return;
-                flags[0] = true; pendingCallbacks = null;
+                flags[0] = true; pendingCallbacks = null; listening.set(false);
                 ArrayList<String> list = results != null ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
                 String text = list != null && !list.isEmpty() && list.get(0) != null && !list.get(0).trim().isEmpty() ? list.get(0).trim() : lastPartial[0];
+                playChime(false);
                 stopRecognizerOnly(); closeTrampoline(); onResult.accept(text);
             }
             @Override public void onError(int error) {
@@ -260,15 +284,16 @@ public final class VoiceSearch {
                 carMicDone();
                 boolean quietErr = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
                 if (lastPartial[0] != null && quietErr) {
-                    flags[0] = true; pendingCallbacks = null;
+                    flags[0] = true; pendingCallbacks = null; listening.set(false);
                     String text = lastPartial[0];
+                    playChime(false);
                     stopRecognizerOnly(); closeTrampoline(); onResult.accept(text);
                     return;
                 }
                 boolean retryable = error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && (!quietErr || !flags[2]);
                 if (retryable && idx + 1 < stages.size()) { runStageOnMain(recCtx, appCtx, stages, idx + 1, onState, onResult); return; }
                 if (!quietErr && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && launchSystemSpeechDialog(recCtx, appCtx, onState, onResult)) { flags[0] = true; stopRecognizerOnly(); return; }
-                flags[0] = true; pendingCallbacks = null;
+                flags[0] = true; pendingCallbacks = null; listening.set(false);
                 String msg = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ? "Mic permission denied" : error == SpeechRecognizer.ERROR_AUDIO ? "Mic busy" : quietErr ? "Didn't catch that" : (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) ? "Voice network timeout" : "Voice error (" + error + ")";
                 onState.accept(msg); stopRecognizerOnly(); closeTrampoline(); onResult.accept(null);
             }
@@ -312,11 +337,11 @@ public final class VoiceSearch {
         try { r.startListening(intent); } catch (Throwable t) {
             if (readFd != null) { try { readFd.close(); } catch (Throwable ignored) {} }
             if (idx + 1 < stages.size()) runStageOnMain(recCtx, appCtx, stages, idx + 1, onState, onResult);
-            else if (!launchSystemSpeechDialog(recCtx, appCtx, onState, onResult)) { pendingCallbacks = null; onState.accept("Voice start failed: " + t.getMessage()); stopRecognizerOnly(); closeTrampoline(); onResult.accept(null); }
+            else if (!launchSystemSpeechDialog(recCtx, appCtx, onState, onResult)) { pendingCallbacks = null; listening.set(false); onState.accept("Voice start failed: " + t.getMessage()); stopRecognizerOnly(); closeTrampoline(); onResult.accept(null); }
         }
     }
     public static void stop() {
-        main.post(() -> { listenGen++; awaitingTrampolineGen = -1; pendingCallbacks = null; stopRecognizerOnly(); closeTrampoline(); });
+        main.post(() -> { listenGen++; awaitingTrampolineGen = -1; pendingCallbacks = null; listening.set(false); stopRecognizerOnly(); closeTrampoline(); });
     }
     private static void carMicDone() {
         CarMic.stop();

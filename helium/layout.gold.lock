@@ -1,9 +1,8 @@
-=== -2abd4cc21fc2b7df
 struct Rect { x f32, y f32, w f32, h f32 }
 struct Circle { cx f32, cy f32, r f32 }
 struct HitButton { id i32, rect Rect, primary bool }
 struct Pod { kind i32, shape i32, rect Rect, circle Circle, cutout Circle, safe_rect Rect, chamfer f32 }
-struct CockpitPlan { screen_w f32, screen_h f32, layout_id i32, dock_rect Rect, stage_rect Rect, portrait bool, dock_bottom bool, buttons HitButton[..8], pods Pod[..8] }
+struct CockpitPlan { screen_w f32, screen_h f32, layout_id i32, dock_rect Rect, stage_rect Rect, portrait bool, dock_bottom bool, buttons HitButton[..10], pods Pod[..8] }
 fn make_rect(x f32, y f32, w f32, h f32) Rect {
 	Rect { x: x, y: y, w: w, h: h }
 }
@@ -96,16 +95,29 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 	}
 	var plan = CockpitPlan { screen_w: screen_w, screen_h: screen_h, layout_id: layout_id, dock_rect: dock, stage_rect: stage, portrait: portrait, dock_bottom: dock_bottom, buttons: [], pods: [] };
 	if !focus_mode {
-		var eff_mask i32 = if dock_mask <= 0 { 207 } else { dock_mask };
-		if (eff_mask & 255) == 0 { eff_mask = eff_mask | 128; }
-		let order i32[8] = [1, 2, 3, 4, 7, 8, 5, 6];
-		var ids i32[..8] = [];
-		for b in 8 {
-			if ((eff_mask >> b) & 1) != 0 { ids.push(order[b]); }
+		var eff_mask i32 = if dock_mask <= 0 { 959 } else { dock_mask };
+		if (eff_mask & 1023) == 0 { eff_mask = eff_mask | 128; }
+		let bits i32[10] = [0, 1, 2, 9, 3, 8, 4, 5, 6, 7];
+		let b_ids i32[10] = [1, 2, 3, 13, 4, 12, 7, 8, 5, 6];
+		let long_span f32 = if dock_bottom { dock.w } else { dock.h };
+		let max_fit int = max(floor((long_span + 2.0) / 50.0) as int, 1);
+		let drop_order i32[5] = [6, 5, 4, 1, 2];
+		var keep_mask i32 = eff_mask;
+		var cur_cnt int = 0;
+		for k in 10 { if ((keep_mask >> bits[k]) & 1) != 0 { cur_cnt += 1; } }
+		for d in 5 {
+			if cur_cnt <= max_fit { break; }
+			if ((keep_mask >> drop_order[d]) & 1) != 0 {
+				keep_mask = keep_mask & ~(1 << drop_order[d]);
+				cur_cnt -= 1;
+			}
+		}
+		var ids i32[..10] = [];
+		for k in 10 {
+			if ((keep_mask >> bits[k]) & 1) != 0 { ids.push(b_ids[k]); }
 		}
 		let btn_n int = ids.len;
 		let nf f32 = btn_n as f32;
-		let long_span f32 = if dock_bottom { dock.w } else { dock.h };
 		let min_slot f32 = max(min_hit * 0.85, 48.0);
 		var btn_gap f32 = max(gutter * 0.65, 7.0);
 		var slot f32 = (long_span - (nf - 1.0) * btn_gap) / nf;

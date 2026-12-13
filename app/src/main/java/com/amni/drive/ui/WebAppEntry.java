@@ -20,6 +20,10 @@ public final class WebAppEntry {
         new WebAppEntry("prime", "Prime Video", "PV", "https://www.amazon.com/gp/video/storefront", "primevideo", true, true, Collections.singletonList("com.amazon.avod.thirdpartyclient")),
         new WebAppEntry("max", "Max", "MX", "https://play.max.com", "wbd.stream", true, true, Arrays.asList("com.wbd.stream", "com.hbo.hbonow")),
         new WebAppEntry("hulu", "Hulu", "HL", "https://www.hulu.com", "hulu", true, true, Arrays.asList("com.hulu.plus", "com.hulu.livingroomplus")),
+        new WebAppEntry("appletv", "Apple TV+", "AT", "https://tv.apple.com", "atve", true, true, Collections.singletonList("com.apple.atve.androidtv.appletv")),
+        new WebAppEntry("peacock", "Peacock", "PK", "https://www.peacocktv.com/watch/home", "peacock", true, true, Collections.singletonList("com.peacocktv.peacockandroid")),
+        new WebAppEntry("paramount", "Paramount+", "P+", "https://www.paramountplus.com", "cbs", true, true, Collections.singletonList("com.cbs.app")),
+        new WebAppEntry("crunchyroll", "Crunchyroll", "CR", "https://www.crunchyroll.com", "crunchyroll", true, true, Collections.singletonList("com.crunchyroll.crunchyroid")),
         new WebAppEntry("twitch", "Twitch", "TW", "https://m.twitch.tv", "twitch", false, false, Collections.singletonList("tv.twitch.android.app")),
         new WebAppEntry("plex", "Plex", "PX", "https://app.plex.tv/desktop", "plex", true, false, Collections.singletonList("com.plexapp.android")),
         new WebAppEntry("tubi", "Tubi", "TB", "https://tubitv.com", "tubi", false, false, Collections.singletonList("com.tubitv")),
@@ -42,6 +46,10 @@ public final class WebAppEntry {
             : "prime".equals(id) ? "https://www.amazon.com/s?k=" + enc + "&i=instant-video"
             : "max".equals(id) ? "https://play.max.com/search?q=" + enc
             : "hulu".equals(id) ? "https://www.hulu.com/search?q=" + enc
+            : "appletv".equals(id) ? "https://tv.apple.com/search?term=" + enc
+            : "peacock".equals(id) ? "https://www.peacocktv.com/watch/search?q=" + enc
+            : "paramount".equals(id) ? "https://www.paramountplus.com/search/?q=" + enc
+            : "crunchyroll".equals(id) ? "https://www.crunchyroll.com/search?q=" + enc
             : "twitch".equals(id) ? "https://m.twitch.tv/search?term=" + enc
             : "plex".equals(id) ? "https://watch.plex.tv/search?query=" + enc
             : "tubi".equals(id) ? "https://tubitv.com/search/" + enc
@@ -53,6 +61,19 @@ public final class WebAppEntry {
         String low = pkg == null ? "" : pkg.toLowerCase();
         if (low.contains("weather")) return byId("amni-weather");
         if (low.contains("amniscient.chat")) return byId("amni-chat");
+        return null;
+    }
+    public static WebAppEntry matchDrmPackage(String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return null;
+        if (HeliumCore.available) {
+            int id = HeliumCore.drmWebIdForPkg(pkg);
+            if (id >= 0 && id < CATALOG.size()) return CATALOG.get(id);
+        }
+        String low = pkg.toLowerCase();
+        for (WebAppEntry e : CATALOG) {
+            if (e.nativePkgs.contains(pkg)) return e;
+            if (!e.pkgHint.isEmpty() && low.contains(e.pkgHint) && !low.contains("youtube.music")) return e;
+        }
         return null;
     }
     private static WebAppEntry byId(String id) { for (WebAppEntry e : CATALOG) if (e.id.equals(id)) return e; return null; }

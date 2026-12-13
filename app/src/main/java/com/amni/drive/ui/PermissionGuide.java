@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 public final class PermissionGuide {
-    public enum Id { LOCATION, NOTIFICATIONS, NEARBY, MIC, OVERLAY, MEDIA_ACCESS, ENGINE, ACCESSIBILITY, INSTALL, BATTERY }
+    public enum Id { LOCATION, NOTIFICATIONS, NEARBY, MIC, PHONE, CONTACTS, OVERLAY, MEDIA_ACCESS, ENGINE, ACCESSIBILITY, INSTALL, BATTERY }
     public static final class Item {
         public final Id id;
         public final String emoji, title, why;
@@ -41,7 +41,9 @@ public final class PermissionGuide {
         out.add(new Item(Id.LOCATION, "L", "Location", "Live map, heading and turn-by-turn need your GPS.", false));
         if (sdk >= 33) out.add(new Item(Id.NOTIFICATIONS, "N", "Notifications", "Shows the drive-session and Wi-Fi/USB link notices.", false));
         if (sdk >= 31) out.add(new Item(Id.NEARBY, "B", "Nearby devices (Bluetooth)", "Pairs with your car stereo or wireless Android Auto adapter.", false));
-        out.add(new Item(Id.MIC, "M", "Microphone", "Voice destination and song search from the car screen.", true));
+        out.add(new Item(Id.MIC, "M", "Microphone", "Voice calling, destination and song search from the car screen.", true));
+        out.add(new Item(Id.PHONE, "H", "Phone & hands-free calls", "Place, answer, and end calls right from the Car Phone screen.", true));
+        out.add(new Item(Id.CONTACTS, "C", "Contacts & call history", "Browse recents, search contacts, and say Call <name>.", true));
         out.add(new Item(Id.OVERLAY, "O", "Display over other apps", "Lets Amni-Drive come up on its own when you plug in with the phone locked.", false));
         out.add(new Item(Id.MEDIA_ACCESS, "A", "Media & notification access", "Reads and controls what Spotify, YouTube Music and others are playing.", false));
         out.add(new Item(Id.ENGINE, "E", "Real apps on the car screen", "One-time setup so Spotify and other installed apps open inside the car windows.", true));
@@ -69,6 +71,8 @@ public final class PermissionGuide {
         if (id == Id.NOTIFICATIONS) return sdk >= 33 ? new String[] { Manifest.permission.POST_NOTIFICATIONS } : null;
         if (id == Id.NEARBY) return sdk >= 31 ? new String[] { Manifest.permission.BLUETOOTH_CONNECT } : null;
         if (id == Id.MIC) return new String[] { Manifest.permission.RECORD_AUDIO };
+        if (id == Id.PHONE) return sdk >= 26 ? new String[] { Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS } : new String[] { Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE };
+        if (id == Id.CONTACTS) return new String[] { Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALL_LOG };
         return null;
     }
     public static boolean accessibilityOn(Context ctx) {
@@ -85,6 +89,8 @@ public final class PermissionGuide {
             case NOTIFICATIONS: return Build.VERSION.SDK_INT < 33 || has(ctx, Manifest.permission.POST_NOTIFICATIONS);
             case NEARBY: return Build.VERSION.SDK_INT < 31 || has(ctx, Manifest.permission.BLUETOOTH_CONNECT);
             case MIC: return has(ctx, Manifest.permission.RECORD_AUDIO);
+            case PHONE: return has(ctx, Manifest.permission.CALL_PHONE) && has(ctx, Manifest.permission.READ_PHONE_STATE);
+            case CONTACTS: return has(ctx, Manifest.permission.READ_CONTACTS) && has(ctx, Manifest.permission.READ_CALL_LOG);
             case OVERLAY: return Settings.canDrawOverlays(ctx);
             case MEDIA_ACCESS: return MediaSessionBridge.hasAccess(ctx);
             case ENGINE: return CarApps.ready.get();

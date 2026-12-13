@@ -10,6 +10,7 @@ import android.media.projection.MediaProjection;
 import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
+import com.amni.drive.BuildConfig;
 import com.amni.drive.StateBox;
 import com.amni.drive.helium.HeliumCore;
 import java.util.Arrays;
@@ -37,6 +38,11 @@ public final class AaAudioStreamer {
     private static volatile Thread workerThread;
     public static boolean isCarAudio() { return streaming.get() || (armed.get() && sinkRef.get() != null); }
     public static void setProjection(MediaProjection proj) {
+        if (BuildConfig.NON_SCREENSHARE_DRM) {
+            if (proj != null) { try { proj.stop(); } catch (Throwable ignored) {} }
+            armed.set(false);
+            return;
+        }
         MediaProjection old = projectionRef.getAndSet(proj);
         if (old != null && old != proj) { try { old.stop(); } catch (Throwable ignored) {} }
         armed.set(proj != null);

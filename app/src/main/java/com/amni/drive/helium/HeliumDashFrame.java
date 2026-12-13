@@ -40,7 +40,7 @@ import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 public final class HeliumDashFrame extends FrameLayout {
-    private enum KbTarget { MAP, TILE, WEB_TYPE, WEB_SEARCH }
+    private enum KbTarget { MAP, TILE, WEB_TYPE, WEB_SEARCH, PHONE_SEARCH }
     static void applyPodOutline(View view, String shape) {
         float d = view.getResources().getDisplayMetrics().density;
         view.setOutlineProvider(new ViewOutlineProvider() {
@@ -198,59 +198,6 @@ public final class HeliumDashFrame extends FrameLayout {
             return super.onTouchEvent(event);
         }
     }
-    public static final class CarKeyboardView extends LinearLayout {
-        private final TextView previewView;
-        private final StringBuilder buf = new StringBuilder();
-        private final List<TextView> keyViews = new ArrayList<>();
-        public CarKeyboardView(Context context, Consumer<String> onChar, Runnable onBack, Runnable onClear, Runnable onGo, Runnable onVoice, Runnable onClose) {
-            super(context);
-            setOrientation(VERTICAL); setBackgroundColor(0xEE0B0E14);
-            int pad = dp(8); setPadding(pad, pad, pad, pad);
-            LinearLayout top = new LinearLayout(context); top.setOrientation(HORIZONTAL); top.setGravity(Gravity.CENTER_VERTICAL);
-            previewView = new TextView(context);
-            previewView.setTextColor(Color.WHITE); previewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); previewView.setTypeface(Typeface.MONOSPACE);
-            previewView.setHint("Type or tap VOICE..."); previewView.setHintTextColor(0xFF8899AA); previewView.setPadding(dp(10), dp(6), dp(10), dp(6));
-            previewView.setBackground(pillBg(0xFF1A202C, 0xFF3A4556));
-            top.addView(previewView, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-            top.addView(keyBtn("VOICE", 0xFF00C982, 0xFF05070A, onVoice), btnParams(dp(72)));
-            top.addView(keyBtn("CLR", 0xFF283140, Color.WHITE, () -> { buf.setLength(0); previewView.setText(""); onClear.run(); }), btnParams(dp(56)));
-            top.addView(keyBtn("X", 0xFF4A2028, Color.WHITE, onClose), btnParams(dp(48)));
-            addView(top, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-            for (String row : new String[] { "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" }) {
-                LinearLayout rl = new LinearLayout(context); rl.setOrientation(HORIZONTAL); rl.setGravity(Gravity.CENTER);
-                for (int i = 0; i < row.length(); i++) {
-                    String s = String.valueOf(row.charAt(i));
-                    LayoutParams lp = new LayoutParams(0, dp(42), 1f); lp.setMargins(dp(2), dp(3), dp(2), dp(2));
-                    rl.addView(keyBtn(s, 0xFF1F2633, Color.WHITE, () -> { String l = s.toLowerCase(); buf.append(l); previewView.setText(buf.toString()); onChar.accept(l); }), lp);
-                }
-                addView(rl, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-            }
-            LinearLayout bot = new LinearLayout(context); bot.setOrientation(HORIZONTAL); bot.setGravity(Gravity.CENTER);
-            LayoutParams lp1 = new LayoutParams(0, dp(44), 0.55f); lp1.setMargins(dp(2), dp(4), dp(2), 0);
-            LayoutParams lp2 = new LayoutParams(0, dp(44), 0.55f); lp2.setMargins(dp(2), dp(4), dp(2), 0);
-            LayoutParams lp3 = new LayoutParams(0, dp(44), 2.1f); lp3.setMargins(dp(3), dp(4), dp(3), 0);
-            LayoutParams lp4 = new LayoutParams(0, dp(44), 1.1f); lp4.setMargins(dp(3), dp(4), dp(3), 0);
-            LayoutParams lp5 = new LayoutParams(0, dp(44), 1.2f); lp5.setMargins(dp(3), dp(4), dp(3), 0);
-            bot.addView(keyBtn("@", 0xFF1F2633, Color.WHITE, () -> { buf.append('@'); previewView.setText(buf.toString()); onChar.accept("@"); }), lp1);
-            bot.addView(keyBtn(".", 0xFF1F2633, Color.WHITE, () -> { buf.append('.'); previewView.setText(buf.toString()); onChar.accept("."); }), lp2);
-            bot.addView(keyBtn("SPACE", 0xFF1F2633, Color.WHITE, () -> { buf.append(' '); previewView.setText(buf.toString()); onChar.accept(" "); }), lp3);
-            bot.addView(keyBtn("BKSP", 0xFF2C3646, Color.WHITE, () -> { if (buf.length() > 0) buf.setLength(buf.length() - 1); previewView.setText(buf.toString()); onBack.run(); }), lp4);
-            bot.addView(keyBtn("GO", 0xFF00FF9D, 0xFF05070A, onGo), lp5);
-            addView(bot, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        }
-        public void resetText(String t, String hintText) { buf.setLength(0); buf.append(t); previewView.setHint(hintText); previewView.setText(buf.toString()); }
-        public String currentText() { return buf.toString(); }
-        public void applyTypeface(Typeface tf) { previewView.setTypeface(tf); for (TextView k : keyViews) k.setTypeface(tf); }
-        private TextView keyBtn(String lbl, int bg, int fg, Runnable act) {
-            TextView tv = new TextView(getContext());
-            tv.setText(lbl); tv.setTextColor(fg); tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); tv.setTypeface(Typeface.DEFAULT_BOLD);
-            tv.setGravity(Gravity.CENTER); tv.setBackground(pillBg(bg, 0xFF3A4556)); tv.setOnClickListener(v -> act.run());
-            keyViews.add(tv); return tv;
-        }
-        private LayoutParams btnParams(int w) { LayoutParams lp = new LayoutParams(w, dp(38)); lp.setMarginStart(dp(6)); return lp; }
-        private GradientDrawable pillBg(int fill, int stroke) { GradientDrawable g = new GradientDrawable(); g.setCornerRadius(dp(8)); g.setColor(fill); g.setStroke(dp(1), stroke); return g; }
-        private int dp(int v) { return Math.max(1, (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
-    }
     public final HeliumDriveView dash;
     private final boolean carMode;
     private final AmniDriveApp app;
@@ -259,13 +206,16 @@ public final class HeliumDashFrame extends FrameLayout {
     private HeliumMapView fallbackMapView;
     private AppTileView navTileView, mediaTileView, tileView;
     private CarWebPanelView webPanelView;
-    private CarKeyboardView keyboardView;
+    private HeliumKeyboardView keyboardView;
     private TextView focusDockPill;
     private KbTarget kbTarget = KbTarget.MAP;
     private boolean mapInstalled, webModeActive = false;
     private long lastKbPulse, lastVoicePulse, lastGmapsPulse, lastCookiePulse;
     private AppFont currentFont = AppFont.ATKINSON_BOLD;
     private AmniPalette currentPalette = AmniPalette.paletteFor(AmniPreset.AMNI_DARK, null);
+    private int currentPresetIdx = 0, currentCustomAcc = 0;
+    private boolean currentHighContrast = false;
+    private float currentFontScale = 1.0f;
     private Boolean lastLightBars;
     private HeliumDriveView.LayoutSnapshot lastOverlaySnap;
     public HeliumDashFrame(Context context, DriveController controller, boolean forceTutorial, boolean carMode, int surfaceDisplayId) { this(context, controller, forceTutorial, carMode, surfaceDisplayId, -1); }
@@ -282,7 +232,10 @@ public final class HeliumDashFrame extends FrameLayout {
             if (webPanelView != null) { webPanelView.pauseWeb(); webPanelView.setVisibility(View.GONE); }
             if (mediaTileView != null) { mediaTileView.setVisibility(View.GONE); CarApps.area(CarApps.MEDIA, null); }
             CarApps.close(CarApps.MEDIA);
-            AppTileView tv = ensureTileView(); tv.setShape("rect"); tv.setVisibility(View.VISIBLE); tv.rebindSurface();
+            AppTileView tv = ensureTileView(); tv.setShape("rect");
+            if (lastOverlaySnap != null && lastOverlaySnap.tileRect.width() > 40 && lastOverlaySnap.tileRect.height() > 40) place(tv, lastOverlaySnap.tileRect);
+            else tv.setVisibility(View.VISIBLE);
+            tv.rebindSurface();
             CarApps.open(context, CarApps.TILE, entry.packageName);
         };
         dash.onWebOpen = (entry, sourcePkg) -> {
@@ -304,6 +257,7 @@ public final class HeliumDashFrame extends FrameLayout {
             if (webModeActive) showKeyboard(KbTarget.WEB_TYPE, "", "Type into page...");
             else { CarApps.lastEditorSlot = CarApps.TILE; showKeyboard(KbTarget.TILE, "", "Type into app..."); }
         };
+        dash.onPhoneSearch = () -> showKeyboard(KbTarget.PHONE_SEARCH, "", "Search contacts or recents...");
     }
     private View ensureMapView() {
         boolean useAmniMap = mapInstalled && (carMode || !Boolean.TRUE.equals(CarEmbed.carMap.get()));
@@ -330,24 +284,23 @@ public final class HeliumDashFrame extends FrameLayout {
     private void showKeyboard(KbTarget target, String initial, String hintText) {
         kbTarget = target;
         if (keyboardView == null) {
-            keyboardView = new CarKeyboardView(getContext(), s -> {
-                String cur = keyboardView != null ? keyboardView.currentText() : "";
-                if (kbTarget == KbTarget.TILE) CarApps.sendText(CarApps.lastEditorSlot, s);
-                else if (kbTarget == KbTarget.WEB_TYPE && webPanelView != null) webPanelView.setInputText(cur);
+            keyboardView = new HeliumKeyboardView(getContext(), ch -> {
+                if (kbTarget == KbTarget.TILE) CarApps.sendText(CarApps.lastEditorSlot, ch);
+            }, cur -> {
+                if (kbTarget == KbTarget.WEB_TYPE && webPanelView != null) webPanelView.setInputText(cur);
                 else if (kbTarget == KbTarget.MAP && CarEmbed.MAP_PKG.equals(DashChoices.resolveMapPkg(getContext()))) CarEmbed.sendQuery(cur, false, false);
+                else if (kbTarget == KbTarget.PHONE_SEARCH) dash.filterPhoneRows(cur);
             }, () -> {
-                String cur = keyboardView != null ? keyboardView.currentText() : "";
                 if (kbTarget == KbTarget.TILE) CarApps.sendKeyCode(CarApps.lastEditorSlot, KeyEvent.KEYCODE_DEL);
-                else if (kbTarget == KbTarget.WEB_TYPE && webPanelView != null) webPanelView.setInputText(cur);
-                else if (kbTarget == KbTarget.MAP && CarEmbed.MAP_PKG.equals(DashChoices.resolveMapPkg(getContext()))) CarEmbed.sendQuery(cur, false, false);
             }, () -> {
                 if (kbTarget == KbTarget.WEB_TYPE && webPanelView != null) webPanelView.clearInput();
                 else if (kbTarget == KbTarget.MAP && CarEmbed.MAP_PKG.equals(DashChoices.resolveMapPkg(getContext()))) CarEmbed.sendQuery("", false, false);
-            }, () -> {
-                String cur = keyboardView != null ? keyboardView.currentText() : "";
+                else if (kbTarget == KbTarget.PHONE_SEARCH) dash.filterPhoneRows("");
+            }, cur -> {
                 if (kbTarget == KbTarget.TILE) CarApps.sendKeyCode(CarApps.lastEditorSlot, KeyEvent.KEYCODE_ENTER);
                 else if (kbTarget == KbTarget.WEB_TYPE && webPanelView != null) webPanelView.submitOrSearch(cur, false);
                 else if (kbTarget == KbTarget.WEB_SEARCH && webPanelView != null) webPanelView.submitOrSearch(cur, true);
+                else if (kbTarget == KbTarget.PHONE_SEARCH) dash.filterPhoneRows(cur);
                 else if (kbTarget == KbTarget.MAP) {
                     String cm = DashChoices.resolveMapPkg(getContext());
                     if (CarEmbed.MAP_PKG.equals(cm)) CarEmbed.sendQuery(cur, true, false);
@@ -362,15 +315,28 @@ public final class HeliumDashFrame extends FrameLayout {
                 });
                 else dash.triggerVoiceSearch();
             }, this::hideKeyboard);
-            addView(keyboardView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+            addView(keyboardView, new LayoutParams(LayoutParams.MATCH_PARENT, keyboardView.targetHeightPx(getHeight()), Gravity.BOTTOM));
         }
-        keyboardView.applyTypeface(AppFont.typefaceFor(getContext(), currentFont));
-        keyboardView.resetText(initial, hintText);
-        keyboardView.setVisibility(View.VISIBLE);
-        keyboardView.bringToFront();
+        int kh = keyboardView.targetHeightPx(getHeight());
+        LayoutParams klp = (LayoutParams) keyboardView.getLayoutParams();
+        if (klp.height != kh) { klp.height = kh; keyboardView.setLayoutParams(klp); }
+        int kMode = target == KbTarget.WEB_TYPE ? 1 : target == KbTarget.TILE ? 2 : 0;
+        keyboardView.open(kMode, initial, hintText, currentPresetIdx, currentCustomAcc, currentHighContrast, currentFontScale);
         CarEmbed.tileKeyboardBlocking = true;
+        resync();
     }
-    private void hideKeyboard() { if (keyboardView != null) keyboardView.setVisibility(View.GONE); CarEmbed.tileKeyboardBlocking = false; }
+    private void hideKeyboard() {
+        boolean wasOpen = keyboardView != null && keyboardView.isOpen();
+        if (keyboardView != null) keyboardView.close();
+        CarEmbed.tileKeyboardBlocking = false;
+        if (wasOpen) resync();
+    }
+    private Rect adjustForKeyboard(Rect r) {
+        if (keyboardView == null || !keyboardView.isOpen()) return r;
+        int kbTop = getHeight() - keyboardView.targetHeightPx(getHeight());
+        if (kbTop <= r.top + 80) return r;
+        return r.bottom > kbTop ? new Rect(r.left, r.top, r.right, kbTop) : r;
+    }
     private void place(View v, Rect r) {
         LayoutParams lp = v.getLayoutParams() instanceof LayoutParams ? (LayoutParams) v.getLayoutParams() : new LayoutParams(r.width(), r.height());
         if (lp.width != r.width() || lp.height != r.height() || lp.leftMargin != r.left || lp.topMargin != r.top) {
@@ -395,11 +361,26 @@ public final class HeliumDashFrame extends FrameLayout {
             win.getDecorView().setSystemUiVisibility(light ? (f | bits) : (f & ~bits));
         }
     }
+    private void hideAllSurfaceOverlays() {
+        if (amniMapView != null) { amniMapView.setVisibility(View.GONE); if (carMode) CarEmbed.area(null); }
+        if (fallbackMapView != null) fallbackMapView.setVisibility(View.GONE);
+        if (navTileView != null) { navTileView.setVisibility(View.GONE); CarApps.area(CarApps.NAV, null); }
+        if (mediaTileView != null) { mediaTileView.setVisibility(View.GONE); CarApps.area(CarApps.MEDIA, null); }
+        if (tileView != null) { tileView.setVisibility(View.GONE); CarApps.area(CarApps.TILE, null); }
+        if (webPanelView != null) webPanelView.setVisibility(View.GONE);
+        if (focusDockPill != null) focusDockPill.setVisibility(View.GONE);
+    }
     private void syncOverlays(HeliumDriveView.LayoutSnapshot snap) {
         if (lastLightBars == null || lastLightBars != snap.isLight) { lastLightBars = snap.isLight; setLightSystemBars(snap.isLight); }
-        if (snap.appFont != currentFont) { currentFont = snap.appFont; if (keyboardView != null) keyboardView.applyTypeface(AppFont.typefaceFor(getContext(), currentFont)); }
-        currentPalette = snap.palette;
+        currentFont = snap.appFont; currentPalette = snap.palette;
+        currentPresetIdx = snap.presetIdx; currentCustomAcc = snap.customAcc; currentHighContrast = snap.highContrast; currentFontScale = snap.fontScale;
+        if (keyboardView != null) keyboardView.syncStyle(currentPresetIdx, currentCustomAcc, currentHighContrast, currentFontScale);
         if (webPanelView != null) webPanelView.applyStyle(currentPalette, AppFont.typefaceFor(getContext(), currentFont));
+        if (snap.overlayBlocking) {
+            hideAllSurfaceOverlays();
+            if (keyboardView != null && keyboardView.isOpen()) keyboardView.bringToFront();
+            return;
+        }
         String chosenMapPkg = DashChoices.resolveMapPkg(getContext());
         boolean useThirdPartyNav = !CarEmbed.MAP_PKG.equals(chosenMapPkg);
         boolean allowLive = Boolean.TRUE.equals(CarApps.ready.get()) && (carMode || !Boolean.TRUE.equals(CarSession.live.get()));
@@ -408,7 +389,7 @@ public final class HeliumDashFrame extends FrameLayout {
         if (!useThirdPartyNav && showMap) {
             if (navTileView != null && navTileView.getVisibility() == View.VISIBLE) { navTileView.setVisibility(View.GONE); CarApps.area(CarApps.NAV, null); }
             CarApps.close(CarApps.NAV);
-            View mv = ensureMapView(); place(mv, snap.mapRect);
+            View mv = ensureMapView(); place(mv, adjustForKeyboard(snap.mapRect));
             if (mv instanceof HeliumMapView) {
                 applyPodOutline(mv, snap.mapShape);
                 HeliumMapView hmv = (HeliumMapView) mv;
@@ -419,7 +400,7 @@ public final class HeliumDashFrame extends FrameLayout {
         } else if (useThirdPartyNav && showMap) {
             if (amniMapView != null) { amniMapView.setVisibility(View.GONE); if (carMode) CarEmbed.area(null); }
             if (fallbackMapView != null) fallbackMapView.setVisibility(View.GONE);
-            AppTileView ntv = ensureNavTileView(); ntv.setShape(snap.mapShape); place(ntv, snap.mapRect); ntv.rebindSurface();
+            AppTileView ntv = ensureNavTileView(); ntv.setShape(snap.mapShape); place(ntv, adjustForKeyboard(snap.mapRect)); ntv.rebindSurface();
             CarApps.open(getContext(), CarApps.NAV, chosenMapPkg);
         } else {
             if (amniMapView != null) { amniMapView.setVisibility(View.GONE); if (carMode) CarEmbed.area(null); }
@@ -430,7 +411,7 @@ public final class HeliumDashFrame extends FrameLayout {
         boolean showMedia = snap.screen == 0 && allowLive && liveMediaPkg != null && snap.mediaRect.width() > 110 && snap.mediaRect.height() > 110;
         if (showMedia) {
             CarApps.close(CarApps.TILE);
-            AppTileView mtv = ensureMediaTileView(); mtv.setShape(snap.mediaShape); place(mtv, snap.mediaRect); mtv.rebindSurface();
+            AppTileView mtv = ensureMediaTileView(); mtv.setShape(snap.mediaShape); place(mtv, adjustForKeyboard(snap.mediaRect)); mtv.rebindSurface();
             CarApps.open(getContext(), CarApps.MEDIA, liveMediaPkg);
         } else {
             if (mediaTileView != null && mediaTileView.getVisibility() == View.VISIBLE) { mediaTileView.setVisibility(View.GONE); CarApps.area(CarApps.MEDIA, null); }
@@ -440,14 +421,14 @@ public final class HeliumDashFrame extends FrameLayout {
         boolean tileAreaOk = snap.screen == 5 && snap.tileRect.width() > 40 && snap.tileRect.height() > 40;
         if (tileAreaOk && webModeActive) {
             if (tileView != null) { tileView.setVisibility(View.GONE); CarApps.area(CarApps.TILE, null); }
-            CarWebPanelView wv = ensureWebPanelView(); place(wv, snap.tileRect); wv.resumeWeb();
+            CarWebPanelView wv = ensureWebPanelView(); place(wv, adjustForKeyboard(snap.tileRect)); wv.resumeWeb();
         } else {
             if (webPanelView != null && webPanelView.getVisibility() == View.VISIBLE) { webPanelView.pauseWeb(); webPanelView.setVisibility(View.GONE); }
             if (snap.screen != 5) {
                 webModeActive = false;
-                if (kbTarget != KbTarget.MAP && !(snap.screen == 0 && (showMedia || (useThirdPartyNav && showMap)) && kbTarget == KbTarget.TILE)) hideKeyboard();
+                if (kbTarget != KbTarget.MAP && kbTarget != KbTarget.PHONE_SEARCH && !(snap.screen == 0 && (showMedia || (useThirdPartyNav && showMap)) && kbTarget == KbTarget.TILE)) hideKeyboard();
             }
-            if (tileAreaOk && Boolean.TRUE.equals(CarApps.ready.get())) { AppTileView tv = ensureTileView(); tv.setShape("rect"); place(tv, snap.tileRect); tv.rebindSurface(); }
+            if (tileAreaOk && Boolean.TRUE.equals(CarApps.ready.get())) { AppTileView tv = ensureTileView(); tv.setShape("rect"); place(tv, adjustForKeyboard(snap.tileRect)); tv.rebindSurface(); }
             else if (tileView != null) { tileView.setVisibility(View.GONE); CarApps.area(CarApps.TILE, null); }
         }
         if (snap.screen == 0 && snap.focusMode) {
@@ -458,7 +439,7 @@ public final class HeliumDashFrame extends FrameLayout {
             gd.setColor((snap.palette.panel & 0x00FFFFFF) | 0xEB000000); gd.setStroke(Math.max(1, (int) (1.5f * d)), snap.palette.acc);
             pill.setBackground(gd); pill.setVisibility(View.VISIBLE); pill.bringToFront();
         } else if (focusDockPill != null) focusDockPill.setVisibility(View.GONE);
-        if (keyboardView != null && keyboardView.getVisibility() == View.VISIBLE) keyboardView.bringToFront();
+        if (keyboardView != null && keyboardView.isOpen()) keyboardView.bringToFront();
     }
     private TextView ensureFocusDockPill() {
         if (focusDockPill == null) {
@@ -514,6 +495,7 @@ public final class HeliumDashFrame extends FrameLayout {
     public void destroyHost() {
         if (carMode) app.tracker.release(this);
         hideKeyboard(); clearUnsubs();
+        if (keyboardView != null) { keyboardView.destroy(); keyboardView = null; }
         if (webPanelView != null) { webPanelView.destroyWeb(); webPanelView = null; }
         if (fallbackMapView != null) fallbackMapView.destroy();
         dash.destroyHost();

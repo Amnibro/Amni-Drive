@@ -433,11 +433,26 @@ public final class CarApps {
         float y = HeliumCore.clampTouchCoord(ev.getY(), s.area[1], s.area[3] - s.area[1], s.h);
         tx(o -> { o.writeInt(ShellAngel.TOUCH); o.writeInt(id); o.writeInt(act); o.writeFloat(x); o.writeFloat(y); });
     }
+    private static volatile int cachedVer = 0;
+    private static int angelVersionCached() {
+        int v = cachedVer;
+        if (v > 0) return v;
+        String d = lastDiag.get();
+        if (d != null && d.startsWith("v")) {
+            try {
+                int sp = d.indexOf(' ');
+                v = Integer.parseInt(sp > 1 ? d.substring(1, sp) : d.substring(1));
+                cachedVer = v;
+            } catch (Throwable ignored) {}
+        }
+        return v;
+    }
     public static boolean key(String name, KeyEvent ev) {
         Integer id = idOf(slot(name));
         if (id == null || !Boolean.TRUE.equals(ready.get())) return false;
-        int code = ev.getKeyCode(), act = ev.getAction();
-        tx(o -> { o.writeInt(ShellAngel.KEY); o.writeInt(id); o.writeInt(code); o.writeInt(act); });
+        int code = ev.getKeyCode(), act = ev.getAction(), meta = ev.getMetaState();
+        if (meta != 0 && angelVersionCached() >= 11) tx(o -> { o.writeInt(ShellAngel.KEY_META); o.writeInt(id); o.writeInt(code); o.writeInt(act); o.writeInt(meta); });
+        else tx(o -> { o.writeInt(ShellAngel.KEY); o.writeInt(id); o.writeInt(code); o.writeInt(act); });
         return true;
     }
     public static void sendKeyCode(String name, int keyCode) {
@@ -446,6 +461,11 @@ public final class CarApps {
     }
     public static void sendText(String name, String text) {
         if (text == null || text.isEmpty() || !Boolean.TRUE.equals(ready.get())) return;
+        Integer id = idOf(slot(name));
+        if (id != null && angelVersionCached() >= 11) {
+            tx(o -> { o.writeInt(ShellAngel.TEXT); o.writeInt(id); o.writeUTF(text); });
+            return;
+        }
         KeyEvent[] evs = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray());
         if (evs != null) for (KeyEvent ev : evs) key(name, ev);
     }

@@ -16,6 +16,7 @@ import android.util.Log;
 import android.view.Display;
 import android.view.MotionEvent;
 import android.view.Surface;
+import com.amni.drive.BuildConfig;
 import com.amni.drive.StateBox;
 import java.util.ArrayList;
 import java.util.List;
@@ -67,6 +68,7 @@ public final class CarMirror {
         try { Settings.Secure.putInt(ctx.getContentResolver(), "accessibility_enabled", 1); } catch (Throwable ignored) {}
     }
     public static void open(Context ctx, String targetPkg) {
+        if (BuildConfig.NON_SCREENSHARE_DRM) return;
         Context c = ctx.getApplicationContext();
         app = c; setup(c); measure(c); pkg.set(targetPkg); closed = false;
         if (projection != null) launch(c, targetPkg);
@@ -79,6 +81,7 @@ public final class CarMirror {
         } catch (Throwable t) { Log.w(TAG, "launch " + targetPkg + " failed: " + t.getMessage()); }
     }
     public static void granted(Context svc, int code, Intent data) {
+        if (BuildConfig.NON_SCREENSHARE_DRM) return;
         Context c = svc.getApplicationContext();
         MediaProjection mp = null;
         try { mp = ((MediaProjectionManager) c.getSystemService(Context.MEDIA_PROJECTION_SERVICE)).getMediaProjection(code, data); } catch (Throwable ignored) {}

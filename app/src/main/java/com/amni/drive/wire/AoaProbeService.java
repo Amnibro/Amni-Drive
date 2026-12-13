@@ -21,6 +21,7 @@ import com.amni.drive.AmniDriveApp;
 import com.amni.drive.config.ConfigStore;
 import com.amni.drive.config.DriveConfig;
 import com.amni.drive.map.LocationTracker;
+import com.amni.drive.voice.VoiceSearch;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -395,7 +396,7 @@ public final class AoaProbeService extends Service {
     private void startCarForeground(String text) {
         Notification n = buildNotif(text);
         if (Build.VERSION.SDK_INT >= 34) {
-            int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | (LocationTracker.hasLocationPermission(this) ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0);
+            int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | (LocationTracker.hasLocationPermission(this) ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0) | (VoiceSearch.hasMicPermission(this) ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
             try { startForeground(NOTIF_ID, n, t); } catch (Throwable ignored) { startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE); }
         } else startForeground(NOTIF_ID, n);
     }

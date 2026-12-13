@@ -16,6 +16,8 @@ import com.amni.drive.LinkActivity;
 import com.amni.drive.MainActivity;
 import com.amni.drive.config.ConfigStore;
 import com.amni.drive.config.DriveConfig;
+import com.amni.drive.display.CarDrmProbe;
+import com.amni.drive.display.PhysicalDisplayHost;
 import com.amni.drive.launcher.CarApps;
 import com.amni.drive.launcher.CarEngine;
 import com.amni.drive.launcher.MirrorTouch;
@@ -319,11 +321,15 @@ public final class HeliumSettings {
         r.c("Fallback map style", Arrays.asList("AUTO - MATCH THEME", "DARK", "LIGHT", "SATELLITE"), th.basemap + 1, i -> ts.setBasemap(i - 1));
     }
     private static void apps(Rows r, Context ctx, int slot) {
-        r.h("Native streaming & web apps");
+        r.h("DRM & Non-Screenshare Streaming");
+        CarDrmProbe.DrmInfo drm = CarDrmProbe.snapshot();
+        boolean extDisp = PhysicalDisplayHost.isPhysicalExternalConnected();
+        r.i("Widevine Hardware DRM", "Security " + drm.securityLevel + " · HDCP " + drm.hdcpLevel + " (max " + drm.maxHdcpLevel + ")" + (BuildConfig.NON_SCREENSHARE_DRM ? " · Non-Screenshare Edition" : ""), drm.l1Ready);
+        r.i("Physical External Display (HDMI / USB-C)", extDisp ? "Connected: " + PhysicalDisplayHost.externalDisplayName.get() + " (Native Widevine L1 ready)" : "None connected. Plug USB-C DP-Alt or HDMI for native L1, or stream via W3C EME Web Theater.", extDisp);
         List<String> catLbls = new ArrayList<>();
         for (WebAppEntry e : WebAppEntry.CATALOG) catLbls.add(e.label);
         r.c("Open streaming or web app", catLbls, -1, i -> { Consumer<WebAppEntry> fn = webOpeners.getOrDefault(slot, onOpenWebApp); if (fn != null) fn.accept(WebAppEntry.CATALOG.get(i)); });
-        r.n("Music and streaming video apps run natively with zero screen-sharing so DRM and audio capture blocks never trigger. Pure web tools (Amni-Weather, Amni-Chat Web, Web Search) open in the built-in browser.");
+        r.n("Netflix, Disney+, Max, Hulu, Prime, Apple TV+, Peacock, Paramount+, and Crunchyroll open in zero-screenshare W3C EME Web Theater with 1-tap NATIVE L1 launch on physical HDCP displays.");
         CarEngine.Step st = CarEngine.refresh(ctx);
         boolean on = st == CarEngine.Step.RUNNING, wifiOn = SelfAdb.wirelessSettingOn(ctx);
         String diag = CarApps.lastDiag.get(); if (diag != null && diag.trim().isEmpty()) diag = null;
@@ -432,10 +438,15 @@ public final class HeliumSettings {
         r.i("Wireless AA: " + waa.phase, (!waa.ssid.trim().isEmpty() ? "Wi-Fi: " + waa.ssid + ". " : "") + waa.lastLog, waa.running);
         r.b(waa.running ? "Stop wireless AA" : "Start wireless AA", "Bluetooth + Wi-Fi port 5277.", waa.running ? "STOP" : "START", () -> { if (WirelessAaService.state.get().running) WirelessAaService.stop(ctx); else WirelessAaService.start(ctx); });
         r.b("Connect Wi-Fi 192.168.43.1", "Direct TCP to car adapter.", "CONNECT", () -> WirelessAaService.connectTcp(ctx, "192.168.43.1", 5277));
-        boolean armed = Boolean.TRUE.equals(AaAudioStreamer.armed.get());
-        r.h("Car speaker audio (USB / Wi-Fi)");
-        r.i("USB audio bridge", Boolean.TRUE.equals(AaAudioStreamer.streaming.get()) ? "Playing through car speakers now." : armed ? "Armed. Streams audio over USB without Bluetooth." : "Optional. Stream phone audio over USB without Bluetooth.", armed);
-        r.b(armed ? "Turn off audio bridge" : "Turn on audio bridge", "", armed ? "TURN OFF" : "TURN ON", () -> { if (Boolean.TRUE.equals(AaAudioStreamer.armed.get())) AaAudioStreamer.stopAll(ctx); else AudioCaptureGrantActivity.launch(ctx); });
+        if (!BuildConfig.NON_SCREENSHARE_DRM) {
+            boolean armed = Boolean.TRUE.equals(AaAudioStreamer.armed.get());
+            r.h("Car speaker audio (USB / Wi-Fi)");
+            r.i("USB audio bridge", Boolean.TRUE.equals(AaAudioStreamer.streaming.get()) ? "Playing through car speakers now." : armed ? "Armed. Streams audio over USB without Bluetooth." : "Optional. Stream phone audio over USB without Bluetooth.", armed);
+            r.b(armed ? "Turn off audio bridge" : "Turn on audio bridge", "", armed ? "TURN OFF" : "TURN ON", () -> { if (Boolean.TRUE.equals(AaAudioStreamer.armed.get())) AaAudioStreamer.stopAll(ctx); else AudioCaptureGrantActivity.launch(ctx); });
+        } else {
+            r.h("Non-Screenshare DRM Audio");
+            r.i("MediaProjection stripped", "Car audio routes over native Bluetooth / HDMI so Widevine DRM never blanks.", true);
+        }
         r.h("Connection controls");
         int pIdx = -1; for (int i = 0; i < PATH_VAL.length; i++) if (PATH_VAL[i].equals(cfg.aaPathMode)) { pIdx = i; break; }
         r.c("Path mode", PATH_LBL, pIdx, i -> a.configStore.setAaPathMode(PATH_VAL[i]));
@@ -452,13 +463,14 @@ public final class HeliumSettings {
         OtaUpdater.OtaState o = OtaUpdater.state.get();
         OtaUpdater.RemoteRelease rel = o.selfRelease;
         r.h("About & updates");
-        r.i("Amni-Drive v" + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ")", o.selfUpdateAvailable && rel != null ? "Update v" + rel.versionName + " is ready." : "Pure Gold + Helium native car dash. Zero Kotlin, zero AndroidX.", !o.selfUpdateAvailable);
+        String ed = BuildConfig.NON_SCREENSHARE_DRM ? " · Non-Screenshare DRM Edition" : "";
+        r.i("Amni-Drive v" + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ")" + ed, o.selfUpdateAvailable && rel != null ? "Update v" + rel.versionName + " is ready." : "Pure Gold + Helium native car dash. Zero Kotlin, zero AndroidX.", !o.selfUpdateAvailable);
         if (o.downloadingId != null) r.i("Downloading", Math.max(0, Math.min(100, (int) (o.downloadProgress * 100f))) + "%", null);
         if (o.errorMsg != null) r.i("Update problem", o.errorMsg, false);
         if (o.selfUpdateAvailable && rel != null) r.b("Install update", "Amni-Drive v" + rel.versionName, "INSTALL", () -> { if (OtaUpdater.state.get().downloadingId == null) Bg.io(() -> OtaUpdater.downloadAndInstall(ctx, "amni-drive", "Amni-Drive v" + rel.versionName, rel.url, rel.sha256)); });
         r.b("Check for updates", "", o.checking ? "CHECKING..." : "CHECK NOW", () -> { if (!OtaUpdater.state.get().checking) Bg.io(() -> OtaUpdater.checkForUpdates(ctx, false)); });
         if (o.pendingInstallApkPath != null) r.b("Finish install", "Tap to finish APK install.", "FINISH", () -> OtaUpdater.resumePendingInstall(ctx));
-        r.t("Auto-check updates", "Checks amni-scient.com every 6 hours with SHA-256 verification.", o.autoCheckEnabled, v -> OtaUpdater.setAutoCheckEnabled(ctx, v));
+        r.t("Auto-check updates", "Checks amni-scient.com every 7 hours with SHA-256 verification.", o.autoCheckEnabled, v -> OtaUpdater.setAutoCheckEnabled(ctx, v));
         r.b("Setup guide & tutorial", "Walk through the setup tutorial again.", "TUTORIAL", () -> triggerTutorial(ctx, slot));
         r.b("Report a bug", "Sends a scrubbed log with personal data removed.", "REPORT", () -> CrashReportActivity.openBugReporter(ctx));
         r.b("Set as default launcher", "For dedicated Android head units or tablets.", "SET", () -> {

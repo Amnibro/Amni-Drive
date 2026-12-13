@@ -25,6 +25,7 @@ import com.amni.drive.launcher.CarEmbed;
 import com.amni.drive.link.H264Encoder;
 import com.amni.drive.media.MediaBrowserHub;
 import com.amni.drive.media.MediaSessionBridge;
+import com.amni.drive.phone.CarPhoneBridge;
 import java.io.OutputStream;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -101,6 +102,19 @@ public final class AmniProjectionEngine {
     public void onLive() { MediaBrowserHub.autoPlayOnConnect(context); }
     public void dispatchKey(int keyCode, boolean down) {
         if (MediaSessionBridge.mediaKey(context, keyCode, down)) return;
+        if (down && (keyCode == KeyEvent.KEYCODE_VOICE_ASSIST || keyCode == KeyEvent.KEYCODE_ASSIST || keyCode == KeyEvent.KEYCODE_SEARCH)) {
+            mainHandler.post(() -> { HeliumDashFrame f = dashFrame; if (f != null) f.dash.triggerVoiceSearch(); });
+            return;
+        }
+        if (down && keyCode == KeyEvent.KEYCODE_CALL) {
+            if (Integer.valueOf(1).equals(CarPhoneBridge.callState.get())) CarPhoneBridge.answerCall(context);
+            else mainHandler.post(() -> { HeliumDashFrame f = dashFrame; if (f != null) f.dash.openPhone(0); });
+            return;
+        }
+        if (down && keyCode == KeyEvent.KEYCODE_ENDCALL) {
+            CarPhoneBridge.endCall(context);
+            return;
+        }
         mainHandler.post(() -> {
             RearPresentation p = presentation;
             View root = p != null && p.getWindow() != null ? p.getWindow().getDecorView() : null;

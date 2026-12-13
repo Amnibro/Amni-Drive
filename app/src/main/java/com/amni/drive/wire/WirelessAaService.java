@@ -24,6 +24,7 @@ import android.os.IBinder;
 import android.util.Log;
 import com.amni.drive.StateBox;
 import com.amni.drive.map.LocationTracker;
+import com.amni.drive.voice.VoiceSearch;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Inet4Address;
@@ -73,8 +74,8 @@ public final class WirelessAaService extends Service {
         super.onCreate();
         ensureChannel();
         if (Build.VERSION.SDK_INT >= 34) {
-            int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | (LocationTracker.hasLocationPermission(this) ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0);
-            startForeground(NOTIF_ID, buildNotif("Wireless AA ready (:5277 + BT)"), t);
+            int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | (LocationTracker.hasLocationPermission(this) ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0) | (VoiceSearch.hasMicPermission(this) ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
+            try { startForeground(NOTIF_ID, buildNotif("Wireless AA ready (:5277 + BT)"), t); } catch (Throwable ignored) { startForeground(NOTIF_ID, buildNotif("Wireless AA ready (:5277 + BT)"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE); }
         } else startForeground(NOTIF_ID, buildNotif("Wireless AA ready (:5277 + BT)"));
         running.set(true);
         updateState("Listening (BT RFCOMM + TCP :5277)", "", "");

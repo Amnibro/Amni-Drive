@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
 import com.amni.drive.map.LocationTracker;
+import com.amni.drive.voice.VoiceSearch;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -29,8 +30,8 @@ public final class ProjectionHostService extends Service {
         super.onCreate();
         ensureChannel();
         if (Build.VERSION.SDK_INT >= 34) {
-            int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | (LocationTracker.hasLocationPermission(this) ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0);
-            startForeground(NOTIF_ID, notif("Projection idle"), t);
+            int t = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | (LocationTracker.hasLocationPermission(this) ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0) | (VoiceSearch.hasMicPermission(this) ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
+            try { startForeground(NOTIF_ID, notif("Projection idle"), t); } catch (Throwable ignored) { startForeground(NOTIF_ID, notif("Projection idle"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE); }
         } else startForeground(NOTIF_ID, notif("Projection idle"));
     }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {

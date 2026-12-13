@@ -11,10 +11,12 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import com.amni.drive.diag.CrashReporter;
+import com.amni.drive.display.PhysicalDisplayHost;
 import com.amni.drive.helium.HeliumDashFrame;
 import com.amni.drive.helium.HeliumSettings;
 import com.amni.drive.launcher.CarApps;
 import com.amni.drive.launcher.CarEngine;
+import com.amni.drive.phone.CarPhoneBridge;
 import com.amni.drive.ui.CrashReportActivity;
 import com.amni.drive.update.OtaUpdater;
 import com.amni.drive.voice.VoiceSearch;
@@ -41,7 +43,7 @@ public final class MainActivity extends Activity {
     public void launchSpeechPrompt() {
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a place or 'play song'...");
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a place, contact, or 'play song'...");
         startActivityForResult(intent, REQ_SPEECH_PROMPT);
     }
     @SuppressWarnings("deprecation")
@@ -100,6 +102,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         VoiceSearch.onMainResumed(this);
         OtaUpdater.onHostResume(this);
+        PhysicalDisplayHost.showOnExternalIfPresent(this);
     }
     @Override protected void onPause() {
         VoiceSearch.onMainPaused(this);
@@ -108,10 +111,13 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == VoiceSearch.REQ_VOICE_MIC) VoiceSearch.onMicPermissionResult(this, grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
+        else CarPhoneBridge.start(this);
     }
     @Override protected void onStart() {
         super.onStart();
         ((AmniDriveApp) getApplication()).tracker.acquire(this);
+        CarPhoneBridge.start(this);
+        PhysicalDisplayHost.start(this);
         CarApps.probe();
         CarEngine.refresh(this);
     }
@@ -120,6 +126,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        PhysicalDisplayHost.dismissPresentation();
         if (frame != null) { frame.destroyHost(); frame = null; }
         super.onDestroy();
     }

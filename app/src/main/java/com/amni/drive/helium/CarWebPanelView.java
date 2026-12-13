@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -27,6 +28,9 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.amni.drive.BuildConfig;
+import com.amni.drive.display.CarDrmProbe;
+import com.amni.drive.display.PhysicalDisplayHost;
 import com.amni.drive.ui.AmniPalette;
 import com.amni.drive.ui.AmniPreset;
 import com.amni.drive.ui.WebAppEntry;
@@ -90,7 +94,7 @@ public final class CarWebPanelView extends FrameLayout {
             serviceRow.addView(chip, chipLp());
         }
         drmBanner.setPadding(dp(10), dp(5), dp(10), dp(5));
-        configurePill(phoneFallbackBtn, "PHONE + CAR AUDIO", this::openOnPhoneForCarAudio);
+        configurePill(phoneFallbackBtn, "NATIVE L1", this::openNativeL1App);
         configurePill(drmDismissBtn, "HIDE", () -> drmBanner.setVisibility(View.GONE));
         drmBanner.addView(drmText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         drmBanner.addView(phoneFallbackBtn, chipLp()); drmBanner.addView(drmDismissBtn, chipLp());
@@ -171,7 +175,7 @@ public final class CarWebPanelView extends FrameLayout {
         WebSettings ws = w.getSettings();
         rawDefaultUa = ws.getUserAgentString();
         ws.setJavaScriptEnabled(true); ws.setDomStorageEnabled(true); ws.setDatabaseEnabled(true); ws.setMediaPlaybackRequiresUserGesture(false);
-        ws.setJavaScriptCanOpenWindowsAutomatically(true); ws.setUseWideViewPort(true); ws.setLoadWithOverviewMode(true);
+        ws.setJavaScriptCanOpenWindowsAutomatically(true); ws.setSupportMultipleWindows(true); ws.setUseWideViewPort(true); ws.setLoadWithOverviewMode(true);
         ws.setSupportZoom(true); ws.setBuiltInZoomControls(false); ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         ws.setUserAgentString(WebLoginActivity.cleanChromeUserAgent(rawDefaultUa));
         w.addJavascriptInterface(new WebInputBridge(), "AmniWebInput");
@@ -187,10 +191,25 @@ public final class CarWebPanelView extends FrameLayout {
             @Override public void onPageCommitVisible(WebView view, String url) { injectFocusHook(); }
             @Override public void onPageFinished(WebView view, String url) { injectFocusHook(); try { CookieManager.getInstance().flush(); } catch (Throwable ignored) {} }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request != null && request.isForMainFrame()) { drmText.setText(currentEntry.label + " could not load in-panel. Tap PHONE + CAR AUDIO or SIGN IN."); drmBanner.setVisibility(View.VISIBLE); }
+                if (request != null && request.isForMainFrame()) { drmText.setText(currentEntry.label + " could not load in-panel. Tap NATIVE L1 or SIGN IN."); drmBanner.setVisibility(View.VISIBLE); }
             }
         });
         w.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                WebView tmp = new WebView(getContext());
+                tmp.setWebViewClient(new WebViewClient() {
+                    @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                        Uri u = req != null ? req.getUrl() : null;
+                        if (u != null && ("http".equals(u.getScheme()) || "https".equals(u.getScheme()))) view.loadUrl(u.toString());
+                        tmp.destroy();
+                        return true;
+                    }
+                });
+                WebView.WebViewTransport tr = (WebView.WebViewTransport) resultMsg.obj;
+                tr.setWebView(tmp);
+                resultMsg.sendToTarget();
+                return true;
+            }
             @Override public void onPermissionRequest(PermissionRequest r) {
                 if (r == null) return;
                 List<String> allowed = new ArrayList<>();
@@ -217,18 +236,18 @@ public final class CarWebPanelView extends FrameLayout {
         modeBtn.setText(desktopMode ? "DESKTOP" : "MOBILE");
     }
     private void toggleDesktopMode() { desktopMode = !desktopMode; applyUserAgent(); stylePills(); web.reload(); }
-    private void openOnPhoneForCarAudio() {
-        boolean launched = false;
-        if (fallbackPkg != null && !fallbackPkg.trim().isEmpty()) {
-            Intent intent = getContext().getPackageManager().getLaunchIntentForPackage(fallbackPkg);
-            if (intent != null) { try { getContext().startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); launched = true; } catch (Throwable ignored) {} }
-        }
-        if (!launched) { try { getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl() != null ? web.getUrl() : currentEntry.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Throwable ignored) {} }
+    private void openNativeL1App() {
+        String pkg = (fallbackPkg != null && !fallbackPkg.trim().isEmpty()) ? fallbackPkg : currentEntry.findInstalledPackage(getContext());
+        if (pkg != null && PhysicalDisplayHost.launchNativeL1(getContext(), pkg)) return;
+        try { getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl() != null ? web.getUrl() : currentEntry.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Throwable ignored) {}
     }
     public void openEntry(WebAppEntry entry, String sourcePkg) {
         currentEntry = entry; fallbackPkg = sourcePkg; desktopMode = entry.desktop; applyUserAgent();
-        if (entry.drmStrict) {
-            drmText.setText(carMode ? entry.label + ": EME DRM browser active. If HDCP L1 blocks car video, tap PHONE + CAR AUDIO." : entry.label + ": DRM-safe EME browser. Tap SIGN IN to sync cookies or PHONE + CAR AUDIO for app playback.");
+        boolean extHdcp = PhysicalDisplayHost.isPhysicalExternalConnected();
+        phoneFallbackBtn.setText(extHdcp ? "HDMI L1 APP" : "NATIVE L1");
+        if (entry.drmStrict || BuildConfig.NON_SCREENSHARE_DRM) {
+            String badge = CarDrmProbe.badgeText(extHdcp || !carMode, BuildConfig.NON_SCREENSHARE_DRM);
+            drmText.setText(entry.label + " · " + badge);
             drmBanner.setVisibility(View.VISIBLE);
         } else drmBanner.setVisibility(View.GONE);
         stylePills(); web.requestFocus(); web.loadUrl(entry.url);

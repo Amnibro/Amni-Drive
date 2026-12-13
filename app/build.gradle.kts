@@ -15,9 +15,21 @@ android {
         applicationId = "com.amni.drive"
         minSdk = 26
         targetSdk = 36
-        versionCode = 143
-        versionName = "3.0.0"
+        versionCode = 144
+        versionName = "3.1.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+    flavorDimensions += "edition"
+    productFlavors {
+        create("standard") {
+            dimension = "edition"
+            buildConfigField("boolean", "NON_SCREENSHARE_DRM", "false")
+        }
+        create("drm") {
+            dimension = "edition"
+            applicationIdSuffix = ".drm"
+            buildConfigField("boolean", "NON_SCREENSHARE_DRM", "true")
+        }
     }
     bundle {
         language { enableSplit = false }

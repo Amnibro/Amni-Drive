@@ -33,7 +33,7 @@ public final class VoiceCaptureActivity extends Activity {
             ok = true;
         } catch (Throwable ignored) {}
         if (ok && Settings.canDrawOverlays(appCtx)) return true;
-        if (Boolean.TRUE.equals(CarApps.ready.get())) return CarApps.openIntentOnDisplay(Display.DEFAULT_DISPLAY, MainActivity.ACTION_OPEN_NAV, "", appCtx.getPackageName());
+        if (Boolean.TRUE.equals(CarApps.ready.get())) return CarApps.openComponentOnDisplay(Display.DEFAULT_DISPLAY, appCtx.getPackageName() + "/" + VoiceCaptureActivity.class.getName());
         return ok;
     }
     @SuppressWarnings("deprecation")

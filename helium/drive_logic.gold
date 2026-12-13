@@ -103,7 +103,10 @@ fn media_play_fallback(bridged i32, has_preferred i32, has_installed i32) i32 {
 	if bridged != 0 { 0 } else if has_preferred != 0 { 1 } else if has_installed != 0 { 2 } else { 3 }
 }
 fn tile_open_decide(is_map i32, is_drm i32, has_web i32, is_audio i32, engine_ready i32, car_mode i32) i32 {
-	if is_map != 0 { 0 } else if car_mode == 0 { if has_web != 0 && is_audio == 0 && is_drm == 0 { 2 } else { 4 } } else if is_audio != 0 { if engine_ready != 0 { 1 } else { 3 } } else if is_drm != 0 { 3 } else if engine_ready != 0 { 1 } else if has_web != 0 { 2 } else { 5 }
+	if is_map != 0 { 0 } else if is_drm != 0 && is_audio == 0 { if has_web != 0 { 2 } else if car_mode == 0 { 4 } else { 3 } } else if engine_ready != 0 { 1 } else if car_mode == 0 { if has_web != 0 && is_audio == 0 { 2 } else { 4 } } else if is_audio != 0 { 3 } else if has_web != 0 { 2 } else { 5 }
+}
+fn drm_play_mode(is_physical i32, is_drm_pkg i32, non_screenshare i32, has_web i32) i32 {
+	if is_physical != 0 && is_drm_pkg != 0 { 0 } else if has_web != 0 { 1 } else if non_screenshare != 0 || is_drm_pkg != 0 { 2 } else { 1 }
 }
 fn trim_ws(s const byte[:]) const byte[:] {
 	var a = 0;
@@ -139,6 +142,15 @@ fn strip_gmaps_tag(s const byte[:]) const byte[:] {
 fn voice_intent_kind(raw const byte[:]) i32 {
 	let t = trim_ws(raw);
 	if t.len == 0 { return 0; }
+	if equals_ci(t, "answer") || equals_ci(t, "answer call") || equals_ci(t, "answer phone") || equals_ci(t, "pick up") || equals_ci(t, "pick up phone") { return 13; }
+	if equals_ci(t, "hang up") || equals_ci(t, "end call") || equals_ci(t, "decline") || equals_ci(t, "decline call") || equals_ci(t, "reject call") { return 14; }
+	if equals_ci(t, "redial") || equals_ci(t, "call back") || equals_ci(t, "call last number") { return 10; }
+	if equals_ci(t, "phone") || equals_ci(t, "open phone") || equals_ci(t, "dialer") || equals_ci(t, "open dialer") || equals_ci(t, "keypad") { return 19; }
+	if starts_ci(t, "call ") || starts_ci(t, "dial ") || starts_ci(t, "phone ") || starts_ci(t, "ring ") { return 9; }
+	if equals_ci(t, "read messages") || equals_ci(t, "read message") || equals_ci(t, "read last message") || equals_ci(t, "read texts") { return 17; }
+	if equals_ci(t, "go home") || equals_ci(t, "home") || equals_ci(t, "home screen") || equals_ci(t, "back home") { return 18; }
+	if equals_ci(t, "dark mode") || equals_ci(t, "light mode") || equals_ci(t, "night mode") || equals_ci(t, "day mode") || equals_ci(t, "switch theme") || equals_ci(t, "next theme") || starts_ci(t, "theme ") || starts_ci(t, "set theme ") || starts_ci(t, "switch theme to ") { return 16; }
+	if starts_ci(t, "open ") || starts_ci(t, "launch ") || starts_ci(t, "watch ") { return 15; }
 	if equals_ci(t, "pause") || equals_ci(t, "pause music") || equals_ci(t, "stop music") || equals_ci(t, "pause playback") { return 5; }
 	if equals_ci(t, "next") || equals_ci(t, "next song") || equals_ci(t, "next track") || equals_ci(t, "skip") || equals_ci(t, "skip song") { return 7; }
 	if equals_ci(t, "previous") || equals_ci(t, "previous song") || equals_ci(t, "previous track") || equals_ci(t, "last song") || equals_ci(t, "back song") { return 8; }
@@ -166,7 +178,7 @@ fn voice_intent_query(raw const byte[:]) byte[>..] {
 	var cur = strip_gmaps_tag(raw);
 	var out byte[>..] = [];
 	if cur.len == 0 { return out; }
-	let prefs const byte[:][15] = ["navigate to ", "directions to ", "take me to ", "drive to ", "route to ", "go to ", "search for ", "listen to ", "put on ", "show me ", "look up ", "where is ", "search ", "play ", "find "];
+	let prefs const byte[:][24] = ["switch theme to ", "navigate to ", "directions to ", "take me to ", "set theme ", "drive to ", "route to ", "go to ", "search for ", "listen to ", "put on ", "show me ", "look up ", "where is ", "launch ", "search ", "watch ", "phone ", "theme ", "open ", "call ", "dial ", "ring ", "play "];
 	for p in prefs {
 		if starts_ci(cur, p) {
 			let r = strip_gmaps_tag(cur[p.len..]);
@@ -176,8 +188,67 @@ fn voice_intent_query(raw const byte[:]) byte[>..] {
 			}
 		}
 	}
+	if starts_ci(cur, "find ") {
+		let r = strip_gmaps_tag(cur["find ".len..]);
+		if r.len > 0 { out.append(r); return out; }
+	}
 	out.append(cur);
 	out
+}
+fn phone_digits_extract(raw const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	for b, i in raw {
+		if b >= '0' && b <= '9' { out.push(b); }
+		else if b == '+' && out.len == 0 { out.push(b); }
+		else if b == '*' || b == '#' { out.push(b); }
+	}
+	out
+}
+fn phone_format_display(raw const byte[:]) byte[>..] {
+	let d = phone_digits_extract(raw);
+	var out byte[>..] = [];
+	if d.len == 10 && d[0] != '+' {
+		out.push('(');
+		out.append(d[0..3]);
+		out.append(") ");
+		out.append(d[3..6]);
+		out.push('-');
+		out.append(d[6..10]);
+		return out;
+	}
+	if d.len == 11 && d[0] == '1' {
+		out.append("+1 (");
+		out.append(d[1..4]);
+		out.append(") ");
+		out.append(d[4..7]);
+		out.push('-');
+		out.append(d[7..11]);
+		return out;
+	}
+	if d.len == 7 && d[0] != '+' {
+		out.append(d[0..3]);
+		out.push('-');
+		out.append(d[3..7]);
+		return out;
+	}
+	out.append(d[..]);
+	out
+}
+fn contact_match_score(query const byte[:], name const byte[:]) i32 {
+	let q = trim_ws(query);
+	let n = trim_ws(name);
+	if q.len == 0 || n.len == 0 { return 0; }
+	if equals_ci(q, n) { return 100; }
+	if starts_ci(n, q) { return 85; }
+	var ws = 0;
+	for i in n.len + 1 {
+		if i == n.len || n[i] == ' ' {
+			if i > ws && starts_ci(n[ws..i], q) { return 75; }
+			ws = i + 1;
+		}
+	}
+	if contains_ci(n, q) { return 50; }
+	0
 }
 fn ota_banner_state(downloading i32, has_pending i32, has_notice i32, actionable i32) i32 {
 	if downloading != 0 || has_pending != 0 || has_notice != 0 { 2 } else if actionable != 0 { 1 } else { 0 }

@@ -77,7 +77,7 @@ public final class CarMediaLogicTest {
         assertEquals(3, HeliumCore.tileOpenDecide(false, false, true, true, false, true));
         assertEquals(1, HeliumCore.tileOpenDecide(false, true, true, true, true, true));
         assertEquals(4, HeliumCore.tileOpenDecide(false, false, true, true, false, false));
-        assertEquals(4, HeliumCore.tileOpenDecide(false, false, false, true, true, false));
+        assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, false));
         assertEquals(3, HeliumCore.tileOpenDecide(false, true, false, false, true, true));
         assertEquals(4, HeliumCore.tileOpenDecide(false, true, false, false, true, false));
         assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, false, true, true));

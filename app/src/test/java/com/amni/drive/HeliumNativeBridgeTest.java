@@ -151,10 +151,12 @@ public final class HeliumNativeBridgeTest {
     }
     @Test public void nativeMediaPodEmbedFlagsAndPhoneTileDpi() {
         assertTrue(HeliumCore.available);
-        assertEquals(10, ShellAngel.VERSION);
+        assertEquals(11, ShellAngel.VERSION);
         assertEquals(7, ShellAngel.MIN_COMPAT);
         assertEquals(11, ShellAngel.DIAG);
         assertEquals(12, ShellAngel.AUTH);
+        assertEquals(13, ShellAngel.TEXT);
+        assertEquals(14, ShellAngel.KEY_META);
         assertEquals(11, HeliumCore.voiceIntentKind("Costco in Google Maps"));
         assertEquals("Costco", HeliumCore.voiceIntentQuery("Costco in Google Maps"));
         assertEquals(12, HeliumCore.voiceIntentKind("Navigate to 123 Oak St on Google Maps"));

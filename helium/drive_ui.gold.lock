@@ -4,6 +4,7 @@ import layout;
 import drum3d;
 import cockpit_render;
 import nav_engine;
+import drive_logic;
 struct HitZone { x f32, y f32, w f32, h f32, kind i32, arg i32 }
 struct DriveUiState {
 	screen i32 = 0,
@@ -23,7 +24,20 @@ struct DriveUiState {
 	theme_filter i32 = 0,
 	search_open i32 = 0,
 	search_kbd i32 = 1,
-	theme_names byte[..1024],
+	search_layer i32 = 0,
+	quick_theme_open i32 = 0,
+	quick_theme_scroll f32 = 0.0,
+	quick_theme_content_h f32 = 0.0,
+	quick_theme_view_h f32 = 0.0,
+	phone_tab i32 = 0,
+	phone_scroll f32 = 0.0,
+	phone_content_h f32 = 0.0,
+	phone_view_h f32 = 0.0,
+	call_state i32 = 0,
+	call_muted i32 = 0,
+	call_speaker i32 = 0,
+	call_secs i32 = 0,
+	voice_active i32 = 0,
 	search_query byte[..128],
 	tutorial_step i32 = 0,
 	preset_idx i32 = 0,
@@ -58,7 +72,7 @@ struct DriveUiState {
 	media_h i32 = 0,
 	swap_map_media i32 = 0,
 	focus_mode i32 = 0,
-	dock_mask i32 = 191,
+	dock_mask i32 = 959,
 	high_contrast i32 = 0,
 	embed_flags i32 = 0,
 	custom_acc u32 = 0,
@@ -85,27 +99,64 @@ struct DriveUiState {
 	nav_line byte[..160],
 	map_hint byte[..160],
 	tile_status byte[..512],
+	phone_dial byte[..32],
+	call_title byte[..96],
+	call_sub byte[..96],
+	voice_text byte[..160],
 	hits HitZone[..512],
 }
-var UI = DriveUiState { layout_id: 11, prev_layout_id: 11, dock_mode: 1, speed_mph: 0, temp_f: 0, progress_permille: -1, bearing_deg: -1, live_flags: 0, tile_app_idx: -1, dock_mask: 191, font_scale: 1.0, search_kbd: 1, dirty: true, .. };
-var UI_SLOTS DriveUiState[8] = [DriveUiState { layout_id: 11, prev_layout_id: 11, dock_mode: 1, speed_mph: 0, temp_f: 0, progress_permille: -1, bearing_deg: -1, live_flags: 0, tile_app_idx: -1, dock_mask: 191, font_scale: 1.0, search_kbd: 1, dirty: true, .. }; 8];
+var UI DriveUiState;
+var UI_SLOTS DriveUiState[>..];
+var UI_INIT bool[8];
+var UI_THEME_NAMES byte[..1024];
+var UI_PHONE_ROWS byte[..16384];
 var UI_SLOT i32 = 0;
+fn ui_ensure_cur() {
+	if !UI_INIT[UI_SLOT as int] {
+		UI.layout_id = 11;
+		UI.prev_layout_id = 11;
+		UI.dock_mode = 1;
+		UI.progress_permille = -1;
+		UI.bearing_deg = -1;
+		UI.tile_app_idx = -1;
+		UI.dock_mask = 959;
+		UI.font_scale = 1.0;
+		UI.search_kbd = 1;
+		UI.dirty = true;
+		UI_INIT[UI_SLOT as int] = true;
+	}
+}
 fn ui_select(slot i32) i32 {
+	ui_ensure_cur();
 	let idx i32 = clamp(slot, 0, 7);
 	if idx != UI_SLOT {
+		while UI_SLOTS.len < 8 { UI_SLOTS.push(DriveUiState { .. }); }
 		UI_SLOTS[UI_SLOT as int] = UI;
 		UI = UI_SLOTS[idx as int];
 		UI_SLOT = idx;
+		ui_ensure_cur();
 	}
 	UI_SLOT
 }
 fn ui_open_tutorial() i32 {
+	ui_ensure_cur();
 	UI.screen = 2;
 	UI.tutorial_step = 0;
+	UI.quick_theme_open = 0;
+	UI.dirty = true;
+	1
+}
+fn ui_open_phone(tab i32) i32 {
+	ui_ensure_cur();
+	UI.screen = 7;
+	UI.phone_tab = clamp(tab, 0, 2);
+	UI.phone_scroll = 0.0;
+	UI.quick_theme_open = 0;
 	UI.dirty = true;
 	1
 }
 fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
+	ui_ensure_cur();
 	UI.preset_idx = preset_idx;
 	UI.layout_id = layout_id;
 	if layout_id != 9 { UI.prev_layout_id = layout_id; }
@@ -119,8 +170,11 @@ fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
 	UI.roll_vel = 0.0;
 	UI.theme_dd_open = 0;
 	UI.theme_filter = 0;
+	UI.quick_theme_open = 0;
+	UI.quick_theme_scroll = 0.0;
 	UI.search_open = 0;
 	UI.search_kbd = 1;
+	UI.search_layer = 0;
 	UI.search_query.clear();
 	UI.dirty = true;
 }
@@ -153,8 +207,29 @@ fn ui_set_live(progress_permille i32, bearing_deg i32, flags i32) {
 		UI.dirty = true;
 	}
 }
+fn ui_set_call(state i32, muted i32, speaker i32, secs i32) i32 {
+	ui_ensure_cur();
+	if UI.call_state != state || UI.call_muted != muted || UI.call_speaker != speaker || UI.call_secs != secs {
+		UI.call_state = clamp(state, 0, 2);
+		UI.call_muted = muted;
+		UI.call_speaker = speaker;
+		UI.call_secs = max(secs, 0);
+		UI.dirty = true;
+	}
+	1
+}
+fn ui_set_voice(active i32) i32 {
+	ui_ensure_cur();
+	let v i32 = if active != 0 { 1 } else { 0 };
+	if UI.voice_active != v {
+		UI.voice_active = v;
+		UI.dirty = true;
+	}
+	1
+}
 fn ui_set_flags(swap_map_media i32, focus_mode i32, dock_mask i32, high_contrast i32, custom_acc i32, embed_flags i32) {
-	let mask i32 = if dock_mask == 0 { 191 } else { dock_mask };
+	ui_ensure_cur();
+	let mask i32 = if dock_mask == 0 { 959 } else { dock_mask };
 	let acc u32 = custom_acc as! u32;
 	if UI.swap_map_media != swap_map_media || UI.focus_mode != focus_mode || UI.dock_mask != mask || UI.high_contrast != high_contrast || UI.custom_acc != acc || UI.embed_flags != embed_flags {
 		UI.swap_map_media = swap_map_media;
@@ -167,6 +242,7 @@ fn ui_set_flags(swap_map_media i32, focus_mode i32, dock_mask i32, high_contrast
 	}
 }
 fn ui_set_font_scale(scale f32) {
+	ui_ensure_cur();
 	let clamped f32 = clamp(scale, 0.85, 1.35);
 	set_font_scale(clamped);
 	if clamped != UI.font_scale {
@@ -189,6 +265,7 @@ fn ui_set_art(w i32, h i32, data const byte[:]) {
 	if set_album_art(w, h, data) { UI.dirty = true; }
 }
 fn ui_set_text(slot i32, data const byte[:]) {
+	ui_ensure_cur();
 	let changed = match slot {
 		0 => set_buf(UI.time_txt, data),
 		1 => set_buf(UI.media_title, data),
@@ -201,33 +278,46 @@ fn ui_set_text(slot i32, data const byte[:]) {
 		8 => set_buf(UI.nav_line, data),
 		9 => set_buf(UI.map_hint, data),
 		10 => set_buf(UI.tile_status, data),
-		11 => set_buf(UI.theme_names, data),
+		11 => set_buf(UI_THEME_NAMES, data),
 		12 => set_buf(UI.search_query, data),
 		13 => set_album_slot(data),
+		14 => set_buf(UI_PHONE_ROWS, data),
+		15 => set_buf(UI.phone_dial, data),
+		16 => set_buf(UI.call_title, data),
+		17 => set_buf(UI.call_sub, data),
+		18 => set_buf(UI.voice_text, data),
 		_ => false,
 	};
 	if changed { UI.dirty = true; }
 }
 fn ui_open_settings(tab i32) i32 {
+	ui_ensure_cur();
 	UI.screen = 4;
 	UI.set_tab = max(tab, 0);
 	UI.set_scroll = 0.0;
+	UI.quick_theme_open = 0;
 	UI.search_open = 0;
 	UI.search_query.clear();
 	UI.dirty = true;
 	1
 }
 fn ui_open_tile(app_idx i32) i32 {
+	ui_ensure_cur();
 	UI.tile_app_idx = app_idx;
 	UI.screen = 5;
 	UI.set_scroll = 0.0;
+	UI.quick_theme_open = 0;
 	UI.dirty = true;
 	1
 }
 fn ui_get_search() const byte[:] {
 	UI.search_query[..]
 }
+fn ui_get_dial() const byte[:] {
+	UI.phone_dial[..]
+}
 fn ui_get_pref(slot i32) i32 {
+	ui_ensure_cur();
 	if slot >= 100 {
 		let idx int = ((slot - 100) / 6) as int;
 		let field i32 = (slot - 100) % 6;
@@ -273,10 +363,16 @@ fn ui_get_pref(slot i32) i32 {
 		25 => UI.search_open,
 		26 => UI.search_kbd,
 		27 => UI.apps_tab,
+		28 => UI.quick_theme_open,
+		29 => UI.phone_tab,
+		30 => UI.call_state,
+		31 => UI.voice_active,
+		32 => UI.phone_dial.len as i32,
 		_ => 0,
 	}
 }
 fn ui_set_prefs(preset_idx i32, layout_id i32, dock_mode i32) {
+	ui_ensure_cur();
 	if layout_id != 9 { UI.prev_layout_id = layout_id; }
 	if UI.preset_idx != preset_idx || UI.layout_id != layout_id || UI.dock_mode != dock_mode {
 		UI.preset_idx = preset_idx;
@@ -374,7 +470,7 @@ fn dock_name(dmode i32) const byte[:] {
 	}
 }
 fn preset_name(pidx i32) const byte[:] {
-	let item = list_item(UI.theme_names[..], '\n', pidx);
+	let item = list_item(UI_THEME_NAMES[..], '\n', pidx);
 	if item.len > 0 { return item; }
 	match pidx {
 		0 => "Amni",
@@ -388,7 +484,7 @@ fn preset_name(pidx i32) const byte[:] {
 	}
 }
 fn stream_catalog() const byte[:] {
-	"YT\tYouTube\tVideo & live\nNF\tNetflix\tMovies & series\nD+\tDisney+\tMovies & series\nPV\tPrime Video\tMovies & TV\nMX\tMax\tHBO & movies\nHL\tHulu\tTV & originals\nTW\tTwitch\tLive channels\nPX\tPlex\tLive TV & movies\nTB\tTubi\tFree movies & TV\nPL\tPluto TV\tFree live channels\nWX\tAmni-Weather\tRadar & forecast\nCH\tAmni-Chat\tAI & messaging\nWW\tWeb Search\tBrowser & search"
+	"YT\tYouTube\tVideo & live\nNF\tNetflix\tW3C EME · No Screenshare\nD+\tDisney+\tW3C EME · No Screenshare\nPV\tPrime Video\tW3C EME · No Screenshare\nMX\tMax\tW3C EME · No Screenshare\nHL\tHulu\tW3C EME · No Screenshare\nAT\tApple TV+\tW3C EME · No Screenshare\nPK\tPeacock\tW3C EME · No Screenshare\nP+\tParamount+\tW3C EME · No Screenshare\nCR\tCrunchyroll\tAnime · W3C EME\nTW\tTwitch\tLive channels\nPX\tPlex\tLive TV & movies\nTB\tTubi\tFree movies & TV\nPL\tPluto TV\tFree live channels\nWX\tAmni-Weather\tRadar & forecast\nCH\tAmni-Chat\tAI & messaging\nWW\tWeb Search\tBrowser & search"
 }
 fn app_line_at(idx i32) const byte[:] {
 	if idx < 0 || UI.apps_csv.len == 0 { return UI.apps_csv[0..0]; }
@@ -536,6 +632,10 @@ fn draw_top_nav_ex(c Canvas&, pal Palette, title const byte[:], show_back bool, 
 	var right f32 = sw - 12.0 * s;
 	right -= 44.0 * s;
 	draw_icon_pill(c, right, by, 44.0 * s, 38.0 * s, 11, "", UI.bt_on != 0, pal, 20, 0);
+	if sw >= 420.0 * s {
+		right -= 7.0 * s + 44.0 * s;
+		draw_icon_pill(c, right, by, 44.0 * s, 38.0 * s, 12, "", UI.quick_theme_open != 0, pal, 57, 0);
+	}
 	if show_back {
 		right -= 7.0 * s + 94.0 * s;
 		draw_icon_pill(c, right, by, 94.0 * s, 38.0 * s, 9, "HOME", false, pal, 10, 0);
@@ -603,8 +703,9 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 	let bot_i i32 = UI.inset_bottom;
 	let swap_on = UI.swap_map_media != 0;
 	let focus_on = UI.focus_mode != 0;
+	let call_on = UI.call_state != 0;
 	let ota_on = UI.ota_avail != 0 && !focus_on;
-	let band i32 = if ota_on { round((56.0 * s) as real) as i32 } else { 0 };
+	let band i32 = if call_on || ota_on { round((57.0 * s) as real) as i32 } else { 0 };
 	let cock_y i32 = top_i + band;
 	let safe_h i32 = max(c.h - cock_y - bot_i, 200);
 	let hc_on = UI.high_contrast != 0;
@@ -630,6 +731,8 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 			6 => 31,
 			7 => 35,
 			8 => 36,
+			12 => 57,
+			13 => 70,
 			_ => 0,
 		};
 		let ha i32 = match b.id {
@@ -711,7 +814,7 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 	if focus_on {
 		draw_pill_btn(c, 14.0 * s, top_i as f32 + 12.0 * s, 78.0 * s, 38.0 * s, "DOCK", false, pal, 36, 0);
 	}
-	if ota_on {
+	if ota_on && !call_on {
 		let ow f32 = min(350.0 * s, c.w as f32 - 24.0 * s);
 		let ox f32 = (c.w as f32 - ow) * 0.5;
 		let uy f32 = top_i as f32 + 8.0 * s;
@@ -813,7 +916,7 @@ fn draw_apps_screen(c Canvas&, pal Palette) {
 		}
 		cur_y += 27.0 * s;
 		let cat = stream_catalog();
-		let scnt i32 = 13;
+		let scnt i32 = 17;
 		let rows_s i32 = (scnt + cols - 1) / cols;
 		for si in scnt {
 			let entry = list_item(cat, '\n', si);
@@ -912,6 +1015,8 @@ fn draw_tile_screen(c Canvas&, pal Palette) {
 		var right f32 = sw - 12.0 * s;
 		right -= 44.0 * s;
 		draw_icon_pill(c, right, by, 44.0 * s, 38.0 * s, 11, "", UI.bt_on != 0, pal, 20, 0);
+		right -= 7.0 * s + 44.0 * s;
+		draw_icon_pill(c, right, by, 44.0 * s, 38.0 * s, 12, "", UI.quick_theme_open != 0, pal, 57, 0);
 		right -= 7.0 * s + 94.0 * s;
 		draw_icon_pill(c, right, by, 94.0 * s, 38.0 * s, 9, "HOME", false, pal, 10, 0);
 		let apps_w f32 = clamp(measure_ttf("APPS", 13.5 * s * UI.font_scale) + 40.0 * s, 84.0 * s, 118.0 * s);
@@ -1444,32 +1549,39 @@ fn quick_chip_label(idx i32) const byte[:] {
 }
 fn draw_search_keyboard(c Canvas&, pal Palette, kx f32, ky f32, kw f32, kh f32) {
 	let s f32 = ui_dp(c.w, c.h);
-	let inset f32 = 6.0 * s;
+	let inset f32 = 5.0 * s;
 	let gap f32 = 4.0 * s;
 	fill_round_rect(c, kx, ky, kw, kh, 0.0, pal.panel, pal.panel, 0.0);
 	fill_round_rect(c, kx, ky, kw, 1.5 * s, 0.0, pal.line, pal.line, 0.0);
 	let rh f32 = (kh - inset * 2.0 - gap * 2.0) / 3.0;
-	let row0 const byte[:] = "qwertyuiop";
-	let up0 const byte[:] = "QWERTYUIOP";
+	let sym = UI.search_layer != 0;
+	let row0 const byte[:] = if sym { "1234567890" } else { "qwertyuiop" };
+	let up0 const byte[:] = if sym { "1234567890" } else { "QWERTYUIOP" };
 	let kwid f32 = (kw - inset * 2.0 - gap * 9.0) / 10.0;
 	for i in 10 {
 		draw_pill_btn(c, kx + inset + (kwid + gap) * i as f32, ky + inset, kwid, rh, up0[i..i + 1], false, pal, 42, row0[i] as i32);
 	}
-	let row1 const byte[:] = "asdfghjkl";
-	let up1 const byte[:] = "ASDFGHJKL";
+	let row1 const byte[:] = if sym { "-/:;()$&@" } else { "asdfghjkl" };
+	let up1 const byte[:] = if sym { "-/:;()$&@" } else { "ASDFGHJKL" };
 	for i in 9 {
 		draw_pill_btn(c, kx + inset + (kwid + gap) * 0.5 + (kwid + gap) * i as f32, ky + inset + rh + gap, kwid, rh, up1[i..i + 1], false, pal, 42, row1[i] as i32);
 	}
-	let row2 const byte[:] = "zxcvbnm";
-	let up2 const byte[:] = "ZXCVBNM";
-	let unit f32 = (kw - inset * 2.0 - gap * 8.0) / 10.0;
+	let row2 const byte[:] = if sym { ".,?!'\"+" } else { "zxcvbnm" };
+	let up2 const byte[:] = if sym { ".,?!'\"+" } else { "ZXCVBNM" };
+	let unit f32 = (kw - inset * 2.0 - gap * 10.0) / 11.5;
 	let y2 f32 = ky + inset + (rh + gap) * 2.0;
+	var cur_x f32 = kx + inset;
+	draw_pill_btn(c, cur_x, y2, unit * 1.3, rh, if sym { "ABC" } else { "123" }, sym, pal, 42, 1);
+	cur_x += unit * 1.3 + gap;
 	for i in 7 {
-		draw_pill_btn(c, kx + inset + (unit + gap) * i as f32, y2, unit, rh, up2[i..i + 1], false, pal, 42, row2[i] as i32);
+		draw_pill_btn(c, cur_x, y2, unit, rh, up2[i..i + 1], false, pal, 42, row2[i] as i32);
+		cur_x += unit + gap;
 	}
-	let spc_x f32 = kx + inset + (unit + gap) * 7.0;
-	draw_pill_btn(c, spc_x, y2, unit * 1.5, rh, "SPC", false, pal, 42, 32);
-	draw_pill_btn(c, spc_x + unit * 1.5 + gap, y2, unit * 1.5, rh, "DEL", false, pal, 42, 8);
+	draw_icon_pill(c, cur_x, y2, unit * 1.0, rh, 4, "", false, pal, 22, 0);
+	cur_x += unit * 1.0 + gap;
+	draw_pill_btn(c, cur_x, y2, unit * 1.1, rh, "SPC", false, pal, 42, 32);
+	cur_x += unit * 1.1 + gap;
+	draw_pill_btn(c, cur_x, y2, max(kx + kw - inset - cur_x, unit), rh, "DEL", false, pal, 42, 8);
 }
 fn draw_settings_studio(c Canvas&, pal Palette) {
 	let s f32 = ui_dp(c.w, c.h);
@@ -1580,12 +1692,372 @@ fn draw_settings_studio(c Canvas&, pal Palette) {
 	let srch_label const byte[:] = if UI.search_open != 0 { "DONE" } else { "SEARCH" };
 	draw_top_nav_ex(c, pal, title, true, 10, srch_label, UI.search_open != 0, 41, 0);
 }
+fn append_call_dur(out byte[>..]&, secs i32) {
+	let m i32 = max(secs, 0) / 60;
+	let r i32 = max(secs, 0) % 60;
+	format(out, m, ":");
+	if r < 10 { out.push('0'); }
+	format(out, r);
+}
+fn draw_quick_theme_drawer(c Canvas&, pal Palette) {
+	let s f32 = ui_dp(c.w, c.h);
+	let sw f32 = c.w as f32;
+	let sh f32 = c.h as f32;
+	let scrim u32 = if pal.light { 0x88101824 } else { 0xBB070A10 };
+	fill_round_rect(c, 0.0, 0.0, sw, sh, 0.0, scrim, 0, 0.0);
+	add_hit(0.0, 0.0, sw, sh, 57, -1);
+	let mx f32 = if sw >= 720.0 * s { sw * 0.07 } else { 10.0 * s };
+	let py f32 = UI.inset_top as f32 + (if UI.call_state != 0 { 57.0 * s } else { 10.0 * s });
+	let pb f32 = sh - UI.inset_bottom as f32 - 10.0 * s;
+	let pw f32 = max(sw - mx * 2.0, 240.0 * s);
+	let ph f32 = max(pb - py, 200.0 * s);
+	let inset f32 = 12.0 * s;
+	let gap f32 = 7.0 * s;
+	let hdr_h f32 = 48.0 * s;
+	let fbar_h f32 = 34.0 * s;
+	let grid_top f32 = py + inset + hdr_h + gap + fbar_h + gap;
+	let grid_bot f32 = py + ph - inset;
+	fill_round_rect(c, mx, py, pw, ph, 17.0 * s, pal.panel, pal.acc, 2.0 * s);
+	add_hit(mx, py, pw, ph, 99, 0);
+	let all = presets();
+	let active_idx i32 = clamp(UI.preset_idx as int, 0, max(all.len - 1, 0)) as i32;
+	var matches i32[>..] = [];
+	var mi i32 = 0;
+	for p in all {
+		if theme_matches_filter(mi, p.light) { matches.push(mi); }
+		mi += 1;
+	}
+	let cols i32 = if pw >= 820.0 * s { 4 } else if pw >= 540.0 * s { 3 } else if pw >= 310.0 * s { 2 } else { 1 };
+	let item_h f32 = 54.0 * s;
+	let rows_cnt i32 = max((matches.len as i32 + cols - 1) / cols, 1);
+	UI.quick_theme_content_h = rows_cnt as f32 * item_h + max(rows_cnt - 1, 0) as f32 * gap + 8.0 * s;
+	UI.quick_theme_view_h = max(grid_bot - grid_top, 1.0);
+	UI.quick_theme_scroll = clamp(UI.quick_theme_scroll, 0.0, max(0.0, UI.quick_theme_content_h - UI.quick_theme_view_h));
+	let cw f32 = (pw - inset * 2.0 - 7.0 * s - gap * (cols - 1) as f32) / cols as f32;
+	for pidx, m in matches {
+		let mm i32 = m as i32;
+		let col i32 = mm % cols;
+		let row i32 = mm / cols;
+		let ix f32 = mx + inset + col as f32 * (cw + gap);
+		let iy f32 = grid_top + row as f32 * (item_h + gap) - UI.quick_theme_scroll;
+		if iy + item_h <= grid_top || iy >= grid_bot { continue; }
+		let is_sel = pidx == active_idx;
+		let fill u32 = if is_sel { pal.panel2 } else { pal.bg };
+		let border u32 = if is_sel { pal.acc } else { pal.line };
+		let stroke f32 = if is_sel { 2.2 * s } else { 1.2 * s };
+		fill_round_rect(c, ix, iy, cw, item_h, 11.0 * s, fill, border, stroke);
+		draw_mini_theme_swatch(c, ix + 7.0 * s, iy + (item_h - 32.0 * s) * 0.5, 44.0 * s, 32.0 * s, pidx, s);
+		let name_w f32 = max(cw - 64.0 * s, 20.0 * s);
+		draw_ui_label(c, preset_name(pidx), ix + 58.0 * s, iy + item_h * 0.35, 13.5 * s, name_w, pal.ink, false);
+		let tag const byte[:] = if is_sel { "ACTIVE" } else if preset_is_light(pidx) { "LIGHT" } else { "DARK" };
+		draw_ui_label(c, tag, ix + 58.0 * s, iy + item_h * 0.68, 10.5 * s, name_w, if is_sel { pal.acc } else { pal.dim }, false);
+		add_clipped_hit(ix, iy, cw, item_h, grid_top, grid_bot, 12, pidx);
+	}
+	draw_scrollbar(c, pal, mx + pw - 7.0 * s, grid_top + 4.0 * s, grid_bot - 4.0 * s, UI.quick_theme_scroll, UI.quick_theme_content_h, UI.quick_theme_view_h, s);
+	fill_round_rect(c, mx + 2.0 * s, py + 2.0 * s, pw - 4.0 * s, grid_top - py - 2.0 * s, 15.0 * s, pal.panel, 0, 0.0);
+	fill_round_rect(c, mx + 2.0 * s, grid_bot, pw - 4.0 * s, max(py + ph - grid_bot - 2.0 * s, 0.0), 12.0 * s, pal.panel, 0, 0.0);
+	fill_round_rect(c, mx + inset, grid_top - 1.5 * s, pw - inset * 2.0, 1.5 * s, 0.0, pal.line, pal.line, 0.0);
+	let hy f32 = py + inset;
+	var right f32 = mx + pw - inset;
+	let done_w f32 = 72.0 * s;
+	right -= done_w;
+	draw_pill_btn(c, right, hy + 5.0 * s, done_w, 38.0 * s, "DONE", true, pal, 57, -1);
+	let dn_w f32 = 78.0 * s;
+	right -= gap + dn_w;
+	let dn_lbl const byte[:] = if preset_is_light(active_idx) { "NIGHT" } else { "DAY" };
+	draw_pill_btn(c, right, hy + 5.0 * s, dn_w, 38.0 * s, dn_lbl, false, pal, 58, 0);
+	if pw >= 440.0 * s {
+		right -= gap + 38.0 * s;
+		draw_pill_btn(c, right, hy + 5.0 * s, 38.0 * s, 38.0 * s, ">", false, pal, 59, 1);
+		right -= 5.0 * s + 38.0 * s;
+		draw_pill_btn(c, right, hy + 5.0 * s, 38.0 * s, 38.0 * s, "<", false, pal, 59, -1);
+	}
+	fill_round_rect(c, mx + inset, hy + 13.0 * s, 3.5 * s, 22.0 * s, 2.0 * s, pal.acc, 0, 0.0);
+	let title_w f32 = max(right - (mx + inset + 12.0 * s) - gap, 40.0 * s);
+	draw_ui_label(c, preset_name(active_idx), mx + inset + 12.0 * s, hy + 16.0 * s, 17.5 * s, title_w, pal.ink, false);
+	draw_ui_label(c, "QUICK THEME · 39 LIVE PRESETS", mx + inset + 12.0 * s, hy + 36.0 * s, 11.0 * s, title_w, pal.soft, false);
+	let fy f32 = hy + hdr_h + gap;
+	let has_pg = pw >= 440.0 * s && UI.quick_theme_content_h > UI.quick_theme_view_h + 4.0;
+	let pg_res f32 = if has_pg { 88.0 * s } else { 0.0 };
+	let chip_w f32 = (pw - inset * 2.0 - pg_res - 5.0 * s * 4.0) / 5.0;
+	for i in 5 {
+		let lbl const byte[:] = match i {
+			0 => "ALL",
+			1 => "DARK",
+			2 => "LIGHT",
+			3 => "AMNI",
+			_ => "NIGHT",
+		};
+		let cx f32 = mx + inset + (chip_w + 5.0 * s) * i as f32;
+		draw_pill_btn(c, cx, fy, chip_w, fbar_h, lbl, i as i32 == UI.theme_filter, pal, 46, i as i32);
+	}
+	if has_pg {
+		draw_pill_btn(c, mx + pw - inset - 82.0 * s, fy, 38.0 * s, fbar_h, "^", false, pal, 71, -1);
+		draw_pill_btn(c, mx + pw - inset - 38.0 * s, fy, 38.0 * s, fbar_h, "v", false, pal, 71, 1);
+	}
+}
+fn draw_phone_rows_in(c Canvas&, pal Palette, area_x f32, area_w f32, top f32, bottom f32) {
+	let s f32 = ui_dp(c.w, c.h);
+	let margin f32 = 14.0 * s;
+	let inset f32 = 12.0 * s;
+	let rx f32 = area_x + margin;
+	let card_w f32 = area_w - margin * 2.0 - 7.0 * s;
+	let gap f32 = 8.0 * s;
+	let th_px f32 = 20.0 * s * UI.font_scale;
+	var y f32 = top + 10.0 * s - UI.phone_scroll;
+	var r i32 = 0;
+	var start = 0;
+	for i in UI_PHONE_ROWS.len + 1 {
+		if i < UI_PHONE_ROWS.len && UI_PHONE_ROWS[i] != '\n' { continue; }
+		let line = UI_PHONE_ROWS[start..i];
+		start = i + 1;
+		if line.len == 0 { continue; }
+		let kind = line_field(line, 0);
+		if kind == "H" {
+			if r > 0 { y += 5.0 * s; }
+			if y > top - 40.0 * s && y < bottom + 40.0 * s {
+				fill_round_rect(c, rx + 2.0 * s, y + 8.0 * s, 3.5 * s, 14.0 * s, 2.0 * s, pal.acc, 0, 0.0);
+				draw_ui_label(c, line_field(line, 1), rx + 12.0 * s, y + 15.0 * s, 12.5 * s, card_w - 14.0 * s, pal.acc, false);
+			}
+			y += 28.0 * s;
+		} else if kind == "B" {
+			let btn_lbl = line_field(line, 3);
+			let bw f32 = if btn_lbl.len > 0 { min(measure_ttf(btn_lbl, 13.0 * s * UI.font_scale) + 28.0 * s, 108.0 * s) } else { 88.0 * s };
+			let detail = line_field(line, 2);
+			let ch f32 = max(inset * 2.0 + th_px + (if detail.len > 0 { 22.0 * s } else { 4.0 * s }), 62.0 * s);
+			if y + ch > top && y < bottom {
+				fill_round_rect(c, rx, y, card_w, ch, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+				let text_w f32 = max(card_w - inset * 2.0 - bw - 12.0 * s, 40.0 * s);
+				draw_ui_label(c, line_field(line, 1), rx + inset, y + (if detail.len > 0 { 22.0 * s } else { ch * 0.5 }), 16.0 * s, text_w, pal.ink, false);
+				if detail.len > 0 { draw_ui_label(c, detail, rx + inset, y + 44.0 * s, 12.5 * s, text_w, pal.soft, false); }
+				draw_pill_btn(c, rx + card_w - inset - bw, y + (ch - 38.0 * s) * 0.5, bw, 38.0 * s, if btn_lbl.len > 0 { btn_lbl } else { "CALL" }, true, pal, 0, 0);
+				add_clipped_hit(rx, y, card_w, ch, top, bottom, 74, r);
+			}
+			y += ch + gap;
+		} else if kind == "N" {
+			let note = line_field(line, 1);
+			let dh f32 = draw_wrapped(c, note, 0.0, 0.0, card_w - 20.0 * s, 13.0 * s, 18.0 * s, pal.soft, false);
+			let ch f32 = dh + 12.0 * s;
+			if y + ch > top && y < bottom {
+				draw_wrapped(c, note, rx + 10.0 * s, y + 5.0 * s, card_w - 20.0 * s, 13.0 * s, 18.0 * s, pal.soft, true);
+			}
+			y += ch + gap;
+		}
+		r += 1;
+	}
+	UI.phone_content_h = y + UI.phone_scroll - top + 18.0 * s;
+	UI.phone_view_h = max(bottom - top, 1.0);
+	UI.phone_scroll = clamp(UI.phone_scroll, 0.0, max(0.0, UI.phone_content_h - UI.phone_view_h));
+}
+fn draw_phone_screen(c Canvas&, pal Palette) {
+	let s f32 = ui_dp(c.w, c.h);
+	let sw f32 = c.w as f32;
+	let sh f32 = c.h as f32;
+	let margin f32 = 14.0 * s;
+	let gap f32 = 8.0 * s;
+	let nav_end f32 = UI.inset_top as f32 + 54.0 * s;
+	let list_top f32 = nav_end + 52.0 * s;
+	let list_bot f32 = sh - UI.inset_bottom as f32;
+	if UI.phone_tab == 2 {
+		let landscape = c.w >= c.h;
+		let body_h f32 = max(list_bot - list_top - margin, 180.0 * s);
+		let shown = phone_format_display(UI.phone_dial[..]);
+		let dial_txt const byte[:] = if shown.len > 0 { shown[..] } else { "Enter number" };
+		let keys const byte[:] = "123456789*0#";
+		if landscape {
+			let lw f32 = (sw - margin * 3.0) * 0.42;
+			let rx f32 = margin * 2.0 + lw;
+			let rw f32 = sw - rx - margin;
+			let by f32 = list_top + 10.0 * s;
+			let bh f32 = body_h - 10.0 * s;
+			fill_round_rect(c, margin, by, lw, 70.0 * s, 14.0 * s, pal.panel, pal.acc, 1.8 * s);
+			draw_ui_label(c, dial_txt, margin + lw * 0.5, by + 35.0 * s, 24.0 * s, lw - 24.0 * s, if shown.len > 0 { pal.ink } else { pal.dim }, true);
+			let call_y f32 = by + 84.0 * s;
+			let call_h f32 = min(64.0 * s, max((bh - 150.0 * s) * 0.5, 48.0 * s));
+			let call_lbl const byte[:] = if UI.phone_dial.len > 0 { "CALL NUMBER" } else { "REDIAL LAST" };
+			fill_round_rect(c, margin, call_y, lw, call_h, 14.0 * s, pal.ok, pal.ok, 1.5 * s);
+			draw_ui_label(c, call_lbl, margin + lw * 0.5, call_y + call_h * 0.5, 18.0 * s, lw - 20.0 * s, pal.on_acc, true);
+			add_hit(margin, call_y, lw, call_h, 77, 0);
+			let row2_y f32 = call_y + call_h + 10.0 * s;
+			let bw3 f32 = (lw - gap * 2.0) / 3.0;
+			draw_pill_btn(c, margin, row2_y, bw3, 48.0 * s, "DEL", false, pal, 75, 8);
+			draw_pill_btn(c, margin + bw3 + gap, row2_y, bw3, 48.0 * s, "CLEAR", false, pal, 75, 127);
+			draw_pill_btn(c, margin + (bw3 + gap) * 2.0, row2_y, bw3, 48.0 * s, "+", false, pal, 75, 43);
+			let kw f32 = (rw - gap * 2.0) / 3.0;
+			let kh f32 = (bh - gap * 3.0) / 4.0;
+			for k in 12 {
+				let col i32 = (k % 3) as i32;
+				let row i32 = (k / 3) as i32;
+				let kx f32 = rx + (kw + gap) * col as f32;
+				let ky f32 = by + (kh + gap) * row as f32;
+				let sub const byte[:] = match k {
+					1 => "ABC",
+					2 => "DEF",
+					3 => "GHI",
+					4 => "JKL",
+					5 => "MNO",
+					6 => "PQRS",
+					7 => "TUV",
+					8 => "WXYZ",
+					10 => "+",
+					_ => "",
+				};
+				fill_round_rect(c, kx, ky, kw, kh, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+				draw_ui_label(c, keys[k..k + 1], kx + kw * 0.5, ky + kh * (if sub.len > 0 { 0.39 } else { 0.5 }), 22.0 * s, kw - 12.0 * s, pal.ink, true);
+				if sub.len > 0 { draw_ui_label(c, sub, kx + kw * 0.5, ky + kh * 0.74, 10.5 * s, kw - 12.0 * s, pal.dim, true); }
+				add_hit(kx, ky, kw, kh, 75, keys[k] as i32);
+			}
+		} else {
+			let by f32 = list_top + 10.0 * s;
+			let dw f32 = sw - margin * 2.0;
+			fill_round_rect(c, margin, by, dw, 58.0 * s, 14.0 * s, pal.panel, pal.acc, 1.8 * s);
+			draw_ui_label(c, dial_txt, margin + dw * 0.5, by + 29.0 * s, 22.0 * s, dw - 24.0 * s, if shown.len > 0 { pal.ink } else { pal.dim }, true);
+			let act_h f32 = 54.0 * s;
+			let pad_top f32 = by + 68.0 * s;
+			let pad_h f32 = max(list_bot - pad_top - act_h - 22.0 * s, 180.0 * s);
+			let kw f32 = (dw - gap * 2.0) / 3.0;
+			let kh f32 = (pad_h - gap * 3.0) / 4.0;
+			for k in 12 {
+				let col i32 = (k % 3) as i32;
+				let row i32 = (k / 3) as i32;
+				let kx f32 = margin + (kw + gap) * col as f32;
+				let ky f32 = pad_top + (kh + gap) * row as f32;
+				fill_round_rect(c, kx, ky, kw, kh, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+				draw_ui_label(c, keys[k..k + 1], kx + kw * 0.5, ky + kh * 0.5, 22.0 * s, kw - 12.0 * s, pal.ink, true);
+				add_hit(kx, ky, kw, kh, 75, keys[k] as i32);
+			}
+			let ay f32 = pad_top + pad_h + 10.0 * s;
+			let del_w f32 = 76.0 * s;
+			let call_w f32 = dw - del_w * 2.0 - gap * 2.0;
+			draw_pill_btn(c, margin, ay, del_w, act_h, "CLR", false, pal, 75, 127);
+			fill_round_rect(c, margin + del_w + gap, ay, call_w, act_h, 14.0 * s, pal.ok, pal.ok, 1.5 * s);
+			draw_ui_label(c, if UI.phone_dial.len > 0 { "CALL" } else { "REDIAL" }, margin + del_w + gap + call_w * 0.5, ay + act_h * 0.5, 17.5 * s, call_w - 16.0 * s, pal.on_acc, true);
+			add_hit(margin + del_w + gap, ay, call_w, act_h, 77, 0);
+			draw_pill_btn(c, sw - margin - del_w, ay, del_w, act_h, "DEL", false, pal, 75, 8);
+		}
+	} else if UI_PHONE_ROWS.len > 0 {
+		draw_phone_rows_in(c, pal, 0.0, sw, list_top, list_bot);
+		draw_scrollbar(c, pal, sw - 5.5 * s, list_top + 8.0 * s, list_bot - 8.0 * s, UI.phone_scroll, UI.phone_content_h, UI.phone_view_h, s);
+	} else {
+		let cw f32 = min(sw - margin * 2.0, 440.0 * s);
+		let cx f32 = (sw - cw) * 0.5;
+		let cy f32 = list_top + 28.0 * s;
+		fill_round_rect(c, cx, cy, cw, 150.0 * s, 15.0 * s, pal.panel, pal.line, 1.5 * s);
+		draw_ui_label(c, "No call history or contacts yet", cx + cw * 0.5, cy + 32.0 * s, 17.0 * s, cw - 24.0 * s, pal.ink, true);
+		draw_ui_label(c, "Use Keypad to dial directly, or grant Phone & Contacts in Setup", cx + cw * 0.5, cy + 62.0 * s, 13.0 * s, cw - 24.0 * s, pal.soft, true);
+		let bw f32 = (cw - 32.0 * s - gap) * 0.5;
+		draw_pill_btn(c, cx + 16.0 * s, cy + 92.0 * s, bw, 42.0 * s, "OPEN KEYPAD", true, pal, 72, 2);
+		draw_pill_btn(c, cx + 16.0 * s + bw + gap, cy + 92.0 * s, bw, 42.0 * s, "SETUP", false, pal, 31, 0);
+	}
+	fill_round_rect(c, 0.0, 0.0, sw, list_top, 0.0, pal.bg, pal.bg, 0.0);
+	if list_bot < sh { fill_round_rect(c, 0.0, list_bot, sw, sh - list_bot, 0.0, pal.bg, pal.bg, 0.0); }
+	let show_srch = UI.phone_tab != 2 && sw >= 420.0 * s;
+	let srch_res f32 = if show_srch { 102.0 * s } else { 0.0 };
+	let track_w f32 = sw - margin * 2.0 - srch_res;
+	let track_y f32 = nav_end + 7.0 * s;
+	fill_round_rect(c, margin, track_y, track_w, 38.0 * s, 12.0 * s, pal.panel, pal.line, 1.5 * s);
+	let seg_gap f32 = 5.0 * s;
+	let seg_w f32 = (track_w - 8.0 * s - seg_gap * 2.0) / 3.0;
+	draw_pill_btn(c, margin + 4.0 * s, track_y + 3.0 * s, seg_w, 32.0 * s, "RECENTS", UI.phone_tab == 0, pal, 72, 0);
+	draw_pill_btn(c, margin + 4.0 * s + seg_w + seg_gap, track_y + 3.0 * s, seg_w, 32.0 * s, "CONTACTS", UI.phone_tab == 1, pal, 72, 1);
+	draw_pill_btn(c, margin + 4.0 * s + (seg_w + seg_gap) * 2.0, track_y + 3.0 * s, seg_w, 32.0 * s, "KEYPAD", UI.phone_tab == 2, pal, 72, 2);
+	if show_srch {
+		draw_icon_pill(c, sw - margin - 94.0 * s, track_y, 94.0 * s, 38.0 * s, 10, "FIND", false, pal, 73, 0);
+	}
+	fill_round_rect(c, 0.0, list_top - 1.5 * s, sw, 1.5 * s, 0.0, pal.line, pal.line, 0.0);
+	draw_top_nav_ex(c, pal, "CAR PHONE", true, 4, "VOICE", false, 22, 0);
+}
+fn draw_call_banner(c Canvas&, pal Palette) {
+	let s f32 = ui_dp(c.w, c.h);
+	let sw f32 = c.w as f32;
+	let bx f32 = 10.0 * s;
+	let by f32 = UI.inset_top as f32 + 4.0 * s;
+	let bw f32 = sw - 20.0 * s;
+	let bh f32 = 49.0 * s;
+	let ring = UI.call_state == 1;
+	fill_round_rect(c, bx, by, bw, bh, 14.0 * s, pal.panel, if ring { pal.ok } else { pal.acc }, 2.2 * s);
+	add_hit(bx, by, bw, bh, 99, 0);
+	draw_hud_icon(c, 13, bx + 22.0 * s, by + bh * 0.5, 10.0 * s, pal.ok);
+	var right f32 = bx + bw - 8.0 * s;
+	let gap f32 = 5.0 * s;
+	let btn_h f32 = 35.0 * s;
+	let btn_y f32 = by + (bh - btn_h) * 0.5;
+	if ring {
+		let dw f32 = 88.0 * s;
+		right -= dw;
+		fill_round_rect(c, right, btn_y, dw, btn_h, 10.0 * s, pal.err, pal.err, 1.2 * s);
+		draw_ui_label(c, "DECLINE", right + dw * 0.5, btn_y + btn_h * 0.5, 12.5 * s, dw - 8.0 * s, 0xFFFFFFFF, true);
+		add_hit(right, btn_y, dw, btn_h, 78, 2);
+		let aw f32 = 88.0 * s;
+		right -= gap + aw;
+		fill_round_rect(c, right, btn_y, aw, btn_h, 10.0 * s, pal.ok, pal.ok, 1.2 * s);
+		draw_ui_label(c, "ANSWER", right + aw * 0.5, btn_y + btn_h * 0.5, 12.5 * s, aw - 8.0 * s, pal.on_acc, true);
+		add_hit(right, btn_y, aw, btn_h, 78, 1);
+	} else {
+		let ew f32 = 72.0 * s;
+		right -= ew;
+		fill_round_rect(c, right, btn_y, ew, btn_h, 10.0 * s, pal.err, pal.err, 1.2 * s);
+		draw_ui_label(c, "END", right + ew * 0.5, btn_y + btn_h * 0.5, 12.5 * s, ew - 8.0 * s, 0xFFFFFFFF, true);
+		add_hit(right, btn_y, ew, btn_h, 78, 2);
+		if sw >= 500.0 * s {
+			let pw f32 = 64.0 * s;
+			right -= gap + pw;
+			draw_pill_btn(c, right, btn_y, pw, btn_h, "PAD", UI.screen == 7 && UI.phone_tab == 2, pal, 70, 2);
+		}
+		let swb f32 = 68.0 * s;
+		right -= gap + swb;
+		draw_pill_btn(c, right, btn_y, swb, btn_h, "SPKR", UI.call_speaker != 0, pal, 78, 4);
+		let mw f32 = 68.0 * s;
+		right -= gap + mw;
+		draw_pill_btn(c, right, btn_y, mw, btn_h, "MUTE", UI.call_muted != 0, pal, 78, 3);
+	}
+	let tx f32 = bx + 40.0 * s;
+	let tw f32 = max(right - tx - 8.0 * s, 40.0 * s);
+	let title const byte[:] = if UI.call_title.len > 0 { UI.call_title[..] } else if ring { "Incoming Call" } else { "Active Call" };
+	draw_ui_label(c, title, tx, by + 16.0 * s, 15.0 * s, tw, pal.ink, false);
+	var sub byte[>..] = [];
+	if UI.call_sub.len > 0 { sub.append(UI.call_sub[..]); }
+	if !ring {
+		if sub.len > 0 { sub.append(" · "); }
+		append_call_dur(sub, UI.call_secs);
+	} else if sub.len == 0 {
+		sub.append("Ringing...");
+	}
+	draw_ui_label(c, sub[..], tx, by + 35.0 * s, 11.5 * s, tw, pal.soft, false);
+}
+fn draw_voice_overlay(c Canvas&, pal Palette) {
+	let s f32 = ui_dp(c.w, c.h);
+	let sw f32 = c.w as f32;
+	let sh f32 = c.h as f32;
+	let scrim u32 = if pal.light { 0x77101824 } else { 0xAA070A10 };
+	fill_round_rect(c, 0.0, 0.0, sw, sh, 0.0, scrim, 0, 0.0);
+	add_hit(0.0, 0.0, sw, sh, 79, 0);
+	let cw f32 = min(sw - 28.0 * s, 520.0 * s);
+	let ch f32 = 170.0 * s;
+	let cx f32 = (sw - cw) * 0.5;
+	let cy f32 = sh - UI.inset_bottom as f32 - ch - 22.0 * s;
+	fill_round_rect(c, cx, cy, cw, ch, 18.0 * s, pal.panel, pal.acc, 2.2 * s);
+	add_hit(cx, cy, cw, ch, 99, 0);
+	fill_circle_pod(c, cx + 44.0 * s, cy + 54.0 * s, 25.0 * s, pal.acc, pal.acc, 0.0, false);
+	draw_hud_icon(c, 4, cx + 44.0 * s, cy + 54.0 * s, 12.0 * s, pal.on_acc);
+	let tx f32 = cx + 82.0 * s;
+	let tw f32 = max(cw - 98.0 * s, 60.0 * s);
+	let spoken const byte[:] = if UI.voice_text.len > 0 { UI.voice_text[..] } else { "Listening... speak a command" };
+	draw_ui_label(c, spoken, tx, cy + 38.0 * s, 18.0 * s, tw, pal.ink, false);
+	draw_ui_label(c, "Try: Call Mom · Play Spotify · Navigate to ... · Dark theme", tx, cy + 68.0 * s, 12.0 * s, tw, pal.soft, false);
+	let gap f32 = 10.0 * s;
+	let bw f32 = (cw - 32.0 * s - gap) * 0.5;
+	let by f32 = cy + ch - 54.0 * s;
+	draw_pill_btn(c, cx + 16.0 * s, by, bw, 40.0 * s, "RETRY", true, pal, 22, 0);
+	draw_pill_btn(c, cx + 16.0 * s + bw + gap, by, bw, 40.0 * s, "CANCEL", false, pal, 79, 0);
+}
 fn ui_render_inset(w i32, h i32, top i32, bottom i32) Canvas {
 	UI.inset_top = max(top, 0);
 	UI.inset_bottom = max(bottom, 0);
 	ui_render_rgba(w, h)
 }
 fn ui_render_rgba(w i32, h i32) Canvas {
+	ui_ensure_cur();
 	set_font_scale(UI.font_scale);
 	set_media_album(UI.media_album[..]);
 	UI.hits.clear();
@@ -1608,8 +2080,12 @@ fn ui_render_rgba(w i32, h i32) Canvas {
 		1 => draw_apps_screen(c, pal),
 		2 => draw_tutorial_screen(c, pal),
 		3, 4 => draw_settings_studio(c, pal),
+		7 => draw_phone_screen(c, pal),
 		_ => draw_tile_screen(c, pal),
 	}
+	if UI.quick_theme_open != 0 { draw_quick_theme_drawer(c, pal); }
+	else if UI.voice_active != 0 { draw_voice_overlay(c, pal); }
+	if UI.call_state != 0 { draw_call_banner(c, pal); }
 	UI.dirty = false;
 	c
 }
@@ -1633,6 +2109,7 @@ fn dispatch_hit(kind i32, arg i32) {
 	match kind {
 		10 => {
 			UI.screen = arg;
+			UI.quick_theme_open = 0;
 			UI.dirty = true;
 		},
 		11 => {
@@ -1642,6 +2119,7 @@ fn dispatch_hit(kind i32, arg i32) {
 		17 => {
 			UI.screen = 2;
 			UI.tutorial_step = clamp(arg, 0, 3);
+			UI.quick_theme_open = 0;
 			UI.dirty = true;
 		},
 		12 => {
@@ -1668,6 +2146,7 @@ fn dispatch_hit(kind i32, arg i32) {
 		16 => {
 			UI.onboarded = 1;
 			UI.screen = 0;
+			UI.quick_theme_open = 0;
 			emit_action(12, 0);
 			UI.dirty = true;
 		},
@@ -1684,12 +2163,14 @@ fn dispatch_hit(kind i32, arg i32) {
 		30 => {
 			UI.tile_app_idx = arg;
 			UI.screen = 5;
+			UI.quick_theme_open = 0;
 			UI.set_scroll = 0.0;
 			emit_action(4, arg);
 			UI.dirty = true;
 		},
 		31 => {
 			UI.screen = 4;
+			UI.quick_theme_open = 0;
 			UI.search_open = 0;
 			emit_action(14, UI.set_tab);
 			UI.dirty = true;
@@ -1724,6 +2205,7 @@ fn dispatch_hit(kind i32, arg i32) {
 			UI.set_scroll = 0.0;
 			if UI.search_open == 0 {
 				UI.search_query.clear();
+				UI.search_layer = 0;
 			} else {
 				UI.search_kbd = 1;
 			}
@@ -1731,7 +2213,9 @@ fn dispatch_hit(kind i32, arg i32) {
 			UI.dirty = true;
 		},
 		42 => {
-			if arg == 8 {
+			if arg == 1 {
+				UI.search_layer = if UI.search_layer == 0 { 1 } else { 0 };
+			} else if arg == 8 {
 				if UI.search_query.len > 0 { UI.search_query.pop(); }
 			} else if arg >= 32 && arg <= 126 && UI.search_query.len < 48 {
 				UI.search_query.push(arg as byte);
@@ -1762,6 +2246,7 @@ fn dispatch_hit(kind i32, arg i32) {
 		},
 		46 => {
 			UI.theme_filter = arg;
+			UI.quick_theme_scroll = 0.0;
 			UI.dirty = true;
 		},
 		47 => {
@@ -1769,9 +2254,10 @@ fn dispatch_hit(kind i32, arg i32) {
 			UI.dirty = true;
 		},
 		48 => {
-			let sidx i32 = clamp(arg, 0, 12);
+			let sidx i32 = clamp(arg, 0, 16);
 			UI.tile_app_idx = -100 - sidx;
 			UI.screen = 5;
+			UI.quick_theme_open = 0;
 			emit_action(20, sidx);
 			UI.dirty = true;
 		},
@@ -1794,9 +2280,11 @@ fn dispatch_hit(kind i32, arg i32) {
 			UI.screen = 1;
 			UI.apps_tab = clamp(arg, 0, 2);
 			UI.apps_scroll = 0.0;
+			UI.quick_theme_open = 0;
 			UI.dirty = true;
 		},
 		53 => {
+			UI.quick_theme_open = 0;
 			if UI.map_ok == 0 {
 				emit_action(5, 0);
 			} else if UI.screen != 0 {
@@ -1819,14 +2307,73 @@ fn dispatch_hit(kind i32, arg i32) {
 		},
 		54 => { emit_action(23, 0); },
 		55 => { emit_action(24, 0); },
+		57 => {
+			UI.quick_theme_open = if arg < 0 { 0 } else if arg > 0 { 1 } else if UI.quick_theme_open == 0 { 1 } else { 0 };
+			UI.quick_theme_scroll = 0.0;
+			UI.dirty = true;
+		},
+		58 => {
+			emit_action(25, 0);
+			UI.dirty = true;
+		},
+		59 => {
+			let n i32 = presets().len as i32;
+			if n > 0 {
+				UI.preset_idx = (UI.preset_idx + arg + n) % n;
+				emit_action(12, 0);
+				UI.dirty = true;
+			}
+		},
+		70 => {
+			UI.screen = 7;
+			UI.phone_tab = clamp(arg, 0, 2);
+			UI.phone_scroll = 0.0;
+			UI.quick_theme_open = 0;
+			emit_action(27, UI.phone_tab);
+			UI.dirty = true;
+		},
+		71 => {
+			let step f32 = max(UI.quick_theme_view_h * 0.78, 120.0);
+			UI.quick_theme_scroll = clamp(UI.quick_theme_scroll + step * arg as f32, 0.0, max(0.0, UI.quick_theme_content_h - UI.quick_theme_view_h));
+			UI.dirty = true;
+		},
+		72 => {
+			UI.phone_tab = clamp(arg, 0, 2);
+			UI.phone_scroll = 0.0;
+			emit_action(27, UI.phone_tab);
+			UI.dirty = true;
+		},
+		73 => { emit_action(28, 0); },
+		74 => { emit_action(29, arg); },
+		75 => {
+			if arg == 8 {
+				if UI.phone_dial.len > 0 { UI.phone_dial.pop(); }
+			} else if arg == 127 {
+				UI.phone_dial.clear();
+			} else if arg >= 32 && arg <= 126 && UI.phone_dial.len < 24 {
+				UI.phone_dial.push(arg as byte);
+				if UI.call_state == 2 { emit_action(30, arg); }
+			}
+			UI.dirty = true;
+		},
+		77 => { emit_action(31, 0); },
+		78 => { emit_action(32, arg); },
+		79 => {
+			UI.voice_active = 0;
+			emit_action(33, 0);
+			UI.dirty = true;
+		},
 		_ => { return; },
 	}
 }
 fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
+	ui_ensure_cur();
 	let s f32 = ui_dp(w as i32, h as i32);
-	let in_settings = UI.screen == 3 || UI.screen == 4;
-	let in_apps = UI.screen == 1;
-	let in_tile_media = UI.screen == 5 && line_field(UI.tile_status[..], 0) == "NATIVE_MEDIA";
+	let in_qt = UI.quick_theme_open != 0;
+	let in_phone_list = !in_qt && UI.screen == 7 && UI.phone_tab != 2;
+	let in_settings = !in_qt && (UI.screen == 3 || UI.screen == 4);
+	let in_apps = !in_qt && UI.screen == 1;
+	let in_tile_media = !in_qt && UI.screen == 5 && line_field(UI.tile_status[..], 0) == "NATIVE_MEDIA";
 	let scroll_limit_x f32 = if w >= h { w * 0.58 } else { w };
 	if action == 0 {
 		UI.drag_start_x = x;
@@ -1834,9 +2381,9 @@ fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
 		UI.last_x = x;
 		UI.drag_start_roll = UI.roll_deg;
 		UI.moved = false;
-		UI.dragging = UI.screen == 0 && UI.layout_id == 10;
-		UI.scrolling = (in_settings && x < scroll_limit_x) || in_apps || in_tile_media;
-		UI.drag_start_scroll = if in_apps { UI.apps_scroll } else { UI.set_scroll };
+		UI.dragging = !in_qt && UI.voice_active == 0 && UI.screen == 0 && UI.layout_id == 10;
+		UI.scrolling = in_qt || in_phone_list || (in_settings && x < scroll_limit_x) || in_apps || in_tile_media;
+		UI.drag_start_scroll = if in_qt { UI.quick_theme_scroll } else if in_phone_list { UI.phone_scroll } else if in_apps { UI.apps_scroll } else { UI.set_scroll };
 		return 1;
 	}
 	if action == 1 {
@@ -1845,7 +2392,11 @@ fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
 			if abs(y - UI.drag_start_y) > 12.0 * s { UI.moved = true; }
 			if UI.moved {
 				let next f32 = UI.drag_start_scroll - (y - UI.drag_start_y);
-				if in_apps {
+				if in_qt {
+					UI.quick_theme_scroll = clamp(next, 0.0, max(0.0, UI.quick_theme_content_h - UI.quick_theme_view_h));
+				} else if in_phone_list {
+					UI.phone_scroll = clamp(next, 0.0, max(0.0, UI.phone_content_h - UI.phone_view_h));
+				} else if in_apps {
 					UI.apps_scroll = clamp(next, 0.0, max(0.0, UI.apps_content_h - UI.apps_view_h));
 				} else {
 					UI.set_scroll = clamp(next, 0.0, max(0.0, UI.set_content_h - UI.set_view_h));
@@ -1909,24 +2460,54 @@ fn main() {
 	ui_select(0);
 	ui_init(0, 11, 1, 1);
 	ui_set_insets(0, 0);
-	ui_set_telemetry(64, 72, 1, 1, 1, 0, 0);
+	ui_set_telemetry(57, 72, 1, 1, 1, 0, 0);
 	ui_set_live(350, 90, 3);
-	ui_set_flags(0, 0, 191, 0, 0, 0);
+	ui_set_flags(0, 0, 959, 0, 0, 0);
 	ui_set_text(0, "9:58 AM");
 	ui_set_text(1, "Midnight City");
 	ui_set_text(2, "M83");
 	ui_set_text(3, "Spotify");
 	ui_set_text(4, "");
 	ui_set_text(5, "Spotify\tMusic & Audio\t1\nYouTube Music\tMusic & Audio\t1\nAmni-Map\t3D Navigation\t1\nChrome\tInstalled App\t0");
-	ui_set_text(8, "HEADING E · 64 MPH");
+	ui_set_text(8, "HEADING E · 57 MPH");
 	ui_set_text(9, "Tap to open Amni-Map");
 	ui_set_text(10, "Pair Amni-Drive\tPAIR NOW");
 	ui_set_text(7, "LOOK\nSETUP\nAPPS\nMAP\nCAR\nABOUT");
 	ui_set_text(6, "D\tTheme Studio\t39 live themes\nH\tFOCUS\nT\tFocus mode\tHide dock\t0\nC\tNight mode\tMANUAL|CAR|SENSOR\t1\n");
 	ui_set_text(11, "Amni\nAmni Light\nHaven");
+	ui_set_text(14, "H\tRECENTS\nB\tMom\t(555) 234-5678 · Mobile\tCALL\n");
+	ui_set_text(16, "Mom");
+	ui_set_text(17, "Mobile");
+	ui_set_text(18, "Call Mom");
 	var ok = true;
 	let home1 = ui_render_rgba(1280, 720);
 	if ui_get_pref(12) >= ui_get_pref(16) || ui_get_pref(14) <= 0 || ui_get_pref(18) <= 0 { ok = false; }
+	if !has_hit(57) || !has_hit(70) { ok = false; }
+	if !tap_kind(57, 1280.0, 720.0) || ui_get_pref(28) != 1 { ok = false; }
+	let qt1 = ui_render_rgba(1280, 720);
+	if !has_hit(58) || !has_hit(59) || !has_hit(12) { ok = false; }
+	dispatch_hit(57, -1);
+	let home1b = ui_render_rgba(1280, 720);
+	if !tap_kind(70, 1280.0, 720.0) || ui_get_pref(4) != 7 { ok = false; }
+	let ph1 = ui_render_rgba(1280, 720);
+	if !has_hit(72) || !has_hit(74) { ok = false; }
+	dispatch_hit(72, 2);
+	let ph2 = ui_render_rgba(1280, 720);
+	if !has_hit(75) || !has_hit(77) { ok = false; }
+	dispatch_hit(75, 53);
+	dispatch_hit(75, 53);
+	dispatch_hit(75, 53);
+	if ui_get_dial() != "555" { ok = false; }
+	ui_set_call(2, 0, 1, 75);
+	let ph3 = ui_render_rgba(1280, 720);
+	if !has_hit(78) { ok = false; }
+	ui_set_call(0, 0, 0, 0);
+	ui_set_voice(1);
+	let vo1 = ui_render_rgba(1280, 720);
+	if !has_hit(79) { ok = false; }
+	ui_set_voice(0);
+	dispatch_hit(10, 0);
+	let home_r = ui_render_rgba(1280, 720);
 	if !tap_kind(35, 1280.0, 720.0) { ok = false; }
 	let home2 = ui_render_rgba(1280, 720);
 	if ui_get_pref(20) != 1 || ui_get_pref(12) <= ui_get_pref(16) { ok = false; }

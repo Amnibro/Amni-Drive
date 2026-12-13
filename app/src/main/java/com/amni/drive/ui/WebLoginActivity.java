@@ -17,23 +17,32 @@ import android.view.Display;
 import android.view.Gravity;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.amni.drive.AmniDriveApp;
 import com.amni.drive.Bg;
 import com.amni.drive.StateBox;
 import com.amni.drive.helium.HeliumCore;
 import com.amni.drive.launcher.CarApps;
 import com.amni.drive.launcher.CarEmbed;
 import com.amni.drive.media.CarMediaControl;
+import com.amni.drive.media.IncomingMsg;
 import com.amni.drive.media.MediaBrowserHub;
 import com.amni.drive.media.MediaSessionBridge;
+import com.amni.drive.media.MessageFeed;
 import com.amni.drive.media.NowPlaying;
+import com.amni.drive.phone.CarPhoneBridge;
 import com.amni.drive.update.OtaUpdater;
+import com.amni.drive.voice.CarVoiceSpeaker;
 import com.amni.drive.voice.VoiceSearch;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -81,6 +90,9 @@ public final class WebLoginActivity extends Activity {
         Bg.io(() -> OtaUpdater.downloadAndInstall(ctx, entry.id, entry.name + " " + entry.versionName, entry.downloadUrl, entry.sha256));
     }
     public static void voicePlay(Context ctx, Runnable onMapSearch, Consumer<String> onState) {
+        voicePlay(ctx, onMapSearch, null, null, onState);
+    }
+    public static void voicePlay(Context ctx, Runnable onMapSearch, Runnable onOpenPhone, Consumer<String> onOpenApp, Consumer<String> onState) {
         Consumer<String> stCb = onState != null ? onState : s -> {};
         VoiceSearch.listen(ctx, stCb, spoken -> {
             String q = spoken == null ? "" : spoken.trim();
@@ -93,13 +105,44 @@ public final class WebLoginActivity extends Activity {
                 NowPlaying cur = MediaSessionBridge.nowPlaying.get();
                 String pkg = (cur != null && !cur.pkg.isEmpty()) ? cur.pkg : pair[0] != null ? pair[0] : pair[1] != null ? pair[1] : "com.spotify.music";
                 if (!MediaSessionBridge.playSearch(pkg, arg)) MediaBrowserHub.wakeAndPlay(ctx, pkg, arg);
-                String msg = "Playing " + arg;
-                VoiceSearch.postStatus(msg, 3500L); stCb.accept(msg);
-            } else if (kind == 4) { MediaBrowserHub.triggerPlayPause(ctx); VoiceSearch.postStatus("Resuming music", 3000L); stCb.accept("Resuming music"); }
-            else if (kind == 5) { CarMediaControl.pauseActive(ctx); VoiceSearch.postStatus("Music paused", 3000L); stCb.accept("Music paused"); }
-            else if (kind == 7) { MediaBrowserHub.triggerNext(ctx); VoiceSearch.postStatus("Next track", 3000L); stCb.accept("Next track"); }
-            else if (kind == 8) { MediaBrowserHub.triggerPrev(ctx); VoiceSearch.postStatus("Previous track", 3000L); stCb.accept("Previous track"); }
-            else {
+                announce(ctx, "Playing " + arg, stCb);
+            } else if (kind == 4) { MediaBrowserHub.triggerPlayPause(ctx); announce(ctx, "Resuming music", stCb); }
+            else if (kind == 5) { CarMediaControl.pauseActive(ctx); announce(ctx, "Music paused", stCb); }
+            else if (kind == 7) { MediaBrowserHub.triggerNext(ctx); announce(ctx, "Next track", stCb); }
+            else if (kind == 8) { MediaBrowserHub.triggerPrev(ctx); announce(ctx, "Previous track", stCb); }
+            else if (kind == 9) {
+                String who = CarPhoneBridge.callByVoice(ctx, arg);
+                if (who != null) announce(ctx, "Calling " + who, stCb);
+                else { if (onOpenPhone != null) onOpenPhone.run(); announce(ctx, "Could not find " + arg + " in contacts", stCb); }
+            } else if (kind == 10) {
+                boolean ok = CarPhoneBridge.redial(ctx);
+                announce(ctx, ok ? "Redialing last number" : "No recent number to redial", stCb);
+            } else if (kind == 13) {
+                boolean ok = CarPhoneBridge.answerCall(ctx);
+                announce(ctx, ok ? "Answering call" : "No ringing call", stCb);
+            } else if (kind == 14) {
+                boolean ok = CarPhoneBridge.endCall(ctx);
+                announce(ctx, ok ? "Call ended" : "No active call", stCb);
+            } else if (kind == 15) {
+                if (onOpenApp != null) onOpenApp.accept(arg);
+                announce(ctx, "Opening " + arg, stCb);
+            } else if (kind == 16) {
+                AmniPreset picked = matchVoiceTheme(ctx, arg);
+                if (picked != null && ctx.getApplicationContext() instanceof AmniDriveApp) {
+                    ((AmniDriveApp) ctx.getApplicationContext()).themeStore.setPreset(picked);
+                    announce(ctx, "Theme " + picked.label, stCb);
+                } else announce(ctx, "No matching theme", stCb);
+            } else if (kind == 17) {
+                IncomingMsg m = MessageFeed.latest.get();
+                if (m != null) announce(ctx, "Message from " + m.sender + " on " + m.appLabel + ": " + m.text, stCb);
+                else announce(ctx, "No recent messages", stCb);
+            } else if (kind == 18) {
+                if (onMapSearch != null) onMapSearch.run();
+                announce(ctx, "Home screen", stCb);
+            } else if (kind == 19) {
+                if (onOpenPhone != null) onOpenPhone.run();
+                announce(ctx, "Car phone", stCb);
+            } else {
                 if (onMapSearch != null) onMapSearch.run();
                 boolean explicitGmaps = kind == 11 || kind == 12;
                 boolean gmapsInstalled = false;
@@ -109,16 +152,35 @@ public final class WebLoginActivity extends Activity {
                 if (!CarEmbed.MAP_PKG.equals(targetPkg)) {
                     if (explicitGmaps) DashChoices.setMapPkg(ctx, targetPkg);
                     CarApps.openGeoQuery(ctx, CarApps.NAV, targetPkg, arg, autoGo);
-                    String msg = (autoGo ? "Routing to " : "Searching ") + arg + " in " + DashChoices.mapLabel(ctx, targetPkg);
-                    VoiceSearch.postStatus(msg, 3800L); stCb.accept(msg);
+                    announce(ctx, (autoGo ? "Routing to " : "Searching ") + arg + " in " + DashChoices.mapLabel(ctx, targetPkg), stCb);
                 } else {
                     CarEmbed.attach(ctx, CarEmbed.MAP_PKG);
                     CarEmbed.sendQuery(arg, true, autoGo);
-                    String msg = (autoGo ? "Routing to " : "Searching ") + arg;
-                    VoiceSearch.postStatus(msg, 3800L); stCb.accept(msg);
+                    announce(ctx, (autoGo ? "Routing to " : "Searching ") + arg, stCb);
                 }
             }
         });
+    }
+    private static void announce(Context ctx, String msg, Consumer<String> stCb) {
+        VoiceSearch.postStatus(msg, 3500L);
+        stCb.accept(msg);
+        CarVoiceSpeaker.speak(ctx, msg);
+    }
+    private static AmniPreset matchVoiceTheme(Context ctx, String q) {
+        String low = q == null ? "" : q.trim().toLowerCase(Locale.US);
+        if (low.contains("light") || low.contains("day")) {
+            return (ctx.getApplicationContext() instanceof AmniDriveApp) ? ((AmniDriveApp) ctx.getApplicationContext()).themeStore.current().dayPreset : AmniPreset.AMNI_LIGHT;
+        }
+        if (low.contains("dark") || low.contains("night")) {
+            return (ctx.getApplicationContext() instanceof AmniDriveApp) ? ((AmniDriveApp) ctx.getApplicationContext()).themeStore.current().nightPreset : AmniPreset.AMNI_DARK;
+        }
+        AmniPreset best = null;
+        int bestScore = 0;
+        for (AmniPreset p : AmniPreset.values()) {
+            int sc = HeliumCore.contactScore(low, p.label);
+            if (sc > bestScore) { bestScore = sc; best = p; }
+        }
+        return bestScore >= 50 ? best : null;
     }
     private int dp(int v) { return Math.max(1, (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
     private GradientDrawable pill(int fill, int stroke) { GradientDrawable g = new GradientDrawable(); g.setCornerRadius(dp(10)); g.setColor(fill); g.setStroke(dp(1), stroke); return g; }
@@ -164,7 +226,14 @@ public final class WebLoginActivity extends Activity {
                 if (view != null && view.getTitle() != null && !view.getTitle().trim().isEmpty()) titleView.setText(view.getTitle());
             }
         });
-        wv.setWebChromeClient(new WebChromeClient());
+        wv.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest r) {
+                if (r == null) return;
+                List<String> ok = new ArrayList<>();
+                for (String res : r.getResources()) if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) ok.add(res);
+                if (!ok.isEmpty()) r.grant(ok.toArray(new String[0])); else r.deny();
+            }
+        });
         wv.loadUrl(startUrl);
         webRef[0] = wv;
         root.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));

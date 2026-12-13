@@ -13,6 +13,7 @@ import drive_store;
 import drive_adb;
 import drive_net;
 import drive_aap;
+import drive_kbd;
 import ffi;
 export fn he_drive_gate(drive_state i32, gate_on i32, passenger i32, category i32) i32 {
 	resolve_gate(drive_state, gate_on != 0, passenger != 0, category)
@@ -803,4 +804,86 @@ export fn he_drive_aapx_waa_parse_ver(in_ptr uint, in_len i32) i32 {
 export fn he_drive_aapx_has_audible(in_ptr uint, in_len i32) i32 {
 	let pcm = ffi::bytes(in_ptr, in_len);
 	aapx_has_audible_signal(pcm[..])
+}
+export fn he_drive_kbd_set_style(preset_idx i32, custom_acc i32, high_contrast i32, font_scale f32) i32 {
+	kbd_set_style(preset_idx, custom_acc, high_contrast, font_scale)
+}
+export fn he_drive_kbd_reset(mode i32, init_ptr uint, init_len i32, hint_ptr uint, hint_len i32) i32 {
+	let ini = ffi::bytes(init_ptr, if init_ptr != 0 && init_len > 0 { init_len } else { 0 });
+	let hnt = ffi::bytes(hint_ptr, if hint_ptr != 0 && hint_len > 0 { hint_len } else { 0 });
+	kbd_reset(mode, ini[..], hnt[..])
+}
+export fn he_drive_kbd_set_text(ptr uint, len i32) i32 {
+	let data = ffi::bytes(ptr, if ptr != 0 && len > 0 { len } else { 0 });
+	kbd_set_text(data[..])
+}
+export fn he_drive_kbd_get_text(out_ptr uint, out_cap i32) i32 {
+	let s = kbd_get_text();
+	let n = min(s.len, max(out_cap as int, 0));
+	if n > 0 { ffi::write(out_ptr, s[..n]); }
+	n as i32
+}
+export fn he_drive_kbd_get_chunk(out_ptr uint, out_cap i32) i32 {
+	let s = kbd_get_chunk();
+	let n = min(s.len, max(out_cap as int, 0));
+	if n > 0 { ffi::write(out_ptr, s[..n]); }
+	n as i32
+}
+export fn he_drive_kbd_poll_event() i32 {
+	kbd_poll_event()
+}
+export fn he_drive_kbd_backspace() i32 {
+	kbd_backspace()
+}
+export fn he_drive_kbd_render(out_ptr uint, w i32, h i32) i32 {
+	let canvas = kbd_render(w, h);
+	ffi::write(out_ptr, canvas.px[..]);
+	canvas.px.len as i32
+}
+export fn he_drive_kbd_touch(action i32, x f32, y f32) i32 {
+	kbd_touch(action, x, y)
+}
+export fn he_drive_kbd_pressed_is_bksp() i32 {
+	kbd_pressed_is_bksp()
+}
+export fn he_drive_ui_open_phone(tab i32) i32 {
+	ui_open_phone(tab)
+}
+export fn he_drive_ui_set_call(state i32, muted i32, speaker i32, secs i32) i32 {
+	ui_set_call(state, muted, speaker, secs)
+}
+export fn he_drive_ui_set_voice(active i32) i32 {
+	ui_set_voice(active)
+}
+export fn he_drive_ui_get_dial(out_ptr uint, out_cap i32) i32 {
+	let s = ui_get_dial();
+	let n = min(s.len, max(out_cap as int, 0));
+	if n > 0 { ffi::write(out_ptr, s[..n]); }
+	n as i32
+}
+export fn he_drive_drm_play_mode(is_physical i32, is_drm_pkg i32, non_screenshare i32, has_web i32) i32 {
+	drm_play_mode(is_physical, is_drm_pkg, non_screenshare, has_web)
+}
+export fn he_drive_drm_web_id_for_pkg(pkg_ptr uint, pkg_len i32) i32 {
+	let p = ffi::bytes(pkg_ptr, if pkg_ptr != 0 && pkg_len > 0 { pkg_len } else { 0 });
+	drm_web_id_for_pkg(p[..])
+}
+export fn he_drive_phone_digits(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let raw = ffi::bytes(in_ptr, if in_ptr != 0 && in_len > 0 { in_len } else { 0 });
+	let res = phone_digits_extract(raw[..]);
+	let n = min(res.len, max(out_cap as int, 0));
+	if n > 0 { ffi::write(out_ptr, res[..n]); }
+	n as i32
+}
+export fn he_drive_phone_format(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let raw = ffi::bytes(in_ptr, if in_ptr != 0 && in_len > 0 { in_len } else { 0 });
+	let res = phone_format_display(raw[..]);
+	let n = min(res.len, max(out_cap as int, 0));
+	if n > 0 { ffi::write(out_ptr, res[..n]); }
+	n as i32
+}
+export fn he_drive_contact_score(q_ptr uint, q_len i32, name_ptr uint, name_len i32) i32 {
+	let q = ffi::bytes(q_ptr, if q_ptr != 0 && q_len > 0 { q_len } else { 0 });
+	let nm = ffi::bytes(name_ptr, if name_ptr != 0 && name_len > 0 { name_len } else { 0 });
+	contact_match_score(q[..], nm[..])
 }

@@ -123,6 +123,25 @@ extern float he_drive_clamp_touch_coord(float pos, float origin, float span, int
 extern int32_t he_drive_adb_wifi_available(int32_t has_wifi_any_net, int32_t active_wifi, int32_t wifi_mgr_on);
 extern int32_t he_drive_adb_should_upgrade_angel(int32_t cur_ver, int32_t target_ver, int32_t min_compat, int32_t has_wifi, int32_t wireless_on, int32_t tcp_5555);
 extern int32_t he_drive_adb_extract_port(uint64_t in_ptr, int32_t in_len);
+extern int32_t he_drive_kbd_set_style(int32_t preset_idx, int32_t custom_acc, int32_t high_contrast, float font_scale);
+extern int32_t he_drive_kbd_reset(int32_t mode, uint64_t init_ptr, int32_t init_len, uint64_t hint_ptr, int32_t hint_len);
+extern int32_t he_drive_kbd_set_text(uint64_t ptr, int32_t len);
+extern int32_t he_drive_kbd_get_text(uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_kbd_get_chunk(uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_kbd_poll_event(void);
+extern int32_t he_drive_kbd_backspace(void);
+extern int32_t he_drive_kbd_render(uint64_t out_ptr, int32_t w, int32_t h);
+extern int32_t he_drive_kbd_touch(int32_t action, float x, float y);
+extern int32_t he_drive_kbd_pressed_is_bksp(void);
+extern int32_t he_drive_ui_open_phone(int32_t tab);
+extern int32_t he_drive_ui_set_call(int32_t state, int32_t muted, int32_t speaker, int32_t secs);
+extern int32_t he_drive_ui_set_voice(int32_t active);
+extern int32_t he_drive_ui_get_dial(uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_drm_play_mode(int32_t is_physical, int32_t is_drm_pkg, int32_t non_screenshare, int32_t has_web);
+extern int32_t he_drive_drm_web_id_for_pkg(uint64_t pkg_ptr, int32_t pkg_len);
+extern int32_t he_drive_phone_digits(uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_phone_format(uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
+extern int32_t he_drive_contact_score(uint64_t q_ptr, int32_t q_len, uint64_t name_ptr, int32_t name_len);
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeGate(JNIEnv *env, jclass cls, jint ds, jint on, jint pass, jint cat) {
     (void)env; (void)cls;
     return he_drive_gate(ds, on, pass, cat);
@@ -1408,4 +1427,125 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiBlitSurface
     (void)env; (void)surface; (void)w; (void)h; (void)topInset; (void)bottomInset;
     return 0;
 #endif
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeKbdSetStyle(JNIEnv *env, jclass cls, jint presetIdx, jint customAcc, jint hc, jfloat fontScale) {
+    (void)env; (void)cls;
+    return he_drive_kbd_set_style(presetIdx, customAcc, hc, fontScale);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeKbdReset(JNIEnv *env, jclass cls, jint mode, jbyteArray initial, jbyteArray hint) {
+    (void)cls;
+    jsize n1 = initial ? (*env)->GetArrayLength(env, initial) : 0;
+    jsize n2 = hint ? (*env)->GetArrayLength(env, hint) : 0;
+    jbyte *p1 = (initial && n1 > 0) ? (*env)->GetByteArrayElements(env, initial, NULL) : NULL;
+    jbyte *p2 = (hint && n2 > 0) ? (*env)->GetByteArrayElements(env, hint, NULL) : NULL;
+    int32_t r = he_drive_kbd_reset(mode, (uint64_t)(uintptr_t)p1, (int32_t)n1, (uint64_t)(uintptr_t)p2, (int32_t)n2);
+    if (p1) (*env)->ReleaseByteArrayElements(env, initial, p1, JNI_ABORT);
+    if (p2) (*env)->ReleaseByteArrayElements(env, hint, p2, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeKbdSetText(JNIEnv *env, jclass cls, jbyteArray text) {
+    (void)cls;
+    jsize n = text ? (*env)->GetArrayLength(env, text) : 0;
+    jbyte *p = (text && n > 0) ? (*env)->GetByteArrayElements(env, text, NULL) : NULL;
+    int32_t r = he_drive_kbd_set_text((uint64_t)(uintptr_t)p, (int32_t)n);
+    if (p) (*env)->ReleaseByteArrayElements(env, text, p, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeKbdGetText(JNIEnv *env, jclass cls) {
+    (void)cls;
+    uint8_t buf[300];
+    int32_t n = he_drive_kbd_get_text((uint64_t)(uintptr_t)buf, 300);
+    return mk_jbytes(env, buf, n > 300 ? 300 : n);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeKbdGetChunk(JNIEnv *env, jclass cls) {
+    (void)cls;
+    uint8_t buf[64];
+    int32_t n = he_drive_kbd_get_chunk((uint64_t)(uintptr_t)buf, 64);
+    return mk_jbytes(env, buf, n > 64 ? 64 : n);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeKbdPollEvent(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return he_drive_kbd_poll_event();
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeKbdBackspace(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return he_drive_kbd_backspace();
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeKbdRender(JNIEnv *env, jclass cls, jobject directBuf, jint w, jint h) {
+    (void)cls;
+    void *ptr = (*env)->GetDirectBufferAddress(env, directBuf);
+    jlong cap = (*env)->GetDirectBufferCapacity(env, directBuf);
+    if (!ptr || w <= 0 || h <= 0 || cap < (jlong)w * (jlong)h * 4LL) return 0;
+    return he_drive_kbd_render((uint64_t)(uintptr_t)ptr, w, h);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeKbdTouch(JNIEnv *env, jclass cls, jint action, jfloat x, jfloat y) {
+    (void)env; (void)cls;
+    return he_drive_kbd_touch(action, x, y);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeKbdPressedIsBksp(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return he_drive_kbd_pressed_is_bksp();
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiOpenPhone(JNIEnv *env, jclass cls, jint tab) {
+    (void)env; (void)cls;
+    return he_drive_ui_open_phone(tab);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiSetCall(JNIEnv *env, jclass cls, jint state, jint muted, jint speaker, jint secs) {
+    (void)env; (void)cls;
+    return he_drive_ui_set_call(state, muted, speaker, secs);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiSetVoice(JNIEnv *env, jclass cls, jint active) {
+    (void)env; (void)cls;
+    return he_drive_ui_set_voice(active);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativeUiGetDial(JNIEnv *env, jclass cls) {
+    (void)cls;
+    uint8_t buf[64];
+    int32_t n = he_drive_ui_get_dial((uint64_t)(uintptr_t)buf, 64);
+    return mk_jbytes(env, buf, n > 64 ? 64 : n);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeDrmPlayMode(JNIEnv *env, jclass cls, jint isPhysical, jint isDrmPkg, jint nonScreenshare, jint hasWeb) {
+    (void)env; (void)cls;
+    return he_drive_drm_play_mode(isPhysical, isDrmPkg, nonScreenshare, hasWeb);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeDrmWebIdForPkg(JNIEnv *env, jclass cls, jbyteArray pkg) {
+    (void)cls;
+    if (!pkg) return -1;
+    jsize n = (*env)->GetArrayLength(env, pkg);
+    jbyte *p = n > 0 ? (*env)->GetByteArrayElements(env, pkg, NULL) : NULL;
+    int32_t r = p ? he_drive_drm_web_id_for_pkg((uint64_t)(uintptr_t)p, (int32_t)n) : -1;
+    if (p) (*env)->ReleaseByteArrayElements(env, pkg, p, JNI_ABORT);
+    return r;
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativePhoneDigits(JNIEnv *env, jclass cls, jbyteArray raw) {
+    (void)cls;
+    if (!raw) return mk_jbytes(env, NULL, 0);
+    jsize n = (*env)->GetArrayLength(env, raw);
+    jbyte *p = n > 0 ? (*env)->GetByteArrayElements(env, raw, NULL) : NULL;
+    uint8_t buf[64];
+    int32_t out_n = p ? he_drive_phone_digits((uint64_t)(uintptr_t)p, (int32_t)n, (uint64_t)(uintptr_t)buf, 64) : 0;
+    if (p) (*env)->ReleaseByteArrayElements(env, raw, p, JNI_ABORT);
+    return mk_jbytes(env, buf, out_n > 64 ? 64 : out_n);
+}
+JNIEXPORT jbyteArray JNICALL Java_com_amni_drive_helium_HeliumCore_nativePhoneFormat(JNIEnv *env, jclass cls, jbyteArray raw) {
+    (void)cls;
+    if (!raw) return mk_jbytes(env, NULL, 0);
+    jsize n = (*env)->GetArrayLength(env, raw);
+    jbyte *p = n > 0 ? (*env)->GetByteArrayElements(env, raw, NULL) : NULL;
+    uint8_t buf[64];
+    int32_t out_n = p ? he_drive_phone_format((uint64_t)(uintptr_t)p, (int32_t)n, (uint64_t)(uintptr_t)buf, 64) : 0;
+    if (p) (*env)->ReleaseByteArrayElements(env, raw, p, JNI_ABORT);
+    return mk_jbytes(env, buf, out_n > 64 ? 64 : out_n);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeContactScore(JNIEnv *env, jclass cls, jbyteArray query, jbyteArray name) {
+    (void)cls;
+    if (!query || !name) return 0;
+    jsize n1 = (*env)->GetArrayLength(env, query);
+    jsize n2 = (*env)->GetArrayLength(env, name);
+    jbyte *p1 = n1 > 0 ? (*env)->GetByteArrayElements(env, query, NULL) : NULL;
+    jbyte *p2 = n2 > 0 ? (*env)->GetByteArrayElements(env, name, NULL) : NULL;
+    int32_t r = (p1 && p2) ? he_drive_contact_score((uint64_t)(uintptr_t)p1, (int32_t)n1, (uint64_t)(uintptr_t)p2, (int32_t)n2) : 0;
+    if (p1) (*env)->ReleaseByteArrayElements(env, query, p1, JNI_ABORT);
+    if (p2) (*env)->ReleaseByteArrayElements(env, name, p2, JNI_ABORT);
+    return r;
 }

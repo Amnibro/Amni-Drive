@@ -188,3 +188,4 @@ export fn he_drive_adb_extract_port(in_ptr uint, in_len i32) i32 {
 	adb_extract_port(raw[..])
 }
 ```
+Additionally exports `he_drive_kbd_set_style`, `he_drive_kbd_reset`, `he_drive_kbd_set_text`, `he_drive_kbd_get_text`, `he_drive_kbd_get_chunk`, `he_drive_kbd_poll_event`, `he_drive_kbd_backspace`, `he_drive_kbd_render`, `he_drive_kbd_touch`, `he_drive_kbd_pressed_is_bksp`, `he_drive_ui_open_phone`, `he_drive_ui_set_call`, `he_drive_ui_set_voice`, `he_drive_ui_get_dial`, `he_drive_drm_play_mode`, `he_drive_drm_web_id_for_pkg`, `he_drive_phone_digits`, `he_drive_phone_format`, and `he_drive_contact_score`.

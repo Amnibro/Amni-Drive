@@ -331,7 +331,7 @@ fn draw_hud_icon(c Canvas&, kind i32, cx f32, cy f32, r f32, col u32) {
 			fill_circle_pod(c, cx - r * 0.15, cy - r * 0.15, r * 0.52, 0, col, hw * 1.9, false);
 			draw_line(c, cx + r * 0.22, cy + r * 0.22, cx + r * 0.78, cy + r * 0.78, hw * 1.15, col);
 		},
-		_ => {
+		11 => {
 			draw_line(c, cx - r * 0.70, cy - r * 0.30, cx - r * 0.28, cy - r * 0.30, hw, col);
 			draw_line(c, cx - r * 0.70, cy + r * 0.30, cx - r * 0.28, cy + r * 0.30, hw, col);
 			draw_line(c, cx - r * 0.70, cy - r * 0.30, cx - r * 0.70, cy + r * 0.30, hw, col);
@@ -340,6 +340,23 @@ fn draw_hud_icon(c Canvas&, kind i32, cx f32, cy f32, r f32, col u32) {
 			draw_line(c, cx + r * 0.18, cy - r * 0.70, cx + r * 0.18, cy + r * 0.70, hw, col);
 			draw_line(c, cx + r * 0.48, cy - r * 0.42, cx + r * 0.70, cy, hw, col);
 			draw_line(c, cx + r * 0.70, cy, cx + r * 0.48, cy + r * 0.42, hw, col);
+		},
+		12 => {
+			fill_circle_pod(c, cx, cy, r * 0.78, 0, col, hw * 1.7, false);
+			fill_circle_pod(c, cx - r * 0.28, cy - r * 0.22, r * 0.17, col, col, 0.0, false);
+			fill_circle_pod(c, cx + r * 0.28, cy - r * 0.22, r * 0.17, col, col, 0.0, false);
+			fill_circle_pod(c, cx, cy + r * 0.30, r * 0.19, col, col, 0.0, false);
+		},
+		13 => {
+			draw_line(c, cx - r * 0.62, cy - r * 0.68, cx - r * 0.24, cy - r * 0.30, hw * 1.35, col);
+			draw_line(c, cx - r * 0.62, cy - r * 0.68, cx - r * 0.76, cy - r * 0.26, hw * 1.35, col);
+			draw_line(c, cx - r * 0.76, cy - r * 0.26, cx - r * 0.26, cy + r * 0.34, hw * 1.45, col);
+			draw_line(c, cx - r * 0.26, cy + r * 0.34, cx + r * 0.34, cy + r * 0.76, hw * 1.45, col);
+			draw_line(c, cx + r * 0.34, cy + r * 0.76, cx + r * 0.72, cy + r * 0.56, hw * 1.35, col);
+			draw_line(c, cx + r * 0.72, cy + r * 0.56, cx + r * 0.34, cy + r * 0.22, hw * 1.35, col);
+		},
+		_ => {
+			fill_circle_pod(c, cx, cy, r * 0.42, col, col, 0.0, false);
 		},
 	}
 }
@@ -497,6 +514,8 @@ fn button_label(id i32) const byte[:] {
 		6 => "SET",
 		7 => "SWAP",
 		8 => "FOCUS",
+		12 => "THEME",
+		13 => "PHONE",
 		_ => "",
 	}
 }
