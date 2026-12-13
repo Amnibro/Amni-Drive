@@ -51,9 +51,8 @@ public final class HeliumKeyboardView extends View {
     public String currentText() { return HeliumCore.kbdGetText(); }
     public int targetHeightPx(int parentH) {
         float d = getResources().getDisplayMetrics().density;
-        int want = Math.round(295f * d);
-        int cap = parentH > 0 ? Math.round(parentH * 0.45f) : want;
-        return Math.max(Math.round(215f * d), Math.min(want, cap));
+        int want = Math.round(350f * d);
+        return parentH > 0 ? Math.max(Math.min(180, parentH / 2), Math.min(want, Math.round(parentH * 0.54f))) : want;
     }
     private void ensureBuffers(int w, int h) {
         if (w <= 0 || h <= 0) return;

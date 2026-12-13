@@ -56,7 +56,7 @@ public final class ConfigStore {
             getBool("meshbridge", false),
             getBool("voicenav", true),
             getBool("msgbanner", true),
-            getBool("msgread", true),
+            getBool("msgread", false),
             getBool("hufullscreen", true),
             getBool("onboarding_completed_v13", false),
             getBool("auto_mute_phone_car_audio", true)
@@ -96,6 +96,11 @@ public final class ConfigStore {
         if (!getBool("mesh_off_default_v217", false)) {
             HeliumCore.storeSet(SLOT, "meshbridge", "0", false);
             HeliumCore.storeSet(SLOT, "mesh_off_default_v217", "1", true);
+            dirty = true;
+        }
+        if (!getBool("msgread_off_default_v311", false)) {
+            HeliumCore.storeSet(SLOT, "msgread", "0", false);
+            HeliumCore.storeSet(SLOT, "msgread_off_default_v311", "1", true);
             dirty = true;
         }
         if (dirty) shared.set(readCurrent());

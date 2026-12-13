@@ -246,7 +246,7 @@ public final class HeliumSettings {
         r.t("Auto-mute phone on USB car audio", "Sets phone media volume to 0 when USB car audio connects and restores your previous volume on disconnect.", cfg.autoMutePhoneOnCarAudio, v -> { cs.setAutoMutePhoneOnCarAudio(v); PhoneAudioMute.sync(ctx); });
         r.t("Voice guidance", "Spoken turn-by-turn directions. Music ducks while it speaks.", cfg.voiceNav, v -> { cs.setVoiceNav(v); AmniMapStudio.update(ctx, false, p -> p.withVoiceMode(v ? "all" : "mute")); });
         r.t("Message banner", "Shows incoming message sender and app on the dash.", cfg.msgBanner, cs::setMsgBanner);
-        r.t("Read messages aloud", "Speaks new messages automatically.", cfg.msgAutoRead, cs::setMsgAutoRead);
+        r.t("Read messages aloud", "Off by default. Turn on to speak incoming messages aloud.", cfg.msgAutoRead, cs::setMsgAutoRead);
         r.t("Full screen", "Hides Android status and navigation bars while driving.", cfg.huFullscreen, cs::setHuFullscreen);
         List<PermissionGuide.Item> items = PermissionGuide.items();
         int left = 0;

@@ -113,9 +113,9 @@ fn kbd_draw_key(c Canvas&, pal Palette, x f32, y f32, w f32, h f32, s f32, label
 	let fill u32 = if pressed || accent { pal.acc } else if alt { pal.panel } else { pal.panel2 };
 	let border u32 = if pressed || accent { pal.acc } else { pal.line };
 	let ink u32 = if pressed || accent { pal.on_acc } else { pal.ink };
-	let r f32 = clamp(min(w, h) * 0.22, 5.0 * s, 11.0 * s);
-	fill_round_rect(c, x, y, w, h, r, fill, border, 1.3 * s);
-	let sz f32 = min(17.5 * s, h * 0.48);
+	let r f32 = clamp(min(w, h) * 0.20, 5.0 * s, 12.0 * s);
+	fill_round_rect(c, x, y, w, h, r, fill, border, 1.4 * s);
+	let sz f32 = if label.len == 1 { clamp(h * 0.59, 19.0 * s, min(h * 0.70, w * 0.57)) } else { clamp(h * 0.43, 14.0 * s, 23.0 * s) };
 	kbd_label(c, label, x + w * 0.5, y + h * 0.5, sz, max(w - 8.0 * s, 8.0 * s), ink, true);
 }
 fn kbd_draw_char_row(c Canvas&, pal Palette, row const byte[:], x0 f32, y f32, row_w f32, kh f32, gap f32, s f32, upper bool) {
@@ -175,15 +175,21 @@ fn kbd_render(w i32, h i32) Canvas {
 	let gap f32 = 5.0 * s;
 	fill_round_rect(c, 0.0, 0.0, sw, sh, 0.0, pal.bg, pal.bg, 0.0);
 	fill_round_rect(c, 0.0, 0.0, sw, 2.0 * s, 0.0, pal.acc, pal.acc, 0.0);
-	let top_h f32 = clamp(sh * 0.17, 34.0 * s, 48.0 * s);
+	let inner_w f32 = min(sw - mg * 2.0, max(sh * 2.55, 700.0 * s));
+	let bx0 f32 = (sw - inner_w) * 0.5;
+	if inner_w + mg * 3.0 < sw {
+		fill_round_rect(c, bx0 - mg, 4.0 * s, inner_w + mg * 2.0, sh - 8.0 * s, 14.0 * s, pal.bg, pal.line, 1.2 * s);
+	}
+	let top_h f32 = clamp(sh * 0.15, 37.0 * s, 50.0 * s);
 	let top_y f32 = mg;
-	let close_w f32 = clamp(44.0 * s, 36.0 * s, sw * 0.11);
-	let clr_w f32 = clamp(54.0 * s, 44.0 * s, sw * 0.13);
-	let voice_w f32 = clamp(72.0 * s, 56.0 * s, sw * 0.17);
-	let eye_w f32 = if KBD.mode == 3 { 0.0 } else { clamp(48.0 * s, 40.0 * s, sw * 0.11) };
+	let close_w f32 = clamp(47.0 * s, 38.0 * s, inner_w * 0.11);
+	let clr_w f32 = clamp(58.0 * s, 47.0 * s, inner_w * 0.13);
+	let voice_w f32 = clamp(78.0 * s, 58.0 * s, inner_w * 0.17);
+	let eye_w f32 = if KBD.mode == 3 { 0.0 } else { clamp(52.0 * s, 42.0 * s, inner_w * 0.11) };
 	let right_tot f32 = close_w + clr_w + voice_w + eye_w + gap * (if eye_w > 0.0 { 4.0 } else { 3.0 });
-	let box_w f32 = max(sw - mg * 2.0 - right_tot, 64.0 * s);
-	fill_round_rect(c, mg, top_y, box_w, top_h, 10.0 * s, pal.panel, pal.acc, 1.5 * s);
+	let box_w f32 = max(inner_w - right_tot, 70.0 * s);
+	fill_round_rect(c, bx0, top_y, box_w, top_h, 10.0 * s, pal.panel, pal.acc, 1.5 * s);
+	let txt_sz f32 = clamp(top_h * 0.52, 17.0 * s, 25.0 * s);
 	var shown byte[>..] = [];
 	if KBD.text.len > 0 {
 		if KBD.mask_pw != 0 {
@@ -196,13 +202,13 @@ fn kbd_render(w i32, h i32) Canvas {
 		shown.push('_');
 		let max_tw f32 = max(box_w - 18.0 * s, 20.0 * s);
 		var start = 0;
-		while start + 4 < shown.len && measure_ttf(shown[start..], 16.0 * s * KBD.font_scale) > max_tw { start += 1; }
-		kbd_label(c, shown[start..], mg + 10.0 * s, top_y + top_h * 0.5, 16.0 * s, max_tw, pal.ink, false);
+		while start + 4 < shown.len && measure_ttf(shown[start..], txt_sz * KBD.font_scale) > max_tw { start += 1; }
+		kbd_label(c, shown[start..], bx0 + 10.0 * s, top_y + top_h * 0.5, txt_sz, max_tw, pal.ink, false);
 	} else {
 		let ph const byte[:] = if KBD.hint.len > 0 { KBD.hint[..] } else { "Type or tap VOICE..." };
-		kbd_label(c, ph, mg + 10.0 * s, top_y + top_h * 0.5, 14.5 * s, max(box_w - 18.0 * s, 20.0 * s), pal.dim, false);
+		kbd_label(c, ph, bx0 + 10.0 * s, top_y + top_h * 0.5, clamp(top_h * 0.44, 15.0 * s, 21.0 * s), max(box_w - 18.0 * s, 20.0 * s), pal.dim, false);
 	}
-	var rx f32 = mg + box_w + gap;
+	var rx f32 = bx0 + box_w + gap;
 	if eye_w > 0.0 {
 		kbd_draw_key(c, pal, rx, top_y, eye_w, top_h, s, if KBD.mask_pw != 0 { "SHOW" } else { "***" }, KBD.mask_pw != 0, true, 9, 0, "");
 		rx += eye_w + gap;
@@ -213,14 +219,13 @@ fn kbd_render(w i32, h i32) Canvas {
 	rx += clr_w + gap;
 	kbd_draw_key(c, pal, rx, top_y, close_w, top_h, s, "X", false, true, 7, 0, "");
 	var grid_y f32 = top_y + top_h + gap;
-	let inner_w f32 = sw - mg * 2.0;
 	if KBD.layer != 3 {
-		let chip_h f32 = clamp(sh * 0.12, 26.0 * s, 36.0 * s);
+		let chip_h f32 = clamp(sh * 0.11, 28.0 * s, 38.0 * s);
 		let nchips i32 = 7;
 		let cw f32 = (inner_w - gap * (nchips - 1) as f32) / nchips as f32;
 		for i in nchips {
 			let lbl = kbd_chip_label(KBD.mode, i);
-			kbd_draw_key(c, pal, mg + (cw + gap) * i as f32, grid_y, cw, chip_h, s, lbl, false, true, 8, i, lbl);
+			kbd_draw_key(c, pal, bx0 + (cw + gap) * i as f32, grid_y, cw, chip_h, s, lbl, false, true, 8, i, lbl);
 		}
 		grid_y += chip_h + gap;
 	}
@@ -235,9 +240,9 @@ fn kbd_render(w i32, h i32) Canvas {
 			for col in 3 {
 				var ch byte[..2] = [];
 				ch.push(line[col]);
-				kbd_draw_key(c, pal, mg + (cw + gap) * col as f32, ry, cw, rh, s, ch[..], false, false, 1, line[col] as i32, ch[..]);
+				kbd_draw_key(c, pal, bx0 + (cw + gap) * col as f32, ry, cw, rh, s, ch[..], false, false, 1, line[col] as i32, ch[..]);
 			}
-			let ax f32 = mg + (cw + gap) * 3.0;
+			let ax f32 = bx0 + (cw + gap) * 3.0;
 			if r == 0 {
 				kbd_draw_key(c, pal, ax, ry, cw, rh, s, "BKSP", false, true, 2, 0, "");
 			} else if r == 1 {
@@ -249,55 +254,55 @@ fn kbd_render(w i32, h i32) Canvas {
 			}
 		}
 	} else {
-		let show_nums = KBD.layer == 0 && avail_h >= 200.0 * s;
+		let show_nums = KBD.layer == 0 && avail_h >= 255.0 * s;
 		let nrows i32 = if show_nums { 5 } else { 4 };
 		let rh f32 = (avail_h - gap * (nrows - 1) as f32) / nrows as f32;
 		var cy f32 = grid_y;
 		if show_nums {
-			kbd_draw_char_row(c, pal, "1234567890", mg, cy, inner_w, rh, gap, s, false);
+			kbd_draw_char_row(c, pal, "1234567890", bx0, cy, inner_w, rh, gap, s, false);
 			cy += rh + gap;
 		}
 		if KBD.layer == 0 {
 			let up = KBD.shift != 0;
-			kbd_draw_char_row(c, pal, "qwertyuiop", mg, cy, inner_w, rh, gap, s, up);
+			kbd_draw_char_row(c, pal, "qwertyuiop", bx0, cy, inner_w, rh, gap, s, up);
 			cy += rh + gap;
 			let r1_w f32 = inner_w * 0.92;
-			kbd_draw_char_row(c, pal, "asdfghjkl", mg + (inner_w - r1_w) * 0.5, cy, r1_w, rh, gap, s, up);
+			kbd_draw_char_row(c, pal, "asdfghjkl", bx0 + (inner_w - r1_w) * 0.5, cy, r1_w, rh, gap, s, up);
 			cy += rh + gap;
-			let side_w f32 = clamp(inner_w * 0.145, 52.0 * s, 96.0 * s);
+			let side_w f32 = clamp(inner_w * 0.145, 54.0 * s, 110.0 * s);
 			let sh_lbl const byte[:] = if KBD.shift == 2 { "CAPS" } else if KBD.shift == 1 { "SHFT" } else { "shft" };
-			kbd_draw_key(c, pal, mg, cy, side_w, rh, s, sh_lbl, KBD.shift != 0, true, 11, 0, "");
+			kbd_draw_key(c, pal, bx0, cy, side_w, rh, s, sh_lbl, KBD.shift != 0, true, 11, 0, "");
 			let mid_w f32 = inner_w - side_w * 2.0 - gap * 2.0;
-			kbd_draw_char_row(c, pal, "zxcvbnm", mg + side_w + gap, cy, mid_w, rh, gap, s, up);
-			kbd_draw_key(c, pal, mg + inner_w - side_w, cy, side_w, rh, s, "BKSP", false, true, 2, 0, "");
+			kbd_draw_char_row(c, pal, "zxcvbnm", bx0 + side_w + gap, cy, mid_w, rh, gap, s, up);
+			kbd_draw_key(c, pal, bx0 + inner_w - side_w, cy, side_w, rh, s, "BKSP", false, true, 2, 0, "");
 			cy += rh + gap;
 		} else if KBD.layer == 1 {
-			kbd_draw_char_row(c, pal, "1234567890", mg, cy, inner_w, rh, gap, s, false);
+			kbd_draw_char_row(c, pal, "1234567890", bx0, cy, inner_w, rh, gap, s, false);
 			cy += rh + gap;
-			kbd_draw_char_row(c, pal, "-/:;()$&@\"", mg, cy, inner_w, rh, gap, s, false);
+			kbd_draw_char_row(c, pal, "-/:;()$&@\"", bx0, cy, inner_w, rh, gap, s, false);
 			cy += rh + gap;
-			let side_w f32 = clamp(inner_w * 0.145, 52.0 * s, 96.0 * s);
-			kbd_draw_key(c, pal, mg, cy, side_w, rh, s, "#+=", false, true, 10, 2, "");
+			let side_w f32 = clamp(inner_w * 0.145, 54.0 * s, 110.0 * s);
+			kbd_draw_key(c, pal, bx0, cy, side_w, rh, s, "#+=", false, true, 10, 2, "");
 			let mid_w f32 = inner_w - side_w * 2.0 - gap * 2.0;
-			kbd_draw_char_row(c, pal, ".,?!'_+", mg + side_w + gap, cy, mid_w, rh, gap, s, false);
-			kbd_draw_key(c, pal, mg + inner_w - side_w, cy, side_w, rh, s, "BKSP", false, true, 2, 0, "");
+			kbd_draw_char_row(c, pal, ".,?!'_+", bx0 + side_w + gap, cy, mid_w, rh, gap, s, false);
+			kbd_draw_key(c, pal, bx0 + inner_w - side_w, cy, side_w, rh, s, "BKSP", false, true, 2, 0, "");
 			cy += rh + gap;
 		} else {
-			kbd_draw_char_row(c, pal, "[]{}#%^*+=", mg, cy, inner_w, rh, gap, s, false);
+			kbd_draw_char_row(c, pal, "[]{}#%^*+=", bx0, cy, inner_w, rh, gap, s, false);
 			cy += rh + gap;
-			kbd_draw_char_row(c, pal, "_\\|~<>!?:;", mg, cy, inner_w, rh, gap, s, false);
+			kbd_draw_char_row(c, pal, "_\\|~<>!?:;", bx0, cy, inner_w, rh, gap, s, false);
 			cy += rh + gap;
-			let side_w f32 = clamp(inner_w * 0.145, 52.0 * s, 96.0 * s);
-			kbd_draw_key(c, pal, mg, cy, side_w, rh, s, "123", false, true, 10, 1, "");
+			let side_w f32 = clamp(inner_w * 0.145, 54.0 * s, 110.0 * s);
+			kbd_draw_key(c, pal, bx0, cy, side_w, rh, s, "123", false, true, 10, 1, "");
 			let mid_w f32 = inner_w - side_w * 2.0 - gap * 2.0;
-			kbd_draw_char_row(c, pal, ".,'\"-@&", mg + side_w + gap, cy, mid_w, rh, gap, s, false);
-			kbd_draw_key(c, pal, mg + inner_w - side_w, cy, side_w, rh, s, "BKSP", false, true, 2, 0, "");
+			kbd_draw_char_row(c, pal, ".,'\"-@&", bx0 + side_w + gap, cy, mid_w, rh, gap, s, false);
+			kbd_draw_key(c, pal, bx0 + inner_w - side_w, cy, side_w, rh, s, "BKSP", false, true, 2, 0, "");
 			cy += rh + gap;
 		}
 		let unit f32 = (inner_w - gap * 5.0) / 7.5;
 		let layer_lbl const byte[:] = if KBD.layer == 0 { "123" } else { "ABC" };
 		let layer_next i32 = if KBD.layer == 0 { 1 } else { 0 };
-		var bx f32 = mg;
+		var bx f32 = bx0;
 		kbd_draw_key(c, pal, bx, cy, unit * 1.15, rh, s, layer_lbl, false, true, 10, layer_next, "");
 		bx += unit * 1.15 + gap;
 		kbd_draw_key(c, pal, bx, cy, unit * 0.85, rh, s, "NUM", false, true, 10, 3, "");
@@ -310,17 +315,17 @@ fn kbd_render(w i32, h i32) Canvas {
 		kbd_draw_key(c, pal, bx, cy, unit * 0.75, rh, s, ".", false, false, 1, '.' as i32, ".");
 		bx += unit * 0.75 + gap;
 		let go_lbl const byte[:] = if KBD.mode == 0 || KBD.mode == 1 { "GO" } else { "ENTER" };
-		kbd_draw_key(c, pal, bx, cy, max(mg + inner_w - bx, unit), rh, s, go_lbl, true, false, 4, 0, "");
+		kbd_draw_key(c, pal, bx, cy, max(bx0 + inner_w - bx, unit), rh, s, go_lbl, true, false, 4, 0, "");
 	}
 	if KBD.pressed_idx >= 0 && (KBD.pressed_idx as int) < KBD.keys.len {
 		let pk = KBD.keys[KBD.pressed_idx as int];
 		if pk.kind == 1 && pk.tok.len > 0 && pk.tok[0] != ' ' {
-			let pw f32 = max(pk.w * 1.25, 38.0 * s);
-			let ph f32 = max(pk.h * 1.12, 38.0 * s);
+			let pw f32 = max(pk.w * 1.25, 44.0 * s);
+			let ph f32 = max(pk.h * 1.15, 44.0 * s);
 			let px f32 = clamp(pk.x + (pk.w - pw) * 0.5, 4.0 * s, sw - pw - 4.0 * s);
 			let py f32 = max(4.0 * s, pk.y - ph - 5.0 * s);
 			fill_round_rect(c, px, py, pw, ph, 10.0 * s, pal.acc, pal.ink, 1.5 * s);
-			kbd_label(c, pk.tok[..], px + pw * 0.5, py + ph * 0.5, 22.0 * s, pw - 8.0 * s, pal.on_acc, true);
+			kbd_label(c, pk.tok[..], px + pw * 0.5, py + ph * 0.5, max(24.0 * s, ph * 0.58), pw - 8.0 * s, pal.on_acc, true);
 		}
 	}
 	c

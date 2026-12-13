@@ -49,10 +49,12 @@ public final class DriveV31UpgradesTest {
         HeliumCore.uiTouch(0, cx, cy, w, hgt, slot);
         HeliumCore.uiTouch(2, cx, cy, w, hgt, slot);
     }
-    @Test public void quickThemeDrawerWorksAndFitsEveryDisplayAndFontScale() {
+    @Test public void themeAndLayoutCycleButtonsFitEveryDisplayAndDefaultAutoReadOff() {
+        assertFalse("Notification auto-read must default off until user opts in", com.amni.drive.config.DriveConfig.DEFAULT.msgAutoRead);
         int slot = 5;
         int[][] dims = { { 400, 800 }, { 800, 480 }, { 1080, 2340 }, { 1080, 1080 }, { 1280, 720 }, { 1920, 720 }, { 1920, 1080 } };
         float[] scales = { 1.0f, 1.35f };
+        int[] expectedLayouts = { 8, 12, 7, 3, 9, 0, 1, 10, 11 };
         HeliumCore.uiSetText(11, HeliumSettings.themeNamesText(), slot);
         for (int[] d : dims) {
             int w = d[0], h = d[1];
@@ -62,81 +64,87 @@ public final class DriveV31UpgradesTest {
                 HeliumCore.uiSetFlags(false, false, DockButtons.DEFAULT_MASK, false, 0, 0, slot);
                 HeliumCore.uiSetFontScale(fs, slot);
                 assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
-                int[] themeBtn = findHit(slot, 57, -999);
-                assertNotNull("THEME button missing on " + w + "x" + h + " scale=" + fs, themeBtn);
+                int[] themeBtn = findHit(slot, 59, 1);
+                int[] layoutBtn = findHit(slot, 80, 1);
+                assertNotNull("THEME cycle button missing on " + w + "x" + h + " scale=" + fs, themeBtn);
+                assertNotNull("LAYOUT cycle button missing on " + w + "x" + h + " scale=" + fs, layoutBtn);
                 assertTrue(themeBtn[0] >= 0 && themeBtn[1] >= 0 && themeBtn[0] + themeBtn[2] <= w && themeBtn[1] + themeBtn[3] <= h);
+                assertTrue(layoutBtn[0] >= 0 && layoutBtn[1] >= 0 && layoutBtn[0] + layoutBtn[2] <= w && layoutBtn[1] + layoutBtn[3] <= h);
                 tap(slot, themeBtn, w, h);
-                assertEquals(1, HeliumCore.uiGetPref(28, slot));
-                assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
-                int swatches = 0;
-                for (int[] z : hits(slot)) {
-                    assertTrue("Quick Theme hit clipped on " + w + "x" + h + ": " + z[4], z[0] >= -2 && z[1] >= -2 && z[0] + z[2] <= w + 2 && z[1] + z[3] <= h + 2);
-                    if (z[4] == 12) swatches++;
-                }
-                assertTrue("Quick Theme must render theme swatches on " + w + "x" + h, swatches >= 4);
-                int[] dn = findHit(slot, 58, -999);
-                int[] cyc = findHit(slot, 59, 1);
-                assertNotNull("DAY/NIGHT toggle missing on " + w + "x" + h, dn);
-                tap(slot, dn, w, h);
-                assertEquals(25, HeliumCore.uiPollAction(slot) >>> 16);
-                if (w > h) {
-                    assertNotNull("Next theme cycle missing on " + w + "x" + h, cyc);
-                    tap(slot, cyc, w, h);
+                assertEquals(1, HeliumCore.uiGetPref(0, slot));
+                assertEquals(12, HeliumCore.uiPollAction(slot) >>> 16);
+                for (int wantLayout : expectedLayouts) {
+                    assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
+                    int[] lb = findHit(slot, 80, 1);
+                    assertNotNull("LAYOUT button missing in layout " + HeliumCore.uiGetPref(1, slot) + " on " + w + "x" + h, lb);
+                    tap(slot, lb, w, h);
+                    assertEquals(wantLayout, HeliumCore.uiGetPref(1, slot));
                     assertEquals(12, HeliumCore.uiPollAction(slot) >>> 16);
                 }
-                int[] close = findHit(slot, 57, -1);
-                assertNotNull(close);
-                tap(slot, close, w, h);
-                assertEquals(0, HeliumCore.uiGetPref(28, slot));
             }
         }
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0);
     }
-    @Test public void heliumKeyboardHandlesShiftCapsSymbolsDialpadMaskAndChips() {
+    @Test public void heliumKeyboardHandlesShiftCapsSymbolsDialpadMaskAndCenteredCarWidth() {
         int w = 1280, h = 320;
         ByteBuffer buf = ByteBuffer.allocateDirect(w * h * 4);
         HeliumCore.kbdSetStyle(0, 0, false, 1.0f);
         HeliumCore.kbdReset(0, "", "Search...");
         assertEquals(w * h * 4, HeliumCore.kbdRender(buf, w, h));
-        float numY = h * 0.37f, qwertyY = h * 0.50f, shiftY = h * 0.76f, bottomY = h * 0.90f, symRow1Y = h * 0.40f, symRow3Y = h * 0.74f;
-        tapKbd(w * 0.06f, numY);
-        assertEquals("1", HeliumCore.kbdGetText());
-        tapKbd(w * 0.06f, qwertyY);
-        assertEquals("1q", HeliumCore.kbdGetText());
+        float s = Math.max(0.85f, Math.min(2.2f, h / 340f));
+        float innerW = Math.min(w - 8f * 2f * s, Math.max(h * 2.55f, 700f * s));
+        float bx0 = (w - innerW) * 0.5f;
+        float leftX = bx0 + innerW * 0.05f, rightX = bx0 + innerW * 0.94f;
+        float row1Y = h * 0.39f, row3Y = h * 0.72f, row4Y = h * 0.89f;
+        tapKbd(10f, row1Y);
+        assertEquals("", HeliumCore.kbdGetText());
+        tapKbd(leftX, row1Y);
+        assertEquals("q", HeliumCore.kbdGetText());
         assertEquals(1, HeliumCore.kbdPollEvent());
         assertEquals("q", HeliumCore.kbdGetChunk());
-        tapKbd(w * 0.06f, shiftY);
+        tapKbd(leftX, row3Y);
         assertEquals(w * h * 4, HeliumCore.kbdRender(buf, w, h));
-        tapKbd(w * 0.06f, qwertyY);
-        assertEquals("1qQ", HeliumCore.kbdGetText());
+        tapKbd(leftX, row1Y);
+        assertEquals("qQ", HeliumCore.kbdGetText());
         assertEquals(w * h * 4, HeliumCore.kbdRender(buf, w, h));
-        tapKbd(w * 0.06f, qwertyY);
-        assertEquals("1qQq", HeliumCore.kbdGetText());
-        tapKbd(w * 0.06f, shiftY);
-        tapKbd(w * 0.06f, shiftY);
+        tapKbd(leftX, row1Y);
+        assertEquals("qQq", HeliumCore.kbdGetText());
+        tapKbd(leftX, row3Y);
+        tapKbd(leftX, row3Y);
         assertEquals(w * h * 4, HeliumCore.kbdRender(buf, w, h));
-        tapKbd(w * 0.06f, qwertyY);
-        tapKbd(w * 0.06f, qwertyY);
-        assertEquals("1qQqQQ", HeliumCore.kbdGetText());
-        HeliumCore.kbdTouch(0, w * 0.94f, shiftY);
+        tapKbd(leftX, row1Y);
+        tapKbd(leftX, row1Y);
+        assertEquals("qQqQQ", HeliumCore.kbdGetText());
+        HeliumCore.kbdTouch(0, rightX, row3Y);
         assertTrue("Holding BKSP must report kbdPressedIsBksp", HeliumCore.kbdPressedIsBksp());
-        HeliumCore.kbdTouch(2, w * 0.94f, shiftY);
-        assertEquals("1qQqQ", HeliumCore.kbdGetText());
+        HeliumCore.kbdTouch(2, rightX, row3Y);
+        assertEquals("qQqQ", HeliumCore.kbdGetText());
         assertEquals(2, HeliumCore.kbdPollEvent());
         HeliumCore.kbdBackspace();
-        assertEquals("1qQq", HeliumCore.kbdGetText());
-        tapKbd(w * 0.06f, bottomY);
+        assertEquals("qQq", HeliumCore.kbdGetText());
+        tapKbd(leftX, row4Y);
         assertEquals(w * h * 4, HeliumCore.kbdRender(buf, w, h));
-        tapKbd(w * 0.06f, symRow1Y);
-        assertEquals("1qQq1", HeliumCore.kbdGetText());
-        tapKbd(w * 0.06f, symRow3Y);
+        tapKbd(leftX, row1Y);
+        assertEquals("qQq1", HeliumCore.kbdGetText());
+        tapKbd(leftX, row3Y);
         assertEquals(w * h * 4, HeliumCore.kbdRender(buf, w, h));
-        tapKbd(w * 0.06f, symRow1Y);
-        assertEquals("1qQq1[", HeliumCore.kbdGetText());
+        tapKbd(leftX, row1Y);
+        assertEquals("qQq1[", HeliumCore.kbdGetText());
         HeliumCore.kbdReset(3, "", "Phone number");
         assertEquals(w * h * 4, HeliumCore.kbdRender(buf, w, h));
-        tapKbd(w * 0.20f, h * 0.34f);
+        tapKbd(bx0 + innerW * 0.12f, h * 0.34f);
         assertEquals("1", HeliumCore.kbdGetText());
+        int ww = 1920, wh = 400;
+        ByteBuffer wbuf = ByteBuffer.allocateDirect(ww * wh * 4);
+        HeliumCore.kbdReset(0, "", "Search...");
+        assertEquals(ww * wh * 4, HeliumCore.kbdRender(wbuf, ww, wh));
+        tapKbd(20f, wh * 0.40f);
+        assertEquals("", HeliumCore.kbdGetText());
+        float ws = Math.max(0.85f, Math.min(2.2f, wh / 340f));
+        float wInner = Math.min(ww - 8f * 2f * ws, Math.max(wh * 2.55f, 700f * ws));
+        float wBx0 = (ww - wInner) * 0.5f;
+        tapKbd(wBx0 + wInner * 0.05f, wh * 0.40f);
+        assertEquals("q", HeliumCore.kbdGetText());
     }
     private static void tapKbd(float x, float y) {
         HeliumCore.kbdTouch(0, x, y);

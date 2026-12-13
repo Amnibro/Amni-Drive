@@ -18,6 +18,12 @@ public final class ThemeStore {
         File storeFile = new File(dir, "amni_theme.kv");
         File legacyPb = new File(new File(app.getFilesDir(), "datastore"), "amni_theme.preferences_pb");
         HeliumCore.storeOpen(SLOT, storeFile.getAbsolutePath(), legacyPb.getAbsolutePath());
+        if (!gb("dock_layout_btn_v311", false)) {
+            int cur = gi("dock_mask", DockButtons.DEFAULT_MASK);
+            int next = (cur == 0 ? DockButtons.DEFAULT_MASK : cur) | DockButtons.THEME | DockButtons.LAYOUT;
+            HeliumCore.storeSet(SLOT, "dock_mask", String.valueOf(next), false);
+            HeliumCore.storeSet(SLOT, "dock_layout_btn_v311", "1", true);
+        }
         opened = true;
         shared.set(readCurrent());
     }

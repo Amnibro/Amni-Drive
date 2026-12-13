@@ -199,7 +199,7 @@ public final class HeliumDashFrame extends FrameLayout {
                 }
                 if (passThroughHit != null && passThroughHit.test(getLeft() + event.getX(), getTop() + event.getY())) return false;
             }
-            if (localPhone) { CarEmbed.touch(event, 0f, 0f, getWidth(), getHeight()); return true; }
+            if (localPhone || CarEmbed.tileKeyboardBlocking) { CarEmbed.touch(event, 0f, 0f, getWidth(), getHeight()); return true; }
             return super.onTouchEvent(event);
         }
     }

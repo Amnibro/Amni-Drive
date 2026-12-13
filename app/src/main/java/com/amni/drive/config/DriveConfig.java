@@ -24,7 +24,7 @@ public final class DriveConfig {
     public final boolean onboardingCompleted;
     public final boolean autoMutePhoneOnCarAudio;
     public DriveConfig() {
-        this(false, false, false, 1.8f, 1800000L, true, false, false, "", true, true, PATH_AUTO, false, true, true, true, true, false, true);
+        this(false, false, false, 1.8f, 1800000L, true, false, false, "", true, true, PATH_AUTO, false, true, true, false, true, false, true);
     }
     public DriveConfig(boolean masterGateEnabled, boolean driverGateEnabled, boolean rearGateEnabled, float movingThresholdMps, long passengerConfirmTimeoutMs, boolean autoRouteRearDisplay, boolean autoStartOnPower, boolean autoStartOnBluetooth, String carBtMac, boolean autoEnterCarMode, boolean autoStartOnCar, String aaPathMode, boolean meshBridgeEnabled, boolean voiceNav, boolean msgBanner, boolean msgAutoRead, boolean huFullscreen, boolean onboardingCompleted, boolean autoMutePhoneOnCarAudio) {
         this.masterGateEnabled = masterGateEnabled;
