@@ -1,4 +1,3 @@
-=== 73490e4dfc4b9d77
 import math;
 import look;
 import layout;
@@ -1152,7 +1151,7 @@ fn list_count(list const byte[:], sep byte) i32 {
 	}
 	n
 }
-fn parse_int(text const byte[:]) i32 {
+fn ui_parse_int(text const byte[:]) i32 {
 	var i = 0;
 	var neg = false;
 	if text.len > 0 && text[0] == '-' {
@@ -1336,7 +1335,7 @@ fn draw_settings_rows_in(c Canvas&, pal Palette, area_x f32, area_w f32, top f32
 			y += ch + gap;
 		} else if kind == "C" {
 			let options = line_field(line, 2);
-			let sel i32 = parse_int(line_field(line, 3));
+			let sel i32 = ui_parse_int(line_field(line, 3));
 			let n i32 = max(list_count(options, '|'), 1);
 			let inner_w f32 = card_w - inset * 2.0;
 			var max_opt_w f32 = 0.0;

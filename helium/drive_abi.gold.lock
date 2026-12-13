@@ -9,6 +9,10 @@ import drive_ui;
 import drive_logic;
 import wire_codec;
 import nav_engine;
+import drive_store;
+import drive_adb;
+import drive_net;
+import drive_aap;
 import ffi;
 export fn he_drive_gate(drive_state i32, gate_on i32, passenger i32, category i32) i32 {
 	resolve_gate(drive_state, gate_on != 0, passenger != 0, category)
@@ -561,4 +565,242 @@ export fn he_drive_adb_should_upgrade_angel(cur_ver i32, target_ver i32, min_com
 export fn he_drive_adb_extract_port(in_ptr uint, in_len i32) i32 {
 	let raw = ffi::bytes(in_ptr, in_len);
 	adb_extract_port(raw[..])
+}
+export fn he_drive_store_open(slot i32, path_ptr uint, path_len i32, pb_ptr uint, pb_len i32) i32 {
+	let path = ffi::bytes(path_ptr, if path_ptr != 0 && path_len > 0 { path_len } else { 0 });
+	let pb = ffi::bytes(pb_ptr, if pb_ptr != 0 && pb_len > 0 { pb_len } else { 0 });
+	ds_open(slot, path[..], pb[..])
+}
+export fn he_drive_store_get(slot i32, key_ptr uint, key_len i32, out_ptr uint, out_cap i32) i32 {
+	let key = ffi::bytes(key_ptr, key_len);
+	var val byte[>..] = [];
+	if !ds_get(slot, key[..], val) { return -1; }
+	let n = min(val.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, val[..n as int]); }
+	n
+}
+export fn he_drive_store_set(slot i32, key_ptr uint, key_len i32, val_ptr uint, val_len i32, persist i32) i32 {
+	let key = ffi::bytes(key_ptr, key_len);
+	let val = ffi::bytes(val_ptr, if val_ptr != 0 && val_len > 0 { val_len } else { 0 });
+	ds_set(slot, key[..], val[..], persist)
+}
+export fn he_drive_store_remove(slot i32, key_ptr uint, key_len i32, persist i32) i32 {
+	let key = ffi::bytes(key_ptr, key_len);
+	ds_remove(slot, key[..], persist)
+}
+export fn he_drive_store_import_pb(slot i32, pb_ptr uint, pb_len i32) i32 {
+	let pb = ffi::bytes(pb_ptr, pb_len);
+	ds_import_pb(slot, pb[..])
+}
+export fn he_drive_adb_encode_packet(cmd u32, arg0 u32, arg1 u32, data_ptr uint, data_len i32, out_ptr uint, out_cap i32) i32 {
+	let data = ffi::bytes(data_ptr, if data_ptr != 0 && data_len > 0 { data_len } else { 0 });
+	let pkt = adb_encode_packet(cmd, arg0, arg1, data[..]);
+	let n = min(pkt.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, pkt[..n as int]); }
+	n
+}
+export fn he_drive_adb_validate_header(hdr_ptr uint, hdr_len i32) i32 {
+	let hdr = ffi::bytes(hdr_ptr, hdr_len);
+	if adb_validate_header(hdr[..]) { 1 } else { 0 }
+}
+export fn he_drive_adb_build_tbs(spki_ptr uint, spki_len i32, cn_ptr uint, cn_len i32, serial u64, nb_ptr uint, nb_len i32, na_ptr uint, na_len i32, out_ptr uint, out_cap i32) i32 {
+	let spki = ffi::bytes(spki_ptr, spki_len);
+	let cn = ffi::bytes(cn_ptr, cn_len);
+	let nb = ffi::bytes(nb_ptr, nb_len);
+	let na = ffi::bytes(na_ptr, na_len);
+	let tbs = adb_build_tbs_cert(spki[..], cn[..], serial, nb[..], na[..]);
+	let n = min(tbs.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, tbs[..n as int]); }
+	n
+}
+export fn he_drive_adb_wrap_cert(tbs_ptr uint, tbs_len i32, sig_ptr uint, sig_len i32, out_ptr uint, out_cap i32) i32 {
+	let tbs = ffi::bytes(tbs_ptr, tbs_len);
+	let sig = ffi::bytes(sig_ptr, sig_len);
+	let cert = adb_wrap_signed_cert(tbs[..], sig[..]);
+	let n = min(cert.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, cert[..n as int]); }
+	n
+}
+export fn he_drive_adb_encode_pubkey(mod_ptr uint, mod_len i32, exp u32, name_ptr uint, name_len i32, out_ptr uint, out_cap i32) i32 {
+	let modb = ffi::bytes(mod_ptr, mod_len);
+	let name = ffi::bytes(name_ptr, if name_ptr != 0 && name_len > 0 { name_len } else { 0 });
+	let pk = adb_encode_pubkey(modb[..], exp, name[..]);
+	let n = min(pk.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, pk[..n as int]); }
+	n
+}
+export fn he_drive_adb_pad_token(tok_ptr uint, tok_len i32, out_ptr uint, out_cap i32) i32 {
+	let tok = ffi::bytes(tok_ptr, tok_len);
+	let padded = adb_pad_auth_token(tok[..]);
+	let n = min(padded.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, padded[..n as int]); }
+	n
+}
+export fn he_drive_adb_pair_derive_key(spake_ptr uint, spake_len i32, out_ptr uint, out_cap i32) i32 {
+	let sp = ffi::bytes(spake_ptr, spake_len);
+	let key = adb_pair_derive_key(sp[..]);
+	let n = min(key.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, key[..n as int]); }
+	n
+}
+export fn he_drive_adb_pair_gcm(encrypt i32, key_ptr uint, key_len i32, seq u64, in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let key = ffi::bytes(key_ptr, key_len);
+	let inp = ffi::bytes(in_ptr, if in_ptr != 0 && in_len > 0 { in_len } else { 0 });
+	let res = if encrypt != 0 { adb_pair_gcm_encrypt(key[..], seq, inp[..]) } else { adb_pair_gcm_decrypt(key[..], seq, inp[..]) };
+	let n = min(res.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, res[..n as int]); }
+	n
+}
+export fn he_drive_adb_pair_encode_hdr(ptype i32, plen i32, out_ptr uint, out_cap i32) i32 {
+	let h = adb_pair_encode_hdr(ptype, plen);
+	let n = min(h.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, h[..n as int]); }
+	n
+}
+export fn he_drive_adb_pair_decode_hdr(hdr_ptr uint, hdr_len i32) i64 {
+	let h = ffi::bytes(hdr_ptr, hdr_len);
+	adb_pair_decode_hdr(h[..])
+}
+export fn he_drive_adb_pair_peer_info(ptype i32, data_ptr uint, data_len i32, out_ptr uint, out_cap i32) i32 {
+	let d = ffi::bytes(data_ptr, if data_ptr != 0 && data_len > 0 { data_len } else { 0 });
+	let pi = adb_pair_encode_peer_info(ptype, d[..]);
+	let n = min(pi.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, pi[..n as int]); }
+	n
+}
+export fn he_drive_sha256_hex(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let d = ffi::bytes(in_ptr, if in_ptr != 0 && in_len > 0 { in_len } else { 0 });
+	let h = dnet_sha256_hex(d[..]);
+	let n = min(h.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, h[..n as int]); }
+	n
+}
+export fn he_drive_parse_ota_release(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	let res = dnet_parse_ota_release(raw[..]);
+	let n = min(res.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, res[..n as int]); }
+	n
+}
+export fn he_drive_parse_ota_catalog(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	let res = dnet_parse_ota_catalog(raw[..]);
+	let n = min(res.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, res[..n as int]); }
+	n
+}
+export fn he_drive_parse_weather(in_ptr uint, in_len i32, out_ptr uint) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	var vals i32[4] = [0; 4];
+	let ok = dnet_parse_weather(raw[..], vals);
+	if ok != 0 { ffi::write(out_ptr, bytes_of(vals)); }
+	ok
+}
+export fn he_drive_http_build_resp(code i32, ct_ptr uint, ct_len i32, body_ptr uint, body_len i32, out_ptr uint, out_cap i32) i32 {
+	let ct = ffi::bytes(ct_ptr, ct_len);
+	let body = ffi::bytes(body_ptr, if body_ptr != 0 && body_len > 0 { body_len } else { 0 });
+	let res = dnet_http_build_resp(code, ct[..], body[..]);
+	let n = min(res.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, res[..n as int]); }
+	n
+}
+export fn he_drive_tile_url(basemap i32, z i32, x i32, y i32, out_ptr uint, out_cap i32) i32 {
+	let u = dnet_tile_url(basemap, z, x, y);
+	let n = min(u.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, u[..n as int]); }
+	n
+}
+export fn he_drive_tile_cache_name(basemap i32, z i32, x i32, y i32, out_ptr uint, out_cap i32) i32 {
+	let u = dnet_tile_cache_name(basemap, z, x, y);
+	let n = min(u.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, u[..n as int]); }
+	n
+}
+export fn he_drive_pem_count(in_ptr uint, in_len i32) i32 {
+	let pem = ffi::bytes(in_ptr, in_len);
+	dnet_pem_count(pem[..])
+}
+export fn he_drive_pem_decode_at(in_ptr uint, in_len i32, idx i32, out_ptr uint, out_cap i32) i32 {
+	let pem = ffi::bytes(in_ptr, in_len);
+	let der = dnet_pem_decode_at(pem[..], idx);
+	let n = min(der.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, der[..n as int]); }
+	n
+}
+export fn he_drive_aapx_parse_discovery(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	let res = aapx_parse_discovery(raw[..]);
+	let n = min(res.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, res[..n as int]); }
+	n
+}
+export fn he_drive_aapx_parse_sensor(in_ptr uint, in_len i32, out_ptr uint) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	var vals i32[16] = [0; 16];
+	let mask = aapx_parse_sensor_event(raw[..], vals);
+	ffi::write(out_ptr, bytes_of(vals));
+	mask
+}
+export fn he_drive_aapx_parse_touch(in_ptr uint, in_len i32, out_ptr uint) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	var vals i32[36] = [0; 36];
+	let ok = aapx_parse_touch_report(raw[..], vals);
+	if ok != 0 { ffi::write(out_ptr, bytes_of(vals)); }
+	ok
+}
+export fn he_drive_aapx_parse_keys(in_ptr uint, in_len i32, out_ptr uint) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	var vals i32[34] = [0; 34];
+	let cnt = aapx_parse_key_events(raw[..], vals);
+	if cnt > 0 { ffi::write(out_ptr, bytes_of(vals)); }
+	cnt
+}
+export fn he_drive_aapx_parse_rels(in_ptr uint, in_len i32, out_ptr uint) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	var vals i32[34] = [0; 34];
+	let cnt = aapx_parse_rel_events(raw[..], vals);
+	if cnt > 0 { ffi::write(out_ptr, bytes_of(vals)); }
+	cnt
+}
+export fn he_drive_aapx_parse_media_cfg(in_ptr uint, in_len i32, out_ptr uint) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	var vals i32[18] = [0; 18];
+	aapx_parse_media_config(raw[..], vals);
+	ffi::write(out_ptr, bytes_of(vals));
+	vals[2]
+}
+export fn he_drive_aapx_waa_encode_start(ip_ptr uint, ip_len i32, port i32, status i32, inc_status i32, out_ptr uint, out_cap i32) i32 {
+	let ip = ffi::bytes(ip_ptr, if ip_ptr != 0 && ip_len > 0 { ip_len } else { 0 });
+	let res = aapx_waa_encode_wifi_start(ip[..], port, status, inc_status);
+	let n = min(res.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, res[..n as int]); }
+	n
+}
+export fn he_drive_aapx_waa_encode_ver(maj i32, min_v i32, status i32, out_ptr uint, out_cap i32) i32 {
+	let res = aapx_waa_encode_wifi_ver(maj, min_v, status);
+	let n = min(res.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, res[..n as int]); }
+	n
+}
+export fn he_drive_aapx_waa_parse_start(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	let res = aapx_waa_parse_wifi_start(raw[..]);
+	let n = min(res.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, res[..n as int]); }
+	n
+}
+export fn he_drive_aapx_waa_parse_info(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	let res = aapx_waa_parse_wifi_info(raw[..]);
+	let n = min(res.len as i32, out_cap);
+	if n > 0 { ffi::write(out_ptr, res[..n as int]); }
+	n
+}
+export fn he_drive_aapx_waa_parse_ver(in_ptr uint, in_len i32) i32 {
+	let raw = ffi::bytes(in_ptr, in_len);
+	aapx_waa_parse_wifi_ver(raw[..])
+}
+export fn he_drive_aapx_has_audible(in_ptr uint, in_len i32) i32 {
+	let pcm = ffi::bytes(in_ptr, in_len);
+	aapx_has_audible_signal(pcm[..])
 }

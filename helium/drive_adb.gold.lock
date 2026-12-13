@@ -1,0 +1,246 @@
+import std;
+import base64;
+import crypto.hash;
+import crypto.aead;
+fn adb_put_le32(o byte[>..]& , v u32) {
+	o.push((v & 0xFF) as! byte);
+	o.push(((v >> 8) & 0xFF) as! byte);
+	o.push(((v >> 16) & 0xFF) as! byte);
+	o.push(((v >> 24) & 0xFF) as! byte);
+}
+fn adb_put_be32(o byte[>..]& , v u32) {
+	o.push(((v >> 24) & 0xFF) as! byte);
+	o.push(((v >> 16) & 0xFF) as! byte);
+	o.push(((v >> 8) & 0xFF) as! byte);
+	o.push((v & 0xFF) as! byte);
+}
+fn adb_get_le32(b const byte[:], off int) u32 {
+	(b[off] as u32) | ((b[off + 1] as u32) << 8) | ((b[off + 2] as u32) << 16) | ((b[off + 3] as u32) << 24)
+}
+fn adb_get_be32(b const byte[:], off int) u32 {
+	((b[off] as u32) << 24) | ((b[off + 1] as u32) << 16) | ((b[off + 2] as u32) << 8) | (b[off + 3] as u32)
+}
+fn adb_checksum(data const byte[:]) u32 {
+	var s u32 = 0;
+	for i in data.len { s = s + (data[i] as u32); }
+	s
+}
+fn adb_encode_packet(cmd u32, arg0 u32, arg1 u32, data const byte[:]) byte[>..] {
+	var o byte[>..] = [];
+	adb_put_le32(o, cmd);
+	adb_put_le32(o, arg0);
+	adb_put_le32(o, arg1);
+	adb_put_le32(o, data.len as u32);
+	adb_put_le32(o, adb_checksum(data));
+	adb_put_le32(o, cmd ^ 0xFFFFFFFF);
+	if data.len > 0 { o.append(data); }
+	o
+}
+fn adb_validate_header(hdr const byte[:]) bool {
+	if hdr.len < 24 { return false; }
+	let cmd = adb_get_le32(hdr, 0);
+	let magic = adb_get_le32(hdr, 20);
+	(cmd ^ 0xFFFFFFFF) == magic
+}
+fn adb_der_len(o byte[>..]& , n int) {
+	if n < 128 {
+		o.push(n as! byte);
+	} else if n < 256 {
+		o.push(0x81);
+		o.push(n as! byte);
+	} else {
+		o.push(0x82);
+		o.push(((n >> 8) & 0xFF) as! byte);
+		o.push((n & 0xFF) as! byte);
+	}
+}
+fn adb_der_tlv(tag byte, body const byte[:]) byte[>..] {
+	var o byte[>..] = [];
+	o.push(tag);
+	adb_der_len(o, body.len);
+	o.append(body);
+	o
+}
+fn adb_der_int_u64(v u64) byte[>..] {
+	var tmp byte[8] = [0; 8];
+	var n = v;
+	var k = 7;
+	while k >= 0 {
+		tmp[k] = (n & 0xFF) as! byte;
+		n = n >> 8;
+		k -= 1;
+	}
+	var start = 0;
+	while start < 7 && tmp[start] == 0 { start += 1; }
+	var body byte[>..] = [];
+	if (tmp[start] & 0x80) != 0 { body.push(0); }
+	var i = start;
+	while i < 8 { body.push(tmp[i]); i += 1; }
+	adb_der_tlv(0x02, body[..])
+}
+fn adb_der_alg_sha256_rsa() byte[>..] {
+	var o byte[>..] = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b, 0x05, 0x00];
+	o
+}
+fn adb_der_name_cn(cn const byte[:]) byte[>..] {
+	var atv byte[>..] = [0x06, 0x03, 0x55, 0x04, 0x03];
+	let utf = adb_der_tlv(0x0C, cn);
+	atv.append(utf[..]);
+	let seq_atv = adb_der_tlv(0x30, atv[..]);
+	let rdn = adb_der_tlv(0x31, seq_atv[..]);
+	adb_der_tlv(0x30, rdn[..])
+}
+fn adb_build_tbs_cert(spki const byte[:], cn const byte[:], serial u64, not_before const byte[:], not_after const byte[:]) byte[>..] {
+	var body byte[>..] = [0xa0, 0x03, 0x02, 0x01, 0x02];
+	let ser = adb_der_int_u64(serial);
+	let alg = adb_der_alg_sha256_rsa();
+	let name = adb_der_name_cn(cn);
+	var val_body byte[>..] = [];
+	let nb = adb_der_tlv(0x17, not_before);
+	let na = adb_der_tlv(0x17, not_after);
+	val_body.append(nb[..]);
+	val_body.append(na[..]);
+	let validity = adb_der_tlv(0x30, val_body[..]);
+	body.append(ser[..]);
+	body.append(alg[..]);
+	body.append(name[..]);
+	body.append(validity[..]);
+	body.append(name[..]);
+	body.append(spki);
+	adb_der_tlv(0x30, body[..])
+}
+fn adb_wrap_signed_cert(tbs const byte[:], sig const byte[:]) byte[>..] {
+	var body byte[>..] = [];
+	body.append(tbs);
+	let alg = adb_der_alg_sha256_rsa();
+	body.append(alg[..]);
+	var bs byte[>..] = [0x00];
+	bs.append(sig);
+	let bitstr = adb_der_tlv(0x03, bs[..]);
+	body.append(bitstr[..]);
+	adb_der_tlv(0x30, body[..])
+}
+fn adb_bn_ge(a const u32[64]&, b const u32[64]&) bool {
+	var i = 63;
+	while i >= 0 {
+		if a[i] != b[i] { return a[i] > b[i]; }
+		i -= 1;
+	}
+	true
+}
+fn adb_bn_sub(a u32[64]& , b const u32[64]&) {
+	var borrow u64 = 0;
+	for i in 64 {
+		let av = a[i] as u64;
+		let bv = (b[i] as u64) + borrow;
+		if av >= bv {
+			a[i] = (av - bv) as! u32;
+			borrow = 0;
+		} else {
+			a[i] = ((av + 0x100000000) - bv) as! u32;
+			borrow = 1;
+		}
+	}
+}
+fn adb_encode_pubkey(mod_be const byte[:], exp u32, name const byte[:]) byte[>..] {
+	var m byte[256] = [0; 256];
+	var src_off = 0;
+	while src_off < mod_be.len && mod_be[src_off] == 0 { src_off += 1; }
+	let mlen = mod_be.len - src_off;
+	if mlen <= 0 || mlen > 256 { var empty byte[>..] = []; return empty; }
+	let dst_off = 256 - mlen;
+	for i in mlen { m[dst_off + i] = mod_be[src_off + i]; }
+	var n u32[64] = [0; 64];
+	for w in 64 {
+		let base = 252 - w * 4;
+		n[w] = ((m[base] as u32) << 24) | ((m[base + 1] as u32) << 16) | ((m[base + 2] as u32) << 8) | (m[base + 3] as u32);
+	}
+	var inv u32 = 1;
+	let n0 = n[0];
+	for _ in 5 { inv = inv * (2 - n0 * inv); }
+	let n0inv u32 = 0 - inv;
+	var rr u32[64] = [0; 64];
+	rr[0] = 1;
+	for _ in 4096 {
+		var carry u32 = 0;
+		for w in 64 {
+			let next_c = rr[w] >> 31;
+			rr[w] = (rr[w] << 1) | carry;
+			carry = next_c;
+		}
+		if carry != 0 || adb_bn_ge(rr, n) { adb_bn_sub(rr, n); }
+	}
+	var raw byte[>..] = [];
+	adb_put_le32(raw, 64);
+	adb_put_le32(raw, n0inv);
+	for w in 64 { adb_put_le32(raw, n[w]); }
+	for w in 64 { adb_put_le32(raw, rr[w]); }
+	adb_put_le32(raw, exp);
+	var out byte[>..] = [];
+	base64::encode(out, raw[..]);
+	if name.len > 0 {
+		out.push(32);
+		out.append(name);
+	}
+	out.push(0);
+	out
+}
+fn adb_pad_auth_token(token const byte[:]) byte[>..] {
+	var o byte[>..] = [];
+	if token.len != 20 { return o; }
+	o.push(0x00);
+	o.push(0x01);
+	for _ in 218 { o.push(0xFF); }
+	o.push(0x00);
+	var asn1 byte[15] = [0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14];
+	for i in 15 { o.push(asn1[i]); }
+	o.append(token);
+	o
+}
+fn adb_pair_derive_key(spake_key const byte[:]) byte[>..] {
+	let empty_salt const byte[:] = "";
+	let info const byte[:] = "adb pairing_auth aes-128-gcm key";
+	let key, ok = crypto::hkdf(crypto::SHA256, spake_key, empty_salt, info, 16);
+	if ok { key } else { var e byte[>..] = []; e }
+}
+fn adb_pair_iv(seq u64) byte[>..] {
+	var iv byte[>..] = [];
+	for i in 8 { iv.push(((seq >> ((i * 8) as u64)) & 0xFF) as! byte); }
+	for _ in 4 { iv.push(0); }
+	iv
+}
+fn adb_pair_gcm_encrypt(key const byte[:], seq u64, plain const byte[:]) byte[>..] {
+	let iv = adb_pair_iv(seq);
+	let aad const byte[:] = "";
+	let ct, ok = crypto::aead_seal(crypto::AES_GCM, key, iv[..], aad, plain);
+	if ok { ct } else { var e byte[>..] = []; e }
+}
+fn adb_pair_gcm_decrypt(key const byte[:], seq u64, cipher const byte[:]) byte[>..] {
+	let iv = adb_pair_iv(seq);
+	let aad const byte[:] = "";
+	let pt, ok = crypto::aead_open(crypto::AES_GCM, key, iv[..], aad, cipher);
+	if ok { pt } else { var e byte[>..] = []; e }
+}
+fn adb_pair_encode_hdr(ptype i32, payload_len i32) byte[>..] {
+	var o byte[>..] = [];
+	o.push(1);
+	o.push((ptype & 0xFF) as! byte);
+	adb_put_be32(o, payload_len as u32);
+	o
+}
+fn adb_pair_decode_hdr(hdr const byte[:]) i64 {
+	if hdr.len < 6 { return -1; }
+	let ver = hdr[0] as int;
+	let ptype = hdr[1] as int;
+	let sz = adb_get_be32(hdr, 2) as int;
+	if ver != 1 || (ptype != 0 && ptype != 1) || sz < 0 || sz > 16384 { return -1; }
+	(((ptype as i64) << 32) | (sz as i64))
+}
+fn adb_pair_encode_peer_info(ptype i32, data const byte[:]) byte[>..] {
+	var o byte[>..] = [];
+	o.resize(8192, 0);
+	o[0] = (ptype & 0xFF) as! byte;
+	let n = min(data.len, 8191);
+	for i in n { o[1 + i] = data[i]; }
+	o
+}

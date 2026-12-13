@@ -1,0 +1,298 @@
+import std;
+import os;
+struct StoreSlot { loaded bool = false, path byte[>..] = [], keys byte[>..][>..] = [], vals byte[>..][>..] = [] }
+var DS_SLOTS StoreSlot[12];
+fn ds_valid_slot(slot i32) bool { slot >= 0 && slot < 12 }
+fn ds_eq(a const byte[:], b const byte[:]) bool {
+	if a.len != b.len { return false; }
+	for i in a.len { if a[i] != b[i] { return false; } }
+	true
+}
+fn ds_copy_bytes(s const byte[:]) byte[>..] {
+	var o byte[>..] = [];
+	o.append(s);
+	o
+}
+fn ds_escape(s const byte[:]) byte[>..] {
+	var o byte[>..] = [];
+	for i in s.len {
+		let c = s[i];
+		if c == 92 { o.push(92); o.push(92); }
+		else if c == 10 { o.push(92); o.push(110); }
+		else if c == 13 { o.push(92); o.push(114); }
+		else { o.push(c); }
+	}
+	o
+}
+fn ds_unescape(s const byte[:]) byte[>..] {
+	var o byte[>..] = [];
+	var i = 0;
+	while i < s.len {
+		if s[i] == 92 && i + 1 < s.len {
+			let n = s[i + 1];
+			if n == 110 { o.push(10); }
+			else if n == 114 { o.push(13); }
+			else { o.push(n); }
+			i += 2;
+		} else {
+			o.push(s[i]);
+			i += 1;
+		}
+	}
+	o
+}
+fn ds_int_to_str(v int) byte[>..] {
+	var o byte[>..] = [];
+	if v == 0 { o.push(48); return o; }
+	var n = v;
+	var neg = false;
+	if n < 0 { neg = true; n = -n; }
+	var rev byte[>..] = [];
+	while n > 0 {
+		rev.push((48 + (n % 10)) as! byte);
+		n = n / 10;
+	}
+	if neg { o.push(45); }
+	var j = rev.len - 1;
+	while j >= 0 {
+		o.push(rev[j]);
+		j -= 1;
+	}
+	o
+}
+fn ds_f32_bits_to_str(bits u32) byte[>..] {
+	var arr u32[1] = [bits];
+	let raw = bytes_of(arr);
+	var f f32 = 0.0;
+	let fbytes = bytes_of(f);
+	let sign = if (bits >> 31) != 0 { -1.0 } else { 1.0 };
+	let exp_raw = ((bits >> 23) & 0xFF) as int;
+	let mant = (bits & 0x7FFFFF) as int;
+	if exp_raw == 0 && mant == 0 { return ds_copy_bytes("0.0"); }
+	if exp_raw == 255 { return ds_copy_bytes("0.0"); }
+	var v real = (1.0 + (mant as real) / 8388608.0);
+	var e = exp_raw - 127;
+	while e > 0 { v = v * 2.0; e -= 1; }
+	while e < 0 { v = v * 0.5; e += 1; }
+	v = v * sign;
+	let scaled = (if v >= 0.0 { v * 1000.0 + 0.5 } else { v * 1000.0 - 0.5 }) as int;
+	let neg = scaled < 0;
+	let mag = if neg { -scaled } else { scaled };
+	let whole = mag / 1000;
+	let frac = mag % 1000;
+	var o byte[>..] = [];
+	if neg { o.push(45); }
+	o.append(ds_int_to_str(whole)[..]);
+	o.push(46);
+	o.push((48 + (frac / 100)) as! byte);
+	o.push((48 + ((frac / 10) % 10)) as! byte);
+	o.push((48 + (frac % 10)) as! byte);
+	o
+}
+fn ds_put_mem(slot i32, key const byte[:], val const byte[:]) {
+	if !ds_valid_slot(slot) || key.len == 0 { return; }
+	let idx = slot as int;
+	for i in DS_SLOTS[idx].keys.len {
+		if ds_eq(DS_SLOTS[idx].keys[i][..], key) {
+			DS_SLOTS[idx].vals[i] = ds_copy_bytes(val);
+			return;
+		}
+	}
+	DS_SLOTS[idx].keys.push(ds_copy_bytes(key));
+	DS_SLOTS[idx].vals.push(ds_copy_bytes(val));
+}
+fn ds_parse_kv(slot i32, raw const byte[:]) i32 {
+	var count i32 = 0;
+	var i = 0;
+	while i < raw.len {
+		var end = i;
+		while end < raw.len && raw[end] != 10 { end += 1; }
+		var line_end = end;
+		if line_end > i && raw[line_end - 1] == 13 { line_end -= 1; }
+		var eq = -1;
+		var j = i;
+		while j < line_end {
+			if raw[j] == 61 { eq = j; break; }
+			j += 1;
+		}
+		if eq > i {
+			let k = ds_unescape(raw[i..eq]);
+			let v = ds_unescape(raw[eq + 1..line_end]);
+			ds_put_mem(slot, k[..], v[..]);
+			count += 1;
+		}
+		i = end + 1;
+	}
+	count
+}
+fn ds_pb_varint(b const byte[:], pos int&) u64 {
+	var out u64 = 0;
+	var shift u64 = 0;
+	while pos < b.len {
+		let c = b[pos] as u64;
+		pos += 1;
+		out = out | ((c & 0x7F) << shift);
+		if (c & 0x80) == 0 { break; }
+		shift += 7;
+		if shift >= 64 { break; }
+	}
+	out
+}
+fn ds_pb_skip(b const byte[:], pos int&, wire int) bool {
+	if wire == 0 {
+		let _ = ds_pb_varint(b, pos);
+		return pos <= b.len;
+	}
+	if wire == 1 { pos += 8; return pos <= b.len; }
+	if wire == 2 {
+		let n = ds_pb_varint(b, pos) as int;
+		if n < 0 || pos + n > b.len { return false; }
+		pos += n;
+		return true;
+	}
+	if wire == 5 { pos += 4; return pos <= b.len; }
+	false
+}
+fn ds_parse_pb_value(vb const byte[:]) byte[>..] {
+	var p = 0;
+	while p < vb.len {
+		let tag = ds_pb_varint(vb, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if f == 1 && w == 0 {
+			let b = ds_pb_varint(vb, p);
+			return if b != 0 { ds_copy_bytes("1") } else { ds_copy_bytes("0") };
+		} else if f == 2 && w == 5 {
+			if p + 4 > vb.len { break; }
+			let bits u32 = (vb[p] as u32) | ((vb[p + 1] as u32) << 8) | ((vb[p + 2] as u32) << 16) | ((vb[p + 3] as u32) << 24);
+			return ds_f32_bits_to_str(bits);
+		} else if (f == 3 || f == 4) && w == 0 {
+			let v = ds_pb_varint(vb, p) as! int;
+			return ds_int_to_str(v);
+		} else if f == 5 && w == 2 {
+			let n = ds_pb_varint(vb, p) as int;
+			if n < 0 || p + n > vb.len { break; }
+			return ds_copy_bytes(vb[p..p + n]);
+		} else if !ds_pb_skip(vb, p, w) {
+			break;
+		}
+	}
+	ds_copy_bytes("")
+}
+fn ds_import_pb(slot i32, raw const byte[:]) i32 {
+	if !ds_valid_slot(slot) { return 0; }
+	var count i32 = 0;
+	var p = 0;
+	while p < raw.len {
+		let tag = ds_pb_varint(raw, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if f == 1 && w == 2 {
+			let n = ds_pb_varint(raw, p) as int;
+			if n < 0 || p + n > raw.len { break; }
+			let ent = raw[p..p + n];
+			p += n;
+			var ep = 0;
+			var k byte[>..] = [];
+			var v byte[>..] = [];
+			var has_v = false;
+			while ep < ent.len {
+				let et = ds_pb_varint(ent, ep) as int;
+				let ef = et >> 3;
+				let ew = et & 7;
+				if ef == 1 && ew == 2 {
+					let kn = ds_pb_varint(ent, ep) as int;
+					if kn < 0 || ep + kn > ent.len { break; }
+					k = ds_copy_bytes(ent[ep..ep + kn]);
+					ep += kn;
+				} else if ef == 2 && ew == 2 {
+					let vn = ds_pb_varint(ent, ep) as int;
+					if vn < 0 || ep + vn > ent.len { break; }
+					v = ds_parse_pb_value(ent[ep..ep + vn]);
+					has_v = true;
+					ep += vn;
+				} else if !ds_pb_skip(ent, ep, ew) {
+					break;
+				}
+			}
+			if k.len > 0 && has_v {
+				ds_put_mem(slot, k[..], v[..]);
+				count += 1;
+			}
+		} else if !ds_pb_skip(raw, p, w) {
+			break;
+		}
+	}
+	count
+}
+fn ds_save(slot i32) i32 {
+	if !ds_valid_slot(slot) { return 0; }
+	let idx = slot as int;
+	if DS_SLOTS[idx].path.len == 0 { return 0; }
+	var out byte[>..] = [];
+	for i in DS_SLOTS[idx].keys.len {
+		let ek = ds_escape(DS_SLOTS[idx].keys[i][..]);
+		let ev = ds_escape(DS_SLOTS[idx].vals[i][..]);
+		out.append(ek[..]);
+		out.push(61);
+		out.append(ev[..]);
+		out.push(10);
+	}
+	if write_file_atomic(DS_SLOTS[idx].path[..], out[..]) { 1 } else { 0 }
+}
+fn ds_open(slot i32, path const byte[:], legacy_pb const byte[:]) i32 {
+	if !ds_valid_slot(slot) { return 0; }
+	let idx = slot as int;
+	DS_SLOTS[idx].keys.clear();
+	DS_SLOTS[idx].vals.clear();
+	DS_SLOTS[idx].path = ds_copy_bytes(path);
+	DS_SLOTS[idx].loaded = true;
+	var buf byte[>..] = [];
+	if path.len > 0 && read_file(path, buf) && buf.len > 0 {
+		return ds_parse_kv(slot, buf[..]);
+	}
+	if legacy_pb.len > 0 && read_file(legacy_pb, buf) && buf.len > 0 {
+		let migrated = ds_import_pb(slot, buf[..]);
+		if migrated > 0 { let _ = ds_save(slot); }
+		return migrated;
+	}
+	0
+}
+fn ds_get(slot i32, key const byte[:], out byte[>..]& ) bool {
+	if !ds_valid_slot(slot) { return false; }
+	let idx = slot as int;
+	for i in DS_SLOTS[idx].keys.len {
+		if ds_eq(DS_SLOTS[idx].keys[i][..], key) {
+			out.clear();
+			out.append(DS_SLOTS[idx].vals[i][..]);
+			return true;
+		}
+	}
+	false
+}
+fn ds_set(slot i32, key const byte[:], val const byte[:], persist i32) i32 {
+	if !ds_valid_slot(slot) { return 0; }
+	ds_put_mem(slot, key, val);
+	if persist != 0 { ds_save(slot) } else { 1 }
+}
+fn ds_remove(slot i32, key const byte[:], persist i32) i32 {
+	if !ds_valid_slot(slot) { return 0; }
+	let idx = slot as int;
+	var found = -1;
+	for i in DS_SLOTS[idx].keys.len {
+		if ds_eq(DS_SLOTS[idx].keys[i][..], key) { found = i; break; }
+	}
+	if found < 0 { return 0; }
+	let last = DS_SLOTS[idx].keys.len - 1;
+	if found != last {
+		DS_SLOTS[idx].keys[found] = DS_SLOTS[idx].keys[last];
+		DS_SLOTS[idx].vals[found] = DS_SLOTS[idx].vals[last];
+	}
+	DS_SLOTS[idx].keys.pop();
+	DS_SLOTS[idx].vals.pop();
+	if persist != 0 { ds_save(slot) } else { 1 }
+}
+fn ds_count(slot i32) i32 {
+	if !ds_valid_slot(slot) { return 0; }
+	DS_SLOTS[slot as int].keys.len as i32
+}

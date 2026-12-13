@@ -17,7 +17,7 @@ build_abi() {
     mkdir -p "$outdir"
     "$BIN/$cc" -shared -fPIC -O2 -fwrapv -w -Dmain=amni_he_stub_main -Wl,-z,max-page-size=16384 -I"$STAGE" \
         "$STAGE/drive_abi.c" "$STAGE/amni_drive_jni.c" \
-        -llog -lm -ldl -o "$outdir/libamni_drive_he.so"
+        -llog -landroid -lm -ldl -o "$outdir/libamni_drive_he.so"
     "$BIN/llvm-strip" "$outdir/libamni_drive_he.so"
     ls -lh "$outdir/libamni_drive_he.so"
 }
