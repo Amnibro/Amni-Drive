@@ -14,14 +14,15 @@ public final class CarMediaControl {
     private static final String TAG = "Amni.CarMedia";
     private static final int PLAY = 2, PAUSE = 3, NEXT = 4, PREVIOUS = 5, STOP = 7, FAST_FORWARD = 8, REWIND = 9;
     public static boolean isPlaying(MediaController c) {
-        if (c == null || c.getPlaybackState() == null) return false;
-        int s = c.getPlaybackState().getState();
+        PlaybackState ps = c != null ? c.getPlaybackState() : null;
+        int s = ps != null ? ps.getState() : PlaybackState.STATE_NONE;
         return s == PlaybackState.STATE_PLAYING || s == PlaybackState.STATE_BUFFERING || s == PlaybackState.STATE_CONNECTING;
     }
     private static List<MediaController> usable(Context app) {
         List<MediaController> out = new ArrayList<>();
         for (MediaController c : MediaSessionBridge.controllers()) {
-            if (!app.getPackageName().equals(c.getPackageName()) && (c.getPlaybackState() == null || c.getPlaybackState().getState() != PlaybackState.STATE_ERROR)) out.add(c);
+            PlaybackState ps = c.getPlaybackState();
+            if (!app.getPackageName().equals(c.getPackageName()) && (ps == null || ps.getState() != PlaybackState.STATE_ERROR)) out.add(c);
         }
         return out;
     }

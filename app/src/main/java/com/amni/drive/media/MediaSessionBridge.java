@@ -26,8 +26,8 @@ import com.amni.drive.ui.DashChoices;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 public final class MediaSessionBridge {
     private static final String TAG = "Amni.MediaBridge", PREFS_RECENT = "amni_recent_media", ART_FILE = "recent_media_art.png";
@@ -76,8 +76,8 @@ public final class MediaSessionBridge {
     public static void requestAccess(Context ctx) { try { ctx.startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Throwable ignored) {} }
     public static boolean hasLiveSessionTrack() {
         MediaController c = controller;
-        if (c == null || c.getMetadata() == null) return false;
-        String t = c.getMetadata().getString(MediaMetadata.METADATA_KEY_TITLE);
+        MediaMetadata md = c != null ? c.getMetadata() : null;
+        String t = md != null ? md.getString(MediaMetadata.METADATA_KEY_TITLE) : null;
         return t != null && !t.trim().isEmpty() && CarMediaControl.isPlaying(c);
     }
     public static void ensureStarted(Context ctx) { start(ctx); }
@@ -108,20 +108,32 @@ public final class MediaSessionBridge {
         if (!hasLiveSessionTrack()) MediaBrowserHub.probeRecentMedia(app, false);
     }
     private static int controllerScore(MediaController c) {
-        int st = c.getPlaybackState() != null ? c.getPlaybackState().getState() : 0;
-        String title = c.getMetadata() != null ? c.getMetadata().getString(MediaMetadata.METADATA_KEY_TITLE) : null;
+        PlaybackState ps = c.getPlaybackState();
+        MediaMetadata md = c.getMetadata();
+        int st = ps != null ? ps.getState() : 0;
+        String title = md != null ? md.getString(MediaMetadata.METADATA_KEY_TITLE) : null;
         boolean hasTitle = title != null && !title.trim().isEmpty();
         return st == PlaybackState.STATE_PLAYING && hasTitle ? 5 : st == PlaybackState.STATE_PLAYING ? 4 : st == PlaybackState.STATE_PAUSED && hasTitle ? 3 : hasTitle ? 2 : st == PlaybackState.STATE_PAUSED ? 1 : 0;
     }
     private static void attach(Context ctx, List<MediaController> list) {
         List<MediaController> filtered = new ArrayList<>();
         if (list != null) {
-            for (MediaController c : list) if (!ctx.getPackageName().equals(c.getPackageName()) && !MediaBrowserHub.isExcludedPkg(c.getPackageName())) filtered.add(c);
+            for (MediaController c : list) if (c != null && !ctx.getPackageName().equals(c.getPackageName()) && !MediaBrowserHub.isExcludedPkg(c.getPackageName())) filtered.add(c);
         }
-        activeControllers = filtered;
         String pref = DashChoices.mediaPkg(ctx);
-        filtered.sort(Comparator.comparingInt(MediaSessionBridge::controllerScore).thenComparingInt(c -> (pref != null && pref.equals(c.getPackageName())) ? 1 : 0).reversed());
-        MediaController best = filtered.isEmpty() ? null : filtered.get(0);
+        int n = filtered.size();
+        int[] scores = new int[n];
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) {
+            MediaController c = filtered.get(i);
+            scores[i] = controllerScore(c) * 2 + (pref != null && pref.equals(c.getPackageName()) ? 1 : 0);
+            order[i] = i;
+        }
+        Arrays.sort(order, (a, b) -> Integer.compare(scores[b], scores[a]));
+        List<MediaController> sorted = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) sorted.add(filtered.get(order[i]));
+        activeControllers = sorted;
+        MediaController best = sorted.isEmpty() ? null : sorted.get(0);
         if (controller != null) { try { controller.unregisterCallback(controllerCb); } catch (Throwable ignored) {} }
         controller = best;
         if (best != null) { try { best.registerCallback(controllerCb); } catch (Throwable ignored) {} }
@@ -266,9 +278,10 @@ public final class MediaSessionBridge {
     }
     public static int progressPermille() {
         MediaController c = controller != null ? controller : browserController;
-        if (c == null || c.getMetadata() == null || c.getPlaybackState() == null) return -1;
-        long dur = c.getMetadata().getLong(MediaMetadata.METADATA_KEY_DURATION);
-        PlaybackState ps = c.getPlaybackState();
+        MediaMetadata md = c != null ? c.getMetadata() : null;
+        PlaybackState ps = c != null ? c.getPlaybackState() : null;
+        if (md == null || ps == null) return -1;
+        long dur = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
         if (dur <= 0L || ps.getPosition() < 0L) return -1;
         boolean playing = ps.getState() == PlaybackState.STATE_PLAYING;
         long elapsed = playing && ps.getLastPositionUpdateTime() > 0L ? Math.max(0L, SystemClock.elapsedRealtime() - ps.getLastPositionUpdateTime()) : 0L;
@@ -334,13 +347,15 @@ public final class MediaSessionBridge {
     public static boolean play() { MediaController c = findController(null); if (c == null) return false; c.getTransportControls().play(); return true; }
     public static boolean canSeek(String pkg) {
         MediaController c = findController(pkg);
-        return c != null && c.getPlaybackState() != null && (c.getPlaybackState().getActions() & PlaybackState.ACTION_SEEK_TO) != 0L;
+        PlaybackState ps = c != null ? c.getPlaybackState() : null;
+        return ps != null && (ps.getActions() & PlaybackState.ACTION_SEEK_TO) != 0L;
     }
     public static boolean seekBy(String pkg, long deltaMs) {
         MediaController c = findController(pkg);
-        if (c == null || c.getPlaybackState() == null) return false;
-        PlaybackState ps = c.getPlaybackState();
-        long dur = c.getMetadata() != null ? c.getMetadata().getLong(MediaMetadata.METADATA_KEY_DURATION) : 0L;
+        PlaybackState ps = c != null ? c.getPlaybackState() : null;
+        if (ps == null) return false;
+        MediaMetadata md = c.getMetadata();
+        long dur = md != null ? md.getLong(MediaMetadata.METADATA_KEY_DURATION) : 0L;
         boolean playing = ps.getState() == PlaybackState.STATE_PLAYING;
         long elapsed = playing && ps.getLastPositionUpdateTime() > 0L ? Math.max(0L, SystemClock.elapsedRealtime() - ps.getLastPositionUpdateTime()) : 0L;
         long base = ps.getPosition() + (playing ? (long) (elapsed * ps.getPlaybackSpeed()) : 0L);
@@ -350,9 +365,11 @@ public final class MediaSessionBridge {
     }
     public static List<CustomAct> customActions(String pkg) {
         MediaController c = findController(pkg);
-        if (c == null || c.getPlaybackState() == null || c.getPlaybackState().getCustomActions() == null) return Collections.emptyList();
+        PlaybackState ps = c != null ? c.getPlaybackState() : null;
+        List<PlaybackState.CustomAction> acts = ps != null ? ps.getCustomActions() : null;
+        if (acts == null) return Collections.emptyList();
         List<CustomAct> out = new ArrayList<>();
-        for (PlaybackState.CustomAction a : c.getPlaybackState().getCustomActions()) {
+        for (PlaybackState.CustomAction a : acts) {
             String act = a.getAction() != null ? a.getAction().trim() : "";
             String name = a.getName() != null ? a.getName().toString().trim() : "";
             if (name.isEmpty() && !act.isEmpty()) { int d = act.lastIndexOf('.'); name = (d >= 0 ? act.substring(d + 1) : act).replace('_', ' '); }

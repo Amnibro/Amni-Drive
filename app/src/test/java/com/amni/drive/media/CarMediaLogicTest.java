@@ -285,4 +285,12 @@ public final class CarMediaLogicTest {
         assertSame(phone, CarApps.pickOwnerOffer(Collections.singletonList(phone), s -> true));
         assertNull(CarApps.pickOwnerOffer(Collections.singletonList(invalid), s -> true));
     }
+    @Test public void mediaSessionBinderCallsAreSnapshottedBeforeUse() throws Exception {
+        assertFalse(CarMediaControl.isPlaying(null));
+        for (String name : new String[] { "CarMediaControl.java", "MediaSessionBridge.java" }) {
+            String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("src/main/java/com/amni/drive/media", name)), java.nio.charset.StandardCharsets.UTF_8);
+            assertFalse(name + " must snapshot getPlaybackState() before dereferencing", src.contains("getPlaybackState()."));
+            assertFalse(name + " must snapshot getMetadata() before dereferencing", src.contains("getMetadata()."));
+        }
+    }
 }
