@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
 import android.media.AudioManager;
 import android.media.MediaDescription;
 import android.media.browse.MediaBrowser;
@@ -163,16 +164,28 @@ public final class MediaBrowserHub {
                     b.subscribe(root, new MediaBrowser.SubscriptionCallback() {
                         @Override public void onChildrenLoaded(String parentId, List<MediaBrowser.MediaItem> children) {
                             try { b.unsubscribe(parentId); } catch (Throwable ignored) {}
-                            MediaBrowser.MediaItem picked = null;
-                            if (children != null) {
-                                for (MediaBrowser.MediaItem it : children) if (it.isPlayable() && it.getDescription().getTitle() != null && !it.getDescription().getTitle().toString().trim().isEmpty()) { picked = it; break; }
-                                if (picked == null) for (MediaBrowser.MediaItem it : children) if (it.getDescription().getTitle() != null && !it.getDescription().getTitle().toString().trim().isEmpty()) { picked = it; break; }
-                            }
-                            if (picked != null) {
-                                MediaDescription d = picked.getDescription();
-                                MediaSessionBridge.ingestRecent(app, new NowPlaying(pkg, label, d.getTitle().toString(), d.getSubtitle() != null ? d.getSubtitle().toString() : "", d.getIconBitmap(), false, d.getDescription() != null ? d.getDescription().toString() : ""), true);
-                                finish[1].run();
-                            } else finish[0].run();
+                            try {
+                                MediaBrowser.MediaItem picked = null;
+                                if (children != null) {
+                                    MediaBrowser.MediaItem titled = null;
+                                    for (MediaBrowser.MediaItem it : children) {
+                                        MediaDescription d = descriptionOf(it);
+                                        if (d == null || textOf(d.getTitle()).isEmpty()) continue;
+                                        boolean playable = false;
+                                        try { playable = it.isPlayable(); } catch (Throwable ignored) {}
+                                        if (playable) { picked = it; break; }
+                                        if (titled == null) titled = it;
+                                    }
+                                    if (picked == null) picked = titled;
+                                }
+                                MediaDescription d = descriptionOf(picked);
+                                if (d != null && !textOf(d.getTitle()).isEmpty()) {
+                                    CharSequence sub = d.getSubtitle();
+                                    CharSequence extra = d.getDescription();
+                                    MediaSessionBridge.ingestRecent(app, new NowPlaying(pkg, label, d.getTitle().toString(), sub != null ? sub.toString() : "", d.getIconBitmap(), false, extra != null ? extra.toString() : ""), true);
+                                    finish[1].run();
+                                } else finish[0].run();
+                            } catch (Throwable ignored) { finish[0].run(); }
                         }
                         @Override public void onError(String parentId) { finish[0].run(); }
                     });
@@ -291,21 +304,32 @@ public final class MediaBrowserHub {
             b.unsubscribe(parentId);
             b.subscribe(parentId, new MediaBrowser.SubscriptionCallback() {
                 @Override public void onChildrenLoaded(String pId, List<MediaBrowser.MediaItem> children) {
-                    if (browseSlots.get(slot) != st) return;
-                    st.loading = false;
-                    List<BrowseNode> nodes = new ArrayList<>();
-                    if (children != null) {
-                        for (MediaBrowser.MediaItem item : children) {
-                            if (nodes.size() >= 45 || item.getMediaId() == null) continue;
-                            CharSequence tcs = item.getDescription().getTitle();
-                            String title = tcs != null ? tcs.toString().trim() : "";
-                            if (title.isEmpty()) continue;
-                            CharSequence scs = item.getDescription().getSubtitle();
-                            nodes.add(new BrowseNode(item.getMediaId(), title, scs != null ? scs.toString().trim() : "", item.isBrowsable(), item.isPlayable(), item.getDescription().getIconBitmap()));
+                    try {
+                        if (browseSlots.get(slot) != st) return;
+                        st.loading = false;
+                        List<BrowseNode> nodes = new ArrayList<>();
+                        if (children != null) {
+                            for (MediaBrowser.MediaItem item : children) {
+                                if (nodes.size() >= 45 || item == null) continue;
+                                String id = null;
+                                try { id = item.getMediaId(); } catch (Throwable ignored) {}
+                                if (id == null) continue;
+                                MediaDescription d = descriptionOf(item);
+                                if (d == null) continue;
+                                String title = textOf(d.getTitle());
+                                if (title.isEmpty()) continue;
+                                boolean browsable = false, playable = false;
+                                try { browsable = item.isBrowsable(); playable = item.isPlayable(); } catch (Throwable ignored) {}
+                                Bitmap icon = null;
+                                try { icon = d.getIconBitmap(); } catch (Throwable ignored) {}
+                                nodes.add(new BrowseNode(id, title, textOf(d.getSubtitle()), browsable, playable, icon));
+                            }
                         }
+                        st.items = nodes;
+                        emitBrowseRows(app, slot, st);
+                    } catch (Throwable ignored) {
+                        if (browseSlots.get(slot) == st) { st.loading = false; emitBrowseRows(app, slot, st); }
                     }
-                    st.items = nodes;
-                    emitBrowseRows(app, slot, st);
                 }
                 @Override public void onError(String pId) {
                     if (browseSlots.get(slot) != st) return;
@@ -320,6 +344,11 @@ public final class MediaBrowserHub {
         if (st != null) emitBrowseRows(ctx.getApplicationContext(), slot, st);
     }
     private static String trunc(String s, int max) { return s.length() > max ? s.substring(0, max) : s; }
+    private static String textOf(CharSequence cs) { return cs != null ? cs.toString().trim() : ""; }
+    private static MediaDescription descriptionOf(MediaBrowser.MediaItem item) {
+        if (item == null) return null;
+        try { return item.getDescription(); } catch (Throwable ignored) { return null; }
+    }
     private static void emitBrowseRows(Context app, int slot, BrowseSlotState st) {
         String label = HeliumSettings.clean(appLabelFor(app, st.pkg));
         boolean isDrmStream = Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(st.pkg));
@@ -441,7 +470,12 @@ public final class MediaBrowserHub {
     private static void playMediaNode(Context app, BrowseSlotState st, BrowseNode node) {
         DashChoices.setMediaPkg(app, st.pkg);
         if (MediaSessionBridge.playMediaId(st.pkg, node.id)) return;
-        if (st.controller != null) { try { st.controller.getTransportControls().playFromMediaId(node.id, new Bundle()); return; } catch (Throwable ignored) {} }
+        if (st.controller != null) {
+            try {
+                MediaController.TransportControls t = st.controller.getTransportControls();
+                if (t != null) { t.playFromMediaId(node.id, new Bundle()); return; }
+            } catch (Throwable ignored) {}
+        }
         wakeAndPlay(app, st.pkg, null);
     }
     public static void wakeAndPlay(Context ctx, String pkg) { wakeAndPlay(ctx, pkg, null); }
@@ -461,12 +495,18 @@ public final class MediaBrowserHub {
                 @Override public void onConnected() {
                     MediaBrowser b = bRef[0];
                     if (b == null) return;
+                    boolean played = false;
                     try {
                         MediaController mc = new MediaController(app, b.getSessionToken());
                         MediaSessionBridge.bindBrowserController(app, pkg, appLabelFor(app, pkg), mc);
-                        if (hasQ) mc.getTransportControls().playFromSearch(searchQuery, new Bundle());
-                        else mc.getTransportControls().play();
-                    } catch (Throwable ignored) {
+                        MediaController.TransportControls t = mc.getTransportControls();
+                        if (t != null) {
+                            if (hasQ) t.playFromSearch(searchQuery, new Bundle());
+                            else t.play();
+                            played = true;
+                        }
+                    } catch (Throwable ignored) {}
+                    if (!played) {
                         if (hasQ) launchNativeSearchIntent(ctx, pkg, searchQuery);
                         else dispatchGlobalPlay(app);
                     }

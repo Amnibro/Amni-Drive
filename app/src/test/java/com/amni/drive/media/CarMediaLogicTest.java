@@ -1,4 +1,7 @@
 package com.amni.drive.media;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.PlaybackState;
 import com.amni.drive.helium.HeliumCore;
 import com.amni.drive.launcher.CarApps;
 import com.amni.drive.shell.ShellAngel;
@@ -286,11 +289,35 @@ public final class CarMediaLogicTest {
         assertNull(CarApps.pickOwnerOffer(Collections.singletonList(invalid), s -> true));
     }
     @Test public void mediaSessionBinderCallsAreSnapshottedBeforeUse() throws Exception {
-        assertFalse(CarMediaControl.isPlaying(null));
-        for (String name : new String[] { "CarMediaControl.java", "MediaSessionBridge.java" }) {
+        assertFalse(CarMediaControl.isPlaying((MediaController) null));
+        for (String name : new String[] { "CarMediaControl.java", "MediaSessionBridge.java", "MediaBrowserHub.java" }) {
             String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("src/main/java/com/amni/drive/media", name)), java.nio.charset.StandardCharsets.UTF_8);
             assertFalse(name + " must snapshot getPlaybackState() before dereferencing", src.contains("getPlaybackState()."));
             assertFalse(name + " must snapshot getMetadata() before dereferencing", src.contains("getMetadata()."));
+            assertFalse(name + " must snapshot getDescription() before dereferencing", src.contains("getDescription()."));
+            assertFalse(name + " must snapshot getTransportControls() before dereferencing", src.contains("getTransportControls()."));
         }
+    }
+    @Test public void nullPlaybackStateIsNotPlayingAndADeadSessionDoesNotEscape() {
+        assertFalse(CarMediaControl.isPlayingState(null));
+        assertEquals(PlaybackState.STATE_NONE, CarMediaControl.stateOf(null));
+        assertNull(CarMediaControl.playbackState(null));
+        assertFalse(CarMediaControl.isActiveState(PlaybackState.STATE_NONE));
+        assertFalse(CarMediaControl.isActiveState(PlaybackState.STATE_STOPPED));
+        assertFalse(CarMediaControl.isActiveState(PlaybackState.STATE_PAUSED));
+        assertFalse(CarMediaControl.isActiveState(PlaybackState.STATE_ERROR));
+        assertTrue(CarMediaControl.isActiveState(PlaybackState.STATE_PLAYING));
+        assertTrue(CarMediaControl.isActiveState(PlaybackState.STATE_BUFFERING));
+        assertTrue(CarMediaControl.isActiveState(PlaybackState.STATE_CONNECTING));
+        assertFalse(CarMediaControl.isPlaying(new CarMediaControl.PlaybackProbe(() -> null)));
+        assertFalse(CarMediaControl.isPlaying(new CarMediaControl.PlaybackProbe(() -> { throw new IllegalStateException("session gone"); })));
+        assertFalse(CarMediaControl.isPlaying((MediaController) null));
+        assertNull(MediaSessionBridge.metadata(null));
+        assertNull(MediaSessionBridge.metaString(null, MediaMetadata.METADATA_KEY_TITLE));
+        MediaSessionBridge.runSessionCallback(() -> { throw new NullPointerException("PlaybackState.getState()"); });
+        assertTrue(MediaSessionBridge.queueItems("com.spotify.music").isEmpty());
+        assertFalse(MediaSessionBridge.canSeek("com.spotify.music"));
+        assertTrue(MediaSessionBridge.customActions("com.spotify.music").isEmpty());
+        assertEquals(-1, MediaSessionBridge.progressPermille());
     }
 }
