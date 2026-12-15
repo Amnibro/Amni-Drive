@@ -594,7 +594,7 @@ public final class HeliumCore {
     }
     public static int virtualDisplayFlagTier(int sdk, int tier) {
         if (!available) {
-            if (tier == 0) return sdk >= 37 ? 32195 : sdk >= 34 ? 64971 : sdk >= 33 ? 15819 : 459;
+            if (tier == 0) return sdk >= 37 ? 196035 : sdk >= 34 ? 64971 : sdk >= 33 ? 15819 : 459;
             if (tier == 1) return sdk >= 34 ? 64971 : sdk >= 33 ? 11723 : 459;
             if (tier == 2) return sdk >= 33 ? 11723 : 8651;
             return tier == 3 ? 8651 : tier == 4 ? 331 : tier == 5 ? 11 : -1;

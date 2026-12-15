@@ -634,7 +634,7 @@ fn draw_top_nav_ex(c Canvas&, pal Palette, title const byte[:], show_back bool, 
 	draw_icon_pill(c, right, by, 44.0 * s, 38.0 * s, 11, "", UI.bt_on != 0, pal, 20, 0);
 	if sw >= 420.0 * s {
 		right -= 7.0 * s + 44.0 * s;
-		draw_icon_pill(c, right, by, 44.0 * s, 38.0 * s, 12, "", false, pal, 59, 1);
+		draw_icon_pill(c, right, by, 44.0 * s, 38.0 * s, 12, "", UI.quick_theme_open != 0, pal, 57, 0);
 	}
 	if show_back {
 		right -= 7.0 * s + 94.0 * s;
@@ -731,14 +731,13 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 			6 => 31,
 			7 => 35,
 			8 => 36,
-			12 => 59,
+			12 => 57,
 			13 => 70,
 			14 => 80,
 			_ => 0,
 		};
 		let ha i32 = match b.id {
 			3 => 1,
-			12 => 1,
 			14 => 1,
 			_ => 0,
 		};
@@ -1019,7 +1018,7 @@ fn draw_tile_screen(c Canvas&, pal Palette) {
 		right -= 44.0 * s;
 		draw_icon_pill(c, right, by, 44.0 * s, 38.0 * s, 11, "", UI.bt_on != 0, pal, 20, 0);
 		right -= 7.0 * s + 44.0 * s;
-		draw_icon_pill(c, right, by, 44.0 * s, 38.0 * s, 12, "", false, pal, 59, 1);
+		draw_icon_pill(c, right, by, 44.0 * s, 38.0 * s, 12, "", UI.quick_theme_open != 0, pal, 57, 0);
 		right -= 7.0 * s + 94.0 * s;
 		draw_icon_pill(c, right, by, 94.0 * s, 38.0 * s, 9, "HOME", false, pal, 10, 0);
 		let apps_w f32 = clamp(measure_ttf("APPS", 13.5 * s * UI.font_scale) + 40.0 * s, 84.0 * s, 118.0 * s);
@@ -2499,12 +2498,10 @@ fn main() {
 	var ok = true;
 	let home1 = ui_render_rgba(1280, 720);
 	if ui_get_pref(12) >= ui_get_pref(16) || ui_get_pref(14) <= 0 || ui_get_pref(18) <= 0 { ok = false; }
-	if !has_hit(59) || !has_hit(80) || !has_hit(70) { ok = false; }
-	if !tap_kind(59, 1280.0, 720.0) || ui_get_pref(0) != 1 { ok = false; }
+	if !has_hit(57) || !has_hit(80) || !has_hit(70) { ok = false; }
 	if !tap_kind(80, 1280.0, 720.0) || ui_get_pref(1) != 8 { ok = false; }
 	ui_set_prefs(0, 11, 1);
-	dispatch_hit(57, 1);
-	if ui_get_pref(28) != 1 { ok = false; }
+	if !tap_kind(57, 1280.0, 720.0) || ui_get_pref(28) != 1 { ok = false; }
 	let qt1 = ui_render_rgba(1280, 720);
 	if !has_hit(58) || !has_hit(59) || !has_hit(12) { ok = false; }
 	dispatch_hit(57, -1);

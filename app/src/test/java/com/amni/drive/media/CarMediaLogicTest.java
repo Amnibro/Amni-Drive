@@ -205,7 +205,7 @@ public final class CarMediaLogicTest {
         assertTrue(HeliumCore.disconnectPauseBt(CarDisconnectPause.NOISY, -1, true, false));
     }
     @Test public void nativeAppWindowFlagCascadeAuthEmbedMaskTouchClampAndTileTopControlsWork() {
-        assertEquals(1 | 2 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384, HeliumCore.virtualDisplayFlagTier(37, 0));
+        assertEquals(1 | 2 | 64 | 128 | 256 | 131072 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768, HeliumCore.virtualDisplayFlagTier(37, 0));
         assertEquals(1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768, HeliumCore.virtualDisplayFlagTier(36, 0));
         assertEquals(1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768, HeliumCore.virtualDisplayFlagTier(37, 1));
         assertEquals(1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 8192, HeliumCore.virtualDisplayFlagTier(37, 2));
@@ -268,8 +268,9 @@ public final class CarMediaLogicTest {
             assertEquals(-1, ShellAngel.flagTierForSdk(sdk, 7));
         }
         int api37Tier0 = ShellAngel.flagTierForSdk(37, 0);
-        assertEquals(32195, api37Tier0);
-        assertEquals(0, api37Tier0 & 131072);
+        assertEquals(196035, api37Tier0);
+        assertEquals(131072, api37Tier0 & 131072);
+        assertEquals(32768, api37Tier0 & 32768);
         assertEquals(0, api37Tier0 & 8);
         assertTrue((api37Tier0 & 16384) != 0);
         assertTrue(ShellAngel.VERSION >= 13);
@@ -317,6 +318,15 @@ public final class CarMediaLogicTest {
         MediaSessionBridge.runSessionCallback(() -> { throw new NullPointerException("PlaybackState.getState()"); });
         assertTrue(MediaSessionBridge.queueItems("com.spotify.music").isEmpty());
         assertFalse(MediaSessionBridge.canSeek("com.spotify.music"));
+        assertTrue(com.amni.drive.launcher.CarApps.launchAccepted("OK Starting: Intent { cmp=com.spotify.music/.MainActivity }"));
+        assertTrue(com.amni.drive.launcher.CarApps.launchAccepted("NO_TASK Starting: Intent { cmp=com.spotify.music/.MainActivity }"));
+        assertTrue(com.amni.drive.launcher.CarApps.launchAccepted("Starting: Intent { cmp=com.google.android.youtube/.app.honeycomb.Shell }"));
+        assertFalse(com.amni.drive.launcher.CarApps.launchAccepted("NO_TASK Error: Activity not started"));
+        assertFalse(com.amni.drive.launcher.CarApps.launchAccepted(null));
+        assertEquals("night_preset", com.amni.drive.ui.ThemeStore.explicitPresetKey(1, true));
+        assertEquals("day_preset", com.amni.drive.ui.ThemeStore.explicitPresetKey(0, false));
+        assertEquals("day_preset", com.amni.drive.ui.ThemeStore.explicitPresetKey(-1, true));
+        assertEquals("night_preset", com.amni.drive.ui.ThemeStore.explicitPresetKey(-1, false));
         assertTrue(MediaSessionBridge.customActions("com.spotify.music").isEmpty());
         assertEquals(-1, MediaSessionBridge.progressPermille());
     }

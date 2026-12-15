@@ -199,10 +199,16 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
     private static TileLayout idToLayout(int id) {
         return id == 0 ? TileLayout.TWIN_CHRONO : (id == 1 || id == 2) ? TileLayout.SOLAR_ORBIT : id == 3 ? TileLayout.HORIZON_DIALS : id == 7 ? TileLayout.STACKED : (id == 4 || id == 5 || id == 8) ? TileLayout.SPLIT_50 : id == 9 ? TileLayout.MAP_ONLY : id == 10 ? TileLayout.DRUM_3D : id == 12 ? TileLayout.MEDIA_FOCUS : TileLayout.MAP_FOCUS;
     }
-    private AmniPreset resolveActivePreset(UiTheme th) {
+    private int nightDecisionOf(UiTheme th) {
         boolean curDark = !activePreset.light;
         Integer d = HeliumCore.autoNightMode(th.nightModeSource, lastCarNight, lastLux, curDark);
-        int dec = d != null ? d : (th.nightModeSource == NightModeSource.CAR && lastCarNight != null ? (lastCarNight ? 1 : 0) : th.nightModeSource == NightModeSource.PHONE_SENSOR && lastLux != null ? (curDark ? (lastLux >= 80f ? 0 : 1) : (lastLux <= 25f ? 1 : 0)) : -1);
+        if (d != null) return d;
+        if (th.nightModeSource == NightModeSource.CAR && lastCarNight != null) return lastCarNight ? 1 : 0;
+        if (th.nightModeSource == NightModeSource.PHONE_SENSOR && lastLux != null) return curDark ? (lastLux >= 80f ? 0 : 1) : (lastLux <= 25f ? 1 : 0);
+        return -1;
+    }
+    private AmniPreset resolveActivePreset(UiTheme th) {
+        int dec = nightDecisionOf(th);
         return dec == 0 ? th.dayPreset : dec == 1 ? th.nightPreset : th.preset;
     }
     private void syncLightSensor(boolean want) {
@@ -769,7 +775,8 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             int pIdx = HeliumCore.uiGetPref(0, uiSlot), lId = HeliumCore.uiGetPref(1, uiSlot), dMode = Math.max(0, Math.min(2, HeliumCore.uiGetPref(2, uiSlot)));
             boolean onb = HeliumCore.uiGetPref(3, uiSlot) != 0;
             AmniPreset[] ps = AmniPreset.values();
-            app.themeStore.setPreset(pIdx >= 0 && pIdx < ps.length ? ps[pIdx] : AmniPreset.AMNI_DARK);
+            AmniPreset picked = pIdx >= 0 && pIdx < ps.length ? ps[pIdx] : AmniPreset.AMNI_DARK;
+            app.themeStore.setPreset(picked, nightDecisionOf(app.themeStore.current()));
             app.themeStore.setTileLayout(idToLayout(lId));
             if (dMode != dockSeed) app.themeStore.setDockPosition(dMode);
             if (onb) app.configStore.setOnboardingCompleted(true);

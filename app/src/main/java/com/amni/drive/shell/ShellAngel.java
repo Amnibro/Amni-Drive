@@ -59,7 +59,7 @@ public final class ShellAngel {
     public static final String[] LOOPBACKS = { "127.0.0.1", "::1" };
     public static final String PKG = "com.amni.drive";
     public static final String DRM_PKG = "com.amni.drive.drm";
-    public static final int VERSION = 13;
+    public static final int VERSION = 14;
     public static final int MIN_COMPAT = 7;
     public static final int START = 1, TOUCH = 2, KEY = 3, STOP = 4, KEEP = 5, HELLO = 6, TASKS = 7, DISPLAY = 8, RELINK = 9, INTENT = 10, DIAG = 11, AUTH = 12, TEXT = 13, KEY_META = 14;
     public static final String SH = launchSh(PKG);
@@ -246,8 +246,8 @@ public final class ShellAngel {
         int pubBase = FLAG_PUBLIC | FLAG_PRESENTATION | FLAG_OWN_CONTENT_ONLY | FLAG_SUPPORTS_TOUCH | FLAG_ROTATES_WITH_CONTENT | FLAG_DESTROY_CONTENT_ON_REMOVAL;
         int api33Ext = FLAG_TRUSTED | FLAG_OWN_DISPLAY_GROUP | FLAG_ALWAYS_UNLOCKED | FLAG_TOUCH_FEEDBACK_DISABLED;
         int api34Ext = FLAG_OWN_FOCUS | FLAG_DEVICE_DISPLAY_GROUP;
-        int api37Base = FLAG_PUBLIC | FLAG_PRESENTATION | FLAG_SUPPORTS_TOUCH | FLAG_ROTATES_WITH_CONTENT | FLAG_DESTROY_CONTENT_ON_REMOVAL;
-        return tier == 0 ? (sdk >= 37 ? (api37Base | api33Ext | FLAG_OWN_FOCUS) : sdk >= 34 ? (pubBase | api33Ext | api34Ext) : sdk >= 33 ? (pubBase | api33Ext) : pubBase)
+        int api37Base = FLAG_PUBLIC | FLAG_PRESENTATION | FLAG_SUPPORTS_TOUCH | FLAG_ROTATES_WITH_CONTENT | FLAG_DESTROY_CONTENT_ON_REMOVAL | FLAG_ALLOWS_CONTENT_MODE_SWITCH;
+        return tier == 0 ? (sdk >= 37 ? (api37Base | api33Ext | api34Ext) : sdk >= 34 ? (pubBase | api33Ext | api34Ext) : sdk >= 33 ? (pubBase | api33Ext) : pubBase)
             : tier == 1 ? (sdk >= 34 ? (pubBase | api33Ext | api34Ext) : sdk >= 33 ? (pubBase | FLAG_TRUSTED | FLAG_OWN_DISPLAY_GROUP | FLAG_TOUCH_FEEDBACK_DISABLED) : pubBase)
             : tier == 2 ? (sdk >= 33 ? (pubBase | FLAG_TRUSTED | FLAG_OWN_DISPLAY_GROUP | FLAG_TOUCH_FEEDBACK_DISABLED) : (pubBase | FLAG_TOUCH_FEEDBACK_DISABLED))
             : tier == 3 ? (pubBase | FLAG_TOUCH_FEEDBACK_DISABLED)
