@@ -5,6 +5,7 @@ import com.amni.drive.auto.CarConnectionService;
 import com.amni.drive.config.ConfigStore;
 import com.amni.drive.diag.CrashReporter;
 import com.amni.drive.diag.PerfCounters;
+import com.amni.drive.diag.ProbeLog;
 import com.amni.drive.launcher.CarApps;
 import com.amni.drive.launcher.CarEngine;
 import com.amni.drive.launcher.CarMirror;
@@ -38,6 +39,7 @@ public final class AmniDriveApp extends Application {
         PerfCounters.init(this);
         CrashReporter.install(this);
         CrashReporter.breadcrumb("App", "onCreate v" + BuildConfig.VERSION_NAME);
+        Bg.io(() -> { String why = ProbeLog.processStart(this); if (why != null) CrashReporter.restartNotice(this, why); });
         configStore = new ConfigStore(this);
         themeStore = new ThemeStore(this);
         tileStore = new TileStore(this);

@@ -18,13 +18,8 @@ import com.amni.drive.AmniDriveApp;
 import com.amni.drive.Bg;
 import com.amni.drive.config.ConfigStore;
 import com.amni.drive.config.DriveConfig;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.nio.charset.StandardCharsets;
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import com.amni.drive.diag.ProbeLog;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 public final class AaSessionWatchService extends Service {
@@ -103,21 +98,7 @@ public final class AaSessionWatchService extends Service {
     }
     private void log(String msg) {
         Log.i(TAG, msg);
-        String day = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
-        byte[] bytes = (new SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new Date()) + " " + msg + "\n").getBytes(StandardCharsets.UTF_8);
-        try {
-            File dir = new File(getFilesDir(), "aoa_probe");
-            if (!dir.exists()) dir.mkdirs();
-            try (FileOutputStream os = new FileOutputStream(new File(dir, "watch-" + day + ".log"), true)) { os.write(bytes); }
-        } catch (Throwable ignored) {}
-        try {
-            File ext = getExternalFilesDir(null);
-            if (ext != null) {
-                File dir = new File(ext, "aoa_probe");
-                if (!dir.exists()) dir.mkdirs();
-                try (FileOutputStream os = new FileOutputStream(new File(dir, "watch-" + day + ".log"), true)) { os.write(bytes); }
-            }
-        } catch (Throwable ignored) {}
+        ProbeLog.write(this, "watch", System.currentTimeMillis(), msg);
     }
     private void ensureChannel() {
         if (Build.VERSION.SDK_INT < 26) return;

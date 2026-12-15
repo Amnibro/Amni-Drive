@@ -133,7 +133,7 @@ public final class CrashReportActivity extends Activity {
             String txt = raw.length() > 700 ? raw.substring(0, 700) : raw;
             Bg.io(() -> {
                 File f = (!isCrash && !txt.trim().isEmpty()) ? CrashReporter.captureReport(getApplicationContext(), "BUG_REPORT", txt, null, null) : (reportFile != null ? reportFile : CrashReporter.captureReport(getApplicationContext(), "BUG_REPORT", txt, null, null));
-                CrashReporter.uploadGatewaySummary(CrashReporter.buildGatewaySummary(isCrash ? "CRASH" : "BUG", null, f, txt));
+                CrashReporter.uploadGatewayParts(CrashReporter.buildGatewayParts(isCrash ? "CRASH" : "BUG", null, f, txt, 3));
                 Bg.ui(() -> { CrashReporter.emailReport(this, f, isCrash, txt); finish(); });
             });
         });

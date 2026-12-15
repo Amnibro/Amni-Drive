@@ -20,17 +20,14 @@ import android.util.Log;
 import com.amni.drive.AmniDriveApp;
 import com.amni.drive.config.ConfigStore;
 import com.amni.drive.config.DriveConfig;
+import com.amni.drive.diag.ProbeLog;
 import com.amni.drive.map.LocationTracker;
 import com.amni.drive.voice.VoiceSearch;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
-import java.nio.charset.StandardCharsets;
-import java.text.SimpleDateFormat;
 import java.util.Collections;
-import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -51,7 +48,6 @@ public final class AoaProbeService extends Service {
     private final AtomicBoolean permPromptedForAttach = new AtomicBoolean(false);
     private final AtomicInteger noAccessoryLogCount = new AtomicInteger(0);
     private final Object openLock = new Object();
-    private final SimpleDateFormat dayFmt = new SimpleDateFormat("yyyyMMdd", Locale.US), timeFmt = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
     public static void start(Context ctx) {
         Intent i = new Intent(ctx, AoaProbeService.class);
         if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
@@ -367,22 +363,7 @@ public final class AoaProbeService extends Service {
     private void log(String msg) {
         Log.i(TAG, msg);
         long now = System.currentTimeMillis();
-        logIo.execute(() -> {
-            try {
-                Date d = new Date(now);
-                String day = dayFmt.format(d);
-                byte[] bytes = (timeFmt.format(d) + " " + msg + "\n").getBytes(StandardCharsets.UTF_8);
-                File dir = new File(getFilesDir(), "aoa_probe");
-                if (!dir.exists()) dir.mkdirs();
-                try (FileOutputStream os = new FileOutputStream(new File(dir, "probe-" + day + ".log"), true)) { os.write(bytes); }
-                File ext = getExternalFilesDir(null);
-                if (ext != null) {
-                    File edir = new File(ext, "aoa_probe");
-                    if (!edir.exists()) edir.mkdirs();
-                    try (FileOutputStream os = new FileOutputStream(new File(edir, "probe-" + day + ".log"), true)) { os.write(bytes); }
-                }
-            } catch (Throwable ignored) {}
-        });
+        logIo.execute(() -> ProbeLog.write(this, "probe", now, msg));
     }
     private void ensureChannel() {
         if (Build.VERSION.SDK_INT < 26) return;

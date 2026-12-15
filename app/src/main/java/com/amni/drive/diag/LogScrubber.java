@@ -15,6 +15,7 @@ public final class LogScrubber {
     private static final Pattern IPV4_RE = Pattern.compile("\\b(?!127\\.0\\.0\\.1\\b|0\\.0\\.0\\.0\\b)(?:\\d{1,3}\\.){3}\\d{1,3}\\b");
     private static final Pattern PHONE_RE = Pattern.compile("(?<!\\d)(?:\\+?1[-.\\s]?)?\\(?\\d{3}\\)?[-.\\s]\\d{3}[-.\\s]\\d{4}(?!\\d)");
     private static final Pattern USER_PATH_RE = Pattern.compile("(?:/storage/emulated/\\d+|/sdcard)/[^\\s\"')]+");
+    private static final Pattern ACC_ID_RE = Pattern.compile("(?i)\\b(sn|serial|uri)=\\S+");
     public static String scrub(String raw) {
         PerfCounters.scrub.incrementAndGet();
         PerfCounters.maybeFlush();
@@ -31,6 +32,7 @@ public final class LogScrubber {
         s = IPV4_RE.matcher(s).replaceAll("<IP>");
         s = PHONE_RE.matcher(s).replaceAll("<PHONE>");
         s = USER_PATH_RE.matcher(s).replaceAll("<STORAGE_PATH>");
+        s = ACC_ID_RE.matcher(s).replaceAll("$1=<ID>");
         return s;
     }
     private static String replaceEmail(String in) {
