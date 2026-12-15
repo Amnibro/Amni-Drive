@@ -118,14 +118,14 @@ public final class CarAppsOpenBeforeDisplayTest {
     }
     @Test public void openBeforeDisplayExistsDoesNotCrashAndLaunchesWhenReady() throws Exception {
         String[][] apps = { { CarApps.MEDIA, "pkg.media" }, { CarApps.NAV, "pkg.nav" }, { CarApps.TILE, "pkg.phone" } };
-        for (String[] a : apps) CarApps.open(null, a[0], a[1], true);
+        for (String[] a : apps) CarApps.open(null, a[0], a[1]);
         for (String[] a : apps) {
             assertFalse(CarApps.attached(a[0]));
             assertNull(CarApps.displayOf(a[0]));
             assertEquals(a[1], CarApps.shown.get().get(a[0]));
         }
         assertTrue(angel.starts.isEmpty());
-        for (String[] a : apps) CarApps.surface(null, a[0], new FakeSurface(), 800, 600, 160, true);
+        for (String[] a : apps) CarApps.surface(null, a[0], new FakeSurface(), 800, 600, 160);
         for (String[] a : apps) {
             String hit = awaitStart(a[1] + "/.Main");
             assertNotNull("no launch for " + a[0], hit);
@@ -137,11 +137,11 @@ public final class CarAppsOpenBeforeDisplayTest {
         }
     }
     @Test public void openAfterDisplayExistsLaunchesOnce() throws Exception {
-        CarApps.surface(null, CarApps.MEDIA, new FakeSurface(), 800, 600, 160, true);
+        CarApps.surface(null, CarApps.MEDIA, new FakeSurface(), 800, 600, 160);
         long end = System.currentTimeMillis() + 5000;
         while (!CarApps.attached(CarApps.MEDIA) && System.currentTimeMillis() < end) Thread.sleep(20);
         assertTrue(CarApps.attached(CarApps.MEDIA));
-        CarApps.open(null, CarApps.MEDIA, "pkg.media", true);
+        CarApps.open(null, CarApps.MEDIA, "pkg.media");
         assertNotNull(awaitStart("pkg.media/.Main"));
     }
 }

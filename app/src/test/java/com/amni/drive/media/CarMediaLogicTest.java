@@ -205,9 +205,9 @@ public final class CarMediaLogicTest {
         assertTrue(HeliumCore.disconnectPauseBt(CarDisconnectPause.NOISY, -1, true, false));
     }
     @Test public void nativeAppWindowFlagCascadeAuthEmbedMaskTouchClampAndTileTopControlsWork() {
-        assertEquals(1 | 2 | 64 | 128 | 256 | 131072 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768, HeliumCore.virtualDisplayFlagTier(37, 0));
+        assertEquals(1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384, HeliumCore.virtualDisplayFlagTier(37, 0));
         assertEquals(1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768, HeliumCore.virtualDisplayFlagTier(36, 0));
-        assertEquals(1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768, HeliumCore.virtualDisplayFlagTier(37, 1));
+        assertEquals(1 | 2 | 64 | 128 | 256 | 131072 | 1024 | 2048 | 4096 | 8192 | 16384, HeliumCore.virtualDisplayFlagTier(37, 1));
         assertEquals(1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 8192, HeliumCore.virtualDisplayFlagTier(37, 2));
         assertEquals(1 | 2 | 8 | 64 | 128 | 256 | 8192, HeliumCore.virtualDisplayFlagTier(37, 3));
         assertEquals(1 | 2 | 8 | 64 | 256, HeliumCore.virtualDisplayFlagTier(37, 4));
@@ -259,7 +259,7 @@ public final class CarMediaLogicTest {
         assertEquals(24, HeliumCore.uiPollAction(slot) >>> 16);
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0);
     }
-    @Test public void shellAngelApi37FlagsFlavorLaunchAndCarSurfaceOwnershipWork() {
+    @Test public void shellAngelFlagTiersAndFlavorLaunchWork() {
         int[] sdks = { 31, 33, 34, 36, 37 };
         for (int sdk : sdks) {
             for (int tier = 0; tier <= 5; tier++) {
@@ -268,10 +268,11 @@ public final class CarMediaLogicTest {
             assertEquals(-1, ShellAngel.flagTierForSdk(sdk, 7));
         }
         int api37Tier0 = ShellAngel.flagTierForSdk(37, 0);
-        assertEquals(196035, api37Tier0);
-        assertEquals(131072, api37Tier0 & 131072);
-        assertEquals(32768, api37Tier0 & 32768);
-        assertEquals(0, api37Tier0 & 8);
+        assertEquals(32203, api37Tier0);
+        assertEquals(0, api37Tier0 & 131072);
+        assertEquals(0, api37Tier0 & 32768);
+        assertEquals(8, api37Tier0 & 8);
+        assertEquals(163267, ShellAngel.flagTierForSdk(37, 1));
         assertTrue((api37Tier0 & 16384) != 0);
         assertTrue(ShellAngel.VERSION >= 13);
         assertTrue(HeliumCore.adbShouldUpgradeAngel(11, ShellAngel.VERSION, ShellAngel.MIN_COMPAT, true, false, false));
@@ -280,14 +281,6 @@ public final class CarMediaLogicTest {
         String drmSh = ShellAngel.launchSh(ShellAngel.DRM_PKG);
         assertTrue(stdSh.indexOf("pm path com.amni.drive ") < stdSh.indexOf("pm path com.amni.drive.drm "));
         assertTrue(drmSh.indexOf("pm path com.amni.drive.drm ") < drmSh.indexOf("pm path com.amni.drive "));
-        CarApps.SurfaceOffer phone = new CarApps.SurfaceOffer(null, 500, 400, 200, false);
-        CarApps.SurfaceOffer car = new CarApps.SurfaceOffer(null, 720, 480, 240, true);
-        CarApps.SurfaceOffer invalid = new CarApps.SurfaceOffer(null, 0, 0, 200, true);
-        assertSame(car, CarApps.pickOwnerOffer(Arrays.asList(phone, car), s -> true));
-        assertSame(car, CarApps.pickOwnerOffer(Arrays.asList(car, phone), s -> true));
-        assertSame(phone, CarApps.pickOwnerOffer(Arrays.asList(phone, invalid), s -> true));
-        assertSame(phone, CarApps.pickOwnerOffer(Collections.singletonList(phone), s -> true));
-        assertNull(CarApps.pickOwnerOffer(Collections.singletonList(invalid), s -> true));
     }
     @Test public void mediaSessionBinderCallsAreSnapshottedBeforeUse() throws Exception {
         assertFalse(CarMediaControl.isPlaying((MediaController) null));

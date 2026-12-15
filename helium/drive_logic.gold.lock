@@ -648,8 +648,8 @@ fn virtual_display_flag_tier(sdk i32, tier i32) i32 {
 	let api34_ext i32 = 16384 | 32768;
 	let api37_base i32 = 1 | 2 | 64 | 128 | 256 | 131072;
 	match tier {
-		0 => if sdk >= 37 { api37_base | api33_ext | api34_ext } else if sdk >= 34 { pub_base | api33_ext | api34_ext } else if sdk >= 33 { pub_base | api33_ext } else { pub_base },
-		1 => if sdk >= 34 { pub_base | api33_ext | api34_ext } else if sdk >= 33 { pub_base | 1024 | 2048 | 8192 } else { pub_base },
+		0 => if sdk >= 37 { pub_base | api33_ext | 16384 } else if sdk >= 34 { pub_base | api33_ext | api34_ext } else if sdk >= 33 { pub_base | api33_ext } else { pub_base },
+		1 => if sdk >= 37 { api37_base | api33_ext | 16384 } else if sdk >= 34 { pub_base | api33_ext | 16384 } else if sdk >= 33 { pub_base | 1024 | 2048 | 8192 } else { pub_base },
 		2 => if sdk >= 33 { pub_base | 1024 | 2048 | 8192 } else { pub_base | 8192 },
 		3 => pub_base | 8192,
 		4 => 1 | 2 | 8 | 64 | 256,
