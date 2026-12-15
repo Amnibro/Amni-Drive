@@ -68,7 +68,7 @@ if [ "${UPLOAD:-0}" = "1" ]; then
   echo "=== Uploading to Amnibro/Amni-Scient site-downloads ==="
   "$GH" release upload site-downloads "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Scient --clobber
   echo "=== Publishing GitHub Release v${VER_NAME} on Amnibro/Amni-Drive ==="
-  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}) + Amni-Drive DRM Edition (com.amni.drive.drm) + Amni-Map v${MAP_VER_NAME} (build ${MAP_VER_CODE}). Pure Gold + Helium (libamni_drive_he.so, zero Kotlin, zero AndroidX). Fixes NullPointerException in CarMediaControl.isPlaying and eliminates MediaController Binder IPC TOCTOU races across CarMediaControl and MediaSessionBridge (plus snapshot-based TimSort in attach()). Includes ShellAngel v13 fullscreen edge-to-edge native Spotify/app windows on Android 17 / Samsung One UI, zero resize relaunch spam, W3C EME DRM Web Theater handoff, and Amni-Map v${MAP_VER_NAME}."
+  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}) + Amni-Drive DRM Edition (com.amni.drive.drm) + Amni-Map v${MAP_VER_NAME} (build ${MAP_VER_CODE}). Pure Gold + Helium (libamni_drive_he.so, zero Kotlin, zero AndroidX). Car windows for Spotify and other apps run the v3.1.0 hosting code again (ShellAngel v16, v3.1.0 Android 17 display flags, single launch). Adds edgeless panels, a call bar on its own row with a KEYPAD button, paced car video and no one-hour session limit. Includes Amni-Map v${MAP_VER_NAME}."
   if "$GH" release view "v${VER_NAME}" --repo Amnibro/Amni-Drive >/dev/null 2>&1; then
     "$GH" release upload "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --clobber
   else
