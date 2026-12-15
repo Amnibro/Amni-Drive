@@ -54,10 +54,18 @@ public final class ThemeStore {
     }
     private static synchronized void put(String k, String v) { HeliumCore.storeSet(SLOT, k, v, true); shared.set(readCurrent()); }
     public UiTheme current() { return shared.get(); }
-    public synchronized void setPreset(AmniPreset p) {
+    /** 0 writes the day slot, 1 the night slot that is on screen, anything else follows the preset's own light flag. */
+    public static String explicitPresetKey(int nightDecision, boolean light) {
+        if (nightDecision == 1) return "night_preset";
+        if (nightDecision == 0) return "day_preset";
+        return light ? "day_preset" : "night_preset";
+    }
+    public synchronized void setPreset(AmniPreset p) { setPreset(p, -1); }
+    public synchronized void setPreset(AmniPreset p, int nightDecision) {
+        if (p == null) return;
         HeliumCore.storeSet(SLOT, "preset", p.name(), false);
         HeliumCore.storeRemove(SLOT, "accent", false);
-        HeliumCore.storeSet(SLOT, p.light ? "day_preset" : "night_preset", p.name(), true);
+        HeliumCore.storeSet(SLOT, explicitPresetKey(nightDecision, p.light), p.name(), true);
         shared.set(readCurrent());
     }
     public synchronized void setAccent(Long a) {

@@ -320,6 +320,14 @@ public final class CarApps {
         next.put(name, pkg);
         shown.set(next);
     }
+    /** A successful am start counts even when the task has not yet been confirmed on the virtual display. */
+    public static boolean launchAccepted(String res) {
+        if (res == null || res.trim().isEmpty()) return false;
+        String low = res.toLowerCase(Locale.US);
+        if (low.contains("error:") || low.contains("exception")) return false;
+        if (res.startsWith("OK ") || low.contains("starting:")) return true;
+        return !res.startsWith("NO_TASK ");
+    }
     public static void open(Context ctx, String name, String pkg) { open(ctx, name, pkg, true); }
     public static void open(Context ctx, String name, String pkg, boolean carOwned) {
         if (!carOwned && isCarOwned(name)) return;
@@ -358,8 +366,7 @@ public final class CarApps {
                 if (!live(s) || liveId == null || liveId != id) return;
                 String res = rpc(7000, (o, i) -> { o.writeInt(ShellAngel.START); o.writeInt(id); o.writeUTF(comp); o.writeBoolean(fresh); o.flush(); return i.readUTF().trim(); });
                 Log.i(TAG, "start " + comp + " on " + s.name + "#" + id + ": " + (res.length() > 150 ? res.substring(res.length() - 150) : res));
-                String low = res.toLowerCase(Locale.US);
-                boolean ok = !res.startsWith("NO_TASK ") && !low.contains("error:") && !low.contains("exception");
+                boolean ok = launchAccepted(res);
                 if (ok) { s.started = pkg; s.startedDisplay = id; }
                 else {
                     s.started = null; s.startedDisplay = -1;

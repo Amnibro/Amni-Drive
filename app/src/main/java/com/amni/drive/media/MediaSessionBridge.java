@@ -162,7 +162,7 @@ public final class MediaSessionBridge {
             for (MediaController c : list) {
                 if (c == null) continue;
                 String pkg = CarMediaControl.pkgOf(c);
-                if (pkg.isEmpty() || self.equals(pkg) || MediaBrowserHub.isExcludedPkg(pkg)) continue;
+                if (self.equals(pkg) || (!pkg.isEmpty() && MediaBrowserHub.isExcludedPkg(pkg))) continue;
                 filtered.add(c);
             }
         }

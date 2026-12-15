@@ -64,15 +64,19 @@ public final class DriveV31UpgradesTest {
                 HeliumCore.uiSetFlags(false, false, DockButtons.DEFAULT_MASK, false, 0, 0, slot);
                 HeliumCore.uiSetFontScale(fs, slot);
                 assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
-                int[] themeBtn = findHit(slot, 59, 1);
+                int[] themeBtn = findHit(slot, 57, 0);
                 int[] layoutBtn = findHit(slot, 80, 1);
-                assertNotNull("THEME cycle button missing on " + w + "x" + h + " scale=" + fs, themeBtn);
+                assertNotNull("THEME drawer button missing on " + w + "x" + h + " scale=" + fs, themeBtn);
                 assertNotNull("LAYOUT cycle button missing on " + w + "x" + h + " scale=" + fs, layoutBtn);
                 assertTrue(themeBtn[0] >= 0 && themeBtn[1] >= 0 && themeBtn[0] + themeBtn[2] <= w && themeBtn[1] + themeBtn[3] <= h);
                 assertTrue(layoutBtn[0] >= 0 && layoutBtn[1] >= 0 && layoutBtn[0] + layoutBtn[2] <= w && layoutBtn[1] + layoutBtn[3] <= h);
                 tap(slot, themeBtn, w, h);
-                assertEquals(1, HeliumCore.uiGetPref(0, slot));
-                assertEquals(12, HeliumCore.uiPollAction(slot) >>> 16);
+                assertEquals(1, HeliumCore.uiGetPref(28, slot));
+                assertEquals(0, HeliumCore.uiPollAction(slot));
+                HeliumCore.uiInitHeadless(0, 11, 1, true, slot);
+                HeliumCore.uiSetFlags(false, false, DockButtons.DEFAULT_MASK, false, 0, 0, slot);
+                HeliumCore.uiSetFontScale(fs, slot);
+                assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
                 for (int wantLayout : expectedLayouts) {
                     assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
                     int[] lb = findHit(slot, 80, 1);
