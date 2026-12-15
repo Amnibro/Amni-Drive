@@ -59,7 +59,7 @@ public final class ShellAngel {
     public static final String[] LOOPBACKS = { "127.0.0.1", "::1" };
     public static final String PKG = "com.amni.drive";
     public static final String DRM_PKG = "com.amni.drive.drm";
-    public static final int VERSION = 14;
+    public static final int VERSION = 15;
     public static final int MIN_COMPAT = 7;
     public static final int START = 1, TOUCH = 2, KEY = 3, STOP = 4, KEEP = 5, HELLO = 6, TASKS = 7, DISPLAY = 8, RELINK = 9, INTENT = 10, DIAG = 11, AUTH = 12, TEXT = 13, KEY_META = 14;
     public static final String SH = launchSh(PKG);
@@ -83,7 +83,6 @@ public final class ShellAngel {
     private static volatile Method injectMethod;
     private static volatile Method setDisplayMethod;
     private static final HashMap<String, Integer> keep = new HashMap<>();
-    private static final HashMap<Integer, Long> lastUnDeskMs = new HashMap<>();
     private static volatile boolean keeperUp;
     private static final HashMap<String, String> cachedTokens = new HashMap<>();
     private static volatile Integer drmUid;
@@ -182,20 +181,13 @@ public final class ShellAngel {
     private static void sendInput(InputEvent ev, int display) {
         try { ensureInput(); setDisplayMethod.invoke(ev, display); injectMethod.invoke(injectTarget, ev, 0); } catch (Throwable t) { err("inject disp=" + display + ": " + rootCause(t)); }
     }
-    private static void configureDisplay(int id) {
+    private static void hideIme(int id) {
         try {
             IBinder b = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "window");
             Object wm = Class.forName("android.view.IWindowManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
-            try { wm.getClass().getMethod("setShouldShowSystemDecors", int.class, boolean.class).invoke(wm, id, false); } catch (Throwable ignored) {}
-            boolean fullSet = false;
-            try { wm.getClass().getMethod("setWindowingMode", int.class, int.class).invoke(wm, id, 1); fullSet = true; } catch (Throwable ignored) {}
-            if (!fullSet) sh("cmd", "window", "set-display-windowing-mode", "-d", String.valueOf(id), "1");
-            try { wm.getClass().getMethod("setDisplayImePolicy", int.class, int.class).invoke(wm, id, 2); } catch (Throwable ignored) {}
-            log("display " + id + " configured fullscreen+noDecors+noIme");
-        } catch (Throwable t) {
-            sh("cmd", "window", "set-display-windowing-mode", "-d", String.valueOf(id), "1");
-            log("display " + id + " cfg fallback: " + rootCause(t));
-        }
+            wm.getClass().getMethod("setDisplayImePolicy", int.class, int.class).invoke(wm, id, 2);
+            log("ime hidden on display " + id);
+        } catch (Throwable t) { log("ime policy " + id + ": " + rootCause(t)); }
     }
     private static Bundle callProviderAt(String auth, String method, String arg, String[] errOut) {
         try {
@@ -317,12 +309,17 @@ public final class ShellAngel {
                 int flags = flagTierForSdk(sdk, tier);
                 if (flags < 0) break;
                 VirtualDisplay vd = tryCreateDisplay(dm, name, w, h, dpi, surf, flags, tier, lastEx);
+                if (vd == null && tier == 0 && sdk >= 37) {
+                    int noDevGrp = flags & ~FLAG_DEVICE_DISPLAY_GROUP;
+                    vd = tryCreateDisplay(dm, name, w, h, dpi, surf, noDevGrp, tier, lastEx);
+                    if (vd != null) flags = noDevGrp;
+                }
                 if (vd != null) {
                     displays.put(name, vd);
                     lastTier = tier;
                     lastErr = "";
                     log("display " + vd.getDisplay().getDisplayId() + " for " + name + " " + w + "x" + h + "@" + dpi + " tier=" + tier + " flags=" + flags);
-                    configureDisplay(vd.getDisplay().getDisplayId());
+                    hideIme(vd.getDisplay().getDisplayId());
                     return vd.getDisplay().getDisplayId();
                 }
             }
@@ -443,47 +440,6 @@ public final class ShellAngel {
         } catch (Throwable ignored) {}
         return false;
     }
-    private static int taskWindowingMode(Object task) {
-        try {
-            Object cfg = task.getClass().getField("configuration").get(task);
-            if (cfg != null) {
-                Object wc = cfg.getClass().getField("windowConfiguration").get(cfg);
-                if (wc != null) return (Integer) wc.getClass().getMethod("getWindowingMode").invoke(wc);
-            }
-        } catch (Throwable ignored) {}
-        return 0;
-    }
-    private static int childTaskIdForPkg(Object task, String pkg) {
-        try {
-            Object cids = task.getClass().getField("childTaskIds").get(task);
-            Object cnames = task.getClass().getField("childTaskNames").get(task);
-            if (cids instanceof int[] && cnames instanceof String[]) {
-                int[] ids = (int[]) cids;
-                String[] names = (String[]) cnames;
-                for (int i = 0; i < Math.min(ids.length, names.length); i++) {
-                    if (names[i] != null && (names[i].equals(pkg) || names[i].startsWith(pkg + "/"))) return ids[i];
-                }
-            }
-        } catch (Throwable ignored) {}
-        return -1;
-    }
-    private static void ensureFullscreenTask(Object svc, Object rootTask, int rootTid, String pkg, int want) {
-        int childTid = childTaskIdForPkg(rootTask, pkg);
-        int targetTid = childTid >= 0 ? childTid : rootTid;
-        if (targetTid < 0) return;
-        boolean nestedInDesk = childTid >= 0 && childTid != rootTid;
-        boolean freeform = taskWindowingMode(rootTask) == 5;
-        if (!nestedInDesk && !freeform) return;
-        long now = SystemClock.uptimeMillis();
-        synchronized (lastUnDeskMs) {
-            Long prev = lastUnDeskMs.get(targetTid);
-            if (prev != null && now - prev < 1200L) return;
-            lastUnDeskMs.put(targetTid, now);
-        }
-        sh("wm", "shell", "desktopmode", "moveTaskOutOfDesk", String.valueOf(targetTid));
-        try { svc.getClass().getMethod("setTaskWindowingMode", int.class, int.class).invoke(svc, targetTid, 1); } catch (Throwable ignored) {}
-        log("fullscreened task " + targetTid + " (" + pkg + ") on display " + want + " desk=" + nestedInDesk + " ff=" + freeform);
-    }
     private static boolean movePkgToDisplay(String pkg, int want) {
         if (pkg == null || pkg.trim().isEmpty() || want < 0) return false;
         Object svc = atm();
@@ -496,13 +452,24 @@ public final class ShellAngel {
                 try { disp = t.getClass().getField("displayId").getInt(t); } catch (Throwable ignored) {}
                 try { tid = t.getClass().getField("taskId").getInt(t); } catch (Throwable ignored) {}
                 if (tid >= 0 && taskPkgs(t).contains(pkg)) {
-                    if (disp == want) { onWant = true; ensureFullscreenTask(svc, t, tid, pkg, want); focus(want); }
+                    if (disp == want) { onWant = true; focus(want); }
                     else {
                         attempted = true;
-                        int childTid = childTaskIdForPkg(t, pkg);
                         boolean ok = moveTaskIdToDisplay(svc, tid, want, pkg);
-                        if (!ok && childTid >= 0 && childTid != tid) ok = moveTaskIdToDisplay(svc, childTid, want, pkg);
-                        if (ok) { log("moved task " + tid + " (" + pkg + ") -> display " + want); ensureFullscreenTask(svc, t, tid, pkg, want); }
+                        if (!ok) {
+                            try {
+                                Object cids = t.getClass().getField("childTaskIds").get(t);
+                                Object cnames = t.getClass().getField("childTaskNames").get(t);
+                                if (cids instanceof int[] && cnames instanceof String[]) {
+                                    int[] ids = (int[]) cids;
+                                    String[] names = (String[]) cnames;
+                                    for (int i = 0; i < Math.min(ids.length, names.length); i++) {
+                                        if (names[i] != null && names[i].startsWith(pkg)) ok = moveTaskIdToDisplay(svc, ids[i], want, pkg) || ok;
+                                    }
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                        if (ok) log("moved task " + tid + " (" + pkg + ") -> display " + want);
                         focus(want);
                     }
                 }
@@ -689,7 +656,7 @@ public final class ShellAngel {
                                 if (want != null && tid >= 0 && disp != want) {
                                     if (moveTaskIdToDisplay(svc, tid, want, hitPkg)) log("kept task " + tid + " (" + hitPkg + ") on display " + want);
                                     focus(want);
-                                } else if (want != null && tid >= 0 && disp == want) ensureFullscreenTask(svc, t, tid, hitPkg, want);
+                                }
                             }
                         }
                     } catch (Throwable t) { log("keeper: " + t); }

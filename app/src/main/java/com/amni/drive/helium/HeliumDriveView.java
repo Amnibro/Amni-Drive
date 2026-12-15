@@ -244,9 +244,10 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         AmniMapStudio.syncHostTheme(getContext(), pal.isLight, th.tileLayout.mapShape, th.basemap == 2 ? "sat" : null);
         dirty = true;
     }
+    private String podShape(String shape) { return curTheme.cornerStyle == 0 && !"circle".equals(shape) ? "edge" : shape; }
     private void pushThemeFlags() {
         UiTheme th = curTheme;
-        HeliumCore.uiSetFlags(th.swapMapMedia, th.focusMode, th.dockMask != 0 ? th.dockMask : DockButtons.DEFAULT_MASK, th.highContrast, th.accent != null ? th.accent.intValue() : 0, embedFlags, uiSlot);
+        HeliumCore.uiSetFlags(th.swapMapMedia, th.focusMode, th.dockMask != 0 ? th.dockMask : DockButtons.DEFAULT_MASK, th.highContrast, th.accent != null ? th.accent.intValue() : 0, embedFlags | (th.cornerStyle == 0 ? 8 : 0), uiSlot);
     }
     private boolean isLaunchablePkg(String pkg) { if (pkg == null || pkg.trim().isEmpty()) return false; try { return getContext().getPackageManager().getLaunchIntentForPackage(pkg) != null; } catch (Throwable ignored) { return false; } }
     private boolean isLaunchableMediaPkg(String pkg) { return isLaunchablePkg(pkg) && !DashChoices.isNavApp(pkg); }
@@ -420,11 +421,6 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         if (!entry.isStreamingApp()) { openWebEntry(entry, null); return; }
         stopScreenShareForStreaming();
         String instPkg = entry.findInstalledPackage(getContext());
-        if (!entry.drmStrict && instPkg != null && Boolean.TRUE.equals(CarApps.ready.get())) {
-            for (int i = 0; i < sortedApps.size(); i++) {
-                if (instPkg.equals(sortedApps.get(i).packageName)) { launchEntryDecision(sortedApps.get(i), i); return; }
-            }
-        }
         boolean physExt = PhysicalDisplayHost.isPhysicalExternalConnected();
         int drmMode = HeliumCore.drmPlayMode(physExt, entry.drmStrict, BuildConfig.NON_SCREENSHARE_DRM, true);
         if (drmMode == 0 && instPkg != null && PhysicalDisplayHost.launchNativeL1(getContext(), instPkg)) return;
@@ -620,7 +616,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         int tx = HeliumCore.uiGetPref(6, uiSlot), ty = HeliumCore.uiGetPref(7, uiSlot), tw = HeliumCore.uiGetPref(8, uiSlot), th = HeliumCore.uiGetPref(9, uiSlot);
         boolean overlayBlk = HeliumCore.uiGetPref(28, uiSlot) != 0 || HeliumCore.uiGetPref(31, uiSlot) != 0;
         AmniPalette pal = AmniPalette.paletteFor(activePreset, curTheme.accent, curTheme.highContrast);
-        LayoutSnapshot snap = new LayoutSnapshot(scr, new Rect(mx, my, mx + mw, my + mh), new Rect(ex, ey, ex + ew, ey + eh), new Rect(tx, ty, tx + tw, ty + th), pal.isLight, curTheme.basemap, pal.acc, curTheme.tileLayout.mapShape, curTheme.tileLayout.mediaShape(), curTheme.appFont, pal, curTheme.focusMode, overlayBlk, activePreset.ordinal(), curTheme.accent != null ? curTheme.accent.intValue() : 0, curTheme.highContrast, curTheme.fontScale);
+        LayoutSnapshot snap = new LayoutSnapshot(scr, new Rect(mx, my, mx + mw, my + mh), new Rect(ex, ey, ex + ew, ey + eh), new Rect(tx, ty, tx + tw, ty + th), pal.isLight, curTheme.basemap, pal.acc, podShape(curTheme.tileLayout.mapShape), podShape(curTheme.tileLayout.mediaShape()), curTheme.appFont, pal, curTheme.focusMode, overlayBlk, activePreset.ordinal(), curTheme.accent != null ? curTheme.accent.intValue() : 0, curTheme.highContrast, curTheme.fontScale);
         if (!snap.equals(lastSnap)) { lastSnap = snap; main.post(() -> { if (onLayoutSnapshot != null) onLayoutSnapshot.accept(snap); }); }
         return scr;
     }
@@ -771,6 +767,8 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             syncCallBanner(); dirty = true;
         } else if (actId == 33) {
             VoiceSearch.stop(); VoiceSearch.postStatus(null, 0L); syncTelemetry(); dirty = true;
+        } else if (actId == 34) {
+            app.themeStore.setCornerStyle(arg != 0 ? 0 : 1); dirty = true;
         } else if (actId == 12) {
             int pIdx = HeliumCore.uiGetPref(0, uiSlot), lId = HeliumCore.uiGetPref(1, uiSlot), dMode = Math.max(0, Math.min(2, HeliumCore.uiGetPref(2, uiSlot)));
             boolean onb = HeliumCore.uiGetPref(3, uiSlot) != 0;

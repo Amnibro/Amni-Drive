@@ -72,7 +72,7 @@ public final class AaWireRunner {
         if (tlsOk && ssl != null) {
             onStatus.accept(label + " · Amni-Drive Live");
             try {
-                AaPostTls.Result post = AaPostTls.runLiveSession(io, ssl, log, 3_600_000L, spec -> {
+                AaPostTls.Result post = AaPostTls.runLiveSession(io, ssl, log, Long.MAX_VALUE, spec -> {
                     AmniProjectionEngine eng = new AmniProjectionEngine(ctx.getApplicationContext(), spec.width, spec.height, spec.dpi, spec.fps, spec.widthMargin, spec.heightMargin, null);
                     eng.onLog = s -> log.accept(label + " proj " + s);
                     ProjectionHostService.active = eng;

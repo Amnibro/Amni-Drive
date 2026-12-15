@@ -38,6 +38,7 @@ struct DriveUiState {
 	call_speaker i32 = 0,
 	call_secs i32 = 0,
 	voice_active i32 = 0,
+	edgeless i32 = 0,
 	search_query byte[..128],
 	tutorial_step i32 = 0,
 	preset_idx i32 = 0,
@@ -231,13 +232,16 @@ fn ui_set_flags(swap_map_media i32, focus_mode i32, dock_mask i32, high_contrast
 	ui_ensure_cur();
 	let mask i32 = if dock_mask == 0 { 1983 } else { dock_mask };
 	let acc u32 = custom_acc as! u32;
-	if UI.swap_map_media != swap_map_media || UI.focus_mode != focus_mode || UI.dock_mask != mask || UI.high_contrast != high_contrast || UI.custom_acc != acc || UI.embed_flags != embed_flags {
+	let embed i32 = embed_flags & 7;
+	let edge i32 = (embed_flags >> 3) & 1;
+	if UI.swap_map_media != swap_map_media || UI.focus_mode != focus_mode || UI.dock_mask != mask || UI.high_contrast != high_contrast || UI.custom_acc != acc || UI.embed_flags != embed || UI.edgeless != edge {
 		UI.swap_map_media = swap_map_media;
 		UI.focus_mode = focus_mode;
 		UI.dock_mask = mask;
 		UI.high_contrast = high_contrast;
 		UI.custom_acc = acc;
-		UI.embed_flags = embed_flags;
+		UI.embed_flags = embed;
+		UI.edgeless = edge;
 		UI.dirty = true;
 	}
 }
@@ -704,8 +708,8 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 	let swap_on = UI.swap_map_media != 0;
 	let focus_on = UI.focus_mode != 0;
 	let call_on = UI.call_state != 0;
-	let ota_on = UI.ota_avail != 0 && !focus_on;
-	let band i32 = if call_on || ota_on { round((57.0 * s) as real) as i32 } else { 0 };
+	let ota_on = UI.ota_avail != 0 && !focus_on && !call_on;
+	let band i32 = if ota_on { round((57.0 * s) as real) as i32 } else { 0 };
 	let cock_y i32 = top_i + band;
 	let safe_h i32 = max(c.h - cock_y - bot_i, 200);
 	let hc_on = UI.high_contrast != 0;
@@ -1709,7 +1713,7 @@ fn draw_quick_theme_drawer(c Canvas&, pal Palette) {
 	fill_round_rect(c, 0.0, 0.0, sw, sh, 0.0, scrim, 0, 0.0);
 	add_hit(0.0, 0.0, sw, sh, 57, -1);
 	let mx f32 = if sw >= 720.0 * s { sw * 0.07 } else { 10.0 * s };
-	let py f32 = UI.inset_top as f32 + (if UI.call_state != 0 { 57.0 * s } else { 10.0 * s });
+	let py f32 = UI.inset_top as f32 + 10.0 * s;
 	let pb f32 = sh - UI.inset_bottom as f32 - 10.0 * s;
 	let pw f32 = max(sw - mx * 2.0, 240.0 * s);
 	let ph f32 = max(pb - py, 200.0 * s);
@@ -1773,6 +1777,10 @@ fn draw_quick_theme_drawer(c Canvas&, pal Palette) {
 		draw_pill_btn(c, right, hy + 5.0 * s, 38.0 * s, 38.0 * s, ">", false, pal, 59, 1);
 		right -= 5.0 * s + 38.0 * s;
 		draw_pill_btn(c, right, hy + 5.0 * s, 38.0 * s, 38.0 * s, "<", false, pal, 59, -1);
+	}
+	if pw >= 600.0 * s {
+		right -= gap + 108.0 * s;
+		draw_pill_btn(c, right, hy + 5.0 * s, 108.0 * s, 38.0 * s, "EDGELESS", UI.edgeless != 0, pal, 81, 0);
 	}
 	fill_round_rect(c, mx + inset, hy + 13.0 * s, 3.5 * s, 22.0 * s, 2.0 * s, pal.acc, 0, 0.0);
 	let title_w f32 = max(right - (mx + inset + 12.0 * s) - gap, 40.0 * s);
@@ -1969,54 +1977,55 @@ fn draw_phone_screen(c Canvas&, pal Palette) {
 	fill_round_rect(c, 0.0, list_top - 1.5 * s, sw, 1.5 * s, 0.0, pal.line, pal.line, 0.0);
 	draw_top_nav_ex(c, pal, "CAR PHONE", true, 4, "VOICE", false, 22, 0);
 }
+fn call_bar_h(w i32, h i32) f32 {
+	58.0 * ui_dp(w, h)
+}
 fn draw_call_banner(c Canvas&, pal Palette) {
 	let s f32 = ui_dp(c.w, c.h);
 	let sw f32 = c.w as f32;
-	let bx f32 = 10.0 * s;
-	let by f32 = UI.inset_top as f32 + 4.0 * s;
-	let bw f32 = sw - 20.0 * s;
-	let bh f32 = 49.0 * s;
+	let edge = UI.edgeless != 0;
+	let bx f32 = if edge { 0.0 } else { 7.0 * s };
+	let by f32 = UI.inset_top as f32 + (if edge { 0.0 } else { 3.0 * s });
+	let bw f32 = sw - bx * 2.0;
+	let bh f32 = call_bar_h(c.w, c.h);
 	let ring = UI.call_state == 1;
-	fill_round_rect(c, bx, by, bw, bh, 14.0 * s, pal.panel, if ring { pal.ok } else { pal.acc }, 2.2 * s);
-	add_hit(bx, by, bw, bh, 99, 0);
-	draw_hud_icon(c, 13, bx + 22.0 * s, by + bh * 0.5, 10.0 * s, pal.ok);
+	let wide = sw >= 560.0 * s;
+	fill_round_rect(c, bx, by, bw, bh, if edge { 0.0 } else { 14.0 * s }, pal.panel, if ring { pal.ok } else { pal.acc }, 2.2 * s);
+	add_hit(bx, by, bw, bh, 70, if ring { 0 } else { 2 });
+	draw_hud_icon(c, 13, bx + 24.0 * s, by + bh * 0.5, 11.0 * s, pal.ok);
 	var right f32 = bx + bw - 8.0 * s;
-	let gap f32 = 5.0 * s;
-	let btn_h f32 = 35.0 * s;
+	let gap f32 = 7.0 * s;
+	let btn_h f32 = 44.0 * s;
 	let btn_y f32 = by + (bh - btn_h) * 0.5;
 	if ring {
-		let dw f32 = 88.0 * s;
+		let dw f32 = if wide { 124.0 * s } else { 92.0 * s };
 		right -= dw;
-		fill_round_rect(c, right, btn_y, dw, btn_h, 10.0 * s, pal.err, pal.err, 1.2 * s);
-		draw_ui_label(c, "DECLINE", right + dw * 0.5, btn_y + btn_h * 0.5, 12.5 * s, dw - 8.0 * s, 0xFFFFFFFF, true);
+		fill_round_rect(c, right, btn_y, dw, btn_h, 12.0 * s, pal.err, pal.err, 1.2 * s);
+		draw_ui_label(c, "DECLINE", right + dw * 0.5, btn_y + btn_h * 0.5, 14.5 * s, dw - 8.0 * s, 0xFFFFFFFF, true);
 		add_hit(right, btn_y, dw, btn_h, 78, 2);
-		let aw f32 = 88.0 * s;
-		right -= gap + aw;
-		fill_round_rect(c, right, btn_y, aw, btn_h, 10.0 * s, pal.ok, pal.ok, 1.2 * s);
-		draw_ui_label(c, "ANSWER", right + aw * 0.5, btn_y + btn_h * 0.5, 12.5 * s, aw - 8.0 * s, pal.on_acc, true);
-		add_hit(right, btn_y, aw, btn_h, 78, 1);
+		right -= gap + dw;
+		fill_round_rect(c, right, btn_y, dw, btn_h, 12.0 * s, pal.ok, pal.ok, 1.2 * s);
+		draw_ui_label(c, "ANSWER", right + dw * 0.5, btn_y + btn_h * 0.5, 14.5 * s, dw - 8.0 * s, pal.on_acc, true);
+		add_hit(right, btn_y, dw, btn_h, 78, 1);
 	} else {
-		let ew f32 = 72.0 * s;
+		let ew f32 = if wide { 98.0 * s } else { 70.0 * s };
 		right -= ew;
-		fill_round_rect(c, right, btn_y, ew, btn_h, 10.0 * s, pal.err, pal.err, 1.2 * s);
-		draw_ui_label(c, "END", right + ew * 0.5, btn_y + btn_h * 0.5, 12.5 * s, ew - 8.0 * s, 0xFFFFFFFF, true);
+		fill_round_rect(c, right, btn_y, ew, btn_h, 12.0 * s, pal.err, pal.err, 1.2 * s);
+		draw_ui_label(c, "END", right + ew * 0.5, btn_y + btn_h * 0.5, 14.5 * s, ew - 8.0 * s, 0xFFFFFFFF, true);
 		add_hit(right, btn_y, ew, btn_h, 78, 2);
-		if sw >= 500.0 * s {
-			let pw f32 = 64.0 * s;
-			right -= gap + pw;
-			draw_pill_btn(c, right, btn_y, pw, btn_h, "PAD", UI.screen == 7 && UI.phone_tab == 2, pal, 70, 2);
-		}
-		let swb f32 = 68.0 * s;
-		right -= gap + swb;
-		draw_pill_btn(c, right, btn_y, swb, btn_h, "SPKR", UI.call_speaker != 0, pal, 78, 4);
-		let mw f32 = 68.0 * s;
-		right -= gap + mw;
-		draw_pill_btn(c, right, btn_y, mw, btn_h, "MUTE", UI.call_muted != 0, pal, 78, 3);
+		let kw f32 = if wide { 112.0 * s } else { 70.0 * s };
+		right -= gap + kw;
+		draw_pill_btn(c, right, btn_y, kw, btn_h, if wide { "KEYPAD" } else { "PAD" }, UI.screen == 7 && UI.phone_tab == 2, pal, 70, 2);
+		let ow f32 = if wide { 98.0 * s } else { 64.0 * s };
+		right -= gap + ow;
+		draw_pill_btn(c, right, btn_y, ow, btn_h, if wide { "SPEAKER" } else { "SPKR" }, UI.call_speaker != 0, pal, 78, 4);
+		right -= gap + ow;
+		draw_pill_btn(c, right, btn_y, ow, btn_h, "MUTE", UI.call_muted != 0, pal, 78, 3);
 	}
-	let tx f32 = bx + 40.0 * s;
+	let tx f32 = bx + 44.0 * s;
 	let tw f32 = max(right - tx - 8.0 * s, 40.0 * s);
 	let title const byte[:] = if UI.call_title.len > 0 { UI.call_title[..] } else if ring { "Incoming Call" } else { "Active Call" };
-	draw_ui_label(c, title, tx, by + 16.0 * s, 15.0 * s, tw, pal.ink, false);
+	draw_ui_label(c, title, tx, by + 20.0 * s, 17.0 * s, tw, pal.ink, false);
 	var sub byte[>..] = [];
 	if UI.call_sub.len > 0 { sub.append(UI.call_sub[..]); }
 	if !ring {
@@ -2025,7 +2034,7 @@ fn draw_call_banner(c Canvas&, pal Palette) {
 	} else if sub.len == 0 {
 		sub.append("Ringing...");
 	}
-	draw_ui_label(c, sub[..], tx, by + 35.0 * s, 11.5 * s, tw, pal.soft, false);
+	draw_ui_label(c, sub[..], tx, by + 42.0 * s, 13.0 * s, tw, pal.soft, false);
 }
 fn draw_voice_overlay(c Canvas&, pal Palette) {
 	let s f32 = ui_dp(c.w, c.h);
@@ -2075,8 +2084,11 @@ fn ui_render_rgba(w i32, h i32) Canvas {
 	UI.media_y = 0;
 	UI.media_w = 0;
 	UI.media_h = 0;
+	set_edgeless(UI.edgeless != 0);
 	let pal = preset_palette();
 	var c = new_canvas(w, h, pal.bg);
+	let base_top i32 = UI.inset_top;
+	UI.inset_top = base_top + (if UI.call_state != 0 { round((call_bar_h(w, h) + 7.0 * ui_dp(w, h)) as real) as i32 } else { 0 });
 	match UI.screen {
 		0 => draw_home_screen(c, pal),
 		1 => draw_apps_screen(c, pal),
@@ -2087,6 +2099,7 @@ fn ui_render_rgba(w i32, h i32) Canvas {
 	}
 	if UI.quick_theme_open != 0 { draw_quick_theme_drawer(c, pal); }
 	else if UI.voice_active != 0 { draw_voice_overlay(c, pal); }
+	UI.inset_top = base_top;
 	if UI.call_state != 0 { draw_call_banner(c, pal); }
 	UI.dirty = false;
 	c
@@ -2377,6 +2390,11 @@ fn dispatch_hit(kind i32, arg i32) {
 			if next != 9 { UI.prev_layout_id = next; }
 			UI.quick_theme_open = 0;
 			emit_action(12, 0);
+			UI.dirty = true;
+		},
+		81 => {
+			UI.edgeless = if UI.edgeless != 0 { 0 } else { 1 };
+			emit_action(34, UI.edgeless);
 			UI.dirty = true;
 		},
 		_ => { return; },

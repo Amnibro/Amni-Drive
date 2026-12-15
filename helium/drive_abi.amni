@@ -557,6 +557,9 @@ export fn he_drive_embed_mask_for_slots(map_ready i32, media_ready i32) i32 {
 export fn he_drive_slot_display_id(remote i32, local_display i32) i32 {
 	slot_display_id(remote, local_display)
 }
+export fn he_drive_video_send_gate(unacked i32, max_unacked i32, is_key i32, ack_seen i32, ms_since_ack i32) i32 {
+	video_send_gate(unacked, max_unacked, is_key, ack_seen, ms_since_ack)
+}
 export fn he_drive_clamp_touch_coord(pos f32, origin f32, span f32, target_px i32) f32 {
 	clamp_touch_coord(pos, origin, span, target_px)
 }

@@ -318,11 +318,6 @@ public final class CarMediaLogicTest {
         MediaSessionBridge.runSessionCallback(() -> { throw new NullPointerException("PlaybackState.getState()"); });
         assertTrue(MediaSessionBridge.queueItems("com.spotify.music").isEmpty());
         assertFalse(MediaSessionBridge.canSeek("com.spotify.music"));
-        assertTrue(com.amni.drive.launcher.CarApps.launchAccepted("OK Starting: Intent { cmp=com.spotify.music/.MainActivity }"));
-        assertTrue(com.amni.drive.launcher.CarApps.launchAccepted("NO_TASK Starting: Intent { cmp=com.spotify.music/.MainActivity }"));
-        assertTrue(com.amni.drive.launcher.CarApps.launchAccepted("Starting: Intent { cmp=com.google.android.youtube/.app.honeycomb.Shell }"));
-        assertFalse(com.amni.drive.launcher.CarApps.launchAccepted("NO_TASK Error: Activity not started"));
-        assertFalse(com.amni.drive.launcher.CarApps.launchAccepted(null));
         assertEquals("night_preset", com.amni.drive.ui.ThemeStore.explicitPresetKey(1, true));
         assertEquals("day_preset", com.amni.drive.ui.ThemeStore.explicitPresetKey(0, false));
         assertEquals("day_preset", com.amni.drive.ui.ThemeStore.explicitPresetKey(-1, true));

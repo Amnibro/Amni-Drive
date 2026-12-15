@@ -33,6 +33,13 @@ struct TypeScale {
 	pad_px f32,
 }
 var preset_cache Preset[>..];
+var EDGELESS = false;
+fn set_edgeless(on bool) {
+	EDGELESS = on;
+}
+fn is_edgeless() bool {
+	EDGELESS
+}
 fn fill_preset_cache() {
 	if preset_cache.len == 0 {
 		let rows = preset_rows();
@@ -250,7 +257,7 @@ fn car_type_scale(screen_w f32, screen_h f32, user_scale f32) TypeScale {
 		body_px: scaled_px(16.0, base, 15.0, 22.0),
 		meta_px: scaled_px(18.0, base, 16.0, 40.0),
 		min_hit_px: scaled_px(62.0, base, 56.0, 88.0),
-		gutter_px: scaled_px(12.0, base, 10.0, 18.0),
-		pad_px: scaled_px(14.0, base, 10.0, 22.0),
+		gutter_px: if EDGELESS { 2.0 } else { scaled_px(12.0, base, 10.0, 18.0) },
+		pad_px: if EDGELESS { 0.0 } else { scaled_px(14.0, base, 10.0, 22.0) },
 	}
 }

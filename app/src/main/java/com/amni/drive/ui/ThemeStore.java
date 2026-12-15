@@ -44,7 +44,7 @@ public final class ThemeStore {
             gp("preset", AmniPreset.AMNI_DARK), gl("accent"), gb("weather_bg", true), gi("tile_scale", 1),
             gi("basemap", -1), glay("tile_layout"), gshp("app_shape_mode"), gfont("app_font"),
             clamp(gf("font_scale", 1.0f), 0.85f, 1.35f), gb("high_contrast", false), gb("large_targets", false),
-            gb("reduce_motion", false), clampI(gi("corner_style", 1), 0, 2), DashWidget.parse(gs("dash_widgets", null)),
+            gb("reduce_motion", false), clampI(gi("edge_style", 0), 0, 2), DashWidget.parse(gs("dash_widgets", null)),
             clampI(gi("widget_width_mode", 1), 0, 2), gb("widget_compact", true), clampI(gi("dock_position", 0), 0, 2),
             clamp(gf("map_split_ratio", 0.54f), 0.24f, 0.78f), clamp(gf("widget_ratio", 0.24f), 0.14f, 0.42f),
             gb("swap_map_media", false), clamp(gf("car_ui_scale", 1.0f), 0.80f, 1.40f),
@@ -83,7 +83,7 @@ public final class ThemeStore {
     public void setHighContrast(boolean v) { put("high_contrast", v ? "1" : "0"); }
     public void setLargeTargets(boolean v) { put("large_targets", v ? "1" : "0"); }
     public void setReduceMotion(boolean v) { put("reduce_motion", v ? "1" : "0"); }
-    public void setCornerStyle(int v) { put("corner_style", String.valueOf(clampI(v, 0, 2))); }
+    public void setCornerStyle(int v) { put("edge_style", String.valueOf(clampI(v, 0, 2))); }
     public void setWidgets(List<DashWidget> list) {
         LinkedHashSet<DashWidget> s = new LinkedHashSet<>(list);
         if (s.isEmpty()) s.addAll(DashWidget.DEFAULTS);

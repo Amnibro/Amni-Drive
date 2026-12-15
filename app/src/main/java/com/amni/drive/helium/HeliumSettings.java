@@ -314,6 +314,7 @@ public final class HeliumSettings {
         r.h("Colors & display");
         int accIdx = -1; for (int i = 0; i < ACCENT_HEX.length; i++) if (th.accent != null && ACCENT_HEX[i] == th.accent) { accIdx = i; break; }
         r.c("Custom accent", ACCENT_LBL, accIdx, i -> { long c = ACCENT_HEX[i]; ts.setAccent(th.accent != null && th.accent == c ? null : c); });
+        r.t("Edgeless panels", "Panels run to the screen edges with square corners.", th.cornerStyle == 0, v -> ts.setCornerStyle(v ? 0 : 1));
         r.t("High contrast", "Pure black/white surfaces and crisp borders for sun glare.", th.highContrast, ts::setHighContrast);
         r.t("Large touch targets", "Extra padding for bumpy roads or gloves.", th.largeTargets, ts::setLargeTargets);
         int usIdx = -1; for (int i = 0; i < UI_SCALE_VAL.length; i++) if (Math.abs(th.carUiScale - UI_SCALE_VAL[i]) < 0.04f) { usIdx = i; break; }

@@ -326,7 +326,7 @@ public final class AoaProbeService extends Service {
             if (tlsOk && ssl != null) {
                 updateNotif("AOA · Amni-Drive Live");
                 try {
-                    AaPostTls.Result post = AaPostTls.runLiveSession(io, ssl, this::log, 3_600_000L, spec -> {
+                    AaPostTls.Result post = AaPostTls.runLiveSession(io, ssl, this::log, Long.MAX_VALUE, spec -> {
                         AmniProjectionEngine eng = new AmniProjectionEngine(getApplicationContext(), spec.width, spec.height, spec.dpi, spec.fps, spec.widthMargin, spec.heightMargin, null);
                         eng.onLog = s -> log("proj " + s);
                         ProjectionHostService.active = eng;

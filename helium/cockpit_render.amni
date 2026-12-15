@@ -850,7 +850,7 @@ fn draw_cockpit_full(w i32, h i32, preset_key const byte[:], layout_id i32, dock
 	var c = new_canvas(w, h, pal.bg);
 	if !focus_mode && plan.dock_rect.w > 1.0 && plan.dock_rect.h > 1.0 {
 		let dock = scale_rect(plan.dock_rect, dp);
-		fill_round_rect(c, dock.x, dock.y, dock.w, dock.h, 18.0 * dp, pal.panel, pal.line, 1.5 * dp);
+		fill_round_rect(c, dock.x, dock.y, dock.w, dock.h, if is_edgeless() { 0.0 } else { 18.0 * dp }, pal.panel, pal.line, if is_edgeless() { 0.0 } else { 1.5 * dp });
 		let on u32 = if pal.light { 0xFFFFFFFF } else { 0xFF05070A };
 		for b in plan.buttons {
 			let br = scale_rect(b.rect, dp);
@@ -898,13 +898,13 @@ fn draw_cockpit_full(w i32, h i32, preset_key const byte[:], layout_id i32, dock
 			} else if pod.shape == 3 {
 				let body u32 = if pod.kind >= 2 { pal.panel2 } else { pal.panel };
 				let cap_w f32 = if focus_mode { 1.2 * dp } else { 1.6 * dp };
-				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, pod.chamfer * dp, body, stroke, cap_w);
+				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, if is_edgeless() { 0.0 } else { pod.chamfer * dp }, body, stroke, if is_edgeless() { 1.0 * dp } else { cap_w });
 			} else if pod.shape >= 4 && pod.shape <= 6 {
 				let wing_w f32 = if focus_mode { 1.2 * dp } else { 2.0 * dp };
 				fill_crescent_pod(c, pr, pod.chamfer * dp, scale_circle(pod.cutout, dp), pal.panel, pal.line2, wing_w);
 			} else {
 				let rect_w f32 = if focus_mode { 1.2 * dp } else { 1.6 * dp };
-				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, 22.0 * dp, pal.panel, stroke, rect_w);
+				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, if is_edgeless() { 0.0 } else { 22.0 * dp }, pal.panel, stroke, if is_edgeless() { 1.0 * dp } else { rect_w });
 			}
 			let safe = scale_rect(pod.safe_rect, dp);
 			if pod.kind == 0 {

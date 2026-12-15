@@ -149,6 +149,13 @@ public final class HeliumCore {
     private static native int nativeAngelVersionUsable(int version, int minCompat);
     private static native int nativeEmbedMaskForSlots(int mapReady, int mediaReady);
     private static native int nativeSlotDisplayId(int remote, int localDisplay);
+    private static native int nativeVideoSendGate(int unacked, int maxUnacked, int isKey, int ackSeen, int msSinceAck);
+    public static int videoSendGate(int unacked, int maxUnacked, boolean isKey, boolean ackSeen, long msSinceAck) {
+        int ms = (int) Math.max(0L, Math.min(msSinceAck, 1_000_000L));
+        int fallback = !ackSeen || unacked < Math.max(maxUnacked, 1) + 2 ? 0 : ms > 1500 ? (isKey ? 2 : 3) : 1;
+        if (!available) return fallback;
+        try { return nativeVideoSendGate(unacked, maxUnacked, isKey ? 1 : 0, ackSeen ? 1 : 0, ms); } catch (Throwable ignored) { return fallback; }
+    }
     private static native float nativeClampTouchCoord(float pos, float origin, float span, int targetPx);
     private static native int nativeAdbWifiAvailable(int hasWifiAnyNet, int activeWifi, int wifiMgrOn);
     private static native int nativeAdbShouldUpgradeAngel(int curVer, int targetVer, int minCompat, int hasWifi, int wirelessOn, int tcp5555);

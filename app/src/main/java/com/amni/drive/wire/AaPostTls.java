@@ -367,7 +367,7 @@ public final class AaPostTls {
         final AtomicReference<byte[]> codecConfigBytes = new AtomicReference<>(null);
         final AtomicInteger unacked = new AtomicInteger(0), maxUnacked = new AtomicInteger(2), fpsFrameCount = new AtomicInteger(0);
         final AtomicBoolean ackSeen = new AtomicBoolean(false), awaitingKeyFrame = new AtomicBoolean(false), audioAckSeen = new AtomicBoolean(false);
-        final AtomicLong lastAckMs = new AtomicLong(0L), videoDrops = new AtomicLong(0L), touchCounter = new AtomicLong(0L), fpsWindowStartMs = new AtomicLong(SystemClock.uptimeMillis()), fpsBytesTotal = new AtomicLong(0L), lastAudioAckMs = new AtomicLong(0L);
+        final AtomicLong lastAckMs = new AtomicLong(0L), lastKeyReqMs = new AtomicLong(0L), videoDrops = new AtomicLong(0L), touchCounter = new AtomicLong(0L), fpsWindowStartMs = new AtomicLong(SystemClock.uptimeMillis()), fpsBytesTotal = new AtomicLong(0L), lastAudioAckMs = new AtomicLong(0L);
         final AtomicInteger audioUnacked = new AtomicInteger(0), audioMaxUnacked = new AtomicInteger(4), audioSessionId = new AtomicInteger(1);
         final Object txLock = new Object();
         final int maxPayload = 16384;
@@ -410,13 +410,16 @@ public final class AaPostTls {
                 if (!io.isAlive()) return;
                 if (isCfg) { codecConfigBytes.set(Arrays.copyOf(nalu, nalu.length)); txEncrypted(chId, MEDIA_CODEC_CONFIG, nalu, false, "CodecConfig", false); return; }
                 if (!videoFlags[0]) return;
-                if (isKey) awaitingKeyFrame.set(false);
-                else if (awaitingKeyFrame.get()) { videoDrops.incrementAndGet(); return; }
                 long nowMs = SystemClock.uptimeMillis();
-                int cap = Math.max(maxUnacked.get() * 4, 12);
-                if (ackSeen.get() && !isKey && unacked.get() >= cap) {
-                    if (nowMs - lastAckMs.get() > 250L) unacked.set(0);
-                    else { if (awaitingKeyFrame.compareAndSet(false, true) && engine[0] != null) engine[0].requestKeyFrame(); videoDrops.incrementAndGet(); return; }
+                int gate = HeliumCore.videoSendGate(unacked.get(), maxUnacked.get(), isKey, ackSeen.get(), nowMs - lastAckMs.get());
+                if (gate == 2) { unacked.set(0); lastAckMs.set(nowMs); }
+                boolean held = gate == 1 || gate == 3;
+                if (held) awaitingKeyFrame.set(true);
+                else if (isKey) awaitingKeyFrame.set(false);
+                if (held || awaitingKeyFrame.get()) {
+                    if (nowMs - lastKeyReqMs.get() > 400L && engine[0] != null) { lastKeyReqMs.set(nowMs); engine[0].requestKeyFrame(); }
+                    videoDrops.incrementAndGet();
+                    return;
                 }
                 byte[] plain = new byte[10 + nalu.length];
                 plain[0] = (byte) (MEDIA_DATA >>> 8); plain[1] = (byte) (MEDIA_DATA & 0xFF);

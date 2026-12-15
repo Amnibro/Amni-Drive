@@ -49,6 +49,7 @@ public final class HeliumDashFrame extends FrameLayout {
                 if (w <= 0 || h <= 0) return;
                 if ("circle".equals(shape)) outline.setOval(0, 0, w, h);
                 else if ("capsule".equals(shape)) outline.setRoundRect(0, 0, w, h, Math.min(w, h) * 0.28f);
+                else if ("edge".equals(shape)) outline.setRect(0, 0, w, h);
                 else outline.setRoundRect(0, 0, w, h, 20f * d);
             }
         });
@@ -247,8 +248,6 @@ public final class HeliumDashFrame extends FrameLayout {
         dash.onWebOpen = (entry, sourcePkg) -> {
             webModeActive = true; hideKeyboard();
             hideTile(tileView, CarApps.TILE);
-            hideTile(mediaTileView, CarApps.MEDIA);
-            CarApps.close(CarApps.MEDIA, carMode);
             CarWebPanelView wv = ensureWebPanelView(); wv.applyStyle(currentPalette, AppFont.typefaceFor(context, currentFont));
             wv.openEntry(entry, sourcePkg); wv.resumeWeb(); wv.setVisibility(View.VISIBLE);
         };
