@@ -40,6 +40,7 @@ struct DriveUiState {
 	voice_active i32 = 0,
 	edgeless i32 = 0,
 	search_query byte[..128],
+	app_query byte[..128],
 	tutorial_step i32 = 0,
 	preset_idx i32 = 0,
 	layout_id i32 = 11,
@@ -95,7 +96,6 @@ struct DriveUiState {
 	media_album byte[..160],
 	media_app byte[..64],
 	ota_txt byte[..160],
-	apps_csv byte[..4095],
 	perm_txt byte[..512],
 	nav_line byte[..160],
 	map_hint byte[..160],
@@ -111,6 +111,7 @@ var UI_SLOTS DriveUiState[>..];
 var UI_INIT bool[8];
 var UI_THEME_NAMES byte[..1024];
 var UI_PHONE_ROWS byte[..16384];
+var UI_APPS_CSV byte[..17408];
 var UI_SLOT i32 = 0;
 fn ui_ensure_cur() {
 	if !UI_INIT[UI_SLOT as int] {
@@ -177,6 +178,7 @@ fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
 	UI.search_kbd = 1;
 	UI.search_layer = 0;
 	UI.search_query.clear();
+	UI.app_query.clear();
 	UI.dirty = true;
 }
 fn ui_set_insets(top i32, bottom i32) {
@@ -276,7 +278,7 @@ fn ui_set_text(slot i32, data const byte[:]) {
 		2 => set_buf(UI.media_artist, data),
 		3 => set_buf(UI.media_app, data),
 		4 => set_buf(UI.ota_txt, data),
-		5 => set_buf(UI.apps_csv, data),
+		5 => set_buf(UI_APPS_CSV, data),
 		6 => set_buf(UI.set_rows, data),
 		7 => set_buf(UI.set_tabs, data),
 		8 => set_buf(UI.nav_line, data),
@@ -290,6 +292,11 @@ fn ui_set_text(slot i32, data const byte[:]) {
 		16 => set_buf(UI.call_title, data),
 		17 => set_buf(UI.call_sub, data),
 		18 => set_buf(UI.voice_text, data),
+		19 => {
+			let chg = set_buf(UI.app_query, data);
+			if chg { UI.apps_scroll = 0.0; }
+			chg
+		},
 		_ => false,
 	};
 	if changed { UI.dirty = true; }
@@ -302,6 +309,7 @@ fn ui_open_settings(tab i32) i32 {
 	UI.quick_theme_open = 0;
 	UI.search_open = 0;
 	UI.search_query.clear();
+	UI.app_query.clear();
 	UI.dirty = true;
 	1
 }
@@ -491,19 +499,19 @@ fn stream_catalog() const byte[:] {
 	"YT\tYouTube\tVideo & live\nNF\tNetflix\tW3C EME - No Screenshare\nD+\tDisney+\tW3C EME - No Screenshare\nPV\tPrime Video\tW3C EME - No Screenshare\nMX\tMax\tW3C EME - No Screenshare\nHL\tHulu\tW3C EME - No Screenshare\nAT\tApple TV+\tW3C EME - No Screenshare\nPK\tPeacock\tW3C EME - No Screenshare\nP+\tParamount+\tW3C EME - No Screenshare\nCR\tCrunchyroll\tAnime - W3C EME\nTW\tTwitch\tLive channels\nPX\tPlex\tLive TV & movies\nTB\tTubi\tFree movies & TV\nPL\tPluto TV\tFree live channels\nWX\tAmni-Weather\tRadar & forecast\nCH\tAmni-Chat\tAI & messaging\nWW\tWeb Search\tBrowser & search"
 }
 fn app_line_at(idx i32) const byte[:] {
-	if idx < 0 || UI.apps_csv.len == 0 { return UI.apps_csv[0..0]; }
+	if idx < 0 || UI_APPS_CSV.len == 0 { return UI_APPS_CSV[0..0]; }
 	var line = 0;
 	var start = 0;
-	for i in UI.apps_csv.len + 1 {
-		if i == UI.apps_csv.len || UI.apps_csv[i] == '\n' {
+	for i in UI_APPS_CSV.len + 1 {
+		if i == UI_APPS_CSV.len || UI_APPS_CSV[i] == '\n' {
 			if i > start {
-				if line == idx as int { return UI.apps_csv[start..i]; }
+				if line == idx as int { return UI_APPS_CSV[start..i]; }
 				line += 1;
 			}
 			start = i + 1;
 		}
 	}
-	UI.apps_csv[0..0]
+	UI_APPS_CSV[0..0]
 }
 fn app_label_at(idx i32) byte[>..] {
 	var out byte[>..] = [];
@@ -522,7 +530,7 @@ fn app_is_media(idx i32) bool {
 fn app_count() i32 {
 	var n i32 = 0;
 	var run = 0;
-	for ch in UI.apps_csv {
+	for ch in UI_APPS_CSV {
 		if ch == '\n' {
 			if run > 0 { n += 1; }
 			run = 0;
@@ -531,7 +539,7 @@ fn app_count() i32 {
 		}
 	}
 	if run > 0 { n += 1; }
-	min(n, 48)
+	min(n, 240)
 }
 fn copy_canvas_at(dst Canvas&, src Canvas&, dx i32, dy i32) {
 	if src.w <= 0 || src.h <= 0 || dst.w <= 0 || dst.h <= 0 { return; }
@@ -876,30 +884,35 @@ fn draw_apps_screen(c Canvas&, pal Palette) {
 	let s f32 = ui_dp(c.w, c.h);
 	let sw f32 = c.w as f32;
 	let sh f32 = c.h as f32;
+	let landscape = c.w >= c.h;
 	let margin f32 = 14.0 * s;
 	let gap f32 = 10.0 * s;
 	let nav_end f32 = UI.inset_top as f32 + 54.0 * s;
-	let list_top f32 = nav_end + 52.0 * s;
+	let list_top f32 = if landscape { nav_end + 54.0 * s } else { nav_end + 103.0 * s };
 	let list_bot f32 = sh - UI.inset_bottom as f32;
-	let cols i32 = if c.w >= c.h { 3 } else { 2 };
+	let cols i32 = if landscape { 3 } else { 2 };
 	let card_h f32 = 70.0 * s;
 	let cw f32 = (sw - margin * 2.0 - gap * (cols - 1) as f32) / cols as f32;
+	let has_q = UI.app_query.len > 0;
 	var cur_y f32 = list_top + 10.0 * s - UI.apps_scroll;
-	if UI.apps_tab != 2 {
+	var inst_cnt i32 = 0;
+	var stream_cnt i32 = 0;
+	if UI.apps_tab != 2 || has_q {
 		let total i32 = app_count();
 		var vis i32[>..] = [];
 		for i in total {
-			if UI.apps_tab == 0 || app_is_media(i) { vis.push(i); }
+			if UI.apps_tab == 0 || has_q || app_is_media(i) { vis.push(i); }
 		}
-		if vis.len > 0 {
-			if UI.apps_tab == 0 {
+		inst_cnt = vis.len as i32;
+		if inst_cnt > 0 {
+			if UI.apps_tab == 0 || has_q {
 				if cur_y > list_top - 32.0 * s && cur_y < list_bot {
 					fill_round_rect(c, margin, cur_y + 4.0 * s, 3.5 * s, 14.0 * s, 2.0 * s, pal.acc, 0, 0.0);
-					draw_ui_label(c, "INSTALLED APPS", margin + 10.0 * s, cur_y + 11.0 * s, 12.5 * s, sw - margin * 2.0, pal.acc, false);
+					draw_ui_label(c, if has_q { "MATCHING APPS" } else { "INSTALLED APPS" }, margin + 10.0 * s, cur_y + 11.0 * s, 12.5 * s, sw - margin * 2.0, pal.acc, false);
 				}
 				cur_y += 27.0 * s;
 			}
-			let rows_a i32 = (vis.len as i32 + cols - 1) / cols;
+			let rows_a i32 = (inst_cnt + cols - 1) / cols;
 			for app_idx, k in vis {
 				let kk i32 = k as i32;
 				let ax f32 = margin + (cw + gap) * (kk % cols) as f32;
@@ -910,27 +923,45 @@ fn draw_apps_screen(c Canvas&, pal Palette) {
 				draw_app_card(c, pal, ax, ay, cw, card_h, s, mono[..], name[..], app_sub_at(app_idx), false, app_idx, list_top, list_bot);
 			}
 			cur_y += rows_a as f32 * card_h + max(rows_a - 1, 0) as f32 * gap + 15.0 * s;
-		} else if UI.apps_tab == 1 {
+		} else if !has_q && UI.apps_tab == 1 {
 			draw_ui_label(c, "No music or navigation apps found", sw * 0.5, list_top + 75.0 * s, 17.5 * s, sw - 32.0 * s, pal.ink, true);
 			draw_ui_label(c, "Install Spotify, YouTube Music, VLC, or Amni-Map on your phone", sw * 0.5, list_top + 104.0 * s, 13.5 * s, sw - 32.0 * s, pal.soft, true);
 		}
 	}
-	if UI.apps_tab == 0 || UI.apps_tab == 2 {
-		if cur_y > list_top - 32.0 * s && cur_y < list_bot {
-			fill_round_rect(c, margin, cur_y + 4.0 * s, 3.5 * s, 14.0 * s, 2.0 * s, pal.acc, 0, 0.0);
-			draw_ui_label(c, "STREAM & WEB", margin + 10.0 * s, cur_y + 11.0 * s, 12.5 * s, sw - margin * 2.0, pal.acc, false);
-		}
-		cur_y += 27.0 * s;
+	if UI.apps_tab == 0 || UI.apps_tab == 2 || has_q {
 		let cat = stream_catalog();
 		let scnt i32 = 17;
-		let rows_s i32 = (scnt + cols - 1) / cols;
+		var svis i32[>..] = [];
 		for si in scnt {
 			let entry = list_item(cat, '\n', si);
-			let sx f32 = margin + (cw + gap) * (si % cols) as f32;
-			let sy f32 = cur_y + (card_h + gap) * (si / cols) as f32;
-			draw_app_card(c, pal, sx, sy, cw, card_h, s, line_field(entry, 0), line_field(entry, 1), line_field(entry, 2), true, si, list_top, list_bot);
+			if !has_q || settings_query_match(UI.app_query[..], entry) == 1 { svis.push(si); }
 		}
-		cur_y += rows_s as f32 * card_h + (rows_s - 1) as f32 * gap + 15.0 * s;
+		stream_cnt = svis.len as i32;
+		if stream_cnt > 0 {
+			if cur_y > list_top - 32.0 * s && cur_y < list_bot {
+				fill_round_rect(c, margin, cur_y + 4.0 * s, 3.5 * s, 14.0 * s, 2.0 * s, pal.acc, 0, 0.0);
+				draw_ui_label(c, "STREAM & WEB", margin + 10.0 * s, cur_y + 11.0 * s, 12.5 * s, sw - margin * 2.0, pal.acc, false);
+			}
+			cur_y += 27.0 * s;
+			let rows_s i32 = (stream_cnt + cols - 1) / cols;
+			for s_idx, k in svis {
+				let kk i32 = k as i32;
+				let entry = list_item(cat, '\n', s_idx);
+				let sx f32 = margin + (cw + gap) * (kk % cols) as f32;
+				let sy f32 = cur_y + (card_h + gap) * (kk / cols) as f32;
+				draw_app_card(c, pal, sx, sy, cw, card_h, s, line_field(entry, 0), line_field(entry, 1), line_field(entry, 2), true, s_idx, list_top, list_bot);
+			}
+			cur_y += rows_s as f32 * card_h + max(rows_s - 1, 0) as f32 * gap + 15.0 * s;
+		}
+	}
+	if has_q && inst_cnt == 0 && stream_cnt == 0 {
+		let ecw f32 = min(sw - margin * 2.0, 420.0 * s);
+		let ecx f32 = (sw - ecw) * 0.5;
+		let ecy f32 = list_top + 28.0 * s;
+		fill_round_rect(c, ecx, ecy, ecw, 142.0 * s, 15.0 * s, pal.panel, pal.line, 1.5 * s);
+		draw_ui_label(c, "No matching apps found", ecx + ecw * 0.5, ecy + 32.0 * s, 17.0 * s, ecw - 24.0 * s, pal.ink, true);
+		draw_ui_label(c, "Try another name or clear your search filter", ecx + ecw * 0.5, ecy + 59.0 * s, 13.0 * s, ecw - 24.0 * s, pal.soft, true);
+		draw_pill_btn(c, ecx + (ecw - 170.0 * s) * 0.5, ecy + 85.0 * s, 170.0 * s, 40.0 * s, "CLEAR SEARCH", true, pal, 83, 0);
 	}
 	UI.apps_content_h = cur_y + UI.apps_scroll - list_top + 8.0 * s;
 	UI.apps_view_h = max(list_bot - list_top, 1.0);
@@ -940,17 +971,35 @@ fn draw_apps_screen(c Canvas&, pal Palette) {
 	if list_bot < sh { fill_round_rect(c, 0.0, list_bot, sw, sh - list_bot, 0.0, pal.bg, pal.bg, 0.0); }
 	let has_pg = UI.apps_content_h > UI.apps_view_h + 4.0;
 	let pg_res f32 = if has_pg { 92.0 * s } else { 0.0 };
-	let track_w f32 = sw - margin * 2.0 - pg_res;
-	let track_y f32 = nav_end + 7.0 * s;
-	fill_round_rect(c, margin, track_y, track_w, 38.0 * s, 12.0 * s, pal.panel, pal.line, 1.5 * s);
+	let srch_y f32 = nav_end + 7.0 * s;
+	let srch_h f32 = if landscape { 40.0 * s } else { 42.0 * s };
+	let srch_w f32 = if landscape { clamp(sw * 0.34, 190.0 * s, 320.0 * s) } else { sw - margin * 2.0 };
+	fill_round_rect(c, margin, srch_y, srch_w, srch_h, 12.0 * s, pal.panel, if has_q { pal.acc } else { pal.line }, if has_q { 1.8 * s } else { 1.5 * s });
+	draw_hud_icon(c, 10, margin + 19.0 * s, srch_y + srch_h * 0.5, 7.5 * s, if has_q { pal.acc } else { pal.soft });
+	if has_q {
+		let clr_w f32 = 58.0 * s;
+		let clr_h f32 = srch_h - 10.0 * s;
+		draw_ui_label(c, UI.app_query[..], margin + 35.0 * s, srch_y + srch_h * 0.5, 14.5 * s, max(srch_w - clr_w - 47.0 * s, 40.0 * s), pal.ink, false);
+		add_hit(margin, srch_y, srch_w - clr_w - 9.0 * s, srch_h, 82, 0);
+		draw_pill_btn(c, margin + srch_w - clr_w - 5.0 * s, srch_y + 5.0 * s, clr_w, clr_h, "CLEAR", false, pal, 83, 0);
+	} else {
+		draw_ui_label(c, "Search all apps...", margin + 35.0 * s, srch_y + srch_h * 0.5, 14.5 * s, max(srch_w - 47.0 * s, 40.0 * s), pal.dim, false);
+		add_hit(margin, srch_y, srch_w, srch_h, 82, 0);
+	}
+	let track_x f32 = if landscape { margin + srch_w + 10.0 * s } else { margin };
+	let track_y f32 = if landscape { srch_y } else { nav_end + 57.0 * s };
+	let track_h f32 = if landscape { srch_h } else { 38.0 * s };
+	let track_w f32 = sw - track_x - margin - pg_res;
+	fill_round_rect(c, track_x, track_y, track_w, track_h, 12.0 * s, pal.panel, pal.line, 1.5 * s);
 	let seg_gap f32 = 5.0 * s;
 	let seg_w f32 = (track_w - 8.0 * s - seg_gap * 2.0) / 3.0;
-	draw_pill_btn(c, margin + 4.0 * s, track_y + 3.0 * s, seg_w, 32.0 * s, "ALL APPS", UI.apps_tab == 0, pal, 49, 0);
-	draw_pill_btn(c, margin + 4.0 * s + seg_w + seg_gap, track_y + 3.0 * s, seg_w, 32.0 * s, "MUSIC & NAV", UI.apps_tab == 1, pal, 49, 1);
-	draw_pill_btn(c, margin + 4.0 * s + (seg_w + seg_gap) * 2.0, track_y + 3.0 * s, seg_w, 32.0 * s, "STREAM & WEB", UI.apps_tab == 2, pal, 49, 2);
+	let seg_h f32 = track_h - 6.0 * s;
+	draw_pill_btn(c, track_x + 4.0 * s, track_y + 3.0 * s, seg_w, seg_h, "ALL APPS", UI.apps_tab == 0, pal, 49, 0);
+	draw_pill_btn(c, track_x + 4.0 * s + seg_w + seg_gap, track_y + 3.0 * s, seg_w, seg_h, "MUSIC & NAV", UI.apps_tab == 1, pal, 49, 1);
+	draw_pill_btn(c, track_x + 4.0 * s + (seg_w + seg_gap) * 2.0, track_y + 3.0 * s, seg_w, seg_h, "STREAM & WEB", UI.apps_tab == 2, pal, 49, 2);
 	if has_pg {
-		draw_pill_btn(c, sw - margin - 85.0 * s, track_y, 40.0 * s, 38.0 * s, "^", false, pal, 50, -1);
-		draw_pill_btn(c, sw - margin - 40.0 * s, track_y, 40.0 * s, 38.0 * s, "v", false, pal, 50, 1);
+		draw_pill_btn(c, sw - margin - 85.0 * s, track_y, 40.0 * s, track_h, "^", false, pal, 50, -1);
+		draw_pill_btn(c, sw - margin - 40.0 * s, track_y, 40.0 * s, track_h, "v", false, pal, 50, 1);
 	}
 	fill_round_rect(c, 0.0, list_top - 1.5 * s, sw, 1.5 * s, 0.0, pal.line, pal.line, 0.0);
 	draw_top_nav_ex(c, pal, "APPS & MEDIA", true, 6, "SETTINGS", false, 31, 0);
@@ -2296,6 +2345,10 @@ fn dispatch_hit(kind i32, arg i32) {
 			UI.apps_tab = clamp(arg, 0, 2);
 			UI.apps_scroll = 0.0;
 			UI.quick_theme_open = 0;
+			if UI.app_query.len > 0 {
+				UI.app_query.clear();
+				emit_action(35, 1);
+			}
 			UI.dirty = true;
 		},
 		53 => {
@@ -2395,6 +2448,13 @@ fn dispatch_hit(kind i32, arg i32) {
 		81 => {
 			UI.edgeless = if UI.edgeless != 0 { 0 } else { 1 };
 			emit_action(34, UI.edgeless);
+			UI.dirty = true;
+		},
+		82 => { emit_action(35, 0); },
+		83 => {
+			UI.app_query.clear();
+			UI.apps_scroll = 0.0;
+			emit_action(35, 1);
 			UI.dirty = true;
 		},
 		_ => { return; },

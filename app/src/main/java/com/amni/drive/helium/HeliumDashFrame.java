@@ -40,7 +40,7 @@ import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 public final class HeliumDashFrame extends FrameLayout {
-    private enum KbTarget { MAP, TILE, WEB_TYPE, WEB_SEARCH, PHONE_SEARCH }
+    private enum KbTarget { MAP, TILE, WEB_TYPE, WEB_SEARCH, PHONE_SEARCH, APP_SEARCH }
     static void applyPodOutline(View view, String shape) {
         float d = view.getResources().getDisplayMetrics().density;
         view.setOutlineProvider(new ViewOutlineProvider() {
@@ -235,7 +235,7 @@ public final class HeliumDashFrame extends FrameLayout {
         dash.onLayoutSnapshot = snap -> { lastOverlaySnap = snap; syncOverlays(snap); };
         dash.onTileOpen = entry -> {
             webModeActive = false; hideKeyboard();
-            if (webPanelView != null) { webPanelView.pauseWeb(); webPanelView.setVisibility(View.GONE); }
+            if (webPanelView != null) { webPanelView.releaseMedia(); webPanelView.setVisibility(View.GONE); }
             hideTile(mediaTileView, CarApps.MEDIA);
             CarApps.close(CarApps.MEDIA, carMode);
             AppTileView tv = ensureTileView(); tv.setShape("rect");
@@ -255,7 +255,7 @@ public final class HeliumDashFrame extends FrameLayout {
         };
         dash.onNavFocus = () -> {
             webModeActive = false; hideKeyboard();
-            if (webPanelView != null) { webPanelView.pauseWeb(); webPanelView.setVisibility(View.GONE); }
+            if (webPanelView != null) { webPanelView.releaseMedia(); webPanelView.setVisibility(View.GONE); }
             hideTile(tileView, CarApps.TILE);
             CarApps.close(CarApps.TILE, carMode);
             if (CarEmbed.MAP_PKG.equals(DashChoices.resolveMapPkg(context)) && amniMapView != null) amniMapView.reattach();
@@ -267,6 +267,7 @@ public final class HeliumDashFrame extends FrameLayout {
             else { CarApps.lastEditorSlot = CarApps.TILE; showKeyboard(KbTarget.TILE, "", "Type into app..."); }
         };
         dash.onPhoneSearch = () -> showKeyboard(KbTarget.PHONE_SEARCH, "", "Search contacts or recents...");
+        dash.onAppSearch = open -> { if (Boolean.TRUE.equals(open)) showKeyboard(KbTarget.APP_SEARCH, dash.currentAppFilter(), "Search all apps..."); else if (kbTarget == KbTarget.APP_SEARCH) hideKeyboard(); };
     }
     private static void hideTile(AppTileView tv, String slot) { if (tv != null) { tv.setVisibility(View.GONE); CarApps.clearArea(slot, tv.currentSurface()); } }
     private View ensureMapView() {
@@ -300,17 +301,20 @@ public final class HeliumDashFrame extends FrameLayout {
                 if (kbTarget == KbTarget.WEB_TYPE && webPanelView != null) webPanelView.setInputText(cur);
                 else if (kbTarget == KbTarget.MAP && CarEmbed.MAP_PKG.equals(DashChoices.resolveMapPkg(getContext()))) CarEmbed.sendQuery(cur, false, false);
                 else if (kbTarget == KbTarget.PHONE_SEARCH) dash.filterPhoneRows(cur);
+                else if (kbTarget == KbTarget.APP_SEARCH) dash.filterApps(cur);
             }, () -> {
                 if (kbTarget == KbTarget.TILE) CarApps.sendKeyCode(CarApps.lastEditorSlot, KeyEvent.KEYCODE_DEL);
             }, () -> {
                 if (kbTarget == KbTarget.WEB_TYPE && webPanelView != null) webPanelView.clearInput();
                 else if (kbTarget == KbTarget.MAP && CarEmbed.MAP_PKG.equals(DashChoices.resolveMapPkg(getContext()))) CarEmbed.sendQuery("", false, false);
                 else if (kbTarget == KbTarget.PHONE_SEARCH) dash.filterPhoneRows("");
+                else if (kbTarget == KbTarget.APP_SEARCH) dash.filterApps("");
             }, cur -> {
                 if (kbTarget == KbTarget.TILE) CarApps.sendKeyCode(CarApps.lastEditorSlot, KeyEvent.KEYCODE_ENTER);
                 else if (kbTarget == KbTarget.WEB_TYPE && webPanelView != null) webPanelView.submitOrSearch(cur, false);
                 else if (kbTarget == KbTarget.WEB_SEARCH && webPanelView != null) webPanelView.submitOrSearch(cur, true);
                 else if (kbTarget == KbTarget.PHONE_SEARCH) dash.filterPhoneRows(cur);
+                else if (kbTarget == KbTarget.APP_SEARCH) dash.filterApps(cur);
                 else if (kbTarget == KbTarget.MAP) {
                     String cm = DashChoices.resolveMapPkg(getContext());
                     if (CarEmbed.MAP_PKG.equals(cm)) CarEmbed.sendQuery(cur, true, false);
@@ -322,6 +326,10 @@ public final class HeliumDashFrame extends FrameLayout {
                 if (mode == KbTarget.WEB_SEARCH || mode == KbTarget.WEB_TYPE) VoiceSearch.listen(getContext(), s -> {}, spoken -> {
                     String q = spoken == null ? "" : spoken.trim();
                     if (!q.isEmpty() && webPanelView != null) webPanelView.submitOrSearch(q, mode == KbTarget.WEB_SEARCH);
+                });
+                else if (mode == KbTarget.APP_SEARCH) VoiceSearch.listen(getContext(), s -> {}, spoken -> {
+                    String q = spoken == null ? "" : spoken.trim();
+                    if (!q.isEmpty()) dash.filterApps(q);
                 });
                 else dash.triggerVoiceSearch();
             }, this::hideKeyboard);
@@ -433,10 +441,10 @@ public final class HeliumDashFrame extends FrameLayout {
             hideTile(tileView, CarApps.TILE);
             CarWebPanelView wv = ensureWebPanelView(); place(wv, adjustForKeyboard(snap.tileRect)); wv.resumeWeb();
         } else {
-            if (webPanelView != null && webPanelView.getVisibility() == View.VISIBLE) { webPanelView.pauseWeb(); webPanelView.setVisibility(View.GONE); }
+            if (webPanelView != null && webPanelView.getVisibility() == View.VISIBLE) { webPanelView.releaseMedia(); webPanelView.setVisibility(View.GONE); }
             if (snap.screen != 5) {
                 webModeActive = false;
-                if (kbTarget != KbTarget.MAP && kbTarget != KbTarget.PHONE_SEARCH && !(snap.screen == 0 && (showMedia || (useThirdPartyNav && showMap)) && kbTarget == KbTarget.TILE)) hideKeyboard();
+                if (kbTarget != KbTarget.MAP && kbTarget != KbTarget.PHONE_SEARCH && !(snap.screen == 1 && kbTarget == KbTarget.APP_SEARCH) && !(snap.screen == 0 && (showMedia || (useThirdPartyNav && showMap)) && kbTarget == KbTarget.TILE)) hideKeyboard();
             }
             if (tileAreaOk && allowLive) {
                 CarApps.close(CarApps.MEDIA, carMode);

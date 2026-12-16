@@ -9,12 +9,14 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
+import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -170,13 +172,12 @@ public final class CarWebPanelView extends FrameLayout {
     @SuppressLint({ "SetJavaScriptEnabled", "ClickableViewAccessibility" })
     private WebView buildWebView() {
         WebView w = new WebView(getContext());
-        w.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         w.setFocusable(true); w.setFocusableInTouchMode(true);
         WebSettings ws = w.getSettings();
         rawDefaultUa = ws.getUserAgentString();
         ws.setJavaScriptEnabled(true); ws.setDomStorageEnabled(true); ws.setDatabaseEnabled(true); ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setJavaScriptCanOpenWindowsAutomatically(true); ws.setSupportMultipleWindows(true); ws.setUseWideViewPort(true); ws.setLoadWithOverviewMode(true);
-        ws.setSupportZoom(true); ws.setBuiltInZoomControls(false); ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        ws.setSupportZoom(true); ws.setBuiltInZoomControls(false); ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         ws.setUserAgentString(WebLoginActivity.cleanChromeUserAgent(rawDefaultUa));
         w.addJavascriptInterface(new WebInputBridge(), "AmniWebInput");
         w.setOnTouchListener((v, ev) -> { if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && !v.hasFocus()) v.requestFocus(); return false; });
@@ -212,9 +213,26 @@ public final class CarWebPanelView extends FrameLayout {
             }
             @Override public void onPermissionRequest(PermissionRequest r) {
                 if (r == null) return;
-                List<String> allowed = new ArrayList<>();
-                for (String res : r.getResources()) if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res) || PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) allowed.add(res);
-                if (!allowed.isEmpty()) r.grant(allowed.toArray(new String[0])); else r.deny();
+                mainHandler.post(() -> {
+                    List<String> allowed = new ArrayList<>();
+                    for (String res : r.getResources()) if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res) || PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res) || PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) allowed.add(res);
+                    try { if (!allowed.isEmpty()) r.grant(allowed.toArray(new String[0])); else r.deny(); } catch (Throwable ignored) {}
+                });
+            }
+            @Override public boolean onConsoleMessage(ConsoleMessage cm) {
+                if (cm != null && cm.message() != null) {
+                    String msg = cm.message(), low = msg.toLowerCase();
+                    if (cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR || low.contains("widevine") || low.contains("m7701") || low.contains("m7353") || low.contains("mediakeys")) {
+                        Log.w("Amni.Web", "[" + currentEntry.id + "] " + msg);
+                        if (currentEntry.drmStrict && (low.contains("m7701") || low.contains("m7353") || low.contains("e100") || low.contains("widevine") || low.contains("notsupportederror") || low.contains("mediakeys") || low.contains("resource_busy"))) {
+                            mainHandler.post(() -> {
+                                drmText.setText(currentEntry.label + (carMode ? " blocked WebView EME - plug USB-C/HDMI or tap NATIVE L1" : " blocked WebView EME - tap NATIVE L1 for hardware Widevine L1"));
+                                drmBanner.setVisibility(View.VISIBLE);
+                            });
+                        }
+                    }
+                }
+                return super.onConsoleMessage(cm);
             }
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
                 if (view == null) return;
@@ -242,12 +260,14 @@ public final class CarWebPanelView extends FrameLayout {
         try { getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl() != null ? web.getUrl() : currentEntry.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Throwable ignored) {}
     }
     public void openEntry(WebAppEntry entry, String sourcePkg) {
+        try { web.stopLoading(); } catch (Throwable ignored) {}
         currentEntry = entry; fallbackPkg = sourcePkg; desktopMode = entry.desktop; applyUserAgent();
         boolean extHdcp = PhysicalDisplayHost.isPhysicalExternalConnected();
-        phoneFallbackBtn.setText(extHdcp ? "HDMI L1 APP" : "NATIVE L1");
+        String instPkg = (sourcePkg != null && !sourcePkg.trim().isEmpty()) ? sourcePkg : entry.findInstalledPackage(getContext());
+        phoneFallbackBtn.setText(extHdcp ? "HDMI L1 APP" : instPkg != null ? "NATIVE L1" : "BROWSER");
         if (entry.drmStrict || BuildConfig.NON_SCREENSHARE_DRM) {
-            String badge = CarDrmProbe.badgeText(extHdcp || !carMode, BuildConfig.NON_SCREENSHARE_DRM);
-            drmText.setText(entry.label + " · " + badge);
+            String badge = CarDrmProbe.badgeText(false, BuildConfig.NON_SCREENSHARE_DRM);
+            drmText.setText(entry.label + " - " + badge + (instPkg != null ? " - Tap NATIVE L1 for full HD" : ""));
             drmBanner.setVisibility(View.VISIBLE);
         } else drmBanner.setVisibility(View.GONE);
         stylePills(); web.requestFocus(); web.loadUrl(entry.url);
@@ -270,7 +290,19 @@ public final class CarWebPanelView extends FrameLayout {
         }
     }
     public void pauseWeb() { try { CookieManager.getInstance().flush(); } catch (Throwable ignored) {} try { web.onPause(); } catch (Throwable ignored) {} }
+    public void releaseMedia() {
+        hideCustomView();
+        try { CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
+        try { web.evaluateJavascript("(function(){var m=document.querySelectorAll('video,audio');for(var i=0;i<m.length;i++){try{m[i].pause();m[i].removeAttribute('src');m[i].load();}catch(e){}}})()", null); } catch (Throwable ignored) {}
+        try { web.stopLoading(); web.loadUrl("about:blank"); web.onPause(); } catch (Throwable ignored) {}
+    }
     public void resumeWeb() { try { web.onResume(); } catch (Throwable ignored) {} }
     public void goBack() { if (web.canGoBack()) web.goBack(); }
-    public void destroyWeb() { hideCustomView(); try { CookieManager.getInstance().flush(); } catch (Throwable ignored) {} try { web.stopLoading(); web.loadUrl("about:blank"); web.destroy(); } catch (Throwable ignored) {} }
+    public void destroyWeb() {
+        hideCustomView();
+        try { CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
+        try { web.stopLoading(); web.loadUrl("about:blank"); web.onPause(); } catch (Throwable ignored) {}
+        try { mainCol.removeView(web); } catch (Throwable ignored) {}
+        try { web.destroy(); } catch (Throwable ignored) {}
+    }
 }

@@ -126,6 +126,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
     public Consumer<AppEntry> onTileOpen;
     public BiConsumer<WebAppEntry, String> onWebOpen;
     public Runnable onNavFocus, onTileBack, onTileKeyboard, onPhoneSearch;
+    public Consumer<Boolean> onAppSearch;
     private final DriveController controller;
     private final boolean forceTutorial, carMode;
     private final int surfaceDisplayId, startSettingsTab;
@@ -137,14 +138,14 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
     private final HashMap<String, Bitmap> iconCache = new HashMap<>();
     private volatile boolean surfaceReady = false, initialized = false, dirty = true, destroyed = false, tileNativeMedia = false, lightSensorRegistered = false;
     private volatile int dockSeed = 0, embedFlags = 0, renderW = 0, renderH = 0, insetTop = 0, insetBottom = 0;
-    private volatile String phoneFilter = "";
+    private volatile String phoneFilter = "", appFilter = "";
     private volatile UiTheme curTheme = new UiTheme();
     private volatile AmniPreset activePreset = AmniPreset.AMNI_DARK;
     private volatile Float lastLux;
     private volatile Boolean lastCarNight;
     private volatile Integer tempF;
     private volatile List<HitBox> hitBoxes = Collections.emptyList();
-    private volatile List<AppEntry> sortedApps = Collections.emptyList();
+    private volatile List<AppEntry> allApps = Collections.emptyList(), sortedApps = Collections.emptyList();
     private volatile LayoutSnapshot lastSnap;
     private volatile AppEntry tileApp;
     private long lastFrameNs = 0L;
@@ -383,6 +384,8 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             main.post(() -> { if (initialized) { HeliumCore.uiSetText(14, rows, uiSlot); dirty = true; } });
         });
     }
+    public String currentAppFilter() { return appFilter; }
+    public void filterApps(String query) { applyAppFilter(query); }
     public void openVoiceApp(String query) {
         String q = query == null ? "" : query.trim();
         if (q.isEmpty()) return;
@@ -391,12 +394,13 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             int sc = HeliumCore.contactScore(q, e.label);
             if (sc > bestWebScore) { bestWebScore = sc; bestWeb = e; }
         }
+        List<AppEntry> pool = !allApps.isEmpty() ? allApps : sortedApps;
         int bestAppIdx = -1, bestAppScore = 0;
-        for (int i = 0; i < sortedApps.size(); i++) {
-            int sc = HeliumCore.contactScore(q, sortedApps.get(i).label);
+        for (int i = 0; i < pool.size(); i++) {
+            int sc = HeliumCore.contactScore(q, pool.get(i).label);
             if (sc > bestAppScore) { bestAppScore = sc; bestAppIdx = i; }
         }
-        if (bestAppIdx >= 0 && bestAppScore >= bestWebScore && bestAppScore >= 50) openApp(bestAppIdx);
+        if (bestAppIdx >= 0 && bestAppScore >= bestWebScore && bestAppScore >= 50) launchEntryDecision(pool.get(bestAppIdx), bestAppIdx);
         else if (bestWeb != null && bestWebScore >= 50) openCatalogEntry(bestWeb);
     }
     public void openTutorial() { tileNativeMedia = false; HeliumCore.uiOpenTutorial(uiSlot); dirty = true; }
@@ -422,16 +426,17 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         stopScreenShareForStreaming();
         String instPkg = entry.findInstalledPackage(getContext());
         if (!entry.drmStrict && instPkg != null && Boolean.TRUE.equals(CarApps.ready.get())) {
-            for (int i = 0; i < sortedApps.size(); i++) {
-                if (instPkg.equals(sortedApps.get(i).packageName)) { launchEntryDecision(sortedApps.get(i), i); return; }
+            List<AppEntry> pool = !allApps.isEmpty() ? allApps : sortedApps;
+            for (int i = 0; i < pool.size(); i++) {
+                if (instPkg.equals(pool.get(i).packageName)) { launchEntryDecision(pool.get(i), i); return; }
             }
             int sIdx = WebAppEntry.CATALOG.indexOf(entry);
             launchEntryDecision(new AppEntry(instPkg, "", entry.label, AppCategory.VIDEO), sIdx >= 0 ? -100 - sIdx : -2);
             return;
         }
-        boolean physExt = PhysicalDisplayHost.isPhysicalExternalConnected();
-        int drmMode = HeliumCore.drmPlayMode(physExt, entry.drmStrict, BuildConfig.NON_SCREENSHARE_DRM, true);
-        if (drmMode == 0 && instPkg != null && PhysicalDisplayHost.launchNativeL1(getContext(), instPkg)) return;
+        boolean physDisp = !carMode || PhysicalDisplayHost.isPhysicalExternalConnected();
+        int drmMode = HeliumCore.drmPlayMode(physDisp, entry.drmStrict, BuildConfig.NON_SCREENSHARE_DRM, true);
+        if (drmMode == 0 && instPkg != null && PhysicalDisplayHost.launchNativeL1(getContext(), instPkg)) { goHome(); return; }
         openWebEntry(entry, instPkg);
     }
     public void openWebEntry(WebAppEntry entry, String sourcePkg) {
@@ -482,22 +487,56 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             List<AppEntry> raw;
             try { raw = new ArrayList<>(controller.appsSync()); } catch (Throwable ignored) { raw = Collections.emptyList(); }
             raw.sort(Comparator.comparingInt(this::appRank).thenComparing(a -> a.label.toLowerCase(Locale.US)));
-            List<AppEntry> shown = raw.size() > 48 ? raw.subList(0, 48) : raw;
-            sortedApps = shown;
-            StringBuilder listText = new StringBuilder();
-            for (int i = 0; i < shown.size(); i++) {
-                AppEntry ae = shown.get(i);
-                boolean isNav = DashChoices.isNavApp(ae.packageName);
-                boolean isAud = !isNav && (ae.category == AppCategory.MEDIA || MEDIA_PKGS.contains(ae.packageName) || MediaBrowserHub.isAudioApp(getContext(), ae.packageName));
-                boolean isDrm = !isAud && Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(ae.packageName));
-                String sub = isNav ? "Navigation" : isAud ? "Music & Audio" : isDrm ? "DRM Streaming" : "Installed App";
-                String cl = HeliumSettings.clean(ae.label);
-                if (cl.length() > 24) cl = cl.substring(0, 24);
-                if (i > 0) listText.append('\n');
-                listText.append(cl).append('\t').append(sub).append('\t').append((isNav || isAud) ? "1" : "0");
+            allApps = raw;
+            applyAppFilter(appFilter);
+        });
+    }
+    private void applyAppFilter(String query) {
+        String q = query == null ? "" : query.trim();
+        appFilter = q;
+        List<AppEntry> src = allApps;
+        List<AppEntry> shown;
+        if (q.isEmpty()) {
+            shown = src.size() > 240 ? new ArrayList<>(src.subList(0, 240)) : new ArrayList<>(src);
+        } else {
+            List<int[]> scored = new ArrayList<>();
+            for (int i = 0; i < src.size(); i++) {
+                AppEntry ae = src.get(i);
+                int sc = HeliumCore.contactScore(q, ae.label);
+                if (sc <= 0 && HeliumCore.settingsQueryMatch(q, ae.label + " " + ae.packageName)) sc = 25;
+                if (sc > 0) scored.add(new int[] { sc, i });
             }
-            HeliumCore.uiSetText(5, listText.toString(), uiSlot);
-            for (AppEntry entry : shown) {
+            scored.sort((a, b) -> a[0] != b[0] ? Integer.compare(b[0], a[0]) : Integer.compare(a[1], b[1]));
+            shown = new ArrayList<>(Math.min(scored.size(), 240));
+            for (int i = 0; i < scored.size() && i < 240; i++) shown.add(src.get(scored.get(i)[1]));
+        }
+        sortedApps = shown;
+        StringBuilder listText = new StringBuilder();
+        for (int i = 0; i < shown.size(); i++) {
+            AppEntry ae = shown.get(i);
+            boolean isNav = DashChoices.isNavApp(ae.packageName);
+            boolean isAud = !isNav && (ae.category == AppCategory.MEDIA || MEDIA_PKGS.contains(ae.packageName) || MediaBrowserHub.isAudioApp(getContext(), ae.packageName));
+            boolean isDrm = !isAud && Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(ae.packageName));
+            String sub = isNav ? "Navigation" : isAud ? "Music & Audio" : isDrm ? "DRM Streaming" : "Installed App";
+            String cl = HeliumSettings.clean(ae.label);
+            if (cl.length() > 24) cl = cl.substring(0, 24);
+            if (i > 0) listText.append('\n');
+            listText.append(cl).append('\t').append(sub).append('\t').append((isNav || isAud) ? "1" : "0");
+        }
+        String csv = listText.toString();
+        main.post(() -> {
+            if (!destroyed) {
+                HeliumCore.uiSetText(5, csv, uiSlot);
+                HeliumCore.uiSetText(19, q, uiSlot);
+                HeliumCore.uiTick(0f, uiSlot);
+                dirty = true;
+            }
+        });
+        List<AppEntry> toLoad = new ArrayList<>(shown);
+        Bg.io(() -> {
+            boolean added = false;
+            for (AppEntry entry : toLoad) {
+                if (destroyed) return;
                 boolean has;
                 synchronized (iconCache) { has = iconCache.containsKey(entry.packageName); }
                 if (!has) {
@@ -506,10 +545,11 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
                         Bitmap b = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888);
                         d.setBounds(0, 0, 72, 72); d.draw(new Canvas(b));
                         synchronized (iconCache) { iconCache.put(entry.packageName, b); }
+                        added = true;
                     } catch (Throwable ignored) {}
                 }
             }
-            if (HeliumCore.uiTick(0f, uiSlot) != 0) dirty = true;
+            if (added && !destroyed) dirty = true;
         });
     }
     private void refreshSettings() {
@@ -662,7 +702,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
     private void drawAppIcons(Canvas c) {
         List<AppEntry> apps = sortedApps;
         float s = Math.max(1f, Math.min(2.5f, Math.min(renderW, renderH) / 450f));
-        int topClip = (int) ((carMode ? 0 : insetTop) + 107f * s), botClip = renderH - (carMode ? 0 : insetBottom);
+        int topClip = (int) ((carMode ? 0 : insetTop) + (renderW >= renderH ? 108f : 157f) * s), botClip = renderH - (carMode ? 0 : insetBottom);
         if (botClip <= topClip) return;
         c.save();
         try {
@@ -777,6 +817,9 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             VoiceSearch.stop(); VoiceSearch.postStatus(null, 0L); syncTelemetry(); dirty = true;
         } else if (actId == 34) {
             app.themeStore.setCornerStyle(arg != 0 ? 0 : 1); dirty = true;
+        } else if (actId == 35) {
+            if (arg == 1) { filterApps(""); if (onAppSearch != null) onAppSearch.accept(false); }
+            else if (onAppSearch != null) onAppSearch.accept(true);
         } else if (actId == 12) {
             int pIdx = HeliumCore.uiGetPref(0, uiSlot), lId = HeliumCore.uiGetPref(1, uiSlot), dMode = Math.max(0, Math.min(2, HeliumCore.uiGetPref(2, uiSlot)));
             boolean onb = HeliumCore.uiGetPref(3, uiSlot) != 0;
@@ -790,6 +833,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
     }
     private void goHome() {
         tileApp = null; tileNativeMedia = false; MediaBrowserHub.closeBrowseSession(uiSlot);
+        if (!appFilter.isEmpty()) applyAppFilter("");
         HeliumCore.uiSetText(10, "", uiSlot);
         HeliumCore.uiInitHeadless(activePreset.ordinal(), layoutToId(curTheme.tileLayout), Math.max(0, Math.min(2, curTheme.dockPosition)), true, uiSlot);
         HeliumCore.uiSetFontScale(curTheme.fontScale, uiSlot);
@@ -830,7 +874,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             NowPlaying np = MediaSessionBridge.nowPlaying.get();
             if (np == null || !np.playing) { try { MediaBrowserHub.wakeAndPlay(getContext(), entry.packageName); } catch (Throwable ignored) {} }
         }
-        if (isDrm && PhysicalDisplayHost.isPhysicalExternalConnected() && PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName)) { goHome(); return; }
+        if (isDrm && (!carMode || PhysicalDisplayHost.isPhysicalExternalConnected()) && PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName)) { goHome(); return; }
         if (!Boolean.TRUE.equals(CarApps.ready.get()) && !isDrm) CarEngine.ensure(getContext());
         int dec = HeliumCore.tileOpenDecide(false, isDrm, webEntry != null, isAudio, Boolean.TRUE.equals(CarApps.ready.get()), carMode);
         if (dec == 0) { if (carMode) CarEmbed.open(getContext(), entry, surfaceDisplayId); else WebLoginActivity.openOrInstallAmniMap(getContext()); goHome(); }

@@ -237,8 +237,50 @@ public final class DriveV31UpgradesTest {
         assertEquals(1, HeliumCore.drmPlayMode(false, true, true, true));
         assertEquals(2, HeliumCore.drmPlayMode(false, true, true, false));
         assertEquals(2, HeliumCore.tileOpenDecide(false, true, true, false, true, true));
+        assertEquals(4, HeliumCore.tileOpenDecide(false, true, true, false, true, false));
         assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, true));
         assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, false));
         assertEquals(BuildConfig.APPLICATION_ID.endsWith(".drm"), BuildConfig.NON_SCREENSHARE_DRM);
+    }
+    @Test public void appsScreenSearchBarFiltersCatalogAndOverFortyEightInstalledApps() {
+        int slot = 7, w = 1280, h = 720;
+        ByteBuffer buf = ByteBuffer.allocateDirect(w * h * 4);
+        HeliumCore.uiInitHeadless(0, 11, 1, true, slot);
+        StringBuilder apps = new StringBuilder();
+        for (int i = 0; i < 75; i++) {
+            if (i > 0) apps.append('\n');
+            apps.append(i == 70 ? "Zelda Companion" : ("App Item " + i)).append("\tInstalled App\t0");
+        }
+        HeliumCore.uiSetText(5, apps.toString(), slot);
+        HeliumCore.uiSetText(19, "", slot);
+        assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
+        int[] appsDock = findHit(slot, 52, 0);
+        if (appsDock == null) appsDock = findHit(slot, 52, -999);
+        assertNotNull("Apps dock hit missing", appsDock);
+        tap(slot, appsDock, w, h);
+        assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
+        assertEquals(1, HeliumCore.uiGetPref(4, slot));
+        int[] srchHit = findHit(slot, 82, 0);
+        assertNotNull("Apps search bar hit missing in landscape", srchHit);
+        tap(slot, srchHit, w, h);
+        int openAct = HeliumCore.uiPollAction(slot);
+        assertEquals(35, openAct >>> 16);
+        assertEquals(0, openAct & 0xFFFF);
+        HeliumCore.uiSetText(5, "Zelda Companion\tInstalled App\t0", slot);
+        HeliumCore.uiSetText(19, "netf", slot);
+        assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
+        assertNotNull("Netflix stream card missing when searching netf", findHit(slot, 48, 1));
+        assertNull("YouTube stream card should be filtered out when searching netf", findHit(slot, 48, 0));
+        int[] clrHit = findHit(slot, 83, 0);
+        assertNotNull("Apps search CLEAR pill missing", clrHit);
+        tap(slot, clrHit, w, h);
+        int clrAct = HeliumCore.uiPollAction(slot);
+        assertEquals(35, clrAct >>> 16);
+        assertEquals(1, clrAct & 0xFFFF);
+        int pw = 720, ph = 1280;
+        ByteBuffer pbuf = ByteBuffer.allocateDirect(pw * ph * 4);
+        assertEquals(pw * ph * 4, HeliumCore.uiRenderInset(pbuf, pw, ph, 40, 20, slot));
+        assertNotNull("Apps search bar hit missing in portrait", findHit(slot, 82, 0));
+        HeliumCore.uiInitHeadless(0, 11, 1, true, 0);
     }
 }

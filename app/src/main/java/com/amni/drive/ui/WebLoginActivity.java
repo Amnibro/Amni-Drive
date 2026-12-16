@@ -216,9 +216,9 @@ public final class WebLoginActivity extends Activity {
         bar.addView(save);
         WebView wv = new WebView(this);
         WebSettings ws = wv.getSettings();
-        ws.setJavaScriptEnabled(true); ws.setDomStorageEnabled(true); ws.setDatabaseEnabled(true); ws.setJavaScriptCanOpenWindowsAutomatically(true);
+        ws.setJavaScriptEnabled(true); ws.setDomStorageEnabled(true); ws.setDatabaseEnabled(true); ws.setMediaPlaybackRequiresUserGesture(false); ws.setJavaScriptCanOpenWindowsAutomatically(true);
         ws.setUserAgentString(cleanChromeUserAgent(ws.getUserAgentString()));
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         try { CookieManager cm = CookieManager.getInstance(); cm.setAcceptCookie(true); cm.setAcceptThirdPartyCookies(wv, true); } catch (Throwable ignored) {}
         wv.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
@@ -229,9 +229,11 @@ public final class WebLoginActivity extends Activity {
         wv.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest r) {
                 if (r == null) return;
-                List<String> ok = new ArrayList<>();
-                for (String res : r.getResources()) if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) ok.add(res);
-                if (!ok.isEmpty()) r.grant(ok.toArray(new String[0])); else r.deny();
+                runOnUiThread(() -> {
+                    List<String> ok = new ArrayList<>();
+                    for (String res : r.getResources()) if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) ok.add(res);
+                    try { if (!ok.isEmpty()) r.grant(ok.toArray(new String[0])); else r.deny(); } catch (Throwable ignored) {}
+                });
             }
         });
         wv.loadUrl(startUrl);

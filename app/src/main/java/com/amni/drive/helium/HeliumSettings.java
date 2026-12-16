@@ -325,12 +325,12 @@ public final class HeliumSettings {
         r.h("DRM & Non-Screenshare Streaming");
         CarDrmProbe.DrmInfo drm = CarDrmProbe.snapshot();
         boolean extDisp = PhysicalDisplayHost.isPhysicalExternalConnected();
-        r.i("Widevine Hardware DRM", "Security " + drm.securityLevel + " · HDCP " + drm.hdcpLevel + " (max " + drm.maxHdcpLevel + ")" + (BuildConfig.NON_SCREENSHARE_DRM ? " · Non-Screenshare Edition" : ""), drm.l1Ready);
+        r.i("Widevine Hardware DRM", "Security " + drm.securityLevel + " - HDCP " + drm.hdcpLevel + " (max " + drm.maxHdcpLevel + ")" + (BuildConfig.NON_SCREENSHARE_DRM ? " - Non-Screenshare Edition" : ""), drm.l1Ready);
         r.i("Physical External Display (HDMI / USB-C)", extDisp ? "Connected: " + PhysicalDisplayHost.externalDisplayName.get() + " (Native Widevine L1 ready)" : "None connected. Plug USB-C DP-Alt or HDMI for native L1, or stream via W3C EME Web Theater.", extDisp);
         List<String> catLbls = new ArrayList<>();
         for (WebAppEntry e : WebAppEntry.CATALOG) catLbls.add(e.label);
         r.c("Open streaming or web app", catLbls, -1, i -> { Consumer<WebAppEntry> fn = webOpeners.getOrDefault(slot, onOpenWebApp); if (fn != null) fn.accept(WebAppEntry.CATALOG.get(i)); });
-        r.n("Netflix, Disney+, Max, Hulu, Prime, Apple TV+, Peacock, Paramount+, and Crunchyroll open in zero-screenshare W3C EME Web Theater with 1-tap NATIVE L1 launch on physical HDCP displays.");
+        r.n("Netflix, Disney+, Max, Hulu, Prime, Apple TV+, Peacock, Paramount+, and Crunchyroll launch native Widevine L1 directly on phone and USB-C/HDMI displays, and use W3C EME Web Theater on car virtual screens.");
         CarEngine.Step st = CarEngine.refresh(ctx);
         boolean on = st == CarEngine.Step.RUNNING, wifiOn = SelfAdb.wirelessSettingOn(ctx);
         String diag = CarApps.lastDiag.get(); if (diag != null && diag.trim().isEmpty()) diag = null;
