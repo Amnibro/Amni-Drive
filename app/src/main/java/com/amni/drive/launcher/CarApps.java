@@ -31,23 +31,47 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 public final class CarApps {
     private static final String TAG = "Amni.Apps";
     public static final String MAP = "map", NAV = "nav", MEDIA = "media", TILE = "phone-tile";
+    public static final class SurfaceOffer {
+        public final Surface surface;
+        public final int w, h, dpi;
+        public final boolean carOwned;
+        public SurfaceOffer(Surface surface, int w, int h, int dpi, boolean carOwned) {
+            this.surface = surface; this.w = w; this.h = h; this.dpi = dpi; this.carOwned = carOwned;
+        }
+    }
+    public static SurfaceOffer pickOwnerOffer(Iterable<SurfaceOffer> list, Predicate<Surface> validCheck) {
+        SurfaceOffer car = null, any = null;
+        if (list == null) return null;
+        for (SurfaceOffer o : list) {
+            if (o != null && o.w > 0 && o.h > 0 && (validCheck == null ? (o.surface != null && o.surface.isValid()) : validCheck.test(o.surface))) {
+                any = o;
+                if (o.carOwned) car = o;
+            }
+        }
+        return car != null ? car : any;
+    }
     public static final class Slot {
         public final String name;
-        public VirtualDisplay vd;
-        public String pkg, started, pendingUri;
-        public int[] area;
-        public int w, h, dpi, remote = -1;
-        public boolean attached, keep;
-        public Surface surf;
+        public final LinkedHashMap<Surface, SurfaceOffer> owners = new LinkedHashMap<>();
+        public volatile VirtualDisplay vd;
+        public volatile String pkg, started, launching, pendingUri;
+        public volatile int[] area;
+        public volatile int w, h, dpi, remote = -1, startedDisplay = -1, launchingDisplay = -1;
+        public volatile boolean attached, keep, carOwned;
+        public volatile Surface surf;
         public Slot(String name) { this.name = name; }
     }
     public static final class EditorEvt {
@@ -67,6 +91,7 @@ public final class CarApps {
     private static final HashMap<String, Surface> offers = new HashMap<>();
     private static final HashMap<String, Slot> slots = new HashMap<>();
     private static final ExecutorService io = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "car-apps-io"); t.setDaemon(true); return t; });
+    private static final ScheduledExecutorService launchIo = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "car-apps-launch"); t.setDaemon(true); return t; });
     private static volatile String tokenVal;
     private static Closeable sock;
     private static DataOutputStream out;
@@ -175,6 +200,7 @@ public final class CarApps {
     public static String fetchDiag() {
         try {
             String d = rpc(1200, (o, i) -> { o.writeInt(ShellAngel.DIAG); o.flush(); return i.readUTF(); });
+            cachedVer = 0;
             lastDiag.set(d);
             return d;
         } catch (Throwable ignored) { return lastDiag.get(); }
@@ -208,8 +234,9 @@ public final class CarApps {
         return v;
     }
     private static void resetRemoteSlots() {
+        cachedVer = 0;
         synchronized (slots) {
-            for (Slot s : slots.values()) if (s.remote >= 0) { s.remote = -1; s.attached = false; s.started = null; }
+            for (Slot s : slots.values()) if (s.remote >= 0) { s.remote = -1; s.attached = false; s.started = null; s.startedDisplay = -1; }
         }
         syncAttached();
     }
@@ -229,6 +256,24 @@ public final class CarApps {
     }
     public static boolean attached(String name) { synchronized (slots) { Slot s = slots.get(name); return s != null && live(s); } }
     public static Integer displayOf(String name) { synchronized (slots) { Slot s = slots.get(name); return s != null && live(s) ? idOf(s) : null; } }
+    public static boolean isCarOwned(String name) {
+        synchronized (slots) {
+            Slot s = slots.get(name);
+            if (s == null) return false;
+            if (s.carOwned) return true;
+            for (SurfaceOffer o : s.owners.values()) if (o.carOwned) return true;
+            return false;
+        }
+    }
+    public static boolean isOwnerSurface(String name, Surface owner) {
+        if (owner == null) return false;
+        synchronized (slots) {
+            Slot s = slots.get(name);
+            if (s == null) return false;
+            SurfaceOffer best = pickOwnerOffer(s.owners.values(), null);
+            return best != null ? best.surface == owner : s.surf == owner;
+        }
+    }
     public static void kick(Context ctx) {
         List<Slot> copy = new ArrayList<>();
         synchronized (slots) { for (Slot s : slots.values()) if (live(s) && s.pkg != null) copy.add(s); }
@@ -275,53 +320,87 @@ public final class CarApps {
         next.put(name, pkg);
         shown.set(next);
     }
-    public static void open(Context ctx, String name, String pkg) {
+    public static void open(Context ctx, String name, String pkg) { open(ctx, name, pkg, true); }
+    public static void open(Context ctx, String name, String pkg, boolean carOwned) {
+        if (!carOwned && isCarOwned(name)) return;
         Slot s = slot(name);
         s.keep = true;
         String comp = componentOf(ctx, pkg);
         if (comp == null) return;
-        boolean same = pkg.equals(s.pkg) && live(s);
-        if (same && pkg.equals(s.started) && pkg.equals(shown.get().get(name))) return;
+        Integer curId = idOf(s);
+        boolean sameStarted = pkg.equals(s.pkg) && live(s) && curId != null && curId == s.startedDisplay && pkg.equals(s.started);
+        boolean inFlight = pkg.equals(s.pkg) && live(s) && curId != null && curId == s.launchingDisplay && pkg.equals(s.launching);
+        if ((sameStarted || inFlight) && pkg.equals(shown.get().get(name))) return;
         s.pkg = pkg;
         putShown(name, pkg);
-        if (live(s) && (!same || !pkg.equals(s.started))) start(s, comp, false);
         pin(s);
+        if (live(s) && !sameStarted && !inFlight) start(s, comp, false);
     }
     private static void pin(Slot s) {
-        if (s.remote < 0) return;
         int id = s.remote;
+        if (id < 0) return;
         String pkg = s.pkg != null ? s.pkg : "";
         tx(o -> { o.writeInt(ShellAngel.KEEP); o.writeInt(id); o.writeUTF(pkg); });
     }
     private static void start(Slot s, String comp, boolean fresh) {
         Integer id = idOf(s);
-        if (id == null) return;
-        s.started = s.pkg;
-        tx(o -> {
-            o.writeInt(ShellAngel.START); o.writeInt(id); o.writeUTF(comp); o.writeBoolean(fresh); o.flush();
-            String res = inp != null ? inp.readUTF().trim() : "";
-            Log.i(TAG, "start " + comp + " on " + s.name + "#" + id + ": " + (res.length() > 150 ? res.substring(res.length() - 150) : res));
+        String pkg = s.pkg;
+        if (id == null || pkg == null) return;
+        startOnDisplay(s, id, pkg, comp, fresh, false);
+    }
+    private static void startOnDisplay(Slot s, int id, String pkg, String comp, boolean fresh, boolean retried) {
+        if (!retried && pkg.equals(s.launching) && s.launchingDisplay == id) return;
+        s.launching = pkg; s.launchingDisplay = id;
+        launchIo.execute(() -> {
+            try {
+                if (!pkg.equals(s.pkg)) return;
+                Integer liveId = idOf(s);
+                if (!live(s) || liveId == null || liveId != id) return;
+                String res = rpc(7000, (o, i) -> { o.writeInt(ShellAngel.START); o.writeInt(id); o.writeUTF(comp); o.writeBoolean(fresh); o.flush(); return i.readUTF().trim(); });
+                Log.i(TAG, "start " + comp + " on " + s.name + "#" + id + ": " + (res.length() > 150 ? res.substring(res.length() - 150) : res));
+                String low = res.toLowerCase(Locale.US);
+                boolean ok = !res.startsWith("NO_TASK ") && !low.contains("error:") && !low.contains("exception");
+                if (ok) { s.started = pkg; s.startedDisplay = id; }
+                else {
+                    s.started = null; s.startedDisplay = -1;
+                    if (!retried) launchIo.schedule(() -> startOnDisplay(s, id, pkg, comp, fresh, true), 550L, TimeUnit.MILLISECONDS);
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "start " + comp + " on " + s.name + "#" + id + " failed: " + t.getMessage());
+                s.started = null; s.startedDisplay = -1;
+                if (!retried) launchIo.schedule(() -> startOnDisplay(s, id, pkg, comp, fresh, true), 550L, TimeUnit.MILLISECONDS);
+            } finally {
+                if (pkg.equals(s.launching) && s.launchingDisplay == id) { s.launching = null; s.launchingDisplay = -1; }
+            }
         });
     }
     private static void startIntent(Slot s, String uri, String pkg) {
         Integer id = idOf(s);
         if (id == null) return;
-        s.started = pkg;
         s.pendingUri = null;
-        tx(o -> {
-            o.writeInt(ShellAngel.INTENT); o.writeInt(id); o.writeUTF(Intent.ACTION_VIEW); o.writeUTF(uri); o.writeUTF(pkg); o.flush();
-            String res = inp != null ? inp.readUTF().trim() : "";
-            Log.i(TAG, "intent " + uri + " (" + pkg + ") on " + s.name + "#" + id + ": " + (res.length() > 150 ? res.substring(res.length() - 150) : res));
+        launchIo.execute(() -> {
+            try {
+                String res = rpc(7000, (o, i) -> { o.writeInt(ShellAngel.INTENT); o.writeInt(id); o.writeUTF(Intent.ACTION_VIEW); o.writeUTF(uri); o.writeUTF(pkg); o.flush(); return i.readUTF().trim(); });
+                s.started = pkg; s.startedDisplay = id;
+                Log.i(TAG, "intent " + uri + " (" + pkg + ") on " + s.name + "#" + id + ": " + (res.length() > 150 ? res.substring(res.length() - 150) : res));
+            } catch (Throwable t) {
+                s.started = null; s.startedDisplay = -1;
+                Log.w(TAG, "intent " + uri + " (" + pkg + ") failed: " + t.getMessage());
+            }
         });
     }
     public static boolean openIntentOnDisplay(int displayId, String action, String uri, String pkg) {
         if (!Boolean.TRUE.equals(ready.get()) || action == null || action.trim().isEmpty()) return false;
-        tx(o -> { o.writeInt(ShellAngel.INTENT); o.writeInt(displayId); o.writeUTF(action); o.writeUTF(uri != null ? uri : ""); o.writeUTF(pkg != null ? pkg : ""); o.flush(); if (inp != null) inp.readUTF(); });
+        launchIo.execute(() -> {
+            try { rpc(7000, (o, i) -> { o.writeInt(ShellAngel.INTENT); o.writeInt(displayId); o.writeUTF(action); o.writeUTF(uri != null ? uri : ""); o.writeUTF(pkg != null ? pkg : ""); o.flush(); return i.readUTF(); }); } catch (Throwable ignored) {}
+        });
         return true;
     }
     public static boolean openComponentOnDisplay(int displayId, String component) {
         if (!Boolean.TRUE.equals(ready.get()) || component == null || component.trim().isEmpty()) return false;
-        tx(o -> { o.writeInt(ShellAngel.START); o.writeInt(displayId); o.writeUTF(component); o.writeBoolean(false); o.flush(); if (inp != null) inp.readUTF(); });
+        launchIo.execute(() -> {
+            try { rpc(7000, (o, i) -> { o.writeInt(ShellAngel.START); o.writeInt(displayId); o.writeUTF(component); o.writeBoolean(false); o.flush(); return i.readUTF(); }); } catch (Throwable ignored) {}
+        });
         return true;
     }
     public static void openGeoQuery(Context ctx, String name, String pkg, String query, boolean navigate) {
@@ -331,7 +410,7 @@ public final class CarApps {
         Slot s = slot(name);
         s.keep = true; s.pkg = pkg;
         putShown(name, pkg);
-        if (Boolean.TRUE.equals(ready.get()) && live(s)) { startIntent(s, uri, pkg); pin(s); }
+        if (Boolean.TRUE.equals(ready.get()) && live(s)) { pin(s); startIntent(s, uri, pkg); }
         else if (Boolean.TRUE.equals(ready.get())) s.pendingUri = uri;
         else {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
@@ -339,18 +418,39 @@ public final class CarApps {
             RealApps.openOnPhone(ctx, i);
         }
     }
-    public static void close(String name) {
+    public static void close(String name) { close(name, true); }
+    public static void close(String name, boolean carOwned) {
+        if (!carOwned && isCarOwned(name)) return;
         Slot s = slot(name);
-        if (s.pkg == null && s.started == null && !shown.get().containsKey(name)) return;
-        s.pkg = null; s.started = null; s.pendingUri = null;
+        if (s.pkg == null && s.started == null && s.launching == null && !shown.get().containsKey(name)) return;
+        s.pkg = null; s.started = null; s.startedDisplay = -1; s.launching = null; s.launchingDisplay = -1; s.pendingUri = null;
         pin(s);
         HashMap<String, String> next = new HashMap<>(shown.get());
         next.remove(name);
         shown.set(next);
     }
-    public static void surface(Context ctx, String name, Surface surface, int w, int h, int dpi) {
+    public static void surface(Context ctx, String name, Surface surface, int w, int h, int dpi) { surface(ctx, name, surface, w, h, dpi, false); }
+    public static void surface(Context ctx, String name, Surface surface, int w, int h, int dpi, boolean carOwned) {
         if (MAP.equals(name)) localSurface(ctx, name, surface, w, h, dpi);
-        else remoteSurface(ctx, name, surface, w, h, dpi);
+        else remoteSurface(ctx, name, surface, w, h, dpi, carOwned);
+    }
+    public static void detachSurface(Context ctx, String name, Surface surface) {
+        if (MAP.equals(name)) { localSurface(ctx, name, null, 0, 0, 0); return; }
+        Slot s = slot(name);
+        SurfaceOffer next;
+        boolean wasActive;
+        synchronized (slots) {
+            if (surface != null) s.owners.remove(surface);
+            s.owners.values().removeIf(o -> o.surface == null || !o.surface.isValid());
+            next = pickOwnerOffer(s.owners.values(), null);
+            wasActive = surface == null || s.surf == surface;
+        }
+        if (next != null) {
+            if (wasActive || s.surf != next.surface) applyRemoteOffer(ctx, s, next);
+            return;
+        }
+        if (!wasActive && s.surf != null && s.surf.isValid()) return;
+        clearRemoteSlot(ctx, s);
     }
     private static void localSurface(Context ctx, String name, Surface surface, int w, int h, int dpi) {
         Slot s = slot(name);
@@ -360,7 +460,7 @@ public final class CarApps {
         }
         int d = (s.keep || !MAP.equals(name)) ? Math.max(120, Math.min(640, dpi)) : Math.max(180, Math.min(320, (int) (dpi * 0.78f)));
         boolean fresh = s.vd == null || !s.attached;
-        if (fresh) s.started = null;
+        if (fresh) { s.started = null; s.startedDisplay = -1; }
         try {
             if (s.vd != null) {
                 if (s.w != w || s.h != h) s.vd.resize(w, h, d);
@@ -376,49 +476,90 @@ public final class CarApps {
             if (comp != null) start(s, comp, false);
         }
     }
-    private static void remoteSurface(Context ctx, String name, Surface surface, int w, int h, int dpi) {
-        Slot s = slot(name);
-        s.keep = true;
-        if (surface == null || !surface.isValid() || w <= 0 || h <= 0) {
-            synchronized (offers) { offers.remove(name); }
-            if (s.remote < 0 && s.vd != null) { localSurface(ctx, name, null, 0, 0, dpi); return; }
-            s.attached = false; s.area = null; syncAttached();
-            io.execute(() -> remoteDisplay(name, 0, 0, 0));
-            return;
-        }
-        synchronized (offers) { offers.put(name, surface); }
-        int d = Math.max(120, Math.min(640, dpi));
+    private static void clearRemoteSlot(Context ctx, Slot s) {
+        String name = s.name;
+        synchronized (offers) { offers.remove(name); }
+        if (s.remote < 0 && s.vd != null) { localSurface(ctx, name, null, 0, 0, 0); return; }
+        s.attached = false; s.surf = null; s.carOwned = false; s.area = null; syncAttached();
         int gen;
         synchronized (gens) { gen = gens.getOrDefault(name, 0) + 1; gens.put(name, gen); }
         io.execute(() -> {
             synchronized (gens) { if (!Integer.valueOf(gen).equals(gens.get(name))) return; }
-            if (s.remote >= 0 && s.attached && s.w == w && s.h == h && s.dpi == d && s.surf == surface) return;
+            remoteDisplay(name, 0, 0, 0);
+        });
+    }
+    private static void remoteSurface(Context ctx, String name, Surface surface, int w, int h, int dpi, boolean carOwned) {
+        Slot s = slot(name);
+        s.keep = true;
+        if (surface == null || !surface.isValid() || w <= 0 || h <= 0) {
+            detachSurface(ctx, name, surface);
+            return;
+        }
+        SurfaceOffer best;
+        synchronized (slots) {
+            s.owners.remove(surface);
+            s.owners.put(surface, new SurfaceOffer(surface, w, h, Math.max(120, Math.min(640, dpi)), carOwned));
+            s.owners.values().removeIf(o -> o.surface == null || !o.surface.isValid());
+            best = pickOwnerOffer(s.owners.values(), null);
+        }
+        if (best != null) applyRemoteOffer(ctx, s, best);
+    }
+    private static void applyRemoteOffer(Context ctx, Slot s, SurfaceOffer offer) {
+        String name = s.name;
+        Surface surface = offer.surface;
+        int w = offer.w, h = offer.h, d = offer.dpi;
+        boolean carOwned = offer.carOwned;
+        synchronized (offers) { offers.put(name, surface); }
+        int gen;
+        synchronized (gens) { gen = gens.getOrDefault(name, 0) + 1; gens.put(name, gen); }
+        io.execute(() -> {
+            synchronized (gens) { if (!Integer.valueOf(gen).equals(gens.get(name))) return; }
+            boolean sameGeom = s.remote >= 0 && s.attached && s.w == w && s.h == h && s.dpi == d && s.surf == surface && s.carOwned == carOwned;
+            if (sameGeom) {
+                String want = s.pkg;
+                boolean okStarted = want != null && want.equals(s.started) && s.startedDisplay == s.remote;
+                boolean okLaunch = want != null && want.equals(s.launching) && s.launchingDisplay == s.remote;
+                if (want != null && !okStarted && !okLaunch) {
+                    String comp = componentOf(ctx, want);
+                    if (comp != null) { pin(s); start(s, comp, false); }
+                }
+                return;
+            }
             int id = remoteDisplay(name, w, h, d);
             if (id < 0) {
                 fetchDiag();
                 if (MAP.equals(name)) {
                     synchronized (offers) { offers.remove(name); }
-                    new Handler(Looper.getMainLooper()).post(() -> localSurface(ctx, name, surface, w, h, dpi));
-                } else { s.attached = false; s.remote = -1; syncAttached(); }
+                    new Handler(Looper.getMainLooper()).post(() -> localSurface(ctx, name, surface, w, h, d));
+                } else { s.attached = false; s.remote = -1; s.started = null; s.startedDisplay = -1; s.launching = null; s.launchingDisplay = -1; syncAttached(); }
                 return;
             }
             if (s.vd != null) { try { s.vd.release(); } catch (Throwable ignored) {} s.vd = null; }
             boolean same = live(s) && s.remote == id;
-            s.w = w; s.h = h; s.dpi = d; s.surf = surface; s.remote = id; s.attached = true;
-            if (!same) s.started = null;
+            s.w = w; s.h = h; s.dpi = d; s.surf = surface; s.carOwned = carOwned; s.remote = id; s.attached = true;
+            if (!same) { s.started = null; s.startedDisplay = -1; s.launching = null; s.launchingDisplay = -1; }
             syncAttached();
             fetchDiag();
-            Log.i(TAG, name + " " + w + "x" + h + "@" + d + " display=" + id);
+            Log.i(TAG, name + " " + w + "x" + h + "@" + d + " display=" + id + " car=" + carOwned);
+            pin(s);
             String pend = s.pendingUri;
-            if (pend != null && s.pkg != null) startIntent(s, pend, s.pkg);
-            else if ((!same || !String.valueOf(s.pkg).equals(s.started)) && s.pkg != null) {
-                String comp = componentOf(ctx, s.pkg);
+            String want = s.pkg;
+            boolean okStarted = want != null && same && want.equals(s.started) && s.startedDisplay == id;
+            boolean okLaunch = want != null && same && want.equals(s.launching) && s.launchingDisplay == id;
+            if (pend != null && want != null) startIntent(s, pend, want);
+            else if (want != null && !okStarted && !okLaunch) {
+                String comp = componentOf(ctx, want);
                 if (comp != null) start(s, comp, false);
             }
-            pin(s);
         });
     }
     public static void area(String name, int[] a) { slot(name).area = a; }
+    public static void area(String name, int[] a, Surface owner) {
+        if (owner == null || isOwnerSurface(name, owner)) slot(name).area = a;
+    }
+    public static void clearArea(String name, Surface owner) {
+        if (owner != null && isOwnerSurface(name, owner)) slot(name).area = null;
+    }
     public static boolean pick(MotionEvent ev) {
         Slot hit = null;
         if (Boolean.TRUE.equals(ready.get())) {
@@ -481,8 +622,9 @@ public final class CarApps {
     public static void drop() {
         synchronized (slots) {
             for (Slot s : slots.values()) {
+                s.owners.values().removeIf(o -> o.carOwned);
                 if (s.vd != null) { try { s.vd.release(); } catch (Throwable ignored) {} s.vd = null; }
-                s.area = null; s.attached = false;
+                if (s.carOwned || s.owners.isEmpty()) { s.area = null; s.attached = false; s.surf = null; s.carOwned = false; s.started = null; s.startedDisplay = -1; s.launching = null; s.launchingDisplay = -1; }
             }
         }
         syncAttached();

@@ -1,5 +1,6 @@
 package com.amni.drive.shell;
 import android.annotation.SuppressLint;
+import android.app.ActivityOptions;
 import android.content.AttributionSource;
 import android.content.ComponentName;
 import android.content.Context;
@@ -58,7 +59,7 @@ public final class ShellAngel {
     public static final String[] LOOPBACKS = { "127.0.0.1", "::1" };
     public static final String PKG = "com.amni.drive";
     public static final String DRM_PKG = "com.amni.drive.drm";
-    public static final int VERSION = 16;
+    public static final int VERSION = 17;
     public static final int MIN_COMPAT = 7;
     public static final int START = 1, TOUCH = 2, KEY = 3, STOP = 4, KEEP = 5, HELLO = 6, TASKS = 7, DISPLAY = 8, RELINK = 9, INTENT = 10, DIAG = 11, AUTH = 12, TEXT = 13, KEY_META = 14;
     public static final String SH = launchSh(PKG);
@@ -82,8 +83,10 @@ public final class ShellAngel {
     private static volatile Method injectMethod;
     private static volatile Method setDisplayMethod;
     private static final HashMap<String, Integer> keep = new HashMap<>();
+    private static final HashMap<Integer, Long> lastUnDeskMs = new HashMap<>();
     private static volatile boolean keeperUp;
-    private static volatile String cachedToken;
+    private static final HashMap<String, String> cachedTokens = new HashMap<>();
+    private static volatile Integer drmUid;
     private static volatile Object cachedAtm;
     private static volatile boolean atmResolved;
     private static void logReset() { try (FileOutputStream fos = new FileOutputStream(LOG_FILE, false)) { fos.write(new byte[0]); } catch (Throwable ignored) {} }
@@ -179,15 +182,22 @@ public final class ShellAngel {
     private static void sendInput(InputEvent ev, int display) {
         try { ensureInput(); setDisplayMethod.invoke(ev, display); injectMethod.invoke(injectTarget, ev, 0); } catch (Throwable t) { err("inject disp=" + display + ": " + rootCause(t)); }
     }
-    private static void hideIme(int id) {
+    private static void configureDisplay(int id) {
         try {
             IBinder b = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "window");
             Object wm = Class.forName("android.view.IWindowManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
-            wm.getClass().getMethod("setDisplayImePolicy", int.class, int.class).invoke(wm, id, 2);
-            log("ime hidden on display " + id);
-        } catch (Throwable t) { log("ime policy " + id + ": " + rootCause(t)); }
+            try { wm.getClass().getMethod("setShouldShowSystemDecors", int.class, boolean.class).invoke(wm, id, false); } catch (Throwable ignored) {}
+            boolean fullSet = false;
+            try { wm.getClass().getMethod("setWindowingMode", int.class, int.class).invoke(wm, id, 1); fullSet = true; } catch (Throwable ignored) {}
+            if (!fullSet) sh("cmd", "window", "set-display-windowing-mode", "-d", String.valueOf(id), "1");
+            try { wm.getClass().getMethod("setDisplayImePolicy", int.class, int.class).invoke(wm, id, 2); } catch (Throwable ignored) {}
+            log("display " + id + " configured fullscreen+noDecors+noIme");
+        } catch (Throwable t) {
+            sh("cmd", "window", "set-display-windowing-mode", "-d", String.valueOf(id), "1");
+            log("display " + id + " cfg fallback: " + rootCause(t));
+        }
     }
-    private static Bundle callProviderAt(String auth, String method, String arg) {
+    private static Bundle callProviderAt(String auth, String method, String arg, String[] errOut) {
         try {
             Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
             Binder token = new Binder();
@@ -200,49 +210,49 @@ public final class ShellAngel {
                     try {
                         AttributionSource attr = new AttributionSource.Builder(Process.myUid()).setPackageName(SHELL).build();
                         b = (Bundle) prov.getClass().getMethod("call", AttributionSource.class, String.class, String.class, String.class, Bundle.class).invoke(prov, attr, auth, method, arg, null);
-                    } catch (Throwable ignored) {}
+                    } catch (Throwable t) { if (errOut != null) errOut[0] = rootCause(t); }
                 }
                 if (b == null) {
-                    try { b = (Bundle) prov.getClass().getMethod("call", String.class, String.class, String.class, String.class, Bundle.class).invoke(prov, SHELL, auth, method, arg, null); } catch (Throwable ignored) {}
+                    try { b = (Bundle) prov.getClass().getMethod("call", String.class, String.class, String.class, String.class, Bundle.class).invoke(prov, SHELL, auth, method, arg, null); } catch (Throwable t) { if (errOut != null) errOut[0] = rootCause(t); }
                 }
                 return b;
             } finally {
                 try { am.getClass().getMethod("removeContentProviderExternalAsUser", String.class, IBinder.class, int.class).invoke(am, auth, token, 0); } catch (Throwable ignored) {}
             }
-        } catch (Throwable ignored) { return null; }
-    }
-    private static Bundle callProvider(String method, String arg) {
-        Bundle b = callProviderAt(AUTHORITY, method, arg);
-        if (b != null) return b;
-        return callProviderAt(DRM_AUTHORITY, method, arg);
+        } catch (Throwable t) { if (errOut != null) errOut[0] = rootCause(t); return null; }
     }
     private static String fetchAuthToken(String auth) {
-        Bundle b = callProviderAt(auth, "auth", "");
+        Bundle b = callProviderAt(auth, "auth", "", null);
         String tok = b != null ? b.getString("token") : null;
         return tok != null && tok.length() >= 32 ? tok : null;
     }
     @SuppressWarnings("deprecation")
-    private static Surface fetchSurface(String name) {
-        for (String auth : new String[] { AUTHORITY, DRM_AUTHORITY }) {
-            Bundle b = callProviderAt(auth, "surface", name);
+    private static Surface fetchSurface(String name, String prefAuth) {
+        String first = DRM_AUTHORITY.equals(prefAuth) ? DRM_AUTHORITY : AUTHORITY;
+        String second = DRM_AUTHORITY.equals(first) ? AUTHORITY : DRM_AUTHORITY;
+        String[] errRef = new String[1];
+        for (String auth : new String[] { first, second }) {
+            Bundle b = callProviderAt(auth, "surface", name, errRef);
             if (b != null) {
                 b.setClassLoader(Surface.class.getClassLoader());
                 Surface s = b.getParcelable("surface");
                 if (s != null) return s;
             }
         }
+        if (errRef[0] != null) err("surface " + name + ": " + errRef[0]);
         return null;
     }
     public static int flagTierForSdk(int sdk, int tier) {
         int pubBase = FLAG_PUBLIC | FLAG_PRESENTATION | FLAG_OWN_CONTENT_ONLY | FLAG_SUPPORTS_TOUCH | FLAG_ROTATES_WITH_CONTENT | FLAG_DESTROY_CONTENT_ON_REMOVAL;
         int api33Ext = FLAG_TRUSTED | FLAG_OWN_DISPLAY_GROUP | FLAG_ALWAYS_UNLOCKED | FLAG_TOUCH_FEEDBACK_DISABLED;
         int api34Ext = FLAG_OWN_FOCUS | FLAG_DEVICE_DISPLAY_GROUP;
-        int api37Clean = pubBase | api33Ext | FLAG_OWN_FOCUS;
-        int api37Base = FLAG_PUBLIC | FLAG_PRESENTATION | FLAG_SUPPORTS_TOUCH | FLAG_ROTATES_WITH_CONTENT | FLAG_DESTROY_CONTENT_ON_REMOVAL | FLAG_ALLOWS_CONTENT_MODE_SWITCH;
-        if (tier == 0) return sdk >= 37 ? api37Clean : sdk >= 34 ? (pubBase | api33Ext | api34Ext) : sdk >= 33 ? (pubBase | api33Ext) : pubBase;
-        if (tier == 1) return sdk >= 37 ? (api37Base | api33Ext | FLAG_OWN_FOCUS) : sdk >= 34 ? (pubBase | api33Ext | FLAG_OWN_FOCUS) : sdk >= 33 ? (pubBase | FLAG_TRUSTED | FLAG_OWN_DISPLAY_GROUP | FLAG_TOUCH_FEEDBACK_DISABLED) : pubBase;
-        if (tier == 2) return sdk >= 33 ? (pubBase | FLAG_TRUSTED | FLAG_OWN_DISPLAY_GROUP | FLAG_TOUCH_FEEDBACK_DISABLED) : (pubBase | FLAG_TOUCH_FEEDBACK_DISABLED);
-        return tier == 3 ? (pubBase | FLAG_TOUCH_FEEDBACK_DISABLED) : tier == 4 ? (FLAG_PUBLIC | FLAG_PRESENTATION | FLAG_OWN_CONTENT_ONLY | FLAG_SUPPORTS_TOUCH | FLAG_DESTROY_CONTENT_ON_REMOVAL) : tier == 5 ? (FLAG_PUBLIC | FLAG_PRESENTATION | FLAG_OWN_CONTENT_ONLY) : -1;
+        int api37Base = FLAG_PUBLIC | FLAG_PRESENTATION | FLAG_SUPPORTS_TOUCH | FLAG_ROTATES_WITH_CONTENT | FLAG_DESTROY_CONTENT_ON_REMOVAL;
+        return tier == 0 ? (sdk >= 37 ? (api37Base | api33Ext | FLAG_OWN_FOCUS) : sdk >= 34 ? (pubBase | api33Ext | api34Ext) : sdk >= 33 ? (pubBase | api33Ext) : pubBase)
+            : tier == 1 ? (sdk >= 34 ? (pubBase | api33Ext | api34Ext) : sdk >= 33 ? (pubBase | FLAG_TRUSTED | FLAG_OWN_DISPLAY_GROUP | FLAG_TOUCH_FEEDBACK_DISABLED) : pubBase)
+            : tier == 2 ? (sdk >= 33 ? (pubBase | FLAG_TRUSTED | FLAG_OWN_DISPLAY_GROUP | FLAG_TOUCH_FEEDBACK_DISABLED) : (pubBase | FLAG_TOUCH_FEEDBACK_DISABLED))
+            : tier == 3 ? (pubBase | FLAG_TOUCH_FEEDBACK_DISABLED)
+            : tier == 4 ? (FLAG_PUBLIC | FLAG_PRESENTATION | FLAG_OWN_CONTENT_ONLY | FLAG_SUPPORTS_TOUCH | FLAG_DESTROY_CONTENT_ON_REMOVAL)
+            : tier == 5 ? (FLAG_PUBLIC | FLAG_PRESENTATION | FLAG_OWN_CONTENT_ONLY) : -1;
     }
     private static VirtualDisplay createDisplayWithConfig(DisplayManager dm, String title, int w, int h, int dpi, Surface surf, int flags) {
         if (Build.VERSION.SDK_INT < 34) return null;
@@ -256,6 +266,20 @@ public final class ShellAngel {
             return (VirtualDisplay) DisplayManager.class.getMethod("createVirtualDisplay", cfgCls).invoke(dm, cfg);
         } catch (Throwable ignored) { return null; }
     }
+    private static VirtualDisplay tryCreateDisplay(DisplayManager dm, String name, int w, int h, int dpi, Surface surf, int flags, int tier, Throwable[] lastEx) {
+        String title = "AmniDriveTile-" + name;
+        try {
+            VirtualDisplay vd = dm.createVirtualDisplay(title, w, h, dpi, surf, flags);
+            if (vd == null) vd = createDisplayWithConfig(dm, title, w, h, dpi, surf, flags);
+            if (vd != null) return vd;
+        } catch (Throwable t) {
+            lastEx[0] = t;
+            VirtualDisplay cfgVd = createDisplayWithConfig(dm, title, w, h, dpi, surf, flags);
+            if (cfgVd != null) return cfgVd;
+            log("display " + name + " tier " + tier + " flags=" + flags + " failed: " + rootCause(t));
+        }
+        return null;
+    }
     private static synchronized String activeSummary() {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, VirtualDisplay> e : displays.entrySet()) {
@@ -264,14 +288,14 @@ public final class ShellAngel {
         }
         return sb.toString();
     }
-    private static synchronized int setDisplay(String name, int w, int h, int dpi) {
+    private static synchronized int setDisplay(String name, int w, int h, int dpi, String prefAuth) {
         try {
             VirtualDisplay existing = displays.get(name);
             if (w <= 0 || h <= 0) {
                 if (existing != null) { try { existing.setSurface(null); } catch (Throwable ignored) {} return existing.getDisplay().getDisplayId(); }
                 return -1;
             }
-            Surface surf = fetchSurface(name);
+            Surface surf = fetchSurface(name, prefAuth);
             if (surf == null) { err("no surface for " + name); return -1; }
             if (existing != null) {
                 try {
@@ -287,36 +311,22 @@ public final class ShellAngel {
             Constructor<DisplayManager> dmc = DisplayManager.class.getDeclaredConstructor(Context.class);
             dmc.setAccessible(true);
             DisplayManager dm = dmc.newInstance(fakeContext());
-            Throwable lastEx = null;
+            Throwable[] lastEx = new Throwable[1];
+            int sdk = Build.VERSION.SDK_INT;
             for (int tier = 0; tier <= 5; tier++) {
-                int flags = flagTierForSdk(Build.VERSION.SDK_INT, tier);
+                int flags = flagTierForSdk(sdk, tier);
                 if (flags < 0) break;
-                try {
-                    VirtualDisplay vd = dm.createVirtualDisplay("AmniDriveTile-" + name, w, h, dpi, surf, flags);
-                    if (vd == null) vd = createDisplayWithConfig(dm, "AmniDriveTile-" + name, w, h, dpi, surf, flags);
-                    if (vd != null) {
-                        displays.put(name, vd);
-                        lastTier = tier;
-                        lastErr = "";
-                        log("display " + vd.getDisplay().getDisplayId() + " for " + name + " " + w + "x" + h + "@" + dpi + " tier=" + tier + " flags=" + flags);
-                        hideIme(vd.getDisplay().getDisplayId());
-                        return vd.getDisplay().getDisplayId();
-                    }
-                } catch (Throwable t) {
-                    lastEx = t;
-                    VirtualDisplay cfgVd = createDisplayWithConfig(dm, "AmniDriveTile-" + name, w, h, dpi, surf, flags);
-                    if (cfgVd != null) {
-                        displays.put(name, cfgVd);
-                        lastTier = tier;
-                        lastErr = "";
-                        log("display(cfg) " + cfgVd.getDisplay().getDisplayId() + " for " + name + " " + w + "x" + h + "@" + dpi + " tier=" + tier);
-                        hideIme(cfgVd.getDisplay().getDisplayId());
-                        return cfgVd.getDisplay().getDisplayId();
-                    }
-                    log("display " + name + " tier " + tier + " flags=" + flags + " failed: " + rootCause(t));
+                VirtualDisplay vd = tryCreateDisplay(dm, name, w, h, dpi, surf, flags, tier, lastEx);
+                if (vd != null) {
+                    displays.put(name, vd);
+                    lastTier = tier;
+                    lastErr = "";
+                    log("display " + vd.getDisplay().getDisplayId() + " for " + name + " " + w + "x" + h + "@" + dpi + " tier=" + tier + " flags=" + flags);
+                    configureDisplay(vd.getDisplay().getDisplayId());
+                    return vd.getDisplay().getDisplayId();
                 }
             }
-            err("display " + name + " all tiers failed: " + (lastEx != null ? rootCause(lastEx) : "null"));
+            err("display " + name + " all tiers failed: " + (lastEx[0] != null ? rootCause(lastEx[0]) : "null"));
             return -1;
         } catch (Throwable t) { err("display " + name + ": " + rootCause(t)); return -1; }
     }
@@ -339,6 +349,7 @@ public final class ShellAngel {
     private static Set<Integer> allowedUids() {
         Set<Integer> out = new HashSet<>();
         Integer a = uidForPkg(PKG), b = uidForPkg(DRM_PKG);
+        drmUid = b;
         if (a != null) out.add(a);
         if (b != null) out.add(b);
         return out;
@@ -361,29 +372,117 @@ public final class ShellAngel {
         }
         return null;
     }
-    private static boolean tokenMatches(String got) {
+    private static boolean tokenMatches(String got, String[] matchedAuth) {
         if (got == null || got.length() < 32) return false;
         byte[] gb = got.getBytes(StandardCharsets.UTF_8);
-        if (cachedToken != null && MessageDigest.isEqual(gb, cachedToken.getBytes(StandardCharsets.UTF_8))) return true;
+        synchronized (cachedTokens) {
+            for (Map.Entry<String, String> e : cachedTokens.entrySet()) {
+                if (e.getValue() != null && MessageDigest.isEqual(gb, e.getValue().getBytes(StandardCharsets.UTF_8))) {
+                    if (matchedAuth != null) matchedAuth[0] = e.getKey();
+                    return true;
+                }
+            }
+        }
         for (String auth : new String[] { AUTHORITY, DRM_AUTHORITY }) {
             String fresh = fetchAuthToken(auth);
-            if (fresh != null && MessageDigest.isEqual(gb, fresh.getBytes(StandardCharsets.UTF_8))) {
-                cachedToken = fresh;
-                return true;
+            if (fresh != null) {
+                synchronized (cachedTokens) { cachedTokens.put(auth, fresh); }
+                if (MessageDigest.isEqual(gb, fresh.getBytes(StandardCharsets.UTF_8))) {
+                    if (matchedAuth != null) matchedAuth[0] = auth;
+                    return true;
+                }
             }
         }
         return false;
     }
     private static List<String> taskPkgs(Object task) {
-        List<String> out = new ArrayList<>(2);
-        String[] fields = { "topActivity", "baseActivity" };
+        List<String> out = new ArrayList<>(4);
+        String[] fields = { "topActivity", "baseActivity", "origActivity", "realActivity" };
         for (String fn : fields) {
             try {
                 Object v = task.getClass().getField(fn).get(task);
-                if (v instanceof ComponentName) out.add(((ComponentName) v).getPackageName());
+                if (v instanceof ComponentName) {
+                    String pn = ((ComponentName) v).getPackageName();
+                    if (!out.contains(pn)) out.add(pn);
+                }
             } catch (Throwable ignored) {}
         }
+        try {
+            Object cn = task.getClass().getField("childTaskNames").get(task);
+            if (cn instanceof String[]) {
+                for (String s : (String[]) cn) {
+                    if (s == null || s.isEmpty()) continue;
+                    int sl = s.indexOf('/');
+                    String pn = sl >= 0 ? s.substring(0, sl) : s;
+                    if (!pn.isEmpty() && !out.contains(pn)) out.add(pn);
+                }
+            }
+        } catch (Throwable ignored) {}
         return out;
+    }
+    private static boolean moveTaskIdToDisplay(Object svc, int tid, int want, String pkg) {
+        String e1 = null;
+        try { svc.getClass().getMethod("moveRootTaskToDisplay", int.class, int.class).invoke(svc, tid, want); return true; } catch (Throwable t) { e1 = rootCause(t); }
+        try {
+            Bundle opts = ActivityOptions.makeBasic().setLaunchDisplayId(want).toBundle();
+            svc.getClass().getMethod("startActivityFromRecents", int.class, Bundle.class).invoke(svc, tid, opts);
+            return true;
+        } catch (Throwable t) {
+            log("moveTask " + tid + " (" + pkg + ")->" + want + " failed: " + e1 + " | recents: " + rootCause(t));
+            return false;
+        }
+    }
+    private static boolean isPkgOnDisplay(Object svc, String pkg, int want) {
+        try {
+            @SuppressWarnings("unchecked") List<Object> tasks = (List<Object>) svc.getClass().getMethod("getAllRootTaskInfos").invoke(svc);
+            for (Object t : tasks) {
+                int disp = -1;
+                try { disp = t.getClass().getField("displayId").getInt(t); } catch (Throwable ignored) {}
+                if (disp == want && taskPkgs(t).contains(pkg)) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+    private static int taskWindowingMode(Object task) {
+        try {
+            Object cfg = task.getClass().getField("configuration").get(task);
+            if (cfg != null) {
+                Object wc = cfg.getClass().getField("windowConfiguration").get(cfg);
+                if (wc != null) return (Integer) wc.getClass().getMethod("getWindowingMode").invoke(wc);
+            }
+        } catch (Throwable ignored) {}
+        return 0;
+    }
+    private static int childTaskIdForPkg(Object task, String pkg) {
+        try {
+            Object cids = task.getClass().getField("childTaskIds").get(task);
+            Object cnames = task.getClass().getField("childTaskNames").get(task);
+            if (cids instanceof int[] && cnames instanceof String[]) {
+                int[] ids = (int[]) cids;
+                String[] names = (String[]) cnames;
+                for (int i = 0; i < Math.min(ids.length, names.length); i++) {
+                    if (names[i] != null && (names[i].equals(pkg) || names[i].startsWith(pkg + "/"))) return ids[i];
+                }
+            }
+        } catch (Throwable ignored) {}
+        return -1;
+    }
+    private static void ensureFullscreenTask(Object svc, Object rootTask, int rootTid, String pkg, int want) {
+        int childTid = childTaskIdForPkg(rootTask, pkg);
+        int targetTid = childTid >= 0 ? childTid : rootTid;
+        if (targetTid < 0) return;
+        boolean nestedInDesk = childTid >= 0 && childTid != rootTid;
+        boolean freeform = taskWindowingMode(rootTask) == 5;
+        if (!nestedInDesk && !freeform) return;
+        long now = SystemClock.uptimeMillis();
+        synchronized (lastUnDeskMs) {
+            Long prev = lastUnDeskMs.get(targetTid);
+            if (prev != null && now - prev < 1200L) return;
+            lastUnDeskMs.put(targetTid, now);
+        }
+        sh("wm", "shell", "desktopmode", "moveTaskOutOfDesk", String.valueOf(targetTid));
+        try { svc.getClass().getMethod("setTaskWindowingMode", int.class, int.class).invoke(svc, targetTid, 1); } catch (Throwable ignored) {}
+        log("fullscreened task " + targetTid + " (" + pkg + ") on display " + want + " desk=" + nestedInDesk + " ff=" + freeform);
     }
     private static boolean movePkgToDisplay(String pkg, int want) {
         if (pkg == null || pkg.trim().isEmpty() || want < 0) return false;
@@ -391,47 +490,60 @@ public final class ShellAngel {
         if (svc == null) return false;
         try {
             @SuppressWarnings("unchecked") List<Object> tasks = (List<Object>) svc.getClass().getMethod("getAllRootTaskInfos").invoke(svc);
-            boolean hitAny = false;
+            boolean onWant = false, attempted = false;
             for (Object t : tasks) {
                 int disp = -1, tid = -1;
                 try { disp = t.getClass().getField("displayId").getInt(t); } catch (Throwable ignored) {}
                 try { tid = t.getClass().getField("taskId").getInt(t); } catch (Throwable ignored) {}
                 if (tid >= 0 && taskPkgs(t).contains(pkg)) {
-                    hitAny = true;
-                    if (disp != want) {
-                        boolean moved = false;
-                        try { svc.getClass().getMethod("moveRootTaskToDisplay", int.class, int.class).invoke(svc, tid, want); moved = true; } catch (Throwable ignored) {}
-                        if (!moved) sh("am", "display", "move-stack", String.valueOf(tid), String.valueOf(want));
-                        log("moved task " + tid + " (" + pkg + ") -> display " + want);
+                    if (disp == want) { onWant = true; ensureFullscreenTask(svc, t, tid, pkg, want); focus(want); }
+                    else {
+                        attempted = true;
+                        int childTid = childTaskIdForPkg(t, pkg);
+                        boolean ok = moveTaskIdToDisplay(svc, tid, want, pkg);
+                        if (!ok && childTid >= 0 && childTid != tid) ok = moveTaskIdToDisplay(svc, childTid, want, pkg);
+                        if (ok) { log("moved task " + tid + " (" + pkg + ") -> display " + want); ensureFullscreenTask(svc, t, tid, pkg, want); }
+                        focus(want);
                     }
-                    focus(want);
                 }
             }
-            return hitAny;
+            return onWant || (attempted && isPkgOnDisplay(svc, pkg, want));
         } catch (Throwable t) { log("move " + pkg + "->" + want + ": " + rootCause(t)); return false; }
+    }
+    private static String amStartComp(int disp, String comp, String flagsHex) {
+        String res = sh("am", "start", "--user", "0", "--display", String.valueOf(disp), "--windowingMode", "1", "-n", comp, "-f", flagsHex);
+        String low = res.toLowerCase();
+        return (low.contains("error") || low.contains("exception") || low.contains("unknown option"))
+            ? sh("am", "start", "--user", "0", "--display", String.valueOf(disp), "-n", comp, "-f", flagsHex) : res;
     }
     private static String launchComp(int disp, String comp) {
         int sl = comp.indexOf('/');
         String pkg = sl >= 0 ? comp.substring(0, sl) : comp;
         movePkgToDisplay(pkg, disp);
-        String res = sh("am", "start", "--user", "0", "--display", String.valueOf(disp), "--windowingMode", "1", "-n", comp, "-f", "0x10200000");
-        String low = res.toLowerCase();
-        if (low.contains("error") || low.contains("exception") || low.contains("unknown option")) {
-            res = sh("am", "start", "--user", "0", "--display", String.valueOf(disp), "-n", comp, "-f", "0x10200000");
-        }
-        if (!movePkgToDisplay(pkg, disp)) {
+        String res = amStartComp(disp, comp, "0x10200000");
+        boolean onDisp = movePkgToDisplay(pkg, disp);
+        if (!onDisp) {
             try { Thread.sleep(180L); } catch (InterruptedException ignored) {}
-            movePkgToDisplay(pkg, disp);
+            onDisp = movePkgToDisplay(pkg, disp);
+        }
+        if (!onDisp) {
+            String retry = amStartComp(disp, comp, "0x18000000");
+            if (!retry.trim().isEmpty()) res = retry;
+            try { Thread.sleep(180L); } catch (InterruptedException ignored) {}
+            onDisp = movePkgToDisplay(pkg, disp);
         }
         focus(disp);
-        return res;
+        return (onDisp ? "OK " : "NO_TASK ") + res;
     }
     private static String launchIntent(int disp, String act, String uri, String pkg) {
         if (!pkg.isEmpty()) movePkgToDisplay(pkg, disp);
         String res = sh(buildIntentCmd(disp, act, uri, pkg, true));
         String low = res.toLowerCase();
         if (low.contains("error") || low.contains("exception") || low.contains("unknown option")) res = sh(buildIntentCmd(disp, act, uri, pkg, false));
-        if (!pkg.isEmpty()) movePkgToDisplay(pkg, disp);
+        if (!pkg.isEmpty() && !movePkgToDisplay(pkg, disp)) {
+            try { Thread.sleep(180L); } catch (InterruptedException ignored) {}
+            movePkgToDisplay(pkg, disp);
+        }
         focus(disp);
         return res;
     }
@@ -445,14 +557,14 @@ public final class ShellAngel {
         return cmd.toArray(new String[0]);
     }
     private static String tailStr(String s, int n) { return s.length() <= n ? s : s.substring(s.length() - n); }
-    private static void handleOp(int op, DataInputStream din, DataOutputStream dout, long[] downAtRef) throws Exception {
+    private static void handleOp(int op, DataInputStream din, DataOutputStream dout, long[] downAtRef, String prefAuth) throws Exception {
         switch (op) {
             case START: {
                 int disp = din.readInt();
                 String comp = din.readUTF();
                 din.readBoolean();
                 String res = launchComp(disp, comp);
-                log("start " + comp + " on " + disp + ": " + tailStr(res.trim(), 160));
+                log("start " + comp + " on " + disp + ": " + tailStr(res.trim(), 150));
                 synchronized (dout) { dout.writeUTF(tailStr(res, 300)); dout.flush(); }
                 break;
             }
@@ -514,7 +626,7 @@ public final class ShellAngel {
             }
             case HELLO: synchronized (dout) { dout.writeInt(VERSION); dout.flush(); } break;
             case TASKS: { int n = tasksOn(din.readInt()); synchronized (dout) { dout.writeInt(n); dout.flush(); } break; }
-            case DISPLAY: { int id = setDisplay(din.readUTF(), din.readInt(), din.readInt(), din.readInt()); synchronized (dout) { dout.writeInt(id); dout.flush(); } break; }
+            case DISPLAY: { int id = setDisplay(din.readUTF(), din.readInt(), din.readInt(), din.readInt(), prefAuth); synchronized (dout) { dout.writeInt(id); dout.flush(); } break; }
             case RELINK: { log("usb relink: " + sh("svc", "usb", "resetUsbGadget").trim()); synchronized (dout) { dout.writeInt(1); dout.flush(); } break; }
             case INTENT: {
                 int disp = din.readInt();
@@ -536,20 +648,21 @@ public final class ShellAngel {
         DataInputStream din = new DataInputStream(new BufferedInputStream(ins, 8192));
         DataOutputStream dout = new DataOutputStream(outs);
         long[] downAtRef = new long[1];
+        String[] authRef = { (peer != null && peer.equals(drmUid)) ? DRM_AUTHORITY : AUTHORITY };
         try {
             boolean authed = peer != null && uids.contains(peer);
             while (true) {
                 int op = din.readInt();
                 if (op == AUTH) {
                     String tok = din.readUTF();
-                    boolean ok = authed || tokenMatches(tok);
+                    boolean ok = tokenMatches(tok, authRef) || authed;
                     synchronized (dout) { dout.writeInt(ok ? 1 : 0); dout.flush(); }
                     if (!ok) { log("refused peer auth token mismatch (peer=" + peer + ")"); break; }
                     authed = true;
                     continue;
                 }
                 if (!authed) { log("refused unauthenticated peer uid " + peer + " op=" + op); break; }
-                handleOp(op, din, dout, downAtRef);
+                handleOp(op, din, dout, downAtRef, authRef[0]);
             }
         } catch (Throwable ignored) {}
         try { s.close(); } catch (Throwable ignored) {}
@@ -571,15 +684,12 @@ public final class ShellAngel {
                                 try { disp = t.getClass().getField("displayId").getInt(t); } catch (Throwable ignored) {}
                                 try { tid = t.getClass().getField("taskId").getInt(t); } catch (Throwable ignored) {}
                                 Integer want = null;
-                                List<String> pkgs = taskPkgs(t);
-                                for (String p : pkgs) { want = snap.get(p); if (want != null) break; }
+                                String hitPkg = "";
+                                for (String p : taskPkgs(t)) { want = snap.get(p); if (want != null) { hitPkg = p; break; } }
                                 if (want != null && tid >= 0 && disp != want) {
-                                    boolean moved = false;
-                                    try { svc.getClass().getMethod("moveRootTaskToDisplay", int.class, int.class).invoke(svc, tid, want); moved = true; } catch (Throwable ignored) {}
-                                    if (!moved) sh("am", "display", "move-stack", String.valueOf(tid), String.valueOf(want));
+                                    if (moveTaskIdToDisplay(svc, tid, want, hitPkg)) log("kept task " + tid + " (" + hitPkg + ") on display " + want);
                                     focus(want);
-                                    log("kept task " + tid + " (" + (pkgs.isEmpty() ? "" : pkgs.get(0)) + ") on display " + want);
-                                }
+                                } else if (want != null && tid >= 0 && disp == want) ensureFullscreenTask(svc, t, tid, hitPkg, want);
                             }
                         }
                     } catch (Throwable t) { log("keeper: " + t); }
@@ -678,7 +788,8 @@ public final class ShellAngel {
                 try { if (fLocal != null) fLocal.close(); } catch (Throwable ignored) {}
                 try { if (tcp != null) tcp.close(); } catch (Throwable ignored) {}
                 try { Thread.sleep(1500L); } catch (InterruptedException ignored) {}
-                log("apk replaced; respawned angel: " + sh("sh", "-c", SH).trim());
+                String respawn = launchSh(cp.contains(DRM_PKG) ? DRM_PKG : PKG);
+                log("apk replaced; respawned angel: " + sh("sh", "-c", respawn).trim());
                 String u = sh("dumpsys", "usb");
                 int i = u.indexOf("current_accessory={");
                 int m = i < 0 ? -1 : u.indexOf("manufacturer=", i);

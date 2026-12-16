@@ -151,7 +151,7 @@ public final class HeliumNativeBridgeTest {
     }
     @Test public void nativeMediaPodEmbedFlagsAndPhoneTileDpi() {
         assertTrue(HeliumCore.available);
-        assertEquals(16, ShellAngel.VERSION);
+        assertEquals(17, ShellAngel.VERSION);
         assertEquals(7, ShellAngel.MIN_COMPAT);
         assertEquals(11, ShellAngel.DIAG);
         assertEquals(12, ShellAngel.AUTH);
