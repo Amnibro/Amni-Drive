@@ -386,7 +386,7 @@ fn main() {
 	chk(disconnect_pause_bt(2, -1, 1, 0) == 0);
 	chk(disconnect_pause_bt(2, -1, 0, 0) == 1);
 	chk(disconnect_pause_bt(3, 1024, 0, 0) == 1);
-	chk(virtual_display_flag_tier(37, 0) == (1 | 2 | 64 | 128 | 256 | 131072 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768));
+	chk(virtual_display_flag_tier(37, 0) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384));
 	chk(virtual_display_flag_tier(36, 0) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768));
 	chk(virtual_display_flag_tier(37, 1) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768));
 	chk(virtual_display_flag_tier(37, 2) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 8192));
@@ -646,9 +646,8 @@ fn virtual_display_flag_tier(sdk i32, tier i32) i32 {
 	let pub_base i32 = 1 | 2 | 8 | 64 | 128 | 256;
 	let api33_ext i32 = 1024 | 2048 | 4096 | 8192;
 	let api34_ext i32 = 16384 | 32768;
-	let api37_base i32 = 1 | 2 | 64 | 128 | 256;
 	match tier {
-		0 => if sdk >= 37 { api37_base | api33_ext | 16384 } else if sdk >= 34 { pub_base | api33_ext | api34_ext } else if sdk >= 33 { pub_base | api33_ext } else { pub_base },
+		0 => if sdk >= 37 { pub_base | api33_ext | 16384 } else if sdk >= 34 { pub_base | api33_ext | api34_ext } else if sdk >= 33 { pub_base | api33_ext } else { pub_base },
 		1 => if sdk >= 34 { pub_base | api33_ext | api34_ext } else if sdk >= 33 { pub_base | 1024 | 2048 | 8192 } else { pub_base },
 		2 => if sdk >= 33 { pub_base | 1024 | 2048 | 8192 } else { pub_base | 8192 },
 		3 => pub_base | 8192,

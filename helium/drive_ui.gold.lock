@@ -488,7 +488,7 @@ fn preset_name(pidx i32) const byte[:] {
 	}
 }
 fn stream_catalog() const byte[:] {
-	"YT\tYouTube\tVideo & live\nNF\tNetflix\tW3C EME · No Screenshare\nD+\tDisney+\tW3C EME · No Screenshare\nPV\tPrime Video\tW3C EME · No Screenshare\nMX\tMax\tW3C EME · No Screenshare\nHL\tHulu\tW3C EME · No Screenshare\nAT\tApple TV+\tW3C EME · No Screenshare\nPK\tPeacock\tW3C EME · No Screenshare\nP+\tParamount+\tW3C EME · No Screenshare\nCR\tCrunchyroll\tAnime · W3C EME\nTW\tTwitch\tLive channels\nPX\tPlex\tLive TV & movies\nTB\tTubi\tFree movies & TV\nPL\tPluto TV\tFree live channels\nWX\tAmni-Weather\tRadar & forecast\nCH\tAmni-Chat\tAI & messaging\nWW\tWeb Search\tBrowser & search"
+	"YT\tYouTube\tVideo & live\nNF\tNetflix\tW3C EME - No Screenshare\nD+\tDisney+\tW3C EME - No Screenshare\nPV\tPrime Video\tW3C EME - No Screenshare\nMX\tMax\tW3C EME - No Screenshare\nHL\tHulu\tW3C EME - No Screenshare\nAT\tApple TV+\tW3C EME - No Screenshare\nPK\tPeacock\tW3C EME - No Screenshare\nP+\tParamount+\tW3C EME - No Screenshare\nCR\tCrunchyroll\tAnime - W3C EME\nTW\tTwitch\tLive channels\nPX\tPlex\tLive TV & movies\nTB\tTubi\tFree movies & TV\nPL\tPluto TV\tFree live channels\nWX\tAmni-Weather\tRadar & forecast\nCH\tAmni-Chat\tAI & messaging\nWW\tWeb Search\tBrowser & search"
 }
 fn app_line_at(idx i32) const byte[:] {
 	if idx < 0 || UI.apps_csv.len == 0 { return UI.apps_csv[0..0]; }
