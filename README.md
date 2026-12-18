@@ -112,8 +112,9 @@ Amni-Drive removes Jetpack Compose, MapLibre, and AndroidX Car App Library overh
 
 1. Install **Amni-Drive** (and **Amni-Map** via the Car Suite ZIP or **Settings → APPS**).
 2. In **Settings → WIRE**, tap **Android Auto App Info** and disable or clear defaults on stock Android Auto so Amni-Drive can claim USB directly.
-3. While parked, tap **LIVE APP** and follow the setup prompt on your phone to enable native app windows. Sign in to Spotify or YouTube Music on your phone.
+3. While parked, sign in to your music app on the phone. For its full interface beside the map, [start the window helper from a trusted computer over USB](docs/usb-app-windows.md) or follow the phone setup prompts on Wi-Fi. Read the permission details first.
 4. Plug your phone into your car's Android Auto USB port (or start Wireless AA) and tap **Always open Amni-Drive**.
+5. Tap **Media**, choose Spotify or YouTube Music, then tap **Home**. On cellular, **Recheck** looks for the running helper. Hold **NAV** while parked to type a destination.
 
 ---
 

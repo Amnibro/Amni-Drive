@@ -744,7 +744,7 @@ fn window_prompt(data const byte[:]) const byte[:] {
 	if step == "HELPER_OFF" { return "SHIZUKU\tStart on phone"; }
 	if step == "NEEDS_OK" { return "ALLOW\tApprove in Shizuku"; }
 	if step == "READY" && !paired { return "CONNECT\tOpen app window"; }
-	if !wireless && line_field(data, 5) == "false" { return "WI-FI\tJoin Wi-Fi on phone"; }
+	if line_field(data, 5) == "false" { return "RECHECK\tStart helper via USB from PC"; }
 	if paired && state != "FAILED" && state != "PAIRING" { return "CONNECT\tRestore app window"; }
 	if paired && !wireless { return "DEBUGGING\tEnable on phone"; }
 	if line_field(data, 8) == "false" { return "ALERTS\tAllow pairing alerts"; }
@@ -771,6 +771,9 @@ fn window_tick(dt f32) {
 			UI.window_clock = 0.0;
 			emit_action(39, 0);
 		}
+	} else if UI.window_clock >= 7.0 && line_field(data, 7) == "false" && line_field(data, 6) == "false" && line_field(data, 1) != "PAIRING" && (step == "PAIR" || step == "NO_HELPER" || step == "HELPER_OFF" || step == "NEEDS_OK") {
+		UI.window_clock = 0.0;
+		emit_action(37, 0);
 	} else if step == "READY" && !UI.window_tried && UI.window_clock >= 2.0 && line_field(data, 7) == "true" && (line_field(data, 5) == "true" || line_field(data, 6) == "true") && line_field(data, 1) != "PAIRING" {
 		UI.window_tried = true;
 		emit_action(37, 0);
@@ -2312,7 +2315,7 @@ fn dispatch_hit(kind i32, arg i32) {
 		33 => emit_action(15, arg),
 		34 => {
 			let label = line_field(window_prompt(UI.window_status[..]), 0);
-			if label == "WI-FI" { emit_action(40, 0); }
+			if label == "RECHECK" { UI.window_clock = 0.0; emit_action(37, 0); }
 			else if label == "RETRY" { UI.window_clock = 0.0; emit_action(38, 0); }
 			else if label == "CONNECT" { UI.window_tried = true; emit_action(37, 0); }
 			else if label == "PAIR AGAIN" || label == "ALERTS" { emit_action(41, 0); }

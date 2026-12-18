@@ -1,3 +1,6 @@
+## v3.2.1 — 2026-12-18 — Find native app windows on cellular
+- Standard and DRM editions (build 155) check for a helper started after the dashboard opened. An unpaired phone can pick up the running helper with Wi-Fi and wireless debugging off. Tap **Recheck** on cellular to check immediately.
+- A [trusted computer over USB](docs/usb-app-windows.md) can start the helper before a drive. The car USB port handles projection. A reboot or a stopped helper can require another start.
 ## v3.2.0 — 2026-12-18 — Reconnect native music and type map searches
 - Drive checks the active app window and retries a lost connection when a paired phone rejoins Wi-Fi. The media panel shows which setup step needs attention. Pairing opens notification settings if Android is blocking the code prompt.
 - Tap the map search field or hold NAV while parked. Tapping the field again keeps the text in the open keyboard. In motion the shortcut requests voice search.

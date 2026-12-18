@@ -46,7 +46,7 @@ Install Steps:
   2. Open Amni-Drive -> Settings -> APPS to install/update companion Amni apps anytime OTA.
   3. Open Amni-Drive -> Settings -> WIRE -> tap Android Auto App Info and Disable/Clear defaults so Amni-Drive claims your car USB port directly.
   4. Connect your phone to the car USB port and tap "Always open Amni-Drive".
-  5. While parked, hold NAV to type a destination. Tapping map search again keeps your draft. The music panel shows what to do on the phone if the app window is offline. Paired devices retry when Wi-Fi returns. Android may ask you to approve the network. Protected video requires a compatible phone or external display.
+  5. For a full music app beside the map, read the USB setup and permission details at https://github.com/Amnibro/Amni-Drive/blob/master/docs/usb-app-windows.md before starting the window helper. On cellular, tap Recheck to find the running helper. Hold NAV while parked to type a destination. Protected video requires a compatible display.
 OTA Feeds:
   Amni-Drive: https://amni-scient.com/drive/android-latest.json
   Amni-Map:   https://amni-scient.com/map/android-latest.json
@@ -69,7 +69,7 @@ if [ "${UPLOAD:-0}" = "1" ]; then
   echo "=== Uploading to Amnibro/Amni-Scient site-downloads ==="
   "$GH" release upload site-downloads "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Scient --clobber
   echo "=== Publishing GitHub Release v${VER_NAME} on Amnibro/Amni-Drive ==="
-  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}) includes Standard and DRM editions. While parked, hold NAV to type a destination. Tapping map search again keeps your draft. The music panel shows what to do on the phone if the app window is offline. Paired devices retry when Wi-Fi returns. Android may ask you to approve the network. Protected video requires a compatible phone or external display."
+  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}). Drive checks for an app window helper started from an authorized computer over USB. On cellular, tap Recheck to look for the helper without opening Wi-Fi settings. The car cable alone cannot start it. Hold NAV while parked to type a destination. Protected video still requires a supported display."
   if "$GH" release view "v${VER_NAME}" --repo Amnibro/Amni-Drive >/dev/null 2>&1; then
     "$GH" release upload "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --clobber
   else
