@@ -15,8 +15,8 @@ android {
         applicationId = "com.amni.drive"
         minSdk = 26
         targetSdk = 36
-        versionCode = 152
-        versionName = "3.1.8"
+        versionCode = 153
+        versionName = "3.1.9"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     flavorDimensions += "edition"

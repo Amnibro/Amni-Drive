@@ -16,8 +16,8 @@ public final class CarEngine {
     public static final String HELPER = "moe.shizuku.privileged.api";
     public enum Step {
         RUNNING("READY", "Apps open inside the car windows."),
-        PAIR("SET UP ONCE", "Optional one-time Wireless debugging setup to mirror full app windows. Native music apps and video already play without this."),
-        NO_HELPER("SET UP ONCE", "Optional one-time Wireless debugging setup to mirror full app windows. Native music apps and video already play without this."),
+        PAIR("SET UP ONCE", "Pair on your phone to browse the full app beside the map. Use the car controls for music before pairing."),
+        NO_HELPER("SET UP ONCE", "Pair on your phone to browse the full app beside the map. Use the car controls for music before pairing."),
         HELPER_OFF("OPEN SHIZUKU", "Shizuku is installed but stopped. Start it once, then come back."),
         NEEDS_OK("ALLOW IN SHIZUKU", "Tap Allow so apps can open inside the car windows."),
         WIRELESS_ON("PAIR ONCE", "Wireless debugging is ON - tap to pair Amni-Drive once with a 6-digit pairing code (works over VPN)."),

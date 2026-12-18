@@ -405,7 +405,7 @@ public final class MediaBrowserHub {
             }
         }
         if (isDrmStream) {
-            sb.append("N\t").append(label).append(" is running natively with car speaker audio. Android DRM blocks screen-sharing on streaming video, so playback runs directly in the native app with live dash controls.\n");
+            sb.append("N\t").append(label).append(" plays protected video on a supported phone or external display. Open the app on your phone if needed. Watch only while parked.\n");
             acts.add(k -> {});
         }
         if (st.folderStack.size() > 1) {

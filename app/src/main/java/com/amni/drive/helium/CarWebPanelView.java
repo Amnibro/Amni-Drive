@@ -177,7 +177,7 @@ public final class CarWebPanelView extends FrameLayout {
         rawDefaultUa = ws.getUserAgentString();
         ws.setJavaScriptEnabled(true); ws.setDomStorageEnabled(true); ws.setDatabaseEnabled(true); ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setJavaScriptCanOpenWindowsAutomatically(true); ws.setSupportMultipleWindows(true); ws.setUseWideViewPort(true); ws.setLoadWithOverviewMode(true);
-        ws.setSupportZoom(true); ws.setBuiltInZoomControls(false); ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        ws.setSupportZoom(true); ws.setBuiltInZoomControls(false); ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         ws.setUserAgentString(WebLoginActivity.cleanChromeUserAgent(rawDefaultUa));
         w.addJavascriptInterface(new WebInputBridge(), "AmniWebInput");
         w.setOnTouchListener((v, ev) -> { if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && !v.hasFocus()) v.requestFocus(); return false; });
@@ -215,7 +215,7 @@ public final class CarWebPanelView extends FrameLayout {
                 if (r == null) return;
                 mainHandler.post(() -> {
                     List<String> allowed = new ArrayList<>();
-                    for (String res : r.getResources()) if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res) || PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res) || PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) allowed.add(res);
+                    for (String res : r.getResources()) if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) allowed.add(res);
                     try { if (!allowed.isEmpty()) r.grant(allowed.toArray(new String[0])); else r.deny(); } catch (Throwable ignored) {}
                 });
             }

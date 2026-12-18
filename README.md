@@ -71,12 +71,12 @@ Connect your Android phone to the car’s display over USB or wirelessly. Setup 
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/screenshots/drm_web_media.png" alt="DRM-Safe In-Panel W3C EME Media Browser running Netflix" />
-      <br/><sub><b>Media browser</b> — switch to desktop view or choose <code>PHONE + CAR AUDIO</code> for protected video.</sub>
+      <img src="docs/screenshots/drm_web_media.png" alt="Netflix in the web browser" />
+      <br/><sub><b>Protected video</b> uses the installed app on a compatible external display or the phone. Watch only while parked.</sub>
     </td>
     <td width="50%">
       <img src="docs/screenshots/drm_youtube.png" alt="In-Panel Web Media Browser running YouTube" />
-      <br/><sub><b>16+ One-Tap Streaming Services</b> — switch cleanly between YouTube, YT Music, Spotify Web, Netflix, Disney+, Prime Video, Max, Hulu, Twitch, Plex, Tubi, and Pluto TV.</sub>
+      <br/><sub><b>Streaming apps</b> open natively when installed. Web support varies by provider.</sub>
     </td>
   </tr>
 </table>
@@ -103,16 +103,16 @@ Amni-Drive removes Jetpack Compose, MapLibre, and AndroidX Car App Library overh
 - **Unified Settings Studio:** One integrated screen with a **39-Theme Preview Dropdown** (live miniature cockpit swatches), **live cross-tab Search**, 7 bundled fonts (Atkinson Hyperlegible, Archivo, JetBrains Mono, Source Serif, System), and 4 live text scales.
 - **Customizable Controls Dock & Focus Mode:** Show or hide individual dock buttons, place **1-tap Swap Map ↔ Media** right on the dock, switch Left Rail / Bottom Dock / Right Rail, or enter **Focus Mode** to hide the dock completely.
 - **USB Car Audio + Auto Phone Mute:** Stream app audio over USB without Bluetooth and automatically silence phone media volume on connect (restoring your prior volume on disconnect).
-- **DRM-Safe In-Panel Media Browser:** Runs YouTube, YT Music, Spotify Web, Netflix, Disney+, Prime Video, Max, Hulu, Twitch, Plex, Tubi, and Pluto TV inside an in-panel hardware-accelerated **W3C EME** browser (`RESOURCE_PROTECTED_MEDIA_ID`) with shared `WebLoginActivity` cookies instead of black-screen VirtualDisplay capture — never bypasses DRM or strips `FLAG_SECURE`, and offers one-tap **Phone + Car Audio** fallback when an L1/HDCP-only stream blocks non-HDCP displays.
+- **Native music and video** — Tap **Media** to choose a music app. Tap **Type** to search inside a full-screen app. Tap **Home** to use the app beside the map. Netflix and other protected services require a compatible display for video. The projected dash can show playback controls.
 - **Live Companion Amni-Map v3.0.0:** Installs in one tap from **Settings → APPS**, rendering live inside the map pod with **Helium Precision Day & Night** styles, a **Helium metallic 3D-shaded Nav Puck**, compact frosted controls, and offline maps.
 
 ---
 
 ## Quick setup
 
-1. Install **Amni-Drive** (and **Amni-Map v3.0.0** via the Car Suite ZIP or **Settings → APPS**).
+1. Install **Amni-Drive** (and **Amni-Map** via the Car Suite ZIP or **Settings → APPS**).
 2. In **Settings → WIRE**, tap **Android Auto App Info** and disable or clear defaults on stock Android Auto so Amni-Drive can claim USB directly.
-3. *(Optional)* In **Settings → APPS**, tap **Sign in on phone (DRM shared cookies)** once for your streaming services — cookies stay strictly on-device.
+3. While parked, tap **LIVE APP** and follow the setup prompt on your phone to enable native app windows. Sign in to Spotify or YouTube Music on your phone.
 4. Plug your phone into your car's Android Auto USB port (or start Wireless AA) and tap **Always open Amni-Drive**.
 
 ---

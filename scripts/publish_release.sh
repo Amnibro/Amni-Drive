@@ -36,16 +36,17 @@ cp "$MAP_APK" "$STAGE/suite/03-${MAP_ASSET}"
 cat > "$STAGE/suite/README-INSTALL.txt" <<EOF
 Amni-Drive Car Suite v${VER_NAME}
 https://amni-scient.com/amni-drive
-Included signed Android APKs (Android 8.0+, no Google Play or ADB required):
+Included signed Android APKs for Android 8.0 or later
   1. 01-${DRIVE_ASSET} — Universal USB & Wireless Android Auto replacement (pure Gold+Helium)
-  2. 02-${DRM_ASSET}   — Non-Screenshare DRM Edition (com.amni.drive.drm, zero MediaProjection, Widevine L1 HDMI/USB-C + W3C EME Web Theater)
+  2. 02-${DRM_ASSET}   — Non-Screenshare DRM Edition (com.amni.drive.drm)
   3. 03-${MAP_ASSET}   — Amni-Map with native car-tile live embed (DashInput) & offline maps
   4. 04-Amni-Browse.apk — 1 MB privacy-first browser
 Install Steps:
   1. Install 01-${DRIVE_ASSET} (or 02-${DRM_ASSET} for zero-screenshare DRM) and 03-${MAP_ASSET} on your Android phone.
   2. Open Amni-Drive -> Settings -> APPS to install/update companion Amni apps anytime OTA.
   3. Open Amni-Drive -> Settings -> WIRE -> tap Android Auto App Info and Disable/Clear defaults so Amni-Drive claims your car USB port directly.
-  4. Plug into your car's Android Auto USB port (or USB-C DP-Alt/HDMI for native Widevine L1) and tap "Always open Amni-Drive".
+  4. Connect your phone to the car USB port and tap "Always open Amni-Drive".
+  5. Media opens the music picker without starting playback. While parked, tap Live App and follow the pairing prompt on your phone. Choose Spotify or YouTube Music and tap Home to browse beside the map. Protected video uses the installed app on a compatible external display or the phone. The projected dash offers playback controls. Watch video only while parked.
 OTA Feeds:
   Amni-Drive: https://amni-scient.com/drive/android-latest.json
   Amni-Map:   https://amni-scient.com/map/android-latest.json
@@ -68,7 +69,7 @@ if [ "${UPLOAD:-0}" = "1" ]; then
   echo "=== Uploading to Amnibro/Amni-Scient site-downloads ==="
   "$GH" release upload site-downloads "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Scient --clobber
   echo "=== Publishing GitHub Release v${VER_NAME} on Amnibro/Amni-Drive ==="
-  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}) + Amni-Drive DRM Edition (com.amni.drive.drm) + Amni-Map v${MAP_VER_NAME} (build ${MAP_VER_CODE}). Pure Gold + Helium (libamni_drive_he.so, zero Kotlin, zero AndroidX). Full Spotify car windows and the DRM handoff are back: the v3.1.3 hosting code (ShellAngel v17, fullscreen Android 17 windows without DeX, car surface ownership, verified task move, native streaming routing) runs again alongside edgeless panels, the call bar row, paced car video and the link log in bug reports. Includes Amni-Map v${MAP_VER_NAME}."
+  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}) includes Standard and DRM editions. Media opens the music picker without starting playback. While parked, tap Live App and follow the pairing prompt on your phone. Choose Spotify or YouTube Music and tap Home to browse beside the map. Protected video uses the installed app on a compatible external display or the phone. The projected dash offers playback controls. Watch video only while parked."
   if "$GH" release view "v${VER_NAME}" --repo Amnibro/Amni-Drive >/dev/null 2>&1; then
     "$GH" release upload "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --clobber
   else

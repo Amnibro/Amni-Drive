@@ -164,7 +164,7 @@ public final class HeliumNativeBridgeTest {
         assertTrue(DashChoices.isNavApp("com.google.android.apps.maps"));
         assertTrue(DashChoices.isNavApp("com.waze"));
         assertEquals(Integer.valueOf(134), HeliumCore.phoneTileDpi(320, 700));
-        assertEquals(Integer.valueOf(120), HeliumCore.phoneTileDpi(200, 500));
+        assertEquals(Integer.valueOf(84), HeliumCore.phoneTileDpi(200, 500));
         assertEquals(Integer.valueOf(420), HeliumCore.phoneTileDpi(1080, 2000));
         int w = 1280, h = 720;
         ByteBuffer buf = ByteBuffer.allocateDirect(w * h * 4);

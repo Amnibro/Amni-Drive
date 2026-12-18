@@ -115,7 +115,7 @@ public final class CarApps {
     }
     public static int phoneDpi(int w, int h) {
         Integer d = HeliumCore.phoneTileDpi(w, h);
-        return d != null ? d : Math.max(120, Math.min(420, (int) (Math.min(w, h) * 160f / 380f)));
+        return d != null ? d : Math.max(72, Math.min(420, (int) (Math.min(w, h) * 160f / 380f)));
     }
     public static Surface offered(String name) {
         synchronized (offers) { Surface s = offers.get(name); return s != null && s.isValid() ? s : null; }
@@ -458,7 +458,7 @@ public final class CarApps {
             if (s.vd != null) { try { s.vd.setSurface(null); } catch (Throwable ignored) {} }
             s.attached = false; s.area = null; syncAttached(); return;
         }
-        int d = (s.keep || !MAP.equals(name)) ? Math.max(120, Math.min(640, dpi)) : Math.max(180, Math.min(320, (int) (dpi * 0.78f)));
+        int d = (s.keep || !MAP.equals(name)) ? Math.max(72, Math.min(640, dpi)) : Math.max(180, Math.min(320, (int) (dpi * 0.78f)));
         boolean fresh = s.vd == null || !s.attached;
         if (fresh) { s.started = null; s.startedDisplay = -1; }
         try {
@@ -498,7 +498,7 @@ public final class CarApps {
         SurfaceOffer best;
         synchronized (slots) {
             s.owners.remove(surface);
-            s.owners.put(surface, new SurfaceOffer(surface, w, h, Math.max(120, Math.min(640, dpi)), carOwned));
+            s.owners.put(surface, new SurfaceOffer(surface, w, h, Math.max(72, Math.min(640, dpi)), carOwned));
             s.owners.values().removeIf(o -> o.surface == null || !o.surface.isValid());
             best = pickOwnerOffer(s.owners.values(), null);
         }

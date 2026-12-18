@@ -14,6 +14,7 @@ import com.amni.drive.Bg;
 import com.amni.drive.DriveController;
 import com.amni.drive.StateBox;
 import com.amni.drive.helium.HeliumDashFrame;
+import com.amni.drive.launcher.RealApps;
 public final class PhysicalDisplayHost {
     public static final StateBox<Integer> externalDisplayId = new StateBox<>(-1);
     public static final StateBox<String> externalDisplayName = new StateBox<>("");
@@ -61,12 +62,13 @@ public final class PhysicalDisplayHost {
         if (Build.VERSION.SDK_INT >= 26 && extId != null && extId > Display.DEFAULT_DISPLAY) {
             try {
                 ActivityOptions opts = ActivityOptions.makeBasic();
-                opts.setLaunchDisplayId(extId);
+                int required = Display.FLAG_SECURE | Display.FLAG_SUPPORTS_PROTECTED_BUFFERS;
+                opts.setLaunchDisplayId((displayMgr.getDisplay(extId).getFlags() & required) == required ? extId : Display.DEFAULT_DISPLAY);
                 ctx.startActivity(li, opts.toBundle());
                 return true;
             } catch (Throwable ignored) {}
         }
-        try { ctx.startActivity(li); return true; } catch (Throwable ignored) { return false; }
+        return RealApps.openOnPhone(ctx, li);
     }
     public static void showOnExternalIfPresent(Context uiCtx) {
         if (uiCtx == null || displayMgr == null) return;

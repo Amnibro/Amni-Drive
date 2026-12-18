@@ -234,9 +234,9 @@ public final class DriveV31UpgradesTest {
         assertNull(WebAppEntry.matchDrmPackage("com.spotify.music"));
         assertNull(WebAppEntry.matchDrmPackage("com.google.android.apps.youtube.music"));
         assertEquals(0, HeliumCore.drmPlayMode(true, true, true, true));
-        assertEquals(1, HeliumCore.drmPlayMode(false, true, true, true));
+        assertEquals(2, HeliumCore.drmPlayMode(false, true, true, true));
         assertEquals(2, HeliumCore.drmPlayMode(false, true, true, false));
-        assertEquals(2, HeliumCore.tileOpenDecide(false, true, true, false, true, true));
+        assertEquals(3, HeliumCore.tileOpenDecide(false, true, true, false, true, true));
         assertEquals(4, HeliumCore.tileOpenDecide(false, true, true, false, true, false));
         assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, true));
         assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, false));

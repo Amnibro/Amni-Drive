@@ -218,7 +218,7 @@ public final class WebLoginActivity extends Activity {
         WebSettings ws = wv.getSettings();
         ws.setJavaScriptEnabled(true); ws.setDomStorageEnabled(true); ws.setDatabaseEnabled(true); ws.setMediaPlaybackRequiresUserGesture(false); ws.setJavaScriptCanOpenWindowsAutomatically(true);
         ws.setUserAgentString(cleanChromeUserAgent(ws.getUserAgentString()));
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         try { CookieManager cm = CookieManager.getInstance(); cm.setAcceptCookie(true); cm.setAcceptThirdPartyCookies(wv, true); } catch (Throwable ignored) {}
         wv.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {

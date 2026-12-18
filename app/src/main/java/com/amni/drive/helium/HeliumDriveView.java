@@ -25,7 +25,6 @@ import android.view.SurfaceView;
 import android.view.WindowInsets;
 import com.amni.drive.AmniDriveApp;
 import com.amni.drive.Bg;
-import com.amni.drive.BuildConfig;
 import com.amni.drive.DriveController;
 import com.amni.drive.StateBox;
 import com.amni.drive.config.DriveConfig;
@@ -251,12 +250,12 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         HeliumCore.uiSetFlags(th.swapMapMedia, th.focusMode, th.dockMask != 0 ? th.dockMask : DockButtons.DEFAULT_MASK, th.highContrast, th.accent != null ? th.accent.intValue() : 0, embedFlags | (th.cornerStyle == 0 ? 8 : 0), uiSlot);
     }
     private boolean isLaunchablePkg(String pkg) { if (pkg == null || pkg.trim().isEmpty()) return false; try { return getContext().getPackageManager().getLaunchIntentForPackage(pkg) != null; } catch (Throwable ignored) { return false; } }
-    private boolean isLaunchableMediaPkg(String pkg) { return isLaunchablePkg(pkg) && !DashChoices.isNavApp(pkg); }
+    private boolean isLaunchableMediaPkg(String pkg) { return isLaunchablePkg(pkg) && !DashChoices.isNavApp(pkg) && !Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(pkg)); }
     public String resolveDashMediaPkg() {
         String a = activeMediaPkg.get(); if (isLaunchableMediaPkg(a)) return a;
         String d = DashChoices.mediaPkg(getContext()); if (isLaunchableMediaPkg(d)) return d;
         NowPlaying np = MediaSessionBridge.nowPlaying.get();
-        if (np != null && !Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(np.pkg)) && isLaunchableMediaPkg(np.pkg)) return np.pkg;
+        if (np != null && isLaunchableMediaPkg(np.pkg)) return np.pkg;
         String[] pair = MediaBrowserHub.resolveTargetAudioPkg(getContext());
         String p = pair[0] != null ? pair[0] : pair[1];
         return isLaunchableMediaPkg(p) ? p : null;
@@ -333,7 +332,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         })));
         unsubs.add(MediaSessionBridge.nowPlaying.listen(np -> main.post(() -> {
             if (!initialized) return;
-            if (activeMediaPkg.get() == null && np != null && !Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(np.pkg)) && isLaunchablePkg(np.pkg)) activeMediaPkg.set(np.pkg);
+            if (activeMediaPkg.get() == null && np != null && isLaunchableMediaPkg(np.pkg)) activeMediaPkg.set(np.pkg);
             syncTelemetry();
             if (tileNativeMedia && HeliumCore.uiGetPref(4, uiSlot) == 5) MediaBrowserHub.refreshBrowseSlot(getContext(), uiSlot);
             dirty = true;
@@ -425,8 +424,8 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         if (!entry.isStreamingApp()) { openWebEntry(entry, null); return; }
         stopScreenShareForStreaming();
         String instPkg = entry.findInstalledPackage(getContext());
-        if (!entry.drmStrict && instPkg != null && Boolean.TRUE.equals(CarApps.ready.get())) {
-            List<AppEntry> pool = !allApps.isEmpty() ? allApps : sortedApps;
+        if (instPkg != null) {
+            List<AppEntry> pool = sortedApps;
             for (int i = 0; i < pool.size(); i++) {
                 if (instPkg.equals(pool.get(i).packageName)) { launchEntryDecision(pool.get(i), i); return; }
             }
@@ -434,9 +433,6 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             launchEntryDecision(new AppEntry(instPkg, "", entry.label, AppCategory.VIDEO), sIdx >= 0 ? -100 - sIdx : -2);
             return;
         }
-        boolean physDisp = !carMode || PhysicalDisplayHost.isPhysicalExternalConnected();
-        int drmMode = HeliumCore.drmPlayMode(physDisp, entry.drmStrict, BuildConfig.NON_SCREENSHARE_DRM, true);
-        if (drmMode == 0 && instPkg != null && PhysicalDisplayHost.launchNativeL1(getContext(), instPkg)) { goHome(); return; }
         openWebEntry(entry, instPkg);
     }
     public void openWebEntry(WebAppEntry entry, String sourcePkg) {
@@ -515,8 +511,8 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         for (int i = 0; i < shown.size(); i++) {
             AppEntry ae = shown.get(i);
             boolean isNav = DashChoices.isNavApp(ae.packageName);
-            boolean isAud = !isNav && (ae.category == AppCategory.MEDIA || MEDIA_PKGS.contains(ae.packageName) || MediaBrowserHub.isAudioApp(getContext(), ae.packageName));
-            boolean isDrm = !isAud && Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(ae.packageName));
+            boolean isDrm = Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(ae.packageName));
+            boolean isAud = !isNav && !isDrm && (ae.category == AppCategory.MEDIA || MEDIA_PKGS.contains(ae.packageName) || MediaBrowserHub.isAudioApp(getContext(), ae.packageName));
             String sub = isNav ? "Navigation" : isAud ? "Music & Audio" : isDrm ? "DRM Streaming" : "Installed App";
             String cl = HeliumSettings.clean(ae.label);
             if (cl.length() > 24) cl = cl.substring(0, 24);
@@ -616,8 +612,8 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         HeliumCore.uiSetTelemetryState(mph, tf != null ? tf : 0, btOn, musicActive, mapOk, wirelessOn, otaState, uiSlot);
         HeliumCore.uiSetLive(MediaSessionBridge.progressPermille(), heading != null ? Math.round(heading) : -1, tf != null, speedKnown, uiSlot);
         HeliumCore.uiSetText(0, timeFmt.format(new Date()), uiSlot);
-        HeliumCore.uiSetText(1, np != null && !np.title.trim().isEmpty() ? np.title : musicActive ? ((fbLbl != null ? fbLbl : "Audio") + " playing") : fbLbl != null ? ("Tap PLAY or pick " + fbLbl) : "", uiSlot);
-        HeliumCore.uiSetText(2, np != null && !np.artist.trim().isEmpty() ? np.artist : (np == null && fbLbl != null) ? "Tap card to switch music app" : "", uiSlot);
+        HeliumCore.uiSetText(1, np != null && !np.title.trim().isEmpty() ? np.title : musicActive ? ((fbLbl != null ? fbLbl : "Audio") + " playing") : fbLbl != null ? "Choose music" : "", uiSlot);
+        HeliumCore.uiSetText(2, np != null && !np.artist.trim().isEmpty() ? np.artist : (np == null && fbLbl != null) ? "Tap to switch apps" : "", uiSlot);
         HeliumCore.uiSetText(3, np != null && !np.appLabel.trim().isEmpty() ? np.appLabel : fbLbl != null ? fbLbl : "", uiSlot);
         HeliumCore.uiSetText(13, np != null ? np.album : "", uiSlot);
         pushArt(np != null ? np.art : null);
@@ -863,18 +859,15 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             }
             goHome(); dirty = true; return;
         }
-        boolean isAudio = entry.category == AppCategory.MEDIA || MEDIA_PKGS.contains(entry.packageName) || MediaBrowserHub.isAudioApp(getContext(), entry.packageName);
-        boolean isDrm = !isAudio && Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(entry.packageName));
-        WebAppEntry webEntry = isAudio ? null : (isDrm ? WebAppEntry.matchDrmPackage(entry.packageName) : WebAppEntry.matchPackage(entry.packageName));
+        boolean isDrm = Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(entry.packageName));
+        boolean isAudio = !isDrm && (entry.category == AppCategory.MEDIA || MEDIA_PKGS.contains(entry.packageName) || MediaBrowserHub.isAudioApp(getContext(), entry.packageName));
+        WebAppEntry webEntry = isAudio || isDrm ? null : WebAppEntry.matchPackage(entry.packageName);
         if (isDrm || entry.category == AppCategory.VIDEO) stopScreenShareForStreaming();
         if (!isDrm && (isAudio || entry.category == AppCategory.VIDEO)) activeMediaPkg.set(entry.packageName);
         if (isAudio) {
             DashChoices.setMediaPkg(getContext(), entry.packageName);
             MediaBrowserHub.probeRecentMedia(getContext(), true);
-            NowPlaying np = MediaSessionBridge.nowPlaying.get();
-            if (np == null || !np.playing) { try { MediaBrowserHub.wakeAndPlay(getContext(), entry.packageName); } catch (Throwable ignored) {} }
         }
-        if (isDrm && (!carMode || PhysicalDisplayHost.isPhysicalExternalConnected()) && PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName)) { goHome(); return; }
         if (!Boolean.TRUE.equals(CarApps.ready.get()) && !isDrm) CarEngine.ensure(getContext());
         int dec = HeliumCore.tileOpenDecide(false, isDrm, webEntry != null, isAudio, Boolean.TRUE.equals(CarApps.ready.get()), carMode);
         if (dec == 0) { if (carMode) CarEmbed.open(getContext(), entry, surfaceDisplayId); else WebLoginActivity.openOrInstallAmniMap(getContext()); goHome(); }
@@ -882,8 +875,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         else if (dec == 2) { if (webEntry != null) openWebEntry(webEntry, entry.packageName); else { PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName); goHome(); } }
         else if (dec == 3) { if (isDrm) PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName); openNativeMediaTile(entry, tileIdx); }
         else if (dec == 4) {
-            Intent li = getContext().getPackageManager().getLaunchIntentForPackage(entry.packageName);
-            if (PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName) || (li != null && RealApps.openOnPhone(getContext(), li))) { goHome(); return; }
+            if (PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName)) { goHome(); return; }
             openNativeMediaTile(entry, tileIdx);
         } else { tileNativeMedia = false; MediaBrowserHub.closeBrowseSession(uiSlot); HeliumCore.uiOpenTile(tileIdx, uiSlot); if (onNavFocus != null) onNavFocus.run(); refreshTileStatus(); }
         dirty = true;

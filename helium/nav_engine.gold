@@ -1,5 +1,4 @@
 use std
-use amni-drive
 into nav_engine.amni
 lang amni
 Native Gold and Helium navigation phrasing, imperial distance formatting, whole-polyline route distance, DRM streaming package classification, browser user-agent normalization, and multi-token settings search for Amni-Drive. Imports `drive_logic` and `gate`.
@@ -20,8 +19,37 @@ Function `dist_text` takes `meters` as a 64-bit float and returns a growable byt
 Function `dist_spoken` takes `meters` as a 64-bit float and returns a growable byte buffer: compute feet as `meters` times 3.28084. When feet is below 900.0, round feet divided by 50.0 to the nearest integer, multiply by 50 clamped to at least 50, and format `"In "` followed by feet and `" feet"`. Else when `meters` is below 2100.0 return `"In a quarter mile"`. Else when `meters` is below 3300.0 return `"In one mile"`. Else round `meters` divided by 1609.34 to the nearest integer clamped to at least 2 and format `"In "` followed by miles and `" miles"`.
 Function `polyline_dist_m` takes `coords` as a read-only slice of 64-bit floats (interleaved latitude and longitude pairs), `point_count` as a 32-bit integer, and `lat` and `lon` as 64-bit floats, returning the minimum Euclidean meter distance from `(lat, lon)` to the polyline as a 64-bit float. Return 1e18 when `point_count` is at most 0 or `coords` has fewer than twice `point_count` elements. When `point_count` equals 1, return `gate::haversine_meters` between `(lat, lon)` and `(coords[0], coords[1])`. Otherwise compute meters per latitude degree as 111320.0 and meters per longitude degree as 111320.0 times cosine of `lat` in radians, iterate `i` from 0 through `point_count` minus 2, call `drive_logic::point_to_seg_dist_m` on each projected segment relative to `(lat, lon)`, and return the minimum distance.
 Function `is_audio_pkg` takes `pkg` as a read-only byte slice and returns 1 when `pkg` case-insensitively contains any native music or audio package token (`"youtube.music"`, `"spotify"`, `"apple.android.music"`, `"amazon.mp3"`, `"pandora"`, `"soundcloud"`, `"tidal"`, `"deezer"`, `"audible"`, `"pocketcasts"`, `"tunein"`, `"iheart"`, `"maxmpz"`, `"poweramp"`, `"musicolet"`, `"bandcamp"`, `"qobuz"`, `"napster"`, `".music"`, `"podcast"`, `"audiobook"`, `"radio"`), else 0.
-Function `is_drm_streaming_pkg` takes `pkg` as a read-only byte slice and returns 0 when `is_audio_pkg(pkg)` is nonzero, else 1 when `pkg` case-insensitively contains any `FLAG_SECURE` Widevine-L1 video streaming package token (`"netflix"`, `"disney"`, `"hulu"`, `"wbd.stream"`, `"hbo"`, `"primevideo"`, `"amazon.avod"`, `"peacock"`, `"paramount"`, `"cbs.ott"`, `"apple.atve"`, `"crunchyroll"`, `"starz"`, `"showtime"`, `"discoveryplus"`, `"espn"`), else 0.
 Function `web_app_id_for_pkg` takes `pkg` as a read-only byte slice and returns -1 for all audio and video streaming packages (`is_audio_pkg(pkg)` nonzero or `is_drm_streaming_pkg(pkg)` nonzero), returning 14 for `"weather"`, 15 for `"amniscient.chat"`, and -1 for all other packages. Function `drm_web_id_for_pkg` maps installed video streaming packages (YouTube 0, Netflix 1, Disney+ 2, Prime Video 3, Max 4, Hulu 5, Apple TV+ 6, Peacock 7, Paramount+ 8, Crunchyroll 9, Twitch 10, Plex 11, Tubi 12, Pluto 13, Weather 14, Amni-Chat 15) while returning -1 for audio apps.
 Function `clean_chrome_ua` takes `raw` as a read-only byte slice and returns a growable byte buffer with every occurrence of `"; wv"` removed and any `"Version/"` token (from `"Version/"` through the following space byte inclusive) removed so web views normalize cleanly.
 Function `settings_query_match` takes `query` and `hay` as read-only byte slices and returns 1 when every whitespace-separated non-empty token in `query` appears case-insensitively inside `hay` via `drive_logic::contains_ci`, else 0. Empty or whitespace-only `query` returns 1.
 Function `main` verifies `turn_phrase`, `dist_text`, `dist_spoken`, `polyline_dist_m`, `is_drm_streaming_pkg`, `web_app_id_for_pkg`, `drm_web_id_for_pkg`, `clean_chrome_ua`, and `settings_query_match`, printing `"nav_engine gold+helium ok"` when all pass else `"nav_engine FAILED"`.
+```amni
+fn is_drm_streaming_pkg(pkg const byte[:]) i32 {
+	if is_audio_pkg(pkg) != 0 { return 0; }
+	let toks = ["netflix", "disney", "hulu", "wbd.stream", "hbo", "primevideo", "amazon.avod", "peacock", "paramount", "cbs.ott", "com.cbs.app", "apple.atve", "crunchyroll", "starz", "showtime", "discoveryplus", "espn"];
+	for t in toks {
+		if contains_ci(pkg, t) { return 1; }
+	}
+	0
+}
+fn drm_web_id_for_pkg(pkg const byte[:]) i32 {
+	if is_audio_pkg(pkg) != 0 { return -1; }
+	if contains_ci(pkg, "youtube") { return 0; }
+	if contains_ci(pkg, "netflix") { return 1; }
+	if contains_ci(pkg, "disney") { return 2; }
+	if contains_ci(pkg, "primevideo") || contains_ci(pkg, "amazon.avod") { return 3; }
+	if contains_ci(pkg, "wbd.stream") || contains_ci(pkg, "hbo") { return 4; }
+	if contains_ci(pkg, "hulu") { return 5; }
+	if contains_ci(pkg, "apple.atve") { return 6; }
+	if contains_ci(pkg, "peacock") { return 7; }
+	if contains_ci(pkg, "paramount") || contains_ci(pkg, "cbs.ott") || contains_ci(pkg, "com.cbs.app") { return 8; }
+	if contains_ci(pkg, "crunchyroll") { return 9; }
+	if contains_ci(pkg, "twitch") { return 10; }
+	if contains_ci(pkg, "plex") { return 11; }
+	if contains_ci(pkg, "tubi") { return 12; }
+	if contains_ci(pkg, "pluto") { return 13; }
+	if contains_ci(pkg, "weather") { return 14; }
+	if contains_ci(pkg, "amniscient.chat") { return 15; }
+	-1
+}
+```

@@ -1,3 +1,7 @@
+use std
+into drive_ui.amni
+lang amni
+```amni
 import math;
 import look;
 import layout;
@@ -496,7 +500,7 @@ fn preset_name(pidx i32) const byte[:] {
 	}
 }
 fn stream_catalog() const byte[:] {
-	"YT\tYouTube\tVideo & live\nNF\tNetflix\tW3C EME - No Screenshare\nD+\tDisney+\tW3C EME - No Screenshare\nPV\tPrime Video\tW3C EME - No Screenshare\nMX\tMax\tW3C EME - No Screenshare\nHL\tHulu\tW3C EME - No Screenshare\nAT\tApple TV+\tW3C EME - No Screenshare\nPK\tPeacock\tW3C EME - No Screenshare\nP+\tParamount+\tW3C EME - No Screenshare\nCR\tCrunchyroll\tAnime - W3C EME\nTW\tTwitch\tLive channels\nPX\tPlex\tLive TV & movies\nTB\tTubi\tFree movies & TV\nPL\tPluto TV\tFree live channels\nWX\tAmni-Weather\tRadar & forecast\nCH\tAmni-Chat\tAI & messaging\nWW\tWeb Search\tBrowser & search"
+	"YT\tYouTube\tVideo & live\nNF\tNetflix\tPhone or HDMI\nD+\tDisney+\tPhone or HDMI\nPV\tPrime Video\tPhone or HDMI\nMX\tMax\tPhone or HDMI\nHL\tHulu\tPhone or HDMI\nAT\tApple TV+\tPhone or HDMI\nPK\tPeacock\tPhone or HDMI\nP+\tParamount+\tPhone or HDMI\nCR\tCrunchyroll\tPhone or HDMI\nTW\tTwitch\tLive channels\nPX\tPlex\tLive TV & movies\nTB\tTubi\tFree movies & TV\nPL\tPluto TV\tFree live channels\nWX\tAmni-Weather\tRadar & forecast\nCH\tAmni-Chat\tAI & messaging\nWW\tWeb Search\tBrowser & search"
 }
 fn app_line_at(idx i32) const byte[:] {
 	if idx < 0 || UI_APPS_CSV.len == 0 { return UI_APPS_CSV[0..0]; }
@@ -736,7 +740,7 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 	for b in plan.buttons {
 		let hk i32 = match b.id {
 			1 => 53,
-			2 => 24,
+			2 => 84,
 			3 => 10,
 			4 => 22,
 			5 => 15,
@@ -749,8 +753,7 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 			_ => 0,
 		};
 		let ha i32 = match b.id {
-			3 => 1,
-			14 => 1,
+			2, 3, 14 => 1,
 			_ => 0,
 		};
 		if hk != 0 { add_hit(b.rect.x * dp, b.rect.y * dp + oy, b.rect.w * dp, b.rect.h * dp, hk, ha); }
@@ -800,10 +803,13 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 				let play_label const byte[:] = if UI.playing != 0 { "PAUSE" } else { "PLAY" };
 				if p.safe_rect.h < need {
 					let cbh f32 = ph * 0.30;
-					draw_pill_btn(c, px + 6.0 * s, py + ph - cbh, pw - 12.0 * s, cbh, play_label, true, pal, 24, 0);
+					let gap = min(7.0 * s, pw * 0.04);
+					let half = (pw - gap * 3.0) * 0.5;
+					draw_pill_btn(c, px + gap, py + ph - cbh, half, cbh, "LIVE APP", true, pal, 34, 0);
+					draw_pill_btn(c, px + gap * 2.0 + half, py + ph - cbh, half, cbh, play_label, false, pal, 24, 0);
 				} else {
 					let lbw f32 = min(98.0 * s, pw * 0.42);
-					draw_pill_btn(c, px + pw - lbw - 8.0 * s, py + 8.0 * s, lbw, 32.0 * s, "LIVE APP", false, pal, 34, 0);
+					draw_pill_btn(c, px + pw - lbw - 8.0 * s, py + 8.0 * s, lbw, 37.0 * s, "LIVE APP", true, pal, 34, 0);
 					fill_round_rect(c, px, py + ph * 0.75, pw, ph * 0.25, 0.0, pal.panel, pal.panel, 0.0);
 					let bar_h f32 = 58.0 * s;
 					let bar_x f32 = px + 6.0 * s;
@@ -1031,12 +1037,18 @@ fn draw_tile_screen(c Canvas&, pal Palette) {
 		if list_bot < sh { fill_round_rect(c, 0.0, list_bot, sw, sh - list_bot, 0.0, pal.bg, pal.bg, 0.0); }
 		let dw f32 = sw - margin * 2.0;
 		fill_round_rect(c, margin, deck_top, dw, deck_h, 14.0 * s, pal.panel, pal.line, 1.5 * s);
+		let connect = app_is_media(UI.tile_app_idx);
 		let act_w f32 = min(104.0 * s, dw * 0.25);
+		let voice_w f32 = if connect { 38.0 * s } else { act_w };
 		let act_h f32 = 37.0 * s;
 		let act_y f32 = deck_top + 10.0 * s;
-		draw_pill_btn(c, sw - margin - 10.0 * s - act_w, act_y, act_w, act_h, "OPEN APP", false, pal, 37, 0);
-		draw_icon_pill(c, sw - margin - 18.0 * s - act_w * 2.0, act_y, act_w, act_h, 4, "VOICE", false, pal, 22, 0);
-		let text_w f32 = max(dw - act_w * 2.0 - 38.0 * s, 50.0 * s);
+		let right = sw - margin - 10.0 * s;
+		if connect { draw_pill_btn(c, right - act_w, act_y, act_w, act_h, "LIVE APP", true, pal, 34, 0); }
+		let phone_x = right - act_w - (if connect { act_w + 7.0 * s } else { 0.0 });
+		let voice_x = phone_x - voice_w - 7.0 * s;
+		draw_pill_btn(c, phone_x, act_y, act_w, act_h, if connect { "PHONE" } else { "OPEN APP" }, false, pal, 37, 0);
+		draw_icon_pill(c, voice_x, act_y, voice_w, act_h, 4, if connect { "" } else { "VOICE" }, false, pal, 22, 0);
+		let text_w f32 = max(voice_x - margin - 21.0 * s, 1.0);
 		let trk const byte[:] = if UI.media_title.len > 0 { UI.media_title[..] } else { "Native playback ready" };
 		draw_ui_label(c, trk, margin + 14.0 * s, deck_top + 20.0 * s, 17.5 * s, text_w, pal.ink, false);
 		var sub byte[>..] = [];
@@ -2340,7 +2352,7 @@ fn dispatch_hit(kind i32, arg i32) {
 			UI.set_scroll = clamp(UI.set_scroll + step * arg as f32, 0.0, max(0.0, UI.set_content_h - UI.set_view_h));
 			UI.dirty = true;
 		},
-		52 => {
+		52, 84 => {
 			UI.screen = 1;
 			UI.apps_tab = clamp(arg, 0, 2);
 			UI.apps_scroll = 0.0;
@@ -2649,3 +2661,4 @@ fn main() {
 		print("drive_ui checks FAILED");
 	}
 }
+```
