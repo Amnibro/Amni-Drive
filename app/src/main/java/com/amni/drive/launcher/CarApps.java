@@ -310,6 +310,7 @@ public final class CarApps {
                 sock = null; out = null; inp = null;
                 resetRemoteSlots();
                 ready.set(false);
+                probe();
             }
         });
     }

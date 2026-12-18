@@ -17,6 +17,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.Choreographer;
 import android.view.Display;
 import android.view.MotionEvent;
@@ -342,14 +344,21 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             if (!Objects.equals(s.nightMode, lastCarNight)) { lastCarNight = s.nightMode; if (initialized && curTheme.nightModeSource == NightModeSource.CAR) applyTheme(curTheme); }
         })));
         if (pollTask != null) pollTask.cancel(false);
-        pollTask = Bg.SCHED.scheduleAtFixedRate(() -> main.post(() -> {
-            if (!initialized || destroyed) return;
-            syncTelemetry();
-            int scr = HeliumCore.uiGetPref(4, uiSlot);
-            if (scr == 3 || scr == 4) refreshSettings();
-            if (scr == 5) refreshTileStatus();
-            if (HeliumCore.uiTick(0f, uiSlot) != 0) dirty = true;
-        }), 500L, 500L, TimeUnit.MILLISECONDS);
+        pollTask = Bg.SCHED.scheduleAtFixedRate(() -> {
+            AaPostTls.CarSensorState sensors = AaPostTls.carSensors.get();
+            CarEngine.Step step = CarEngine.step.get();
+            String setup = step == CarEngine.Step.RUNNING ? "\t\t\t\t" : SelfAdb.wifiConnected(app) + "\t" + SelfAdb.wirelessSettingOn(app) + "\t" + SelfAdb.paired(app) + "\t" + SelfAdb.canNotify(app) + "\t" + SelfAdb.developerOptions(app);
+            String window = step.name() + "\t" + SelfAdb.state.get().name() + "\t" + carMode + "\t" + CarSession.live.get() + "\t" + CarApps.attached(CarApps.MEDIA) + "\t" + setup + "\t" + (sensors.speedMps != null && sensors.speedMps > 0 || Boolean.FALSE.equals(sensors.parkingBrake));
+            main.post(() -> {
+                if (!initialized || destroyed) return;
+                HeliumCore.uiSetText(20, window, uiSlot);
+                syncTelemetry();
+                int scr = HeliumCore.uiGetPref(4, uiSlot);
+                if (scr == 3 || scr == 4) refreshSettings();
+                if (scr == 5) refreshTileStatus();
+                if (HeliumCore.uiTick(0f, uiSlot) != 0) dirty = true;
+            });
+        }, 500L, 500L, TimeUnit.MILLISECONDS);
         if (weatherTask != null) weatherTask.cancel(false);
         weatherTask = Bg.SCHED.scheduleAtFixedRate(() -> {
             if (destroyed) return;
@@ -714,7 +723,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (!initialized || getWidth() <= 0 || getHeight() <= 0 || renderW <= 0 || renderH <= 0) return true;
         int m = event.getActionMasked();
-        int act = m == MotionEvent.ACTION_DOWN ? 0 : m == MotionEvent.ACTION_MOVE ? 1 : (m == MotionEvent.ACTION_UP || m == MotionEvent.ACTION_CANCEL) ? 2 : -1;
+        int act = m == MotionEvent.ACTION_DOWN ? 0 : m == MotionEvent.ACTION_MOVE ? 1 : m == MotionEvent.ACTION_UP ? 2 : m == MotionEvent.ACTION_CANCEL ? 3 : -1;
         if (act < 0) return true;
         HeliumCore.uiTouch(act, event.getX() * renderW / getWidth(), event.getY() * renderH / getHeight(), renderW, renderH, uiSlot);
         drainActions();
@@ -763,6 +772,16 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             if (tileNativeMedia && HeliumCore.uiGetPref(4, uiSlot) == 5) { MediaBrowserHub.tapBrowseRow(arg, uiSlot); syncTelemetry(); dirty = true; }
             else { HeliumSettings.tap(arg, uiSlot); refreshSettings(); applyTheme(app.themeStore.current()); main.postDelayed(this::refreshSettings, 700L); }
         } else if (actId == 16) triggerLiveAppConnect();
+        else if (actId == 37) CarEngine.ensure(getContext());
+        else if (actId == 38) { CarEngine.ensure(getContext()); DashChoices.changed.set(DashChoices.changed.get() + 1); }
+        else if (actId == 39) {
+            if (CarApps.attached(CarApps.MEDIA)) CarApps.keep(CarApps.MEDIA, CarApps.shown.get().get(CarApps.MEDIA));
+            Bg.io(CarApps::pingNow);
+        }
+        else if (actId == 40) CarBluetooth.startOnDefaultDisplay(getContext(), new Intent(Settings.ACTION_WIFI_SETTINGS));
+        else if (actId == 41) SelfAdb.beginPairing(getContext());
+        else if (actId == 42) CarEmbed.kbPulse.set(SystemClock.uptimeMillis());
+        else if (actId == 43) CarBluetooth.startOnDefaultDisplay(getContext(), new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).putExtra(":settings:fragment_args_key", "toggle_adb_wireless"));
         else if (actId == 17) app.themeStore.setSwapMapMedia(arg != 0);
         else if (actId == 18) app.themeStore.setFocusMode(arg != 0);
         else if (actId == 19) refreshSettings();

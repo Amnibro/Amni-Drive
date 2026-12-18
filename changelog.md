@@ -1,3 +1,7 @@
+## v3.2.0 — 2026-12-18 — Reconnect native music and type map searches
+- Drive checks the active app window and retries a lost connection when a paired phone rejoins Wi-Fi. The media panel shows which setup step needs attention. Pairing opens notification settings if Android is blocking the code prompt.
+- Tap the map search field or hold NAV while parked. Tapping the field again keeps the text in the open keyboard. In motion the shortcut requests voice search.
+- Standard and DRM editions use build 154. Protected video still requires a compatible phone or external display.
 ## v3.1.9 — 2026-12-18 — Native music beside the map
 - Tap Media to choose an app without starting playback. Live App opens setup from the library and compact media panels. After pairing, open an installed app full screen and tap Home to use it beside the map.
 - Installed streaming apps use the same native launch path from search, the catalog and the app list. Protected video opens on a compatible external display or the phone. A projected dash can show playback controls. Watch video only while parked.

@@ -486,7 +486,7 @@ public final class HeliumDashFrame extends FrameLayout {
         unsubs.add(WebLoginActivity.syncPulse.listen(ts -> post(() -> { if (ts != null && ts > 0L && ts != lastCookiePulse) { lastCookiePulse = ts; if (webModeActive && webPanelView != null) webPanelView.reloadCookies(); } })));
         lastKbPulse = CarEmbed.kbPulse.get(); lastVoicePulse = CarEmbed.voicePulse.get();
         CarEmbed.GmapsReq g0 = CarEmbed.gmapsPulse.get(); lastGmapsPulse = g0 != null ? g0.at : 0L;
-        unsubs.add(CarEmbed.kbPulse.listen(ts -> post(() -> { if (ts != null && ts > 0L && ts != lastKbPulse) { lastKbPulse = ts; if (carMode || !Boolean.TRUE.equals(CarEmbed.carMap.get())) showKeyboard(KbTarget.MAP, "", "Search Amni-Map or tap VOICE..."); } })));
+        unsubs.add(CarEmbed.kbPulse.listen(ts -> post(() -> { if (ts != null && ts > 0L && ts != lastKbPulse) { lastKbPulse = ts; if (carMode || !Boolean.TRUE.equals(CarEmbed.carMap.get())) showKeyboard(KbTarget.MAP, kbTarget == KbTarget.MAP && keyboardView != null && keyboardView.isOpen() ? keyboardView.currentText() : "", "Search map or tap VOICE..."); } })));
         unsubs.add(CarEmbed.voicePulse.listen(ts -> post(() -> { if (ts != null && ts > 0L && ts != lastVoicePulse) { lastVoicePulse = ts; if (carMode || !Boolean.TRUE.equals(CarEmbed.carMap.get())) dash.triggerVoiceSearch(); } })));
         unsubs.add(CarEmbed.gmapsPulse.listen(req -> post(() -> {
             if (req != null && req.at > 0L && req.at != lastGmapsPulse) {

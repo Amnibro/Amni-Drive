@@ -31,6 +31,46 @@ fn main() {
 	}
 	load_font_file("fonts/AtkinsonHyperlegible-Bold.ttf");
 	ui_select(1);
+	ui_init(0, 11, 1, 1);
+	ui_set_text(20, "PAIR\tUNPAIRED\ttrue\ttrue\tfalse\ttrue\tfalse\tfalse\tfalse\ttrue\tfalse");
+	dispatch_hit(34, 0);
+	verify(ui_poll_action() >> 16 == 41 && line_field(window_prompt(UI.window_status[..]), 0) == "ALERTS", "notification gate before pairing");
+	ui_set_text(20, "READY\tFAILED\ttrue\ttrue\tfalse\tfalse\tfalse\ttrue\ttrue\ttrue\tfalse");
+	ui_tick(3.0);
+	verify(ui_poll_action() == 0, "paired offline device waits for network");
+	dispatch_hit(34, 0);
+	verify(ui_poll_action() >> 16 == 40, "offline opens Wi-Fi");
+	ui_set_text(20, "READY\tFAILED\ttrue\ttrue\tfalse\ttrue\tfalse\ttrue\ttrue\ttrue\tfalse");
+	ui_tick(3.0);
+	verify(ui_poll_action() >> 16 == 37, "network return reconnects paired window");
+	ui_tick(13.0);
+	verify(ui_poll_action() == 0, "no reconnect loop");
+	ui_set_text(20, "RUNNING\tRUNNING\tfalse\ttrue\ttrue");
+	ui_tick(13.0);
+	verify(ui_poll_action() == 0 && line_field(window_prompt(UI.window_status[..]), 0) == "ON DASH", "phone leaves car window alone");
+	ui_set_text(20, "RUNNING\tRUNNING\ttrue\ttrue\ttrue");
+	ui_set_flags(0, 0, 1983, 0, 0, 3);
+	ui_tick(13.0);
+	verify(ui_poll_action() >> 16 == 39, "detect a lost app link without a tap");
+	ui_set_flags(0, 0, 1983, 0, 0, 1);
+	ui_set_text(3, "Spotify");
+	let lost = ui_render_inset(800, 480, 0, 0);
+	ui_tick(3.0);
+	verify(ui_poll_action() >> 16 == 38, "reattach a lost window");
+	ui_set_text(20, "PAIR\tUNPAIRED\ttrue\ttrue\tfalse\ttrue\tfalse\tfalse\ttrue\ttrue\tfalse");
+	for moving in 2 {
+		ui_set_telemetry(moving as i32, 0, 0, 0, 1, 0, 0);
+		for z in UI.hits {
+			if z.kind == 53 {
+				let x = z.x + z.w * 0.5;
+				let y = z.y + z.h * 0.5;
+				ui_touch(0, x, y, 800.0, 480.0);
+				ui_tick(0.9);
+				ui_touch(2, x, y, 800.0, 480.0);
+			}
+		}
+		verify(ui_poll_action() >> 16 == (if moving == 0 { 42 } else { 10 }), "hold Nav for keyboard while parked and voice in motion");
+	}
 	for width, j in [320, 480, 800, 1280, 1920] {
 		let heights = [570, 320, 480, 720, 720];
 		let w = width as i32;
@@ -54,6 +94,9 @@ fn main() {
 		ui_set_flags(0, 0, 1983, 0, 0, 0);
 		let home = ui_render_inset(w, h, 23, 17);
 		if UI.media_w > 110 && UI.media_h > 110 {
+			for z in UI.hits {
+				if z.kind == 34 || z.kind == 24 { verify(z.x >= 0.0 && z.x + z.w <= w as f32 && z.y >= 23.0 && z.y + z.h <= (h - 17) as f32, "window actions inside safe area"); }
+			}
 			verify(tap_kind(34, w as f32, h as f32) && ui_poll_action() >> 16 == 16, "connect from media pod");
 			ui_set_flags(0, 0, 1983, 0, 0, 3);
 			let live = ui_render_inset(w, h, 23, 17);

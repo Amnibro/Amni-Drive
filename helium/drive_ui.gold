@@ -99,6 +99,11 @@ struct DriveUiState {
 	media_artist byte[..160],
 	media_album byte[..160],
 	media_app byte[..64],
+	window_status byte[..175],
+	window_clock f32 = 0.0,
+	window_retries i32 = 0,
+	window_tried bool = false,
+	nav_hold f32 = 0.0,
 	ota_txt byte[..160],
 	perm_txt byte[..512],
 	nav_line byte[..160],
@@ -183,6 +188,11 @@ fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
 	UI.search_layer = 0;
 	UI.search_query.clear();
 	UI.app_query.clear();
+	UI.window_status.clear();
+	UI.window_clock = 0.0;
+	UI.window_retries = 0;
+	UI.window_tried = false;
+	UI.nav_hold = 0.0;
 	UI.dirty = true;
 }
 fn ui_set_insets(top i32, bottom i32) {
@@ -296,6 +306,15 @@ fn ui_set_text(slot i32, data const byte[:]) {
 		16 => set_buf(UI.call_title, data),
 		17 => set_buf(UI.call_sub, data),
 		18 => set_buf(UI.voice_text, data),
+		20 => {
+			let enabled = line_field(data, 6) == "true" && line_field(UI.window_status[..], 6) == "false";
+			let changed = set_buf(UI.window_status, data);
+			if changed {
+				UI.window_clock = 0.0;
+				if line_field(data, 0) == "RUNNING" || line_field(data, 5) == "false" || line_field(data, 7) == "false" || enabled && line_field(data, 0) == "READY" { UI.window_tried = false; }
+			}
+			changed
+		},
 		19 => {
 			let chg = set_buf(UI.app_query, data);
 			if chg { UI.apps_scroll = 0.0; }
@@ -713,6 +732,54 @@ fn draw_media_strip(c Canvas&, pal Palette, x f32, y f32, w f32, h f32, show_tex
 	draw_pill_btn(c, sx + gap * 2.0 + bw, by, bw, bh, play_label, true, pal, 24, 0);
 	draw_pill_btn(c, sx + gap * 3.0 + bw * 2.0, by, bw, bh, "NEXT", false, pal, 25, 0);
 }
+fn window_owner(data const byte[:]) bool {
+	line_field(data, 2) == "true" || line_field(data, 3) != "true"
+}
+fn window_prompt(data const byte[:]) const byte[:] {
+	let step = line_field(data, 0);
+	let state = line_field(data, 1);
+	let paired = line_field(data, 7) == "true";
+	let wireless = line_field(data, 6) == "true";
+	if step == "RUNNING" {
+		if !window_owner(data) && line_field(data, 4) == "true" { return "ON DASH\tApp open in car"; }
+		return "RETRY\tReconnect app window";
+	}
+	if step == "STARTING" && (state != "CONNECTING" || wireless || line_field(data, 5) != "false") { return "STARTING\tOpening app window"; }
+	if step == "HELPER_OFF" { return "SHIZUKU\tStart on phone"; }
+	if step == "NEEDS_OK" { return "ALLOW\tApprove in Shizuku"; }
+	if step == "READY" && !paired { return "CONNECT\tOpen app window"; }
+	if !wireless && line_field(data, 5) == "false" { return "WI-FI\tJoin Wi-Fi on phone"; }
+	if paired && state != "FAILED" && state != "PAIRING" { return "CONNECT\tRestore app window"; }
+	if paired && !wireless { return "DEBUGGING\tEnable on phone"; }
+	if line_field(data, 8) == "false" { return "ALERTS\tAllow pairing alerts"; }
+	if line_field(data, 9) == "false" { return "SETUP\tTap Build number 7 times"; }
+	if state == "FAILED" { return "PAIR AGAIN\tNew code on phone"; }
+	if state == "PAIRING" && wireless { return "PAIR\tReply with phone code"; }
+	if state == "PAIRING" { return "SETUP\tTurn on wireless debugging"; }
+	"PAIR APP\tSet up on phone"
+}
+fn window_tick(dt f32) {
+	if dt <= 0.0 || UI.window_status.len == 0 || UI.pending_action != 0 || UI.screen != 0 && UI.screen != 5 { return; }
+	let data = UI.window_status[..];
+	if !window_owner(data) { return; }
+	let step = line_field(data, 0);
+	UI.window_clock += dt;
+	if step == "RUNNING" {
+		let missing = UI.screen == 0 && UI.media_w > 110 && UI.media_h > 110 && (UI.embed_flags & 2) == 0 && UI.media_app.len > 0;
+		if !missing { UI.window_retries = 0; }
+		if missing && UI.window_retries < 2 && UI.window_clock >= 3.0 {
+			UI.window_retries += 1;
+			UI.window_clock = 0.0;
+			emit_action(38, 0);
+		} else if UI.window_clock >= 12.0 {
+			UI.window_clock = 0.0;
+			emit_action(39, 0);
+		}
+	} else if step == "READY" && !UI.window_tried && UI.window_clock >= 2.0 && line_field(data, 7) == "true" && (line_field(data, 5) == "true" || line_field(data, 6) == "true") && line_field(data, 1) != "PAIRING" {
+		UI.window_tried = true;
+		emit_action(37, 0);
+	}
+}
 fn draw_home_screen(c Canvas&, pal Palette) {
 	let s f32 = ui_dp(c.w, c.h);
 	let top_i i32 = UI.inset_top;
@@ -797,33 +864,20 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 			UI.media_w = round(mw as real) as i32;
 			UI.media_h = round(mh as real) as i32;
 			if !media_live {
-				add_hit(px, py, pw, max(ph * 0.65, 34.0 * s), 52, 1);
-				let tsm = car_type_scale(lw, lh, UI.font_scale);
-				let need f32 = tsm.title_px * 1.5 + tsm.meta_px * 3.0 + 96.0 * (tsm.button_px / 18.0);
-				let play_label const byte[:] = if UI.playing != 0 { "PAUSE" } else { "PLAY" };
-				if p.safe_rect.h < need {
-					let cbh f32 = ph * 0.30;
-					let gap = min(7.0 * s, pw * 0.04);
-					let half = (pw - gap * 3.0) * 0.5;
-					draw_pill_btn(c, px + gap, py + ph - cbh, half, cbh, "LIVE APP", true, pal, 34, 0);
-					draw_pill_btn(c, px + gap * 2.0 + half, py + ph - cbh, half, cbh, play_label, false, pal, 24, 0);
-				} else {
-					let lbw f32 = min(98.0 * s, pw * 0.42);
-					draw_pill_btn(c, px + pw - lbw - 8.0 * s, py + 8.0 * s, lbw, 37.0 * s, "LIVE APP", true, pal, 34, 0);
-					fill_round_rect(c, px, py + ph * 0.75, pw, ph * 0.25, 0.0, pal.panel, pal.panel, 0.0);
-					let bar_h f32 = 58.0 * s;
-					let bar_x f32 = px + 6.0 * s;
-					let bar_w f32 = pw - 12.0 * s;
-					let bar_y f32 = py + ph - bar_h - 8.0 * s;
-					fill_round_rect(c, bar_x, bar_y, bar_w, bar_h, 14.0 * s, pal.panel, pal.line, 1.5 * s);
-					let tgap f32 = 8.0 * s;
-					let tbw f32 = (bar_w - tgap * 4.0) / 3.0;
-					let tbh f32 = bar_h - 16.0 * s;
-					let tby f32 = bar_y + 8.0 * s;
-					draw_pill_btn(c, bar_x + tgap, tby, tbw, tbh, "PREV", false, pal, 23, 0);
-					draw_pill_btn(c, bar_x + tgap * 2.0 + tbw, tby, tbw, tbh, play_label, true, pal, 24, 0);
-					draw_pill_btn(c, bar_x + tgap * 3.0 + tbw * 2.0, tby, tbw, tbh, "NEXT", false, pal, 25, 0);
-				}
+				let prompt = window_prompt(UI.window_status[..]);
+				let label = line_field(prompt, 0);
+				let gap = min(7.0 * s, pw * 0.04);
+				let bh = min(47.0 * s, ph * 0.29);
+				let by = py + ph - bh - gap;
+				let hint = ph >= 285.0 * s;
+				let top = min(py + ph * 0.75, by - (if hint { 33.0 * s } else { gap }));
+				let play_w = min(77.0 * s, pw * 0.31);
+				add_hit(px, py, pw, top - py, 52, 1);
+				fill_round_rect(c, px, top, pw, py + ph - top, 0.0, pal.panel, pal.panel, 0.0);
+				if hint { draw_ui_label(c, line_field(prompt, 1), px + pw * 0.5, by - 18.0 * s, 14.0 * s, pw - gap * 2.0, pal.ink, true); }
+				let enabled = label != "ON DASH" && label != "STARTING";
+				draw_pill_btn(c, px + gap, by, pw - play_w - 3.0 * gap, bh, label, enabled, pal, if enabled { 34 } else { 0 }, 0);
+				draw_pill_btn(c, px + pw - play_w - gap, by, play_w, bh, if UI.playing != 0 { "PAUSE" } else { "PLAY" }, false, pal, 24, 0);
 			}
 		} else if p.kind == 6 {
 			if !focus_on { draw_media_strip(c, pal, px, py, pw, ph, false, false); }
@@ -1043,7 +1097,7 @@ fn draw_tile_screen(c Canvas&, pal Palette) {
 		let act_h f32 = 37.0 * s;
 		let act_y f32 = deck_top + 10.0 * s;
 		let right = sw - margin - 10.0 * s;
-		if connect { draw_pill_btn(c, right - act_w, act_y, act_w, act_h, "LIVE APP", true, pal, 34, 0); }
+		if connect { draw_pill_btn(c, right - act_w, act_y, act_w, act_h, line_field(window_prompt(UI.window_status[..]), 0), true, pal, 34, 0); }
 		let phone_x = right - act_w - (if connect { act_w + 7.0 * s } else { 0.0 });
 		let voice_x = phone_x - voice_w - 7.0 * s;
 		draw_pill_btn(c, phone_x, act_y, act_w, act_h, if connect { "PHONE" } else { "OPEN APP" }, false, pal, 37, 0);
@@ -2166,6 +2220,8 @@ fn ui_render_rgba(w i32, h i32) Canvas {
 	c
 }
 fn ui_tick(dt f32) i32 {
+	window_tick(dt);
+	if UI.nav_hold > 0.0 && !UI.moved { UI.nav_hold += dt; }
 	if UI.layout_id == 10 && (UI.screen == 0 || UI.screen == 2 || UI.screen == 3 || UI.screen == 4) {
 		let roll real = UI.roll_deg as real;
 		let off real = roll - floor(roll / 46.0 + 0.5) * 46.0;
@@ -2259,7 +2315,13 @@ fn dispatch_hit(kind i32, arg i32) {
 		},
 		33 => emit_action(15, arg),
 		34 => {
-			emit_action(16, 0);
+			let label = line_field(window_prompt(UI.window_status[..]), 0);
+			if label == "WI-FI" { emit_action(40, 0); }
+			else if label == "RETRY" { UI.window_clock = 0.0; emit_action(38, 0); }
+			else if label == "CONNECT" { UI.window_tried = true; emit_action(37, 0); }
+			else if label == "PAIR AGAIN" || label == "ALERTS" { emit_action(41, 0); }
+			else if label == "DEBUGGING" { emit_action(43, 0); }
+			else if label != "ON DASH" && label != "STARTING" { emit_action(16, 0); }
 			UI.dirty = true;
 		},
 		35 => {
@@ -2482,6 +2544,12 @@ fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
 	let in_tile_media = !in_qt && UI.screen == 5 && line_field(UI.tile_status[..], 0) == "NATIVE_MEDIA";
 	let scroll_limit_x f32 = if w >= h { w * 0.58 } else { w };
 	if action == 0 {
+		UI.nav_hold = 0.0;
+		if UI.screen == 0 && UI.map_ok != 0 && !in_qt && UI.voice_active == 0 {
+			for z in UI.hits {
+				if z.kind == 53 && x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h { UI.nav_hold = 0.001; }
+			}
+		}
 		UI.drag_start_x = x;
 		UI.drag_start_y = y;
 		UI.last_x = x;
@@ -2521,15 +2589,19 @@ fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
 		}
 		return 0;
 	}
-	if action == 2 {
+	if action == 2 || action == 3 {
 		UI.dragging = false;
 		UI.scrolling = false;
-		if UI.moved { return 1; }
+		let held_nav = UI.nav_hold >= 0.7;
+		UI.nav_hold = 0.0;
+		if UI.moved || action == 3 { return 1; }
 		var i = UI.hits.len - 1;
 		while i >= 0 {
 			let z = UI.hits[i];
 			if z.kind != 40 && x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h {
-				dispatch_hit(z.kind, z.arg);
+				if z.kind == 53 && held_nav {
+					emit_action(if UI.speed_mph > 0 || line_field(UI.window_status[..], 10) == "true" { 10 } else { 42 }, 0);
+				} else { dispatch_hit(z.kind, z.arg); }
 				return 1;
 			}
 			i -= 1;

@@ -281,8 +281,21 @@ public final class SelfAdb {
         X509Certificate cert = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(readBytes(cf)));
         return new HeliumAdbClient(key, cert);
     }
+    public static boolean developerOptions(Context app) {
+        try { return Settings.Global.getInt(app.getContentResolver(), "development_settings_enabled") != 0; } catch (Throwable ignored) { return false; }
+    }
+    public static boolean canNotify(Context ctx) {
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        NotificationChannel ch = nm != null ? nm.getNotificationChannel(CHANNEL) : null;
+        return nm != null && nm.areNotificationsEnabled() && (ch == null || ch.getImportance() != NotificationManager.IMPORTANCE_NONE);
+    }
     public static void beginPairing(Context ctx) {
         Context app = ctx.getApplicationContext();
+        if (!canNotify(app)) {
+            detail.set("Allow Amni-Drive helper notifications, then tap Pair App for the code prompt.");
+            CarBluetooth.startOnDefaultDisplay(ctx, new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.getPackageName()));
+            return;
+        }
         state.set(State.PAIRING);
         boolean onWifi = wifiConnected(app);
         detail.set(onWifi ? "Open Wireless debugging, tap Pair device with pairing code, then type the 6-digit code in the Amni-Drive notification (or CODE:PORT if VPN blocks discovery)." : "Connect phone to Wi-Fi once, open Wireless debugging -> Pair device with pairing code, then enter the code in the Amni-Drive notification.");
@@ -293,8 +306,7 @@ public final class SelfAdb {
             pairPort = port;
             Log.i(TAG, "pairing service on " + host + ":" + port);
         });
-        boolean devOn = false;
-        try { devOn = Settings.Global.getInt(app.getContentResolver(), "development_settings_enabled") != 0; } catch (Throwable ignored) {}
+        boolean devOn = developerOptions(app);
         if (!devOn) detail.set("Turn on Developer options first: Settings > About phone > tap Build number 7 times. Then open Wireless debugging.");
         Intent intent = devOn ? new Intent("android.settings.APPLICATION_DEVELOPMENT_SETTINGS").putExtra(":settings:fragment_args_key", "toggle_adb_wireless") : new Intent("android.settings.DEVICE_INFO_SETTINGS");
         postCodeNote(app, intent);
@@ -348,7 +360,7 @@ public final class SelfAdb {
                 if (ok) {
                     try { writeBytes(new File(dir(app), "paired"), String.valueOf(System.currentTimeMillis()).getBytes(StandardCharsets.UTF_8)); } catch (Throwable ignored) {}
                     state.set(State.PAIRED);
-                    note(app, "Paired. Apps now open inside the car windows by themselves.");
+                    note(app, "Paired. Starting app windows...");
                 } else {
                     state.set(State.FAILED);
                     detail.set(port <= 0 ? "Pairing service not found. Keep the Pair device dialog open or enter CODE:PORT if VPN blocks local discovery." : "That code didn't pair. Get a fresh code and try again.");
@@ -408,10 +420,11 @@ public final class SelfAdb {
                 throw new IllegalStateException(msg);
             }
             if (ep != null) { try { writeBytes(new File(dir(app), "endpoint"), (usedHost + ":" + ep[1]).getBytes(StandardCharsets.UTF_8)); } catch (Throwable ignored) {} }
-            if (curVer >= 0 && curVer < ShellAngel.VERSION) {
-                active.execShell(ShellAngel.KILL_SH);
+            curVer = CarApps.angelVersion();
+            if (HeliumCore.adbShouldUpgradeAngel(curVer, ShellAngel.VERSION, ShellAngel.MIN_COMPAT, hasWifi, wirelessOn, tcp5555)) {
+                if (curVer >= 0 && curVer < ShellAngel.VERSION) active.execShell(ShellAngel.KILL_SH);
+                active.execShell(ShellAngel.launchSh(app.getPackageName()));
             }
-            active.execShell(ShellAngel.launchSh(app.getPackageName()));
             if (!wssGranted(app)) { try { active.execShell("pm grant " + app.getPackageName() + " android.permission.WRITE_SECURE_SETTINGS"); } catch (Throwable ignored) {} }
             sent = true;
         } catch (Throwable t) {
@@ -443,7 +456,7 @@ public final class SelfAdb {
             try {
                 if (afterMs > 0L) Bg.sleepQuiet(afterMs);
                 for (int tries = 0; tries < 40; tries++) {
-                    if (CarApps.pingNow()) { state.set(State.RUNNING); return; }
+                    if (CarApps.pingNow()) { CarApps.probe(); state.set(State.RUNNING); return; }
                     synchronized (opLock) { runAngel(app); }
                     if (state.get() == State.RUNNING) return;
                     Bg.sleepQuiet(tries < 7 ? 5000L : 30_000L);

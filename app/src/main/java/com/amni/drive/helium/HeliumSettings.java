@@ -330,7 +330,7 @@ public final class HeliumSettings {
         List<String> catLbls = new ArrayList<>();
         for (WebAppEntry e : WebAppEntry.CATALOG) catLbls.add(e.label);
         r.c("Open streaming or web app", catLbls, -1, i -> { Consumer<WebAppEntry> fn = webOpeners.getOrDefault(slot, onOpenWebApp); if (fn != null) fn.accept(WebAppEntry.CATALOG.get(i)); });
-        r.n("Use LIVE APP to browse Spotify or YouTube Music beside the map. Watch video only while parked. Netflix and similar apps need a supported phone or external display for protected video.");
+        r.n("While parked, follow the media panel prompt on your phone to pair Spotify or YouTube Music. Hold NAV to type a destination. Protected video needs a compatible phone or external display.");
         CarEngine.Step st = CarEngine.refresh(ctx);
         boolean on = st == CarEngine.Step.RUNNING, wifiOn = SelfAdb.wirelessSettingOn(ctx);
         String diag = CarApps.lastDiag.get(); if (diag != null && diag.trim().isEmpty()) diag = null;
