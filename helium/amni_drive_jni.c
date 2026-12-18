@@ -114,6 +114,7 @@ extern int32_t he_drive_disconnect_pause_bt(int32_t kind, int32_t major_class, i
 extern int32_t he_drive_virtual_display_flag_tier(int32_t sdk, int32_t tier);
 extern int32_t he_drive_angel_version_usable(int32_t version, int32_t min_compat);
 extern int32_t he_drive_embed_mask_for_slots(int32_t map_ready, int32_t media_ready);
+extern int32_t he_drive_window_recovery(int32_t attached, int32_t busy, int32_t tasks, int32_t tried);
 extern int32_t he_drive_slot_display_id(int32_t remote, int32_t local_display);
 extern int32_t he_drive_video_send_gate(int32_t unacked, int32_t max_unacked, int32_t is_key, int32_t ack_seen, int32_t ms_since_ack);
 extern float he_drive_clamp_touch_coord(float pos, float origin, float span, int32_t target_px);
@@ -841,6 +842,10 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeAngelVersionU
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeEmbedMaskForSlots(JNIEnv *env, jclass cls, jint mapReady, jint mediaReady) {
     (void)env; (void)cls;
     return he_drive_embed_mask_for_slots(mapReady, mediaReady);
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeWindowRecovery(JNIEnv *env, jclass cls, jint attached, jint busy, jint tasks, jint tried) {
+    (void)env; (void)cls;
+    return he_drive_window_recovery(attached, busy, tasks, tried);
 }
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeSlotDisplayId(JNIEnv *env, jclass cls, jint remote, jint localDisplay) {
     (void)env; (void)cls;

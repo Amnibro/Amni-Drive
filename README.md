@@ -103,7 +103,7 @@ The renderer, 13 cockpit layouts, 39 themes, typography scaling, 3D dash roller 
 1. Install **Amni-Drive** (and **Amni-Map** via the Car Suite ZIP or **Settings → APPS**).
 2. In **Settings → CAR**, tap **Android Auto App Info** and disable or clear defaults on stock Android Auto so Amni-Drive connects over USB directly.
 3. Grant **Media & notification access** in **Settings → SETUP** so your music apps appear and control cleanly in the Media pod.
-4. For full music app windows, [start the helper over USB](docs/usb-app-windows.md) before connecting to the car. Connect to the car’s Android Auto USB port or start Wireless AA and tap **Always open Amni-Drive**.
+4. Connect to the car’s Android Auto USB port or start Wireless AA and tap **Always open Amni-Drive**. For full music apps, [check the window helper](docs/usb-app-windows.md) after projection starts. Switching USB modes can stop it.
 5. While parked, choose **Media → Spotify → Home** to put Spotify beside the map. Tap **Search** or **Your Library** inside Spotify. Hold **NAV** to type a destination.
 
 ---

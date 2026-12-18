@@ -31,6 +31,7 @@ public final class CarAppsOpenBeforeDisplayTest {
         final Map<String, Integer> displays = new ConcurrentHashMap<>();
         final LinkedBlockingQueue<String> starts = new LinkedBlockingQueue<>();
         final AtomicInteger next = new AtomicInteger(20);
+        volatile int taskCount = 1;
         volatile boolean open = true;
         FakeAngel() throws Exception {
             server = new ServerSocket(ShellAngel.PORT, 50, InetAddress.getByName("127.0.0.1"));
@@ -64,6 +65,7 @@ public final class CarAppsOpenBeforeDisplayTest {
                         out.writeUTF("Starting: Intent { cmp=" + comp + " }"); out.flush();
                     }
                     else if (op == ShellAngel.KEEP) { in.readInt(); in.readUTF(); }
+                    else if (op == ShellAngel.TASKS) { in.readInt(); out.writeInt(taskCount); out.flush(); }
                     else if (op == ShellAngel.INTENT) { in.readInt(); in.readUTF(); in.readUTF(); in.readUTF(); out.writeUTF("ok"); out.flush(); }
                     else return;
                 }
@@ -143,5 +145,18 @@ public final class CarAppsOpenBeforeDisplayTest {
         assertTrue(CarApps.attached(CarApps.MEDIA));
         CarApps.open(null, CarApps.MEDIA, "pkg.media");
         assertNotNull(awaitStart("pkg.media/.Main"));
+    }
+    @Test public void onlyCarRecoversAnEmptyCarWindowOnce() throws Exception {
+        CarApps.surface(null, CarApps.MEDIA, new FakeSurface(), 570, 711, 240, true);
+        CarApps.open(null, CarApps.MEDIA, "pkg.media", true);
+        String first = awaitStart("pkg.media/.Main");
+        assertNotNull(first);
+        angel.taskCount = 0;
+        CarApps.checkMediaWindow(null, false);
+        assertNull(angel.starts.poll(350, TimeUnit.MILLISECONDS));
+        CarApps.checkMediaWindow(null, true);
+        assertEquals(first, awaitStart("pkg.media/.Main"));
+        CarApps.checkMediaWindow(null, true);
+        assertNull(angel.starts.poll(500, TimeUnit.MILLISECONDS));
     }
 }

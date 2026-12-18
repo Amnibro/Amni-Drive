@@ -12,6 +12,11 @@ fn main() {
 		if !ok { print("FAIL ", label); fails += 1; }
 	}
 	verify(phone_tile_dpi(137, 260) == 72 && phone_tile_dpi(230, 414) == 96, "small displays keep the phone layout");
+	verify(window_recovery(0, 0, -1, 0) == 1, "reoffer a visible but unattached surface");
+	verify(window_recovery(1, 0, 0, 0) == 3, "recover an empty app display");
+	verify(window_recovery(1, 0, 0, 1) == 0, "limit recovery until the app is seen");
+	verify(window_recovery(1, 0, 1, 1) == 2, "a present task clears the retry limit");
+	verify(window_recovery(1, 1, 0, 0) == 0 && window_recovery(1, 0, -1, 0) == 0, "leave pending and unknown tasks alone");
 	for ready in 2 {
 		let r = ready as i32;
 		verify(tile_open_decide(1, 0, 0, 0, r, 1) == 0, "map embeds directly");

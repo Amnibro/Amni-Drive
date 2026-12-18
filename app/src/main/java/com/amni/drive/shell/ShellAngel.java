@@ -41,6 +41,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -676,9 +677,10 @@ public final class ShellAngel {
             for (Object t : tasks) {
                 int d = -1;
                 try { d = t.getClass().getField("displayId").getInt(t); } catch (Throwable ignored) {}
-                boolean match = d == display;
-                if (!match) for (String p : taskPkgs(t)) if (pinned.contains(p)) { match = true; break; }
-                if (match) cnt++;
+                if (d < 0) return -1;
+                if (d != display) continue;
+                List<String> pkgs = taskPkgs(t);
+                if (pinned.isEmpty() || pkgs.isEmpty() || !Collections.disjoint(pkgs, pinned)) cnt++;
             }
             return cnt;
         } catch (Throwable ignored) { return -1; }

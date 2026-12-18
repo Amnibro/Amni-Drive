@@ -747,10 +747,9 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         } else if (actId == 15) {
             if (tileNativeMedia && HeliumCore.uiGetPref(4, uiSlot) == 5) { MediaBrowserHub.tapBrowseRow(arg, uiSlot); syncTelemetry(); dirty = true; }
             else { HeliumSettings.tap(arg, uiSlot); refreshSettings(); applyTheme(app.themeStore.current()); main.postDelayed(this::refreshSettings, 700L); }
-        } else if (actId == 37) CarApps.probe();
-        else if (actId == 39) {
-            if (CarApps.attached(CarApps.MEDIA)) CarApps.keep(CarApps.MEDIA, CarApps.shown.get().get(CarApps.MEDIA));
-            Bg.io(CarApps::pingNow);
+        } else if (actId == 37 || actId == 39) {
+            if (!Boolean.TRUE.equals(CarApps.ready.get()) || HeliumCore.uiGetPref(4, uiSlot) != 0) CarApps.probe();
+            else CarApps.checkMediaWindow(getContext().getApplicationContext(), carMode);
         }
         else if (actId == 42) CarEmbed.kbPulse.set(SystemClock.uptimeMillis());
         else if (actId == 17) app.themeStore.setSwapMapMedia(arg != 0);

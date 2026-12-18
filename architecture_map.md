@@ -1,6 +1,6 @@
 # Amni-Drive — Architecture Map
 
-**Version:** `v3.3.2` (build 159) · **Companion:** Amni-Map `v3.0.1` (build 44)
+**Version:** `v3.3.3` (build 160) · **Companion:** Amni-Map `v3.0.1` (build 44)
 **License:** Apache 2.0 · **Website:** https://amni-scient.com/amni-drive
 
 ## 1. High-Level Overview
@@ -60,7 +60,9 @@ Amni-Drive projects the dashboard to the car over USB or Wireless Android Auto. 
 
 ## 3. App windows and media
 
-- [Start the window helper over USB](docs/usb-app-windows.md). `CarApps` authenticates to `ShellAngel` over loopback. `TileSurfaceProvider` supplies the app surface. The car takes priority when both displays request the music window.
+- [Start the window helper from an authorized computer](docs/usb-app-windows.md). `CarApps` authenticates to `ShellAngel` over loopback. `TileSurfaceProvider` supplies the app surface. The car takes priority when both displays request the music window.
+- The active dashboard checks the music task on its own display. Gold’s `window_recovery` requests a surface rebind or one launch for a confirmed empty window. Seeing the task again clears the retry limit.
+- Switching USB modes can restart Android’s debugging service and stop the helper. Drive detects a returning helper. The app cannot start it on its own.
 - Spotify and YouTube Music run their own activities beside the map. When the helper is stopped, playback controls and the available media library remain accessible.
 - `nav_engine` identifies protected video packages. `PhysicalDisplayHost` opens the native player on a compatible external display or the phone. The catalog directs missing protected apps to their store listings.
 - `CarWebPanelView` handles supported websites. The dash keyboard accepts map searches while parked.

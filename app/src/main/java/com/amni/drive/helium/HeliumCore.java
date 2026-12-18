@@ -143,6 +143,7 @@ public final class HeliumCore {
     private static native int nativeVirtualDisplayFlagTier(int sdk, int tier);
     private static native int nativeAngelVersionUsable(int version, int minCompat);
     private static native int nativeEmbedMaskForSlots(int mapReady, int mediaReady);
+    private static native int nativeWindowRecovery(int attached, int busy, int tasks, int tried);
     private static native int nativeSlotDisplayId(int remote, int localDisplay);
     private static native int nativeVideoSendGate(int unacked, int maxUnacked, int isKey, int ackSeen, int msSinceAck);
     public static int videoSendGate(int unacked, int maxUnacked, boolean isKey, boolean ackSeen, long msSinceAck) {
@@ -586,6 +587,9 @@ public final class HeliumCore {
     public static boolean angelVersionUsable(int version, int minCompat) {
         if (!available) return version >= minCompat && minCompat > 0;
         try { return nativeAngelVersionUsable(version, minCompat) != 0; } catch (Throwable ignored) { return version >= minCompat && minCompat > 0; }
+    }
+    public static int windowRecovery(boolean attached, boolean busy, int tasks, boolean tried) {
+        return available ? nativeWindowRecovery(attached ? 1 : 0, busy ? 1 : 0, tasks, tried ? 1 : 0) : 0;
     }
     public static int slotDisplayId(int remote, int localDisplay) {
         if (!available) return remote >= 0 ? remote : localDisplay >= 0 ? localDisplay : -1;

@@ -25,12 +25,10 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URLEncoder;
 import java.security.SecureRandom;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -68,7 +66,7 @@ public final class CarApps {
         public volatile String pkg, started, launching, pendingUri;
         public volatile int[] area;
         public volatile int w, h, dpi, remote = -1, startedDisplay = -1, launchingDisplay = -1;
-        public volatile boolean attached, keep, carOwned;
+        public volatile boolean attached, keep, carOwned, recovered;
         public volatile Surface surf;
         public Slot(String name) { this.name = name; }
     }
@@ -227,13 +225,6 @@ public final class CarApps {
         if (id == null) return -1;
         try { return rpc(900, (o, i) -> { o.writeInt(ShellAngel.TASKS); o.writeInt(id); o.flush(); return i.readInt(); }); } catch (Throwable ignored) { return -1; }
     }
-    public static void keep(String name, String pkg) {
-        Slot s;
-        synchronized (slots) { s = slots.get(name); }
-        Integer id = s != null ? idOf(s) : null;
-        if (id == null) return;
-        tx(o -> { o.writeInt(ShellAngel.KEEP); o.writeInt(id); o.writeUTF(pkg != null ? pkg : ""); });
-    }
     public static boolean attached(String name) { synchronized (slots) { Slot s = slots.get(name); return s != null && live(s); } }
     public static Integer displayOf(String name) { synchronized (slots) { Slot s = slots.get(name); return s != null && live(s) ? idOf(s) : null; } }
     public static boolean isCarOwned(String name) {
@@ -254,13 +245,31 @@ public final class CarApps {
             return best != null ? best.surface == owner : s.surf == owner;
         }
     }
-    public static void kick(Context ctx) {
-        List<Slot> copy = new ArrayList<>();
-        synchronized (slots) { for (Slot s : slots.values()) if (live(s) && s.pkg != null) copy.add(s); }
-        for (Slot s : copy) {
-            String comp = componentOf(ctx, s.pkg);
-            if (comp != null) start(s, comp, false);
-        }
+    public static void checkMediaWindow(Context ctx, boolean carOwned) {
+        String name = MEDIA;
+        io.execute(() -> {
+            if (!pingNow()) return;
+            Slot s = slot(name);
+            String pkg = s.pkg;
+            if (pkg == null) return;
+            SurfaceOffer offer;
+            synchronized (slots) { offer = pickOwnerOffer(s.owners.values(), null); }
+            if (offer == null || offer.carOwned != carOwned) return;
+            int id = s.remote;
+            boolean attached = live(s) && s.surf == offer.surface;
+            int tasks = attached && s.launching == null ? tasksOn(name) : -1;
+            if (id != s.remote || !pkg.equals(s.pkg) || !isOwnerSurface(name, offer.surface)) return;
+            switch (HeliumCore.windowRecovery(attached, s.launching != null, tasks, s.recovered)) {
+                case 1: applyRemoteOffer(ctx, s, offer); break;
+                case 2: s.recovered = false; break;
+                case 3:
+                    s.recovered = true;
+                    s.started = null; s.startedDisplay = -1;
+                    s.attached = false;
+                    applyRemoteOffer(ctx, s, offer);
+                    break;
+            }
+        });
     }
     public static void touchIn(String name, MotionEvent ev) {
         Slot s;
@@ -309,6 +318,7 @@ public final class CarApps {
         boolean sameStarted = pkg.equals(s.pkg) && live(s) && curId != null && curId == s.startedDisplay && pkg.equals(s.started);
         boolean inFlight = pkg.equals(s.pkg) && live(s) && curId != null && curId == s.launchingDisplay && pkg.equals(s.launching);
         if ((sameStarted || inFlight) && pkg.equals(shown.get().get(name))) return;
+        if (!pkg.equals(s.pkg)) s.recovered = false;
         s.pkg = pkg;
         putShown(name, pkg);
         pin(s);

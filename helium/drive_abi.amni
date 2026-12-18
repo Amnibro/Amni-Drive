@@ -531,6 +531,9 @@ export fn he_drive_angel_version_usable(version i32, min_compat i32) i32 {
 export fn he_drive_embed_mask_for_slots(map_ready i32, media_ready i32) i32 {
 	embed_mask_for_slots(map_ready, media_ready)
 }
+export fn he_drive_window_recovery(attached i32, busy i32, tasks i32, tried i32) i32 {
+	window_recovery(attached, busy, tasks, tried)
+}
 export fn he_drive_slot_display_id(remote i32, local_display i32) i32 {
 	slot_display_id(remote, local_display)
 }

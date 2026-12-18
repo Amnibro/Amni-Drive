@@ -97,7 +97,8 @@ public final class HeliumDashFrame extends FrameLayout {
         @Override protected void onVisibilityChanged(View changedView, int visibility) {
             super.onVisibilityChanged(changedView, visibility);
             if (changedView != this) return;
-            if (visibility != VISIBLE) CarApps.clearArea(slotName, curSurface); else rebindSurface();
+            if (visibility == VISIBLE) rebindSurface();
+            else if (curSurface != null) { CarApps.clearArea(slotName, curSurface); CarApps.detachSurface(getContext(), slotName, curSurface); }
         }
         @Override public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) { if (width > 0 && height > 0) pushSurface(surface, width, height); }
         @Override public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {

@@ -1,3 +1,6 @@
+## v3.3.3 — 2026-12-18 — Music window recovery
+- With the window helper running, Drive checks that the selected music task is still on the visible display. It retries a lost task once and releases hidden displays when switching views.
+- A change in USB mode can stop the window helper. [Check it after the car connects](docs/usb-app-windows.md). The dashboard can reconnect once the helper is running.
 ## v3.3.2 — 2026-12-18 — Native app windows
 - Build 159 uses the authenticated window helper for interactive music. Drive clears a stale connection if the helper stops during display setup.
 - Protected video opens in the installed app on a supported display. Missing apps open their store listings.
@@ -10,7 +13,7 @@
 - The media deck shows album art, track information, progress and transport controls. Music apps supply library, queue and voice actions.
 ## v3.2.1 — 2026-12-18 — Find native app windows on cellular
 - Both editions of build 155 can discover a helper started after the dashboard opens.
-- A [trusted computer over USB](docs/usb-app-windows.md) can start the helper before a drive. The car USB port handles projection. A reboot or a stopped helper can require another start.
+- A [trusted computer](docs/usb-app-windows.md) can start the helper. The car USB port handles projection. A reboot or a stopped helper can require another start.
 ## v3.2.0 — 2026-12-18 — Reconnect native music and type map searches
 - Drive checks the active app window when the dashboard is open.
 - Tap the map search field or hold NAV while parked. Tapping the field again keeps the text in the open keyboard. In motion the shortcut requests voice search.
