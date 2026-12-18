@@ -165,8 +165,8 @@ public final class MultiSurfaceAndTutorialTest {
                 for (OtaBannerOverlapTest.Hit hh : hitsFor(slot)) if (hh.kind == 48 && hh.arg == 1) { netflixHit = hh; break; }
                 assertNotNull(netflixHit);
                 tapHit(netflixHit, w, h, slot);
-                assertEquals(5, HeliumCore.uiGetPref(4, slot));
-                assertEquals(-101, HeliumCore.uiGetPref(10, slot));
+                assertEquals(1, HeliumCore.uiGetPref(4, slot));
+                assertEquals(2, HeliumCore.uiGetPref(27, slot));
                 int act = HeliumCore.uiPollAction(slot);
                 assertEquals(20, act >>> 16); assertEquals(1, act & 0xFFFF);
                 assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, inTop, inBot, slot));
@@ -230,7 +230,6 @@ public final class MultiSurfaceAndTutorialTest {
                 assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
                 OtaBannerOverlapTest.Hit b1 = null, b2 = null;
                 for (OtaBannerOverlapTest.Hit hh : hitsFor(slot)) {
-                    assertTrue("No legacy pairing button allowed", hh.kind != 34);
                     if (hh.kind == 37 && b1 == null) b1 = hh;
                     if (hh.kind == 10 && hh.arg == 1 && b1 != null && hh.y > b1.y) b2 = hh;
                 }

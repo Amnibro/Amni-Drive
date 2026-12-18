@@ -1,6 +1,6 @@
 ﻿# Live capture — phone↔car AA session
 Date: 2026-07-11 (device local ~18:01–18:11)
-Device: SM-F966U (Fold) via wireless ADB <redacted-ip>:<port>
+Device: SM-F966U (Fold)
 
 ## Summary
 Phone is in **USB Android Open Accessory (AOA)** mode for **Android Auto**, actively projecting via Google Gearhead.

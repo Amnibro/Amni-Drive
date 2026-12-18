@@ -17,8 +17,6 @@ import android.view.Display;
 import android.view.Gravity;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
-import android.webkit.PermissionRequest;
-import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -40,8 +38,6 @@ import com.amni.drive.phone.CarPhoneBridge;
 import com.amni.drive.update.OtaUpdater;
 import com.amni.drive.voice.CarVoiceSpeaker;
 import com.amni.drive.voice.VoiceSearch;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
@@ -224,16 +220,6 @@ public final class WebLoginActivity extends Activity {
             @Override public void onPageFinished(WebView view, String url) {
                 try { CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
                 if (view != null && view.getTitle() != null && !view.getTitle().trim().isEmpty()) titleView.setText(view.getTitle());
-            }
-        });
-        wv.setWebChromeClient(new WebChromeClient() {
-            @Override public void onPermissionRequest(PermissionRequest r) {
-                if (r == null) return;
-                runOnUiThread(() -> {
-                    List<String> ok = new ArrayList<>();
-                    for (String res : r.getResources()) if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) ok.add(res);
-                    try { if (!ok.isEmpty()) r.grant(ok.toArray(new String[0])); else r.deny(); } catch (Throwable ignored) {}
-                });
             }
         });
         wv.loadUrl(startUrl);

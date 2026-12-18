@@ -31,14 +31,14 @@ public final class CarEmbed {
     private static final String TAG = "Amni.Embed";
     private static final int HELLO = 1, TOUCH = 2, KEY = 3, SURFACE = 4, GONE = 5, LOCATION = 6, TEXT = 7, VOICE_REQ = 8, KB_REQ = 9, CONFIG = 10, GMAPS_REQ = 11;
     public static final class Shown {
-        public final String pkg, label, slot;
+        public final String pkg, label;
         public final int displayId;
         public final long at;
-        public final boolean front, mirror;
-        public Shown(String pkg, String label, int displayId, long at, boolean front, boolean mirror, String slot) {
-            this.pkg = pkg; this.label = label; this.displayId = displayId; this.at = at; this.front = front; this.mirror = mirror; this.slot = slot;
+        public final boolean front;
+        public Shown(String pkg, String label, int displayId, long at, boolean front) {
+            this.pkg = pkg; this.label = label; this.displayId = displayId; this.at = at; this.front = front;
         }
-        public Shown withFront(boolean f) { return new Shown(pkg, label, displayId, at, f, mirror, slot); }
+        public Shown withFront(boolean f) { return new Shown(pkg, label, displayId, at, f); }
     }
     public static final class GmapsReq {
         public final String query;
@@ -110,11 +110,10 @@ public final class CarEmbed {
         if (cur == null || !entry.packageName.equals(cur.pkg) || cur.displayId != displayId || conn == null) {
             if (!bind(ctx.getApplicationContext(), entry.packageName)) return false;
         }
-        shown.set(new Shown(entry.packageName, entry.label, displayId, SystemClock.uptimeMillis(), true, false, null));
+        shown.set(new Shown(entry.packageName, entry.label, displayId, SystemClock.uptimeMillis(), true));
         cancelActiveDrag();
         return true;
     }
-    public static void slot(String pkg, String label, int displayId, String slot) { shown.set(new Shown(pkg, label, displayId, SystemClock.uptimeMillis(), true, false, slot)); cancelActiveDrag(); }
     public static void attach(Context ctx, String pkg) { main.removeCallbacks(idleUnbind); if (conn == null) bind(ctx.getApplicationContext(), pkg); }
     public static void reattach(Context ctx, String pkg) { main.removeCallbacks(idleUnbind); bind(ctx.getApplicationContext(), pkg); }
     @SuppressWarnings("deprecation")
@@ -145,7 +144,6 @@ public final class CarEmbed {
             ipc.postDelayed(() -> sendTouchNow(ev), k * 17L);
         }
     }
-    public static void full(String pkg, int displayId, boolean mirror) { shown.set(new Shown(pkg, pkg, displayId, SystemClock.uptimeMillis(), true, mirror, null)); }
     public static void home() { Shown s = shown.get(); if (s != null) shown.set(s.withFront(false)); cancelActiveDrag(); }
     public static void drop(int displayId) {
         cancelActiveDrag(); shown.set(null); area = null; overlayBlocking = false; tileKeyboardBlocking = false; CarApps.drop();
@@ -249,7 +247,6 @@ public final class CarEmbed {
     public static boolean key(KeyEvent ev, int displayId) {
         Shown s = on(displayId);
         if (s == null) return false;
-        if (s.slot != null) return CarApps.key(s.slot, ev);
         Message m = Message.obtain(null, KEY); m.obj = new KeyEvent(ev); send(m);
         return true;
     }
@@ -302,7 +299,7 @@ public final class CarEmbed {
             }
             @Override public void onServiceDisconnected(ComponentName name) {
                 remote = null;
-                main.post(() -> { Shown s = shown.get(); if (s == null || !s.mirror) shown.set(null); cancelActiveDrag(); });
+                main.post(() -> { shown.set(null); cancelActiveDrag(); });
             }
             @Override public void onBindingDied(ComponentName name) {
                 Log.w(TAG, "binding died " + pkg);

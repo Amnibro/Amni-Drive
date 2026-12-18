@@ -3,8 +3,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
-import android.net.LocalSocket;
-import android.net.LocalSocketAddress;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -166,17 +164,8 @@ public final class CarApps {
             return new Conn(s, o, i);
         } catch (Throwable ignored) { return null; }
     }
-    private static Conn openLocal(int readMs) {
-        try {
-            LocalSocket ls = new LocalSocket();
-            ls.connect(new LocalSocketAddress(ShellAngel.NAME, LocalSocketAddress.Namespace.ABSTRACT));
-            if (readMs > 0) ls.setSoTimeout(readMs);
-            return new Conn(ls, new DataOutputStream(new BufferedOutputStream(ls.getOutputStream(), 8192)), new DataInputStream(ls.getInputStream()));
-        } catch (Throwable ignored) { return null; }
-    }
     private static Conn openConn(int connectMs, int readMs) throws IOException {
         Conn c = openAuthTcp(connectMs, readMs);
-        if (c == null) c = openLocal(readMs);
         if (c == null) throw new IOException("angel unreachable");
         return c;
     }
@@ -187,7 +176,11 @@ public final class CarApps {
     private static int remoteDisplay(String name, int w, int h, int dpi) {
         try {
             return rpc(4000, (o, i) -> { o.writeInt(ShellAngel.DISPLAY); o.writeUTF(name); o.writeInt(w); o.writeInt(h); o.writeInt(dpi); o.flush(); return i.readInt(); });
-        } catch (Throwable t) { Log.w(TAG, "remote display " + name + ": " + t.getMessage()); return -1; }
+        } catch (Throwable t) {
+            Log.w(TAG, "remote display " + name + ": " + t.getMessage());
+            if (w > 0 && h > 0 && t instanceof IOException) resetRemoteSlots();
+            return -1;
+        }
     }
     public static String fetchDiag() {
         try {
@@ -212,16 +205,15 @@ public final class CarApps {
         int v = -1;
         try { v = rpc(1500, (o, i) -> { o.writeInt(ShellAngel.HELLO); o.flush(); try { return i.readInt(); } catch (Throwable ignored) { return 0; } }); } catch (Throwable ignored) {}
         if (!HeliumCore.angelVersionUsable(v, ShellAngel.MIN_COMPAT) && Boolean.TRUE.equals(ready.get())) {
-            io.execute(() -> {
-                if (sock != null) { try { sock.close(); } catch (Throwable ignored) {} }
-                sock = null; out = null; inp = null;
-                resetRemoteSlots();
-                ready.set(false);
-            });
+            io.execute(CarApps::resetRemoteSlots);
         }
         return v;
     }
     private static void resetRemoteSlots() {
+        if (sock != null) { try { sock.close(); } catch (Throwable ignored) {} }
+        sock = null; out = null; inp = null;
+        ready.set(false);
+        lastDiag.set("");
         cachedVer = 0;
         synchronized (slots) {
             for (Slot s : slots.values()) if (s.remote >= 0) { s.remote = -1; s.attached = false; s.started = null; s.startedDisplay = -1; }
@@ -294,10 +286,7 @@ public final class CarApps {
             try { if (out != null) { block.run(out); out.flush(); } }
             catch (Throwable e) {
                 Log.w(TAG, "angel link lost: " + e.getMessage());
-                if (sock != null) { try { sock.close(); } catch (Throwable ignored) {} }
-                sock = null; out = null; inp = null;
                 resetRemoteSlots();
-                ready.set(false);
                 probe();
             }
         });

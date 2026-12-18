@@ -14,17 +14,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
 public final class RealApps {
-    public enum Mode { EMBED, ENGINE, NEEDS_ENGINE, MISSING }
     private static final String[] HINTS = { "spotify", "youtube", "netflix", "disneyplus", "hulu", "plex", "twitch", "prime", "pandora", "soundcloud", "audible", "podcast", "tunein", "iheart", "deezer", "tidal", "amazon.mp3", "music" };
     private static final Set<String> NOT_MEDIA = new HashSet<>(Arrays.asList("com.google.android.bluetooth", "com.android.bluetooth", "com.google.android.googlequicksearchbox", "com.google.android.apps.googleassistant", "com.android.systemui", "com.android.musicfx", "com.android.providers.media", "com.android.server.telecom", "com.google.android.tts"));
-    public static Mode decide(boolean installed, boolean embedCapable, boolean engineReady) {
-        Integer ord = HeliumCore.realAppMode(installed, embedCapable, engineReady);
-        Mode[] vals = Mode.values();
-        if (ord != null && ord >= 0 && ord < vals.length) return vals[ord];
-        return !installed ? Mode.MISSING : embedCapable ? Mode.EMBED : engineReady ? Mode.ENGINE : Mode.NEEDS_ENGINE;
-    }
-    public static boolean isInstalled(Context ctx, String pkg) { try { return ctx.getPackageManager().getLaunchIntentForPackage(pkg) != null; } catch (Throwable ignored) { return false; } }
-    public static Mode mode(Context ctx, String pkg) { return decide(isInstalled(ctx, pkg), CarEmbed.supports(ctx, pkg), false); }
     public static boolean isMediaApp(AppEntry e, Set<String> discovered) {
         if (NOT_MEDIA.contains(e.packageName) || HeliumCore.isSystemNonMediaPkg(e.packageName)) return false;
         if (e.category == AppCategory.MEDIA || e.category == AppCategory.VIDEO || discovered.contains(e.packageName)) return true;

@@ -10,7 +10,6 @@ import drive_logic;
 import wire_codec;
 import nav_engine;
 import drive_store;
-import drive_adb;
 import drive_net;
 import drive_aap;
 import drive_kbd;
@@ -212,9 +211,6 @@ export fn he_drive_phone_tile_dpi(w i32, h i32) i32 {
 export fn he_drive_map_pane_state(has_map i32, drawn i32, on_car i32, stuck i32) i32 {
 	map_pane_state(has_map, drawn, on_car, stuck)
 }
-export fn he_drive_real_app_mode(installed i32, embed_capable i32, engine_ready i32) i32 {
-	real_app_mode(installed, embed_capable, engine_ready)
-}
 export fn he_drive_narration_route(car_audio i32, types_ptr uint, count i32) i32 {
 	var types i32[>..] = [];
 	if count > 0 && types_ptr != 0 {
@@ -405,17 +401,6 @@ export fn he_drive_waa_decode_hdr(in_ptr uint, in_len i32) int {
 	let input = ffi::bytes(in_ptr, in_len);
 	waa_decode_hdr(input[..])
 }
-export fn he_drive_link_encode_frame(msg_type i32, in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
-	let input = ffi::bytes(in_ptr, in_len);
-	let res = link_encode_frame(msg_type, input[..]);
-	let n = min(res.len, max(out_cap as int, 0));
-	ffi::write(out_ptr, res[..n]);
-	n as i32
-}
-export fn he_drive_link_decode_hdr(in_ptr uint, in_len i32) int {
-	let input = ffi::bytes(in_ptr, in_len);
-	link_decode_hdr(input[..])
-}
 export fn he_drive_aa_session_next_state(cur i32, ev i32) i32 {
 	aa_session_next_state(cur, ev)
 }
@@ -491,14 +476,6 @@ export fn he_drive_ui_select(slot i32) i32 {
 export fn he_drive_ui_open_tutorial() i32 {
 	ui_open_tutorial()
 }
-export fn he_drive_adb_is_local_ip(cand_ptr uint, cand_len i32, csv_ptr uint, csv_len i32) i32 {
-	let cand = ffi::bytes(cand_ptr, cand_len);
-	let csv = ffi::bytes(csv_ptr, csv_len);
-	adb_is_local_ip(cand[..], csv[..])
-}
-export fn he_drive_adb_pick_port(tls_port i32, tcp_port i32, saved_port i32) i32 {
-	adb_pick_port(tls_port, tcp_port, saved_port)
-}
 export fn he_drive_media_play_fallback(bridged i32, has_preferred i32, has_installed i32) i32 {
 	media_play_fallback(bridged, has_preferred, has_installed)
 }
@@ -563,16 +540,6 @@ export fn he_drive_video_send_gate(unacked i32, max_unacked i32, is_key i32, ack
 export fn he_drive_clamp_touch_coord(pos f32, origin f32, span f32, target_px i32) f32 {
 	clamp_touch_coord(pos, origin, span, target_px)
 }
-export fn he_drive_adb_wifi_available(has_wifi_any_net i32, active_wifi i32, wifi_mgr_on i32) i32 {
-	adb_wifi_available(has_wifi_any_net, active_wifi, wifi_mgr_on)
-}
-export fn he_drive_adb_should_upgrade_angel(cur_ver i32, target_ver i32, min_compat i32, has_wifi i32, wireless_on i32, tcp_5555 i32) i32 {
-	adb_should_upgrade_angel(cur_ver, target_ver, min_compat, has_wifi, wireless_on, tcp_5555)
-}
-export fn he_drive_adb_extract_port(in_ptr uint, in_len i32) i32 {
-	let raw = ffi::bytes(in_ptr, in_len);
-	adb_extract_port(raw[..])
-}
 export fn he_drive_store_open(slot i32, path_ptr uint, path_len i32, pb_ptr uint, pb_len i32) i32 {
 	let path = ffi::bytes(path_ptr, if path_ptr != 0 && path_len > 0 { path_len } else { 0 });
 	let pb = ffi::bytes(pb_ptr, if pb_ptr != 0 && pb_len > 0 { pb_len } else { 0 });
@@ -598,82 +565,6 @@ export fn he_drive_store_remove(slot i32, key_ptr uint, key_len i32, persist i32
 export fn he_drive_store_import_pb(slot i32, pb_ptr uint, pb_len i32) i32 {
 	let pb = ffi::bytes(pb_ptr, pb_len);
 	ds_import_pb(slot, pb[..])
-}
-export fn he_drive_adb_encode_packet(cmd u32, arg0 u32, arg1 u32, data_ptr uint, data_len i32, out_ptr uint, out_cap i32) i32 {
-	let data = ffi::bytes(data_ptr, if data_ptr != 0 && data_len > 0 { data_len } else { 0 });
-	let pkt = adb_encode_packet(cmd, arg0, arg1, data[..]);
-	let n = min(pkt.len as i32, out_cap);
-	if n > 0 { ffi::write(out_ptr, pkt[..n as int]); }
-	n
-}
-export fn he_drive_adb_validate_header(hdr_ptr uint, hdr_len i32) i32 {
-	let hdr = ffi::bytes(hdr_ptr, hdr_len);
-	if adb_validate_header(hdr[..]) { 1 } else { 0 }
-}
-export fn he_drive_adb_build_tbs(spki_ptr uint, spki_len i32, cn_ptr uint, cn_len i32, serial u64, nb_ptr uint, nb_len i32, na_ptr uint, na_len i32, out_ptr uint, out_cap i32) i32 {
-	let spki = ffi::bytes(spki_ptr, spki_len);
-	let cn = ffi::bytes(cn_ptr, cn_len);
-	let nb = ffi::bytes(nb_ptr, nb_len);
-	let na = ffi::bytes(na_ptr, na_len);
-	let tbs = adb_build_tbs_cert(spki[..], cn[..], serial, nb[..], na[..]);
-	let n = min(tbs.len as i32, out_cap);
-	if n > 0 { ffi::write(out_ptr, tbs[..n as int]); }
-	n
-}
-export fn he_drive_adb_wrap_cert(tbs_ptr uint, tbs_len i32, sig_ptr uint, sig_len i32, out_ptr uint, out_cap i32) i32 {
-	let tbs = ffi::bytes(tbs_ptr, tbs_len);
-	let sig = ffi::bytes(sig_ptr, sig_len);
-	let cert = adb_wrap_signed_cert(tbs[..], sig[..]);
-	let n = min(cert.len as i32, out_cap);
-	if n > 0 { ffi::write(out_ptr, cert[..n as int]); }
-	n
-}
-export fn he_drive_adb_encode_pubkey(mod_ptr uint, mod_len i32, exp u32, name_ptr uint, name_len i32, out_ptr uint, out_cap i32) i32 {
-	let modb = ffi::bytes(mod_ptr, mod_len);
-	let name = ffi::bytes(name_ptr, if name_ptr != 0 && name_len > 0 { name_len } else { 0 });
-	let pk = adb_encode_pubkey(modb[..], exp, name[..]);
-	let n = min(pk.len as i32, out_cap);
-	if n > 0 { ffi::write(out_ptr, pk[..n as int]); }
-	n
-}
-export fn he_drive_adb_pad_token(tok_ptr uint, tok_len i32, out_ptr uint, out_cap i32) i32 {
-	let tok = ffi::bytes(tok_ptr, tok_len);
-	let padded = adb_pad_auth_token(tok[..]);
-	let n = min(padded.len as i32, out_cap);
-	if n > 0 { ffi::write(out_ptr, padded[..n as int]); }
-	n
-}
-export fn he_drive_adb_pair_derive_key(spake_ptr uint, spake_len i32, out_ptr uint, out_cap i32) i32 {
-	let sp = ffi::bytes(spake_ptr, spake_len);
-	let key = adb_pair_derive_key(sp[..]);
-	let n = min(key.len as i32, out_cap);
-	if n > 0 { ffi::write(out_ptr, key[..n as int]); }
-	n
-}
-export fn he_drive_adb_pair_gcm(encrypt i32, key_ptr uint, key_len i32, seq u64, in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
-	let key = ffi::bytes(key_ptr, key_len);
-	let inp = ffi::bytes(in_ptr, if in_ptr != 0 && in_len > 0 { in_len } else { 0 });
-	let res = if encrypt != 0 { adb_pair_gcm_encrypt(key[..], seq, inp[..]) } else { adb_pair_gcm_decrypt(key[..], seq, inp[..]) };
-	let n = min(res.len as i32, out_cap);
-	if n > 0 { ffi::write(out_ptr, res[..n as int]); }
-	n
-}
-export fn he_drive_adb_pair_encode_hdr(ptype i32, plen i32, out_ptr uint, out_cap i32) i32 {
-	let h = adb_pair_encode_hdr(ptype, plen);
-	let n = min(h.len as i32, out_cap);
-	if n > 0 { ffi::write(out_ptr, h[..n as int]); }
-	n
-}
-export fn he_drive_adb_pair_decode_hdr(hdr_ptr uint, hdr_len i32) i64 {
-	let h = ffi::bytes(hdr_ptr, hdr_len);
-	adb_pair_decode_hdr(h[..])
-}
-export fn he_drive_adb_pair_peer_info(ptype i32, data_ptr uint, data_len i32, out_ptr uint, out_cap i32) i32 {
-	let d = ffi::bytes(data_ptr, if data_ptr != 0 && data_len > 0 { data_len } else { 0 });
-	let pi = adb_pair_encode_peer_info(ptype, d[..]);
-	let n = min(pi.len as i32, out_cap);
-	if n > 0 { ffi::write(out_ptr, pi[..n as int]); }
-	n
 }
 export fn he_drive_sha256_hex(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
 	let d = ffi::bytes(in_ptr, if in_ptr != 0 && in_len > 0 { in_len } else { 0 });
@@ -866,13 +757,6 @@ export fn he_drive_ui_get_dial(out_ptr uint, out_cap i32) i32 {
 	let n = min(s.len, max(out_cap as int, 0));
 	if n > 0 { ffi::write(out_ptr, s[..n]); }
 	n as i32
-}
-export fn he_drive_drm_play_mode(is_physical i32, is_drm_pkg i32, non_screenshare i32, has_web i32) i32 {
-	drm_play_mode(is_physical, is_drm_pkg, non_screenshare, has_web)
-}
-export fn he_drive_drm_web_id_for_pkg(pkg_ptr uint, pkg_len i32) i32 {
-	let p = ffi::bytes(pkg_ptr, if pkg_ptr != 0 && pkg_len > 0 { pkg_len } else { 0 });
-	drm_web_id_for_pkg(p[..])
 }
 export fn he_drive_phone_digits(in_ptr uint, in_len i32, out_ptr uint, out_cap i32) i32 {
 	let raw = ffi::bytes(in_ptr, if in_ptr != 0 && in_len > 0 { in_len } else { 0 });

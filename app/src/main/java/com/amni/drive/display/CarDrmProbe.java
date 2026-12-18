@@ -46,12 +46,6 @@ public final class CarDrmProbe {
         }
     }
     public static void refresh() { cached = null; snapshot(); }
-    public static String badgeText(boolean physicalDisplay, boolean nonScreenshareFlavor) {
-        DrmInfo d = snapshot();
-        String wv = d.widevineAvailable ? "WIDEVINE " + d.securityLevel : "W3C EME";
-        String path = physicalDisplay ? "HDCP PHYSICAL" : "EME WEBVIEW (L3)";
-        return wv + " - " + path + (nonScreenshareFlavor ? " - NO SCREENSHARE" : "");
-    }
     private static String safeProp(MediaDrm drm, String key, String fb) {
         try { String v = drm.getPropertyString(key); return (v != null && !v.trim().isEmpty()) ? v.trim() : fb; }
         catch (Throwable ignored) { return fb; }

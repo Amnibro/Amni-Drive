@@ -1,6 +1,5 @@
 import std;
 import drive_store;
-import drive_adb;
 import drive_net;
 import drive_aap;
 fn assert_eq_i32(a i32, b i32, tag const byte[:]) {
@@ -40,21 +39,6 @@ fn main() {
 	assert_true(ds_get(1, "k1", got) && ds_eq(got[..], "hello\nworld\\x"), "kv_mem");
 	let _ = ds_remove(1, "k1", 0);
 	assert_true(!ds_get(1, "k1", got), "kv_rm");
-	let pkt = adb_encode_packet(0x4E584E43, 0x01000001, 1048576, "host::\0");
-	assert_true(adb_validate_header(pkt[..]), "adb_hdr");
-	assert_eq_i32(pkt.len as i32, 31, "adb_pkt_len");
-	let key = adb_pair_derive_key("test-spake-shared-secret-32bytes");
-	assert_eq_i32(key.len as i32, 16, "adb_hkdf_len");
-	let ct = adb_pair_gcm_encrypt(key[..], 0, "hello-adb-pair");
-	assert_eq_i32(ct.len as i32, 30, "adb_gcm_ct_len");
-	let pt = adb_pair_gcm_decrypt(key[..], 0, ct[..]);
-	assert_true(ds_eq(pt[..], "hello-adb-pair"), "adb_gcm_rt");
-	let phdr = adb_pair_encode_hdr(1, 8192);
-	let dec = adb_pair_decode_hdr(phdr[..]);
-	assert_true(dec == ((1 as i64 << 32) | 8192), "adb_pair_hdr");
-	let tbs = adb_build_tbs_cert("SPKI", "Amni-Drive", 1234567, "240101000000Z", "491231235959Z");
-	let cert = adb_wrap_signed_cert(tbs[..], "SIGNATUREBYTES");
-	assert_true(cert.len > 60 && cert[0] == 0x30, "x509_der");
 	let sha = dnet_sha256_hex("abc");
 	assert_true(ds_eq(sha[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"), "sha256_abc");
 	let rel = dnet_parse_ota_release("{\"versionCode\":143,\"versionName\":\"3.0.0\",\"url\":\"https://x/a.apk\",\"sha256\":\"aa\",\"size\":777,\"notes\":\"hi\"}");

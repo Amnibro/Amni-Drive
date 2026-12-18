@@ -28,18 +28,21 @@ public final class ScalingAndSearchTest {
         assertTrue("Expected >=405dp height, got " + effHDp, effHDp >= 405f);
         assertTrue("Expected >=680dp width, got " + effWDp, effWDp >= 680f);
     }
-    @Test public void webSearchUrlEncodesVideoAndWebAppsAndExcludesWebMusic() {
+    @Test public void catalogKeepsProtectedVideoNativeAndEncodesWebSearch() {
         Set<String> banned = new HashSet<>(Arrays.asList("spotify", "ytmusic", "soundcloud", "radio"));
-        WebAppEntry yt = null, nf = null, gg = null;
+        WebAppEntry yt = null, gg = null;
         for (WebAppEntry e : WebAppEntry.CATALOG) {
             assertFalse(banned.contains(e.id));
+            if (e.drmStrict) {
+                assertFalse(e.nativePkgs.isEmpty());
+                assertTrue(e.url.isEmpty());
+                assertTrue(e.buildSearchUrl("sci fi").isEmpty());
+            }
             if ("youtube".equals(e.id)) yt = e;
-            else if ("netflix".equals(e.id)) nf = e;
             else if ("google".equals(e.id)) gg = e;
         }
-        assertNotNull(yt); assertNotNull(nf); assertNotNull(gg);
+        assertNotNull(yt); assertNotNull(gg);
         assertEquals("https://m.youtube.com/results?search_query=lofi+beats", yt.buildSearchUrl("lofi beats"));
-        assertEquals("https://www.netflix.com/search?q=sci+fi", nf.buildSearchUrl("sci fi"));
         assertEquals("https://www.google.com/search?q=coffee+near+me", gg.buildSearchUrl("coffee near me"));
     }
 }

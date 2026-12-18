@@ -53,8 +53,6 @@ Even when payload is Amni not Google:
 - **Separate control vs media** (avoid head-of-line blocking).
 - **Version + min_version negotiate**.
 - **Keyframe request** on video.
-- **JSON or typed control** for debugability on our own multi-channel Amni Link.
-- mDNS/NSD discovery for wireless receivers.
 
 OAL’s documented bridge protocol (`protocol.md`) is **not** Google AA; it is app↔bridge. We steal structure, not wire compatibility with OAL bridges, unless we later add an OAL adapter.
 
@@ -79,8 +77,7 @@ Parallel tracks:
 | Track | Status | Delivers |
 |---|---|---|
 | **A. Car App Library** | Shipped | Soft presence inside Google AA |
-| **B. Amni Link multi-channel** | Upgrading | Full UI to Android HU/tablet |
-| **C. Amni Wire (AA host)** | Scaffolding | Full UI to factory AA radios |
+| **B. Amni Wire (AA host)** | Scaffolding | Full UI to factory AA radios |
 
 ## Legal / product posture (personal project)
 
@@ -99,8 +96,7 @@ Parallel tracks:
 ## Next verification steps
 
 1. Unit-test Amni framing + session FSM offline.
-2. Multi-channel Link two-device LAN.
-3. Capture/reference aasdk message enums into `wire/AaChannels.kt`.
-4. USB accessory mode listener on phone; log AOA probes from car.
-5. First TLS handshake attempt against Desktop Head Unit or open HU emulator.
-6. First H.264 IDR accepted by a real factory HU (milestone).
+2. Capture/reference aasdk message enums into `wire/AaChannels.kt`.
+3. USB accessory mode listener on phone; log AOA probes from car.
+4. First TLS handshake attempt against Desktop Head Unit or open HU emulator.
+5. First H.264 IDR accepted by a real factory HU (milestone).

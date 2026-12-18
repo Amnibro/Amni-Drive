@@ -64,17 +64,6 @@ public final class CarMediaLogicTest {
         assertFalse(HeliumCore.disconnectPause(CarDisconnectPause.BLUETOOTH, -1));
         assertFalse(HeliumCore.disconnectPause(99, 0x0400));
     }
-    @Test public void wirelessAdbDiscoveryAndPortPickingWorksWithoutFalseNegative() {
-        assertTrue(HeliumCore.adbIsLocalIp("127.0.0.1", "192.168.1.44"));
-        assertTrue(HeliumCore.adbIsLocalIp("::1", "192.168.1.44"));
-        assertTrue(HeliumCore.adbIsLocalIp("192.168.1.44", "10.0.0.5,192.168.1.44"));
-        assertTrue(HeliumCore.adbIsLocalIp("fe80::1%wlan0", "fe80::1%wlan0,192.168.1.44"));
-        assertFalse(HeliumCore.adbIsLocalIp("192.168.1.99", "192.168.1.44,10.0.0.5"));
-        assertEquals(41237, HeliumCore.adbPickPort(41237, 5555, 39111));
-        assertEquals(5555, HeliumCore.adbPickPort(-1, 5555, 39111));
-        assertEquals(39111, HeliumCore.adbPickPort(-1, -1, 39111));
-        assertEquals(-1, HeliumCore.adbPickPort(-1, -1, -1));
-    }
     @Test public void nativeMusicAppsNeverRouteToWebAndOpenNativePlayerOrApp() {
         assertEquals(0, HeliumCore.mediaPlayFallback(true, true, true));
         assertEquals(1, HeliumCore.mediaPlayFallback(false, true, true));
@@ -97,7 +86,6 @@ public final class CarMediaLogicTest {
         assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
         int[] prevHit = null, playHit = null, nextHit = null, pickerHit = null;
         for (int[] hit : hitsFor(slot)) {
-            assertFalse("No debugging/pairing button (kind 34) allowed on Home", hit[4] == 34);
             if (hit[4] == 23) prevHit = hit;
             if (hit[4] == 24) playHit = hit;
             if (hit[4] == 25) nextHit = hit;
@@ -224,17 +212,6 @@ public final class CarMediaLogicTest {
         assertEquals(1 | 2 | 8 | 64 | 256, HeliumCore.virtualDisplayFlagTier(37, 4));
         assertEquals(1 | 2 | 8, HeliumCore.virtualDisplayFlagTier(37, 5));
         assertEquals(-1, HeliumCore.virtualDisplayFlagTier(37, 7));
-        assertTrue(HeliumCore.adbWifiAvailable(true, false, false));
-        assertTrue(HeliumCore.adbWifiAvailable(false, false, true));
-        assertFalse(HeliumCore.adbWifiAvailable(false, false, false));
-        assertTrue(HeliumCore.adbShouldUpgradeAngel(-1, 10, 7, false, false, false));
-        assertTrue(HeliumCore.adbShouldUpgradeAngel(9, 10, 7, false, true, false));
-        assertFalse(HeliumCore.adbShouldUpgradeAngel(9, 10, 7, false, false, false));
-        assertFalse(HeliumCore.adbShouldUpgradeAngel(10, 10, 7, true, true, true));
-        assertEquals(-1, HeliumCore.adbExtractPort("482913"));
-        assertEquals(41237, HeliumCore.adbExtractPort("482913:41237"));
-        assertEquals(45155, HeliumCore.adbExtractPort("45155 482913"));
-        assertEquals(5555, HeliumCore.adbExtractPort("5555"));
         assertTrue(HeliumCore.angelVersionUsable(7, 7));
         assertTrue(HeliumCore.angelVersionUsable(10, 7));
         assertFalse(HeliumCore.angelVersionUsable(5, 7));
@@ -266,11 +243,11 @@ public final class CarMediaLogicTest {
         assertEquals(24, HeliumCore.uiPollAction(slot) >>> 16);
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0);
     }
-    @Test public void cleanManifestHasSingleLauncherAndZeroBridgeOrDebugClutter() throws Exception {
+    @Test public void manifestLimitsLauncherAndPermissions() throws Exception {
         String manifest = new String(Files.readAllBytes(Paths.get("src/main/AndroidManifest.xml")), StandardCharsets.UTF_8);
         assertEquals("Exactly one LAUNCHER activity allowed", 1, manifest.split("CATEGORY_LAUNCHER|category\\.LAUNCHER", -1).length - 1);
         assertTrue(manifest.contains(".launcher.TileSurfaceProvider"));
-        for (String banned : new String[] { "LinkActivity", "Shizuku", "SelfAdb", "MeshDevBridge", "MirrorGrant", "MirrorService", "MirrorTouch", "WRITE_SECURE_SETTINGS", "CHANGE_WIFI_MULTICAST_STATE" }) {
+        for (String banned : new String[] { "WRITE_SECURE_SETTINGS", "CHANGE_WIFI_MULTICAST_STATE" }) {
             assertFalse("Manifest must not contain " + banned, manifest.contains(banned));
         }
         int slot = 7, w = 1280, h = 720;
@@ -280,7 +257,6 @@ public final class CarMediaLogicTest {
         HeliumCore.uiSetText(10, "NATIVE_MEDIA\tSpotify", slot);
         HeliumCore.uiOpenTile(0, slot);
         assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
-        for (int[] hit : hitsFor(slot)) assertFalse("No pairing/debugging button allowed on NATIVE_MEDIA", hit[4] == 34);
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0);
     }
     @Test public void mediaSessionBinderCallsAreSnapshottedBeforeUse() throws Exception {

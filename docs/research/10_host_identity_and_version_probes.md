@@ -35,8 +35,7 @@ OAL implements **HU role**. Amni implements **phone role**. Framing from aasdk i
 |------|--------|-----------------|
 | A. Continue phone-host RE (certs, passive gearhead first-bytes) | High | Maybe long-term |
 | B. Soft AA (media / Play templates) | Medium | Partial UI only |
-| C. Amni Link to Android HU / tablet | Lower wire risk | Full UI, not stock Mobis AA |
-| D. OpenAuto/aasdk on aftermarket / Pi | Existing | Not factory Niro |
+| C. OpenAuto/aasdk on aftermarket / Pi | Existing | Not factory Niro |
 
 ## Next experiments (phone present)
 1. Multiprobe VersionResponse 1.1/1.5/1.6/1.7 (code).

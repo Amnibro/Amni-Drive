@@ -80,12 +80,6 @@ fn map_pane_state(has_map i32, drawn i32, on_car i32, stuck i32) i32 {
 	else if stuck != 0 { 3 }
 	else { 4 }
 }
-fn real_app_mode(installed i32, embed_capable i32, engine_ready i32) i32 {
-	if installed == 0 { 3 }
-	else if embed_capable != 0 { 0 }
-	else if engine_ready != 0 { 1 }
-	else { 2 }
-}
 fn narration_route(car_audio i32, output_types const i32[:]) i32 {
 	if car_audio != 0 { return 0; }
 	for t in output_types {
@@ -308,10 +302,6 @@ fn main() {
 	chk(map_pane_state(1, 1, 0, 0) == 2);
 	chk(map_pane_state(1, 0, 0, 1) == 3);
 	chk(map_pane_state(1, 0, 0, 0) == 4);
-	chk(real_app_mode(0, 0, 0) == 3);
-	chk(real_app_mode(1, 1, 0) == 0);
-	chk(real_app_mode(1, 0, 1) == 1);
-	chk(real_app_mode(1, 0, 0) == 2);
 	let outs_speaker i32[2] = [1, 2];
 	let outs_ext i32[2] = [2, 8];
 	chk(narration_route(1, outs_speaker) == 0);
@@ -390,17 +380,6 @@ fn main() {
 	chk(virtual_display_flag_tier(37, 4) == (1 | 2 | 8 | 64 | 256));
 	chk(virtual_display_flag_tier(37, 5) == (1 | 2 | 8));
 	chk(virtual_display_flag_tier(37, 7) == -1);
-	chk(adb_wifi_available(1, 0, 0) == 1);
-	chk(adb_wifi_available(0, 0, 1) == 1);
-	chk(adb_wifi_available(0, 0, 0) == 0);
-	chk(adb_should_upgrade_angel(-1, 10, 7, 0, 0, 0) == 1);
-	chk(adb_should_upgrade_angel(9, 10, 7, 0, 1, 0) == 1);
-	chk(adb_should_upgrade_angel(9, 10, 7, 0, 0, 0) == 0);
-	chk(adb_should_upgrade_angel(10, 10, 7, 1, 1, 1) == 0);
-	chk(adb_extract_port("482913") == -1);
-	chk(adb_extract_port("482913:41237") == 41237);
-	chk(adb_extract_port("45155 482913") == 45155);
-	chk(adb_extract_port("5555") == 5555);
 	chk(angel_version_usable(7, 7) == 1);
 	chk(angel_version_usable(10, 7) == 1);
 	chk(angel_version_usable(5, 7) == 0);
@@ -436,44 +415,15 @@ fn disconnect_pause(kind i32, major_class i32) i32 {
 		_ => 0,
 	}
 }
-fn line_sep(s const byte[:], sep byte) const byte[:] {
-	for i in s.len {
-		if s[i] == sep { return s[..i]; }
-	}
-	s
-}
-fn adb_is_loopback(ip const byte[:]) i32 {
-	let c = line_sep(ip, '%');
-	if c == "::1" || c == "0:0:0:0:0:0:0:1" || (c.len >= 4 && c[0] == '1' && c[1] == '2' && c[2] == '7' && c[3] == '.') { 1 } else { 0 }
-}
-fn adb_is_local_ip(cand const byte[:], locals_csv const byte[:]) i32 {
-	let c0 = line_sep(cand, '%');
-	if c0.len == 0 { return 0; }
-	if adb_is_loopback(c0) != 0 { return 1; }
-	var start = 0;
-	for i in locals_csv.len + 1 {
-		if i == locals_csv.len || locals_csv[i] == ',' || locals_csv[i] == '\n' {
-			if i > start && line_sep(locals_csv[start..i], '%') == c0 { return 1; }
-			start = i + 1;
-		}
-	}
-	0
-}
-fn adb_pick_port(tls_port i32, tcp_port i32, saved_port i32) i32 {
-	if tls_port > 0 { tls_port } else if tcp_port > 0 { tcp_port } else if saved_port > 0 { saved_port } else { -1 }
-}
 fn media_play_fallback(bridged i32, has_preferred i32, has_installed i32) i32 {
 	if bridged != 0 { 0 } else if has_preferred != 0 { 1 } else if has_installed != 0 { 2 } else { 3 }
 }
 fn tile_open_decide(is_map i32, is_drm i32, has_web i32, is_audio i32, engine_ready i32, car_mode i32) i32 {
 	if is_map != 0 { return 0; }
-	if is_drm != 0 { return if drm_play_mode(1 - car_mode, is_drm, 0, has_web) == 0 { 4 } else { 3 }; }
+	if is_drm != 0 { return if car_mode != 0 { 3 } else { 4 }; }
 	if engine_ready != 0 { return 1; }
 	if is_audio != 0 { return if car_mode != 0 { 3 } else { 4 }; }
 	if has_web != 0 { 2 } else { 4 }
-}
-fn drm_play_mode(is_physical i32, is_drm_pkg i32, non_screenshare i32, has_web i32) i32 {
-	if is_drm_pkg != 0 { if is_physical != 0 { 0 } else { 2 } } else if has_web == 0 && non_screenshare != 0 { 2 } else { 1 }
 }
 fn trim_ws(s const byte[:]) const byte[:] {
 	var a = 0;
@@ -658,28 +608,6 @@ fn virtual_display_flag_tier(sdk i32, tier i32) i32 {
 		5 => 1 | 2 | 8,
 		_ => -1,
 	}
-}
-fn adb_wifi_available(has_wifi_any_net i32, active_wifi i32, wifi_mgr_on i32) i32 {
-	if has_wifi_any_net != 0 || active_wifi != 0 || wifi_mgr_on != 0 { 1 } else { 0 }
-}
-fn adb_should_upgrade_angel(cur_ver i32, target_ver i32, min_compat i32, has_wifi i32, wireless_on i32, tcp_5555 i32) i32 {
-	if cur_ver < min_compat || min_compat <= 0 { 1 } else if cur_ver >= target_ver { 0 } else if has_wifi != 0 || wireless_on != 0 || tcp_5555 != 0 { 1 } else { 0 }
-}
-fn adb_extract_port(raw const byte[:]) i32 {
-	var cur i32 = 0;
-	var digits = 0;
-	for i in raw.len + 1 {
-		let is_dig = i < raw.len && raw[i] >= '0' && raw[i] <= '9';
-		if is_dig {
-			if digits < 7 { cur = cur * 10 + ((raw[i] - '0') as i32); }
-			digits += 1;
-		} else {
-			if (digits == 4 || digits == 5) && cur >= 1024 && cur <= 65535 { return cur; }
-			cur = 0;
-			digits = 0;
-		}
-	}
-	-1
 }
 fn angel_version_usable(version i32, min_compat i32) i32 {
 	if version >= min_compat && min_compat > 0 { 1 } else { 0 }

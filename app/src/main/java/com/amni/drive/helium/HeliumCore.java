@@ -72,7 +72,6 @@ public final class HeliumCore {
     private static native int nativeMapEmbedDpi(int wPx, int hPx, int deviceDpi);
     private static native int nativePhoneTileDpi(int w, int h);
     private static native int nativeMapPaneState(int hasMap, int drawn, int onCar, int stuck);
-    private static native int nativeRealAppMode(int installed, int embedCapable, int engineReady);
     private static native int nativeNarrationRoute(int carAudio, int[] outputTypes);
     private static native int nativeNarrationVerdict(int enabled, int phoneUi, int carSession, int route, int ringerMode);
     private static native int nativeNarrationFocusGranted(int result);
@@ -120,8 +119,6 @@ public final class HeliumCore {
     private static native byte[] nativeAapBuildBtPairing(int status, int alreadyPaired);
     private static native byte[] nativeWaaEncodeFrame(int msgId, byte[] payload);
     private static native long nativeWaaDecodeHdr(byte[] data);
-    private static native byte[] nativeLinkEncodeFrame(int msgType, byte[] payload);
-    private static native long nativeLinkDecodeHdr(byte[] data);
     private static native int nativeAaSessionNextState(int cur, int ev);
     private static native byte[] nativeTurnPhrase(byte[] stepType, byte[] modifier, byte[] road);
     private static native byte[] nativeDistText(double meters);
@@ -133,8 +130,6 @@ public final class HeliumCore {
     private static native int nativeSettingsQueryMatch(byte[] query, byte[] hay);
     private static native int nativeUiSelect(int slot);
     private static native int nativeUiOpenTutorial();
-    private static native int nativeAdbIsLocalIp(byte[] cand, byte[] csv);
-    private static native int nativeAdbPickPort(int tlsPort, int tcpPort, int savedPort);
     private static native int nativeMediaPlayFallback(int bridged, int hasPreferred, int hasInstalled);
     private static native int nativeTileOpenDecide(int isMap, int isDrm, int hasWeb, int isAudio, int engineReady, int carMode);
     private static native int nativeVoiceIntentKind(byte[] raw);
@@ -157,25 +152,11 @@ public final class HeliumCore {
         try { return nativeVideoSendGate(unacked, maxUnacked, isKey ? 1 : 0, ackSeen ? 1 : 0, ms); } catch (Throwable ignored) { return fallback; }
     }
     private static native float nativeClampTouchCoord(float pos, float origin, float span, int targetPx);
-    private static native int nativeAdbWifiAvailable(int hasWifiAnyNet, int activeWifi, int wifiMgrOn);
-    private static native int nativeAdbShouldUpgradeAngel(int curVer, int targetVer, int minCompat, int hasWifi, int wirelessOn, int tcp5555);
-    private static native int nativeAdbExtractPort(byte[] raw);
     private static native int nativeStoreOpen(int slot, byte[] path, byte[] pb);
     private static native byte[] nativeStoreGet(int slot, byte[] key);
     private static native int nativeStoreSet(int slot, byte[] key, byte[] val, int persist);
     private static native int nativeStoreRemove(int slot, byte[] key, int persist);
     private static native int nativeStoreImportPb(int slot, byte[] pb);
-    private static native byte[] nativeAdbEncodePacket(int cmd, int arg0, int arg1, byte[] data);
-    private static native int nativeAdbValidateHeader(byte[] hdr);
-    private static native byte[] nativeAdbBuildTbs(byte[] spki, byte[] cn, long serial, byte[] nb, byte[] na);
-    private static native byte[] nativeAdbWrapCert(byte[] tbs, byte[] sig);
-    private static native byte[] nativeAdbEncodePubkey(byte[] mod, int exp, byte[] name);
-    private static native byte[] nativeAdbPadToken(byte[] tok);
-    private static native byte[] nativeAdbPairDeriveKey(byte[] spake);
-    private static native byte[] nativeAdbPairGcm(int encrypt, byte[] key, long seq, byte[] data);
-    private static native byte[] nativeAdbPairEncodeHdr(int ptype, int plen);
-    private static native long nativeAdbPairDecodeHdr(byte[] hdr);
-    private static native byte[] nativeAdbPairPeerInfo(int ptype, byte[] data);
     private static native byte[] nativeSha256Hex(byte[] data);
     private static native byte[] nativeParseOtaRelease(byte[] raw);
     private static native byte[] nativeParseOtaCatalog(byte[] raw);
@@ -212,8 +193,6 @@ public final class HeliumCore {
     private static native int nativeUiSetCall(int state, int muted, int speaker, int secs);
     private static native int nativeUiSetVoice(int active);
     private static native byte[] nativeUiGetDial();
-    private static native int nativeDrmPlayMode(int isPhysical, int isDrmPkg, int nonScreenshare, int hasWeb);
-    private static native int nativeDrmWebIdForPkg(byte[] pkg);
     private static native byte[] nativePhoneDigits(byte[] raw);
     private static native byte[] nativePhoneFormat(byte[] raw);
     private static native int nativeContactScore(byte[] query, byte[] name);
@@ -487,7 +466,6 @@ public final class HeliumCore {
     public static Integer mapEmbedDpi(int wPx, int hPx, int deviceDpi) { if (!available) return null; try { return nativeMapEmbedDpi(wPx, hPx, deviceDpi); } catch (Throwable ignored) { return null; } }
     public static Integer phoneTileDpi(int w, int h) { if (!available) return null; try { return nativePhoneTileDpi(w, h); } catch (Throwable ignored) { return null; } }
     public static Integer mapPaneState(boolean hasMap, boolean drawn, boolean onCar, boolean stuck) { if (!available) return null; try { return nativeMapPaneState(hasMap ? 1 : 0, drawn ? 1 : 0, onCar ? 1 : 0, stuck ? 1 : 0); } catch (Throwable ignored) { return null; } }
-    public static Integer realAppMode(boolean installed, boolean embedCapable, boolean engineReady) { if (!available) return null; try { return nativeRealAppMode(installed ? 1 : 0, embedCapable ? 1 : 0, engineReady ? 1 : 0); } catch (Throwable ignored) { return null; } }
     public static Integer narrationRoute(boolean carAudio, int[] outputTypes) { if (!available) return null; try { return nativeNarrationRoute(carAudio ? 1 : 0, outputTypes); } catch (Throwable ignored) { return null; } }
     public static Integer narrationVerdict(boolean enabled, boolean phoneUi, boolean carSession, int route, int ringerMode) { if (!available) return null; try { return nativeNarrationVerdict(enabled ? 1 : 0, phoneUi ? 1 : 0, carSession ? 1 : 0, route, ringerMode); } catch (Throwable ignored) { return null; } }
     public static Boolean narrationFocusGranted(int result) { if (!available) return null; try { return nativeNarrationFocusGranted(result) != 0; } catch (Throwable ignored) { return null; } }
@@ -535,8 +513,6 @@ public final class HeliumCore {
     public static byte[] aapBuildBtPairing(int status, boolean alreadyPaired) { PerfCounters.aapCodec.incrementAndGet(); if (!available) return null; try { return nativeAapBuildBtPairing(status, alreadyPaired ? 1 : 0); } catch (Throwable ignored) { return null; } }
     public static byte[] waaEncodeFrame(int msgId, byte[] payload) { PerfCounters.aapCodec.incrementAndGet(); if (!available) return null; try { return nativeWaaEncodeFrame(msgId, payload); } catch (Throwable ignored) { return null; } }
     public static Long waaDecodeHdr(byte[] data) { PerfCounters.aapCodec.incrementAndGet(); if (!available) return null; try { return nativeWaaDecodeHdr(data); } catch (Throwable ignored) { return null; } }
-    public static byte[] linkEncodeFrame(int msgType, byte[] payload) { PerfCounters.aapCodec.incrementAndGet(); if (!available) return null; try { return nativeLinkEncodeFrame(msgType, payload); } catch (Throwable ignored) { return null; } }
-    public static Long linkDecodeHdr(byte[] data) { PerfCounters.aapCodec.incrementAndGet(); if (!available) return null; try { return nativeLinkDecodeHdr(data); } catch (Throwable ignored) { return null; } }
     public static Integer aaSessionNextState(int cur, int ev) { if (!available) return null; try { return nativeAaSessionNextState(cur, ev); } catch (Throwable ignored) { return null; } }
     public static String turnPhrase(String stepType, String modifier, String road) { if (!available) return null; try { return fromUtf8(nativeTurnPhrase(utf8(stepType), utf8(modifier), utf8(road))); } catch (Throwable ignored) { return null; } }
     public static String distText(double meters) { if (!available) return null; try { return fromUtf8(nativeDistText(meters)); } catch (Throwable ignored) { return null; } }
@@ -551,8 +527,6 @@ public final class HeliumCore {
     public static Integer webAppIdForPkg(String pkg) { if (!available) return null; try { return nativeWebAppIdForPkg(utf8(pkg)); } catch (Throwable ignored) { return null; } }
     public static String cleanChromeUa(String raw) { if (!available) return null; try { return fromUtf8(nativeCleanChromeUa(utf8(raw))); } catch (Throwable ignored) { return null; } }
     public static Boolean settingsQueryMatch(String query, String hay) { if (!available) return null; try { return nativeSettingsQueryMatch(utf8(query), utf8(hay)) != 0; } catch (Throwable ignored) { return null; } }
-    public static boolean adbIsLocalIp(String cand, String localsCsv) { if (!available) return false; try { return nativeAdbIsLocalIp(utf8(cand), utf8(localsCsv)) != 0; } catch (Throwable ignored) { return false; } }
-    public static int adbPickPort(int tlsPort, int tcpPort, int savedPort) { if (!available) return -1; try { return nativeAdbPickPort(tlsPort, tcpPort, savedPort); } catch (Throwable ignored) { return -1; } }
     public static int mediaPlayFallback(boolean bridged, boolean hasPreferred, boolean hasInstalled) {
         if (!available) return bridged ? 0 : hasPreferred ? 1 : hasInstalled ? 2 : 3;
         try { return nativeMediaPlayFallback(bridged ? 1 : 0, hasPreferred ? 1 : 0, hasInstalled ? 1 : 0); } catch (Throwable ignored) { return 3; }
@@ -609,15 +583,6 @@ public final class HeliumCore {
         }
         try { return nativeVirtualDisplayFlagTier(sdk, tier); } catch (Throwable ignored) { return -1; }
     }
-    public static boolean adbWifiAvailable(boolean hasWifiAnyNet, boolean activeWifi, boolean wifiMgrOn) {
-        if (!available) return hasWifiAnyNet || activeWifi || wifiMgrOn;
-        try { return nativeAdbWifiAvailable(hasWifiAnyNet ? 1 : 0, activeWifi ? 1 : 0, wifiMgrOn ? 1 : 0) != 0; } catch (Throwable ignored) { return hasWifiAnyNet || activeWifi || wifiMgrOn; }
-    }
-    public static boolean adbShouldUpgradeAngel(int curVer, int targetVer, int minCompat, boolean hasWifi, boolean wirelessOn, boolean tcp5555) {
-        if (!available) return curVer < minCompat || minCompat <= 0 || (curVer < targetVer && (hasWifi || wirelessOn || tcp5555));
-        try { return nativeAdbShouldUpgradeAngel(curVer, targetVer, minCompat, hasWifi ? 1 : 0, wirelessOn ? 1 : 0, tcp5555 ? 1 : 0) != 0; } catch (Throwable ignored) { return curVer < minCompat; }
-    }
-    public static int adbExtractPort(String raw) { if (!available) return -1; try { return nativeAdbExtractPort(utf8(raw)); } catch (Throwable ignored) { return -1; } }
     public static boolean angelVersionUsable(int version, int minCompat) {
         if (!available) return version >= minCompat && minCompat > 0;
         try { return nativeAngelVersionUsable(version, minCompat) != 0; } catch (Throwable ignored) { return version >= minCompat && minCompat > 0; }
@@ -654,17 +619,6 @@ public final class HeliumCore {
         if (!available || pb == null) return 0;
         try { return nativeStoreImportPb(slot, pb); } catch (Throwable ignored) { return 0; }
     }
-    public static byte[] adbEncodePacket(int cmd, int arg0, int arg1, byte[] data) { if (!available) return null; try { return nativeAdbEncodePacket(cmd, arg0, arg1, data); } catch (Throwable ignored) { return null; } }
-    public static boolean adbValidateHeader(byte[] hdr) { if (!available) return false; try { return nativeAdbValidateHeader(hdr) != 0; } catch (Throwable ignored) { return false; } }
-    public static byte[] adbBuildTbs(byte[] spki, String cn, long serial, String notBefore, String notAfter) { if (!available) return null; try { return nativeAdbBuildTbs(spki, utf8(cn), serial, utf8(notBefore), utf8(notAfter)); } catch (Throwable ignored) { return null; } }
-    public static byte[] adbWrapCert(byte[] tbs, byte[] sig) { if (!available) return null; try { return nativeAdbWrapCert(tbs, sig); } catch (Throwable ignored) { return null; } }
-    public static byte[] adbEncodePubkey(byte[] modBe, int exp, String name) { if (!available) return null; try { return nativeAdbEncodePubkey(modBe, exp, utf8(name)); } catch (Throwable ignored) { return null; } }
-    public static byte[] adbPadToken(byte[] tok20) { if (!available) return null; try { return nativeAdbPadToken(tok20); } catch (Throwable ignored) { return null; } }
-    public static byte[] adbPairDeriveKey(byte[] spakeKey) { if (!available) return null; try { return nativeAdbPairDeriveKey(spakeKey); } catch (Throwable ignored) { return null; } }
-    public static byte[] adbPairGcm(boolean encrypt, byte[] key, long seq, byte[] data) { if (!available) return null; try { return nativeAdbPairGcm(encrypt ? 1 : 0, key, seq, data); } catch (Throwable ignored) { return null; } }
-    public static byte[] adbPairEncodeHdr(int ptype, int plen) { if (!available) return null; try { return nativeAdbPairEncodeHdr(ptype, plen); } catch (Throwable ignored) { return null; } }
-    public static long adbPairDecodeHdr(byte[] hdr) { if (!available) return -1L; try { return nativeAdbPairDecodeHdr(hdr); } catch (Throwable ignored) { return -1L; } }
-    public static byte[] adbPairPeerInfo(int ptype, byte[] data) { if (!available) return null; try { return nativeAdbPairPeerInfo(ptype, data); } catch (Throwable ignored) { return null; } }
     public static String sha256Hex(byte[] data) { if (!available) return null; try { return fromUtf8(nativeSha256Hex(data)); } catch (Throwable ignored) { return null; } }
     public static String parseOtaRelease(String raw) { if (!available) return null; try { return fromUtf8(nativeParseOtaRelease(utf8(raw))); } catch (Throwable ignored) { return null; } }
     public static String parseOtaCatalog(String raw) { if (!available) return null; try { return fromUtf8(nativeParseOtaCatalog(utf8(raw))); } catch (Throwable ignored) { return null; } }
@@ -700,8 +654,6 @@ public final class HeliumCore {
     public static int uiSetCall(int state, boolean muted, boolean speaker, int secs, int uiSlot) { return withUiSlot(uiSlot, () -> { if (!available) return 0; try { return nativeUiSetCall(state, muted ? 1 : 0, speaker ? 1 : 0, secs); } catch (Throwable ignored) { return 0; } }); }
     public static int uiSetVoice(boolean active, int uiSlot) { return withUiSlot(uiSlot, () -> { if (!available) return 0; try { return nativeUiSetVoice(active ? 1 : 0); } catch (Throwable ignored) { return 0; } }); }
     public static String uiGetDial(int uiSlot) { return withUiSlot(uiSlot, () -> { if (!available) return ""; try { String s = fromUtf8(nativeUiGetDial()); return s == null ? "" : s; } catch (Throwable ignored) { return ""; } }); }
-    public static int drmPlayMode(boolean isPhysical, boolean isDrmPkg, boolean nonScreenshare, boolean hasWeb) { if (!available) return isPhysical ? 0 : (hasWeb ? 1 : 2); try { return nativeDrmPlayMode(isPhysical ? 1 : 0, isDrmPkg ? 1 : 0, nonScreenshare ? 1 : 0, hasWeb ? 1 : 0); } catch (Throwable ignored) { return 1; } }
-    public static int drmWebIdForPkg(String pkg) { if (!available || pkg == null) return -1; try { return nativeDrmWebIdForPkg(utf8(pkg)); } catch (Throwable ignored) { return -1; } }
     public static String phoneDigits(String raw) { if (!available || raw == null) return ""; try { String s = fromUtf8(nativePhoneDigits(utf8(raw))); return s == null ? "" : s; } catch (Throwable ignored) { return ""; } }
     public static String phoneFormat(String raw) { if (!available || raw == null) return ""; try { String s = fromUtf8(nativePhoneFormat(utf8(raw))); return s == null ? "" : s; } catch (Throwable ignored) { return ""; } }
     public static int contactScore(String query, String name) { if (!available || query == null || name == null) return 0; try { return nativeContactScore(utf8(query), utf8(name)); } catch (Throwable ignored) { return 0; } }

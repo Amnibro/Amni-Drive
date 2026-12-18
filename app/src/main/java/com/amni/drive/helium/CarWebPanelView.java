@@ -1,7 +1,6 @@
 package com.amni.drive.helium;
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -9,19 +8,15 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
-import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
-import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
-import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
-import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -30,16 +25,11 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import com.amni.drive.BuildConfig;
-import com.amni.drive.display.CarDrmProbe;
-import com.amni.drive.display.PhysicalDisplayHost;
 import com.amni.drive.ui.AmniPalette;
 import com.amni.drive.ui.AmniPreset;
 import com.amni.drive.ui.WebAppEntry;
 import com.amni.drive.ui.WebLoginActivity;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import org.json.JSONObject;
 public final class CarWebPanelView extends FrameLayout {
@@ -53,10 +43,10 @@ public final class CarWebPanelView extends FrameLayout {
     private boolean desktopMode = false;
     private View customView;
     private WebChromeClient.CustomViewCallback customCallback;
-    private String fallbackPkg, rawDefaultUa = "";
-    private final LinearLayout mainCol, topBar, serviceRow, drmBanner;
+    private String rawDefaultUa = "";
+    private final LinearLayout mainCol, topBar, serviceRow;
     private final HorizontalScrollView serviceScroll;
-    private final TextView drmText, phoneFallbackBtn, drmDismissBtn, backBtn, fwdBtn, searchBtn, typeBtn, reloadBtn, modeBtn, signInBtn;
+    private final TextView backBtn, fwdBtn, searchBtn, typeBtn, reloadBtn, modeBtn, signInBtn;
     private final FrameLayout fullscreenSlot;
     private final LinkedHashMap<String, TextView> serviceChips = new LinkedHashMap<>();
     private final WebView web;
@@ -67,9 +57,6 @@ public final class CarWebPanelView extends FrameLayout {
         topBar = new LinearLayout(context); topBar.setOrientation(LinearLayout.HORIZONTAL); topBar.setGravity(Gravity.CENTER_VERTICAL);
         serviceRow = new LinearLayout(context); serviceRow.setOrientation(LinearLayout.HORIZONTAL); serviceRow.setGravity(Gravity.CENTER_VERTICAL);
         serviceScroll = new HorizontalScrollView(context); serviceScroll.setHorizontalScrollBarEnabled(false); serviceScroll.addView(serviceRow);
-        drmBanner = new LinearLayout(context); drmBanner.setOrientation(LinearLayout.HORIZONTAL); drmBanner.setGravity(Gravity.CENTER_VERTICAL); drmBanner.setVisibility(View.GONE);
-        drmText = new TextView(context); drmText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f); drmText.setMaxLines(2);
-        phoneFallbackBtn = new TextView(context); drmDismissBtn = new TextView(context);
         backBtn = new TextView(context); fwdBtn = new TextView(context); searchBtn = new TextView(context); typeBtn = new TextView(context);
         reloadBtn = new TextView(context); modeBtn = new TextView(context); signInBtn = new TextView(context);
         fullscreenSlot = new FrameLayout(context); fullscreenSlot.setVisibility(View.GONE); fullscreenSlot.setBackgroundColor(Color.BLACK);
@@ -90,18 +77,13 @@ public final class CarWebPanelView extends FrameLayout {
         topBar.addView(serviceScroll, slp);
         topBar.addView(reloadBtn, chipLp()); topBar.addView(modeBtn, chipLp()); topBar.addView(signInBtn, chipLp());
         for (WebAppEntry entry : WebAppEntry.CATALOG) {
+            if (entry.drmStrict) continue;
             TextView chip = new TextView(context);
-            configurePill(chip, entry.label, () -> openEntry(entry, null));
+            configurePill(chip, entry.label, () -> openEntry(entry));
             serviceChips.put(entry.id, chip);
             serviceRow.addView(chip, chipLp());
         }
-        drmBanner.setPadding(dp(10), dp(5), dp(10), dp(5));
-        configurePill(phoneFallbackBtn, "NATIVE L1", this::openNativeL1App);
-        configurePill(drmDismissBtn, "HIDE", () -> drmBanner.setVisibility(View.GONE));
-        drmBanner.addView(drmText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        drmBanner.addView(phoneFallbackBtn, chipLp()); drmBanner.addView(drmDismissBtn, chipLp());
         mainCol.addView(topBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        mainCol.addView(drmBanner, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         mainCol.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         addView(mainCol, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         addView(fullscreenSlot, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -191,9 +173,6 @@ public final class CarWebPanelView extends FrameLayout {
             }
             @Override public void onPageCommitVisible(WebView view, String url) { injectFocusHook(); }
             @Override public void onPageFinished(WebView view, String url) { injectFocusHook(); try { CookieManager.getInstance().flush(); } catch (Throwable ignored) {} }
-            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request != null && request.isForMainFrame()) { drmText.setText(currentEntry.label + " could not load in-panel. Tap NATIVE L1 or SIGN IN."); drmBanner.setVisibility(View.VISIBLE); }
-            }
         });
         w.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
@@ -210,29 +189,6 @@ public final class CarWebPanelView extends FrameLayout {
                 tr.setWebView(tmp);
                 resultMsg.sendToTarget();
                 return true;
-            }
-            @Override public void onPermissionRequest(PermissionRequest r) {
-                if (r == null) return;
-                mainHandler.post(() -> {
-                    List<String> allowed = new ArrayList<>();
-                    for (String res : r.getResources()) if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) allowed.add(res);
-                    try { if (!allowed.isEmpty()) r.grant(allowed.toArray(new String[0])); else r.deny(); } catch (Throwable ignored) {}
-                });
-            }
-            @Override public boolean onConsoleMessage(ConsoleMessage cm) {
-                if (cm != null && cm.message() != null) {
-                    String msg = cm.message(), low = msg.toLowerCase();
-                    if (cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR || low.contains("widevine") || low.contains("m7701") || low.contains("m7353") || low.contains("mediakeys")) {
-                        Log.w("Amni.Web", "[" + currentEntry.id + "] " + msg);
-                        if (currentEntry.drmStrict && (low.contains("m7701") || low.contains("m7353") || low.contains("e100") || low.contains("widevine") || low.contains("notsupportederror") || low.contains("mediakeys") || low.contains("resource_busy"))) {
-                            mainHandler.post(() -> {
-                                drmText.setText(currentEntry.label + (carMode ? " blocked WebView EME - plug USB-C/HDMI or tap NATIVE L1" : " blocked WebView EME - tap NATIVE L1 for hardware Widevine L1"));
-                                drmBanner.setVisibility(View.VISIBLE);
-                            });
-                        }
-                    }
-                }
-                return super.onConsoleMessage(cm);
             }
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
                 if (view == null) return;
@@ -254,34 +210,21 @@ public final class CarWebPanelView extends FrameLayout {
         modeBtn.setText(desktopMode ? "DESKTOP" : "MOBILE");
     }
     private void toggleDesktopMode() { desktopMode = !desktopMode; applyUserAgent(); stylePills(); web.reload(); }
-    private void openNativeL1App() {
-        String pkg = (fallbackPkg != null && !fallbackPkg.trim().isEmpty()) ? fallbackPkg : currentEntry.findInstalledPackage(getContext());
-        if (pkg != null && PhysicalDisplayHost.launchNativeL1(getContext(), pkg)) return;
-        try { getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl() != null ? web.getUrl() : currentEntry.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Throwable ignored) {}
-    }
-    public void openEntry(WebAppEntry entry, String sourcePkg) {
+    public void openEntry(WebAppEntry entry) {
+        if (entry.drmStrict) return;
         try { web.stopLoading(); } catch (Throwable ignored) {}
-        currentEntry = entry; fallbackPkg = sourcePkg; desktopMode = entry.desktop; applyUserAgent();
-        boolean extHdcp = PhysicalDisplayHost.isPhysicalExternalConnected();
-        String instPkg = (sourcePkg != null && !sourcePkg.trim().isEmpty()) ? sourcePkg : entry.findInstalledPackage(getContext());
-        phoneFallbackBtn.setText(extHdcp ? "HDMI L1 APP" : instPkg != null ? "NATIVE L1" : "BROWSER");
-        if (entry.drmStrict) {
-            String badge = CarDrmProbe.badgeText(false, BuildConfig.NON_SCREENSHARE_DRM);
-            drmText.setText(entry.label + " - " + badge + (instPkg != null ? " - Tap NATIVE L1 for full HD" : ""));
-            drmBanner.setVisibility(View.VISIBLE);
-        } else drmBanner.setVisibility(View.GONE);
+        currentEntry = entry; desktopMode = entry.desktop; applyUserAgent();
         stylePills(); web.requestFocus(); web.loadUrl(entry.url);
     }
     public void reloadCookies() { try { CookieManager.getInstance().flush(); } catch (Throwable ignored) {} web.reload(); }
     public void applyStyle(AmniPalette palette, Typeface typeface) {
         pal = palette; tf = typeface;
-        setBackgroundColor(pal.bg); topBar.setBackgroundColor(pal.panel); drmBanner.setBackgroundColor(pal.panel2);
-        drmText.setTextColor(pal.ink); drmText.setTypeface(tf);
+        setBackgroundColor(pal.bg); topBar.setBackgroundColor(pal.panel);
         stylePills();
     }
     private void stylePills() {
-        for (TextView v : new TextView[] { backBtn, fwdBtn, typeBtn, reloadBtn, drmDismissBtn }) { v.setTypeface(tf); v.setTextColor(pal.ink); v.setBackground(pillBg(pal.panel2, pal.line)); }
-        for (TextView v : new TextView[] { searchBtn, signInBtn, phoneFallbackBtn }) { v.setTypeface(tf); v.setTextColor(pal.onAcc); v.setBackground(pillBg(pal.acc, pal.acc)); }
+        for (TextView v : new TextView[] { backBtn, fwdBtn, typeBtn, reloadBtn }) { v.setTypeface(tf); v.setTextColor(pal.ink); v.setBackground(pillBg(pal.panel2, pal.line)); }
+        for (TextView v : new TextView[] { searchBtn, signInBtn }) { v.setTypeface(tf); v.setTextColor(pal.onAcc); v.setBackground(pillBg(pal.acc, pal.acc)); }
         modeBtn.setTypeface(tf); modeBtn.setTextColor(desktopMode ? pal.onAcc : pal.ink); modeBtn.setBackground(pillBg(desktopMode ? pal.acc : pal.panel2, desktopMode ? pal.acc : pal.line));
         for (Map.Entry<String, TextView> e : serviceChips.entrySet()) {
             boolean sel = e.getKey().equals(currentEntry.id);

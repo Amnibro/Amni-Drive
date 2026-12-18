@@ -2,15 +2,10 @@ package com.amni.drive.launcher;
 import com.amni.drive.gate.AppCategory;
 import java.util.Collections;
 import org.junit.Test;
-import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 public final class RealAppsTest {
     private static AppEntry e(String pkg, AppCategory c) { return new AppEntry(pkg, pkg + ".Main", pkg, c); }
-    @Test public void notInstalledIsMissingEvenWithEngine() { assertEquals(RealApps.Mode.MISSING, RealApps.decide(false, true, true)); }
-    @Test public void dashInputAppsEmbedLikeAmniMap() { assertEquals(RealApps.Mode.EMBED, RealApps.decide(true, true, false)); }
-    @Test public void engineRunsAnyInstalledApp() { assertEquals(RealApps.Mode.ENGINE, RealApps.decide(true, false, true)); }
-    @Test public void noEngineMeansExplicitChoiceNotAutoFallback() { assertEquals(RealApps.Mode.NEEDS_ENGINE, RealApps.decide(true, false, false)); }
     @Test public void spotifyAndYoutubeMusicAreMediaByName() {
         assertTrue(RealApps.isMediaApp(e("com.spotify.music", AppCategory.SAFE), Collections.emptySet()));
         assertTrue(RealApps.isMediaApp(e("com.google.android.apps.youtube.music", AppCategory.SAFE), Collections.emptySet()));

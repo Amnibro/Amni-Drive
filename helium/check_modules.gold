@@ -1,0 +1,67 @@
+use std
+into check_modules.amni
+lang amni
+```amni
+import std;
+import drive_store;
+import drive_net;
+import drive_aap;
+fn assert_eq_i32(a i32, b i32, tag const byte[:]) {
+	if a != b {
+		print("FAIL ", tag, " got=", a, " want=", b);
+		exit(1);
+	}
+}
+fn assert_true(ok bool, tag const byte[:]) {
+	if !ok {
+		print("FAIL ", tag);
+		exit(1);
+	}
+}
+fn main() {
+	let tmp_kv = "/tmp/amni_drive_store_test.kv";
+	let tmp_pb = "/tmp/amni_drive_store_test.pb";
+	var pb byte[>..] = [];
+	var val1 byte[>..] = [];
+	aapx_pb_u32(val1, 1, 1);
+	var ent1 byte[>..] = [];
+	aapx_pb_bytes(ent1, 1, "driver_gate");
+	aapx_pb_bytes(ent1, 2, val1[..]);
+	aapx_pb_bytes(pb, 1, ent1[..]);
+	var val2 byte[>..] = [];
+	aapx_pb_bytes(val2, 5, "own");
+	var ent2 byte[>..] = [];
+	aapx_pb_bytes(ent2, 1, "aa_path_mode");
+	aapx_pb_bytes(ent2, 2, val2[..]);
+	aapx_pb_bytes(pb, 1, ent2[..]);
+	let mig = ds_import_pb(0, pb[..]);
+	assert_eq_i32(mig, 2, "pb_mig");
+	var got byte[>..] = [];
+	assert_true(ds_get(0, "driver_gate", got) && ds_eq(got[..], "1"), "pb_bool");
+	assert_true(ds_get(0, "aa_path_mode", got) && ds_eq(got[..], "own"), "pb_str");
+	let _ = ds_set(1, "k1", "hello\nworld\\x", 0);
+	assert_true(ds_get(1, "k1", got) && ds_eq(got[..], "hello\nworld\\x"), "kv_mem");
+	let _ = ds_remove(1, "k1", 0);
+	assert_true(!ds_get(1, "k1", got), "kv_rm");
+	let sha = dnet_sha256_hex("abc");
+	assert_true(ds_eq(sha[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"), "sha256_abc");
+	let rel = dnet_parse_ota_release("{\"versionCode\":143,\"versionName\":\"3.0.0\",\"url\":\"https://x/a.apk\",\"sha256\":\"aa\",\"size\":777,\"notes\":\"hi\"}");
+	assert_true(rel.len > 20, "ota_rel");
+	let cat = dnet_parse_ota_catalog("{\"apps\":[{\"id\":\"amni-map\",\"name\":\"Amni-Map\",\"packageName\":\"com.amniscient.map\",\"emoji\":\"MAP!\",\"downloadUrl\":\"https://x/m.apk\",\"versionCode\":42,\"carDashNative\":true}]}");
+	assert_true(cat.len > 20, "ota_cat");
+	var wx i32[4] = [0; 4];
+	assert_eq_i32(dnet_parse_weather("{\"current\":{\"temperature_2m\":72.6,\"weather_code\":2,\"wind_speed_10m\":8.4,\"relative_humidity_2m\":55}}", wx), 1, "wx_ok");
+	assert_eq_i32(wx[0], 73, "wx_temp");
+	assert_eq_i32(wx[1], 2, "wx_code");
+	let ws = aapx_waa_encode_wifi_start("192.168.49.1", 5277, 0, 0);
+	let ws_p = aapx_waa_parse_wifi_start(ws[..]);
+	assert_true(ds_eq(ws_p[..], "192.168.49.1\t5277"), "waa_start");
+	var pcm byte[16] = [0; 16];
+	assert_eq_i32(aapx_has_audible_signal(pcm[..]), 0, "pcm_quiet");
+	pcm[0] = 200;
+	assert_eq_i32(aapx_has_audible_signal(pcm[..]), 1, "pcm_loud");
+	let _ = tmp_kv;
+	let _ = tmp_pb;
+	print("ALL HELIUM NEW MODULE SELF-TESTS PASSED");
+}
+```

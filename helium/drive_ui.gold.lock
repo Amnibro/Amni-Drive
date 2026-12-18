@@ -2340,8 +2340,6 @@ fn dispatch_hit(kind i32, arg i32) {
 		},
 		48 => {
 			let sidx i32 = clamp(arg, 0, 16);
-			UI.tile_app_idx = -100 - sidx;
-			UI.screen = 5;
 			UI.quick_theme_open = 0;
 			emit_action(20, sidx);
 			UI.dirty = true;

@@ -1,31 +1,234 @@
 use std
-use amni-drive
 into wire_codec.amni
 lang amni
-Native Gold and Helium wire protocol codecs for Amni-Drive: AAP wire framing, protobuf control builders and parsers, Wireless Android Auto RFCOMM framing, Amni Link framing, and session state transitions. Imports `aap`.
-Function `put_u16_be` takes mutable byte buffer `out` and 32-bit integer `v` and appends 2 big-endian bytes of `v`.
-Function `put_u32_be` takes mutable byte buffer `out` and 32-bit integer `v` and appends 4 big-endian bytes of `v`.
-Function `get_u16_be` takes read-only byte slice `b` and 32-bit integer `off` and returns unsigned 16-bit big-endian integer as 32-bit integer.
-Function `get_u32_be` takes read-only byte slice `b` and 32-bit integer `off` and returns big-endian 32-bit integer.
-Function `aa_frame_encode` takes `channel` and `flags` as 32-bit integers and `payload` as a read-only byte slice, returning a growable byte buffer: write magic `0x41415752` via `put_u32_be`, version byte 1, low byte of `channel`, low byte of `flags`, zero byte, payload length via `put_u32_be`, and all bytes of `payload`.
-Function `aa_frame_decode_hdr` takes `data` as a read-only byte slice and returns a 64-bit integer. If length is below 12 return -1. Verify big-endian 32-bit magic at 0 equals `0x41415752`, byte at 4 equals 1, and big-endian 32-bit length at 8 is between 0 and 16000000 (else return -1). Return 64-bit packed value with byte 5 in bits 40..47, byte 6 in bits 32..39, and length in bits 0..31.
-Function `aa_touch_encode` takes `action` as a 32-bit integer, `x` and `y` as 32-bit floats, and `ptr_id` as a 32-bit integer, returning a 16-byte growable buffer with big-endian `action`, big-endian IEEE-754 float bits of `x`, big-endian IEEE-754 float bits of `y`, and big-endian `ptr_id`.
-Function `aap_frame_flags` takes `bulk`, `encrypted`, and `control` as 32-bit integers and returns a 32-bit bitmask combining 3 when `bulk` is nonzero (else 1), 8 when `encrypted` is nonzero (else 0), and 4 when `control` is nonzero (else 0).
-Function `aap_capped_version` takes `major` and `minor` as 32-bit integers and clamps to version 1.7: when `major` is below 1, or `major` equals 1 and `minor` is at most 7, keep `major` and `minor`; otherwise use 1 and 7. Return packed 32-bit integer with clamped major in the upper 16 bits and clamped minor in the lower 16 bits.
-Function `aap_encode_msg` takes `channel`, `flags`, and `msg_id` as 32-bit integers and `body` as a read-only byte slice, returning a growable byte buffer containing low byte of `channel`, low byte of `flags`, big-endian 16-bit size equal to 2 plus payload length, big-endian 16-bit `msg_id`, and all bytes of `body`.
-Function `aap_parse_hdr` takes `data` as a read-only byte slice and `offset` as a 32-bit integer, returning a 64-bit integer. Require `offset` to be non-negative and remaining bytes at least 4 (else return -1). Read channel byte at `offset`, flags byte at `offset` plus 1, and 16-bit big-endian payload size at `offset` plus 2. Compute fragment bits as flags masked with 3, and header length as 8 when fragment equals 1 else 4. If payload size exceeds 1000000 or remaining bytes are below header length plus payload size, return -1. Return packed 64-bit integer with channel in bits 48..55, flags in bits 40..47, header length in bits 32..39, and payload size in bits 0..31.
-Function `aap_map_touch_action` takes `act` as a 32-bit integer and returns 0 for 0, 1 for 1, 2 for 2, 5 for 5, 6 for 6, else -1.
-Function `aap_parse_media_ack` takes `body` as a read-only byte slice and walks protobuf fields using `aap::pb_next_field` starting at offset 0: whenever field number equals 2 and wire type equals 0, store varint as 32-bit integer into `ack`; stop when next offset is negative; return the greater of `ack` and 1.
-Function `aap_parse_first_varint1` takes `body` as a read-only byte slice and walks protobuf fields using `aap::pb_next_field`: return varint as 32-bit integer on the first field with field number 1 and wire type 0, else return -1.
-Function `aap_select_video_cfg` takes `widths`, `heights`, and `fps_arr` as read-only slices of 32-bit integers and returns the best index as a 32-bit integer (0 when empty). Iterate index `i` across the minimum length of the three slices: read `w`, `h`, and `fps`; start score at `w` times `h`; add 5000000 for 1920 by 1080, 4000000 for 1920 by 720, 3000000 for 1280 by 720, or 2000000 when width is at least 800 and height is at least 480; add `fps` times 1000 when `fps` is between 30 and 60 inclusive. Return the index with the highest score.
-Function `aap_pb_u32` takes `field` as unsigned 32-bit integer, `val` as unsigned 64-bit integer, and mutable byte buffer `out`: call `aap::pb_put_tag` with `field`, wire type 0, and `out`, then `aap::pb_put_varint` with `val` and `out`.
-Function `aap_build_channel_open` takes `channel_id` and `priority` as 32-bit integers and returns a growable byte buffer with protobuf field 1 varint `priority` and field 2 varint `channel_id`.
-Function `aap_build_sensor_start` takes `sensor_type` and `period_ms` as 32-bit integers and returns a growable byte buffer with protobuf field 1 varint `sensor_type` and field 2 varint `period_ms`.
-Function `aap_build_bt_pairing` takes `status` and `already_paired` as 32-bit integers and returns a growable byte buffer with protobuf field 1 varint `status` and field 2 varint 1 when `already_paired` is nonzero else 0.
-Function `aap_build_service_discovery` takes `name`, `brand`, and `label` as read-only byte slices and returns a growable byte buffer with `aap::pb_put_bytes` for field 4 (`name`), field 5 (`brand`), and field 6 (`label`).
-Function `waa_encode_frame` takes `msg_id` as a 32-bit integer and `payload` as a read-only byte slice, returning a growable byte buffer with `put_u16_be` of payload length, `put_u16_be` of `msg_id`, and `payload`.
-Function `waa_decode_hdr` takes `data` as a read-only byte slice and returns a 64-bit integer: if length is below 4 return -1; read big-endian 16-bit length at 0 and message id at 2; return packed 64-bit integer with message id in bits 32..47 and length in bits 0..15.
-Function `link_encode_frame` takes `msg_type` as a 32-bit integer and `payload` as a read-only byte slice, returning a growable byte buffer: write magic `0x414D4E49` via `put_u32_be`, version byte 2, low byte of `msg_type`, zero byte, payload length via `put_u32_be`, and `payload`.
-Function `link_decode_hdr` takes `data` as a read-only byte slice and returns a 64-bit integer: if length is below 11 return -1; check magic at 0 equals `0x414D4E49`, byte 4 equals 2, and big-endian 32-bit length at 7 is between 0 and 8000000 (else return -1); return packed 64-bit integer with byte 5 in bits 32..39 and length in bits 0..31.
-Function `aa_session_next_state` takes `cur` (0 IDLE, 1 TRANSPORT_UP, 2 HELLO_SENT, 3 HELLO_OK, 4 STREAMING, 5 ERROR, 6 CLOSED) and `ev` (0 transport_up, 1 hello_sent, 2 hello_ok, 3 streaming, 4 bye, 5 error, 6 close) as 32-bit integers and returns the next state ordinal: event 0 transitions 0, 5, or 6 to 1 else keeps `cur`; event 1 transitions 0 or 1 to 2 else keeps `cur`; event 2 returns 3; event 3 transitions 3 or 4 to 4 else keeps `cur`; event 4 or 6 returns 6; event 5 returns 5; else keeps `cur`.
-Function `main` verifies every function (`aa_frame_encode` and `aa_frame_decode_hdr` round-trip, `aap_capped_version` of 1 and 9 equals packed 1.7, `aap_encode_msg` and `aap_parse_hdr`, `aap_parse_media_ack` on encoded field 2 value 4 returns 4, `aap_build_channel_open` decodes back to fields 1 and 2, `waa_encode_frame` and `waa_decode_hdr`, `link_encode_frame` and `link_decode_hdr`, and `aa_session_next_state` transitions) and prints `"wire_codec gold+helium ok"` when all pass else `"wire_codec FAILED"`.
+```amni
+import aap;
+fn put_u16_be(out byte[>..]&, v i32) {
+	out.push(((v >> 8) & 255) as! byte);
+	out.push((v & 255) as! byte);
+}
+fn put_u32_be(out byte[>..]&, v i32) {
+	out.push(((v >> 24) & 255) as! byte);
+	out.push(((v >> 16) & 255) as! byte);
+	out.push(((v >> 8) & 255) as! byte);
+	out.push((v & 255) as! byte);
+}
+fn put_f32_be(out byte[>..]&, v f32) {
+	var x f32[1] = [v];
+	let bb = bytes_of(x);
+	out.push(bb[3]);
+	out.push(bb[2]);
+	out.push(bb[1]);
+	out.push(bb[0]);
+}
+fn get_u16_be(b const byte[:], off i32) i32 {
+	let o = off as int;
+	((b[o] as i32) << 8) | (b[o + 1] as i32)
+}
+fn get_u32_be(b const byte[:], off i32) i32 {
+	let o = off as int;
+	let r = ((b[o] as u32) << 24) | ((b[o + 1] as u32) << 16) | ((b[o + 2] as u32) << 8) | (b[o + 3] as u32);
+	r as! i32
+}
+fn aa_frame_encode(channel i32, flags i32, payload const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	put_u32_be(out, 0x41415752);
+	out.push(1);
+	out.push((channel & 255) as! byte);
+	out.push((flags & 255) as! byte);
+	out.push(0);
+	put_u32_be(out, payload.len as! i32);
+	out.append(payload);
+	out
+}
+fn aa_frame_decode_hdr(data const byte[:]) int {
+	if data.len < 12 { return -1; }
+	if get_u32_be(data, 0) != 0x41415752 { return -1; }
+	if data[4] != 1 { return -1; }
+	let len = get_u32_be(data, 8);
+	if len < 0 || len > 16000000 { return -1; }
+	((data[5] as int) << 40) | ((data[6] as int) << 32) | (len as int)
+}
+fn aa_touch_encode(action i32, x f32, y f32, ptr_id i32) byte[>..] {
+	var out byte[>..] = [];
+	put_u32_be(out, action);
+	put_f32_be(out, x);
+	put_f32_be(out, y);
+	put_u32_be(out, ptr_id);
+	out
+}
+fn aap_frame_flags(bulk i32, encrypted i32, control i32) i32 {
+	var r i32 = if bulk != 0 { 3 } else { 1 };
+	if encrypted != 0 { r = r | 8; }
+	if control != 0 { r = r | 4; }
+	r
+}
+fn aap_capped_version(major i32, minor i32) i32 {
+	var ma i32 = 1;
+	var mi i32 = 7;
+	if major < 1 || (major == 1 && minor <= 7) {
+		ma = major;
+		mi = minor;
+	}
+	(ma << 16) | mi
+}
+fn aap_encode_msg(channel i32, flags i32, msg_id i32, body const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	out.push((channel & 255) as! byte);
+	out.push((flags & 255) as! byte);
+	put_u16_be(out, 2 + (body.len as! i32));
+	put_u16_be(out, msg_id);
+	out.append(body);
+	out
+}
+fn aap_parse_hdr(data const byte[:], offset i32) int {
+	if offset < 0 { return -1; }
+	let off = offset as int;
+	let rem = data.len - off;
+	if rem < 4 { return -1; }
+	let channel = data[off] as int;
+	let flags = data[off + 1] as int;
+	let size = ((data[off + 2] as int) << 8) | (data[off + 3] as int);
+	let frag = flags & 3;
+	let hl = if frag == 1 { 8 } else { 4 };
+	if size > 1000000 || rem < hl + size { return -1; }
+	(channel << 48) | (flags << 40) | (hl << 32) | size
+}
+fn aap_map_touch_action(act i32) i32 {
+	match act {
+		0 => 0,
+		1 => 1,
+		2 => 2,
+		3 => 3,
+		5 => -1,
+		6 => -1,
+		_ => 3,
+	}
+}
+fn aap_parse_media_ack(body const byte[:]) i32 {
+	var ack i32 = 0;
+	var off i32 = 0;
+	loop {
+		let f = pb_next_field(body, off);
+		if f.field_num == 2 && f.wire_type == 0 { ack = f.varint_value as! i32; }
+		if f.next_off < 0 { break; }
+		off = f.next_off;
+	}
+	max(ack, 1)
+}
+fn aap_parse_first_varint1(body const byte[:]) i32 {
+	var off i32 = 0;
+	loop {
+		let f = pb_next_field(body, off);
+		if f.field_num == 1 && f.wire_type == 0 { return f.varint_value as! i32; }
+		if f.next_off < 0 { break; }
+		off = f.next_off;
+	}
+	-1
+}
+fn aap_select_video_cfg(widths const i32[:], heights const i32[:], fps_arr const i32[:]) i32 {
+	let n = min(min(widths.len, heights.len), fps_arr.len);
+	var best = 0;
+	var best_score = -1;
+	for i in n {
+		let w = widths[i] as int;
+		let h = heights[i] as int;
+		let fps = fps_arr[i] as int;
+		var score = w * h;
+		if w == 1920 && h == 1080 {
+			score += 5000000;
+		} else if w == 1920 && h == 720 {
+			score += 4000000;
+		} else if w == 1280 && h == 720 {
+			score += 3000000;
+		} else if w >= 800 && h >= 480 {
+			score += 2000000;
+		}
+		if fps >= 30 && fps <= 60 { score += fps * 1000; }
+		if score > best_score {
+			best_score = score;
+			best = i;
+		}
+	}
+	best as i32
+}
+fn aap_pb_u32(field u32, val uint, out byte[>..]&) {
+	pb_put_tag(field, 0, out);
+	pb_put_varint(val, out);
+}
+fn aap_build_channel_open(channel_id i32, priority i32) byte[>..] {
+	var out byte[>..] = [];
+	aap_pb_u32(1, priority as! uint, out);
+	aap_pb_u32(2, channel_id as! uint, out);
+	out
+}
+fn aap_build_sensor_start(sensor_type i32, period_ms i32) byte[>..] {
+	var out byte[>..] = [];
+	aap_pb_u32(1, sensor_type as! uint, out);
+	aap_pb_u32(2, period_ms as! uint, out);
+	out
+}
+fn aap_build_bt_pairing(status i32, already_paired i32) byte[>..] {
+	var out byte[>..] = [];
+	aap_pb_u32(1, status as! uint, out);
+	let ap uint = if already_paired != 0 { 1 } else { 0 };
+	aap_pb_u32(2, ap, out);
+	out
+}
+fn aap_build_service_discovery(name const byte[:], brand const byte[:], label const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	pb_put_bytes(4, name, out);
+	pb_put_bytes(5, brand, out);
+	pb_put_bytes(6, label, out);
+	out
+}
+fn waa_encode_frame(msg_id i32, payload const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	put_u16_be(out, payload.len as! i32);
+	put_u16_be(out, msg_id);
+	out.append(payload);
+	out
+}
+fn waa_decode_hdr(data const byte[:]) int {
+	if data.len < 4 { return -1; }
+	let len = get_u16_be(data, 0);
+	let id = get_u16_be(data, 2);
+	((id as int) << 32) | (len as int)
+}
+fn aa_session_next_state(cur i32, ev i32) i32 {
+	match ev {
+		0 => if cur == 0 || cur == 5 || cur == 6 { 1 } else { cur },
+		1 => if cur == 0 || cur == 1 { 2 } else { cur },
+		2 => 3,
+		3 => if cur == 3 || cur == 4 { 4 } else { cur },
+		4, 6 => 6,
+		5 => 5,
+		_ => cur,
+	}
+}
+fn main() {
+	var ok = true;
+	let f = aa_frame_encode(7, 3, "abc");
+	if f.len != 15 { ok = false; }
+	if aa_frame_decode_hdr(f) != ((7 << 40) | (3 << 32) | 3) { ok = false; }
+	if aap_capped_version(1, 9) != ((1 << 16) | 7) { ok = false; }
+	let m = aap_encode_msg(2, 3, 5, "hello");
+	if aap_parse_hdr(m, 0) != ((2 << 48) | (3 << 40) | (4 << 32) | 7) { ok = false; }
+	var b byte[>..] = [];
+	aap_pb_u32(2, 4, b);
+	if aap_parse_media_ack(b) != 4 { ok = false; }
+	let co = aap_build_channel_open(9, 3);
+	if aap_parse_first_varint1(co) != 3 { ok = false; }
+	if aap_parse_media_ack(co) != 9 { ok = false; }
+	let w = waa_encode_frame(0x1234, "xy");
+	if waa_decode_hdr(w) != ((0x1234 << 32) | 2) { ok = false; }
+	if aa_session_next_state(0, 0) != 1 { ok = false; }
+	if aa_session_next_state(1, 1) != 2 { ok = false; }
+	if aa_session_next_state(2, 2) != 3 { ok = false; }
+	if aa_session_next_state(3, 3) != 4 { ok = false; }
+	if aa_session_next_state(4, 4) != 6 { ok = false; }
+	if aa_session_next_state(4, 5) != 5 { ok = false; }
+	if aa_session_next_state(5, 0) != 1 { ok = false; }
+	if ok { print("wire_codec gold+helium ok"); } else { print("wire_codec FAILED"); }
+}
+```

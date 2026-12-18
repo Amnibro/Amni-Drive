@@ -220,22 +220,8 @@ public final class DriveV31UpgradesTest {
         HeliumCore.uiSetVoice(false, slot);
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0);
     }
-    @Test public void nonScreenshareDrmRoutingAndStreamingCatalogWork() {
+    @Test public void nativePlaybackRoutingAndStreamingCatalogWork() {
         assertEquals(17, WebAppEntry.CATALOG.size());
-        assertEquals("netflix", WebAppEntry.matchDrmPackage("com.netflix.mediaclient").id);
-        assertEquals("disney", WebAppEntry.matchDrmPackage("com.disney.disneyplus").id);
-        assertEquals("max", WebAppEntry.matchDrmPackage("com.wbd.stream").id);
-        assertEquals("hulu", WebAppEntry.matchDrmPackage("com.hulu.plus").id);
-        assertEquals("prime", WebAppEntry.matchDrmPackage("com.amazon.avod.thirdpartyclient").id);
-        assertEquals("appletv", WebAppEntry.matchDrmPackage("com.apple.atve.androidtv.appletv").id);
-        assertEquals("peacock", WebAppEntry.matchDrmPackage("com.peacocktv.peacockandroid").id);
-        assertEquals("paramount", WebAppEntry.matchDrmPackage("com.cbs.app").id);
-        assertEquals("crunchyroll", WebAppEntry.matchDrmPackage("com.crunchyroll.crunchyroid").id);
-        assertNull(WebAppEntry.matchDrmPackage("com.spotify.music"));
-        assertNull(WebAppEntry.matchDrmPackage("com.google.android.apps.youtube.music"));
-        assertEquals(0, HeliumCore.drmPlayMode(true, true, true, true));
-        assertEquals(2, HeliumCore.drmPlayMode(false, true, true, true));
-        assertEquals(2, HeliumCore.drmPlayMode(false, true, true, false));
         assertEquals(3, HeliumCore.tileOpenDecide(false, true, true, false, true, true));
         assertEquals(4, HeliumCore.tileOpenDecide(false, true, true, false, true, false));
         assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, true));

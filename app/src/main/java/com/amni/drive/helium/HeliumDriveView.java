@@ -74,7 +74,6 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.Callback, Choreographer.FrameCallback, SensorEventListener {
     public static final class LayoutSnapshot {
@@ -120,7 +119,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
     public final StateBox<String> activeMediaPkg = new StateBox<>(null);
     public Consumer<LayoutSnapshot> onLayoutSnapshot;
     public Consumer<AppEntry> onTileOpen;
-    public BiConsumer<WebAppEntry, String> onWebOpen;
+    public Consumer<WebAppEntry> onWebOpen;
     public Runnable onNavFocus, onTileBack, onTileKeyboard, onPhoneSearch;
     public Consumer<Boolean> onAppSearch;
     private final DriveController controller;
@@ -401,7 +400,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         refreshSettings();
         dirty = true;
     }
-    private void stopScreenShareForStreaming() {
+    private void stopUsbAudioForStreaming() {
         if (Boolean.TRUE.equals(AaAudioStreamer.armed.get())) AaAudioStreamer.stopAll(getContext());
     }
     private boolean openStoreForPkg(String pkg) {
@@ -409,8 +408,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             || RealApps.openOnPhone(getContext(), new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + pkg)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
     public void openCatalogEntry(WebAppEntry entry) {
-        if (!entry.isStreamingApp()) { openWebEntry(entry, null); return; }
-        stopScreenShareForStreaming();
+        if (!entry.isStreamingApp()) { openWebEntry(entry); return; }
         String instPkg = entry.findInstalledPackage(getContext());
         if (instPkg != null) {
             List<AppEntry> pool = sortedApps;
@@ -421,14 +419,15 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             launchEntryDecision(new AppEntry(instPkg, "", entry.label, AppCategory.VIDEO), sIdx >= 0 ? -100 - sIdx : -2);
             return;
         }
-        openWebEntry(entry, null);
+        if (entry.drmStrict) openStoreForPkg(entry.nativePkgs.get(0));
+        else { stopUsbAudioForStreaming(); openWebEntry(entry); }
     }
-    public void openWebEntry(WebAppEntry entry, String sourcePkg) {
+    private void openWebEntry(WebAppEntry entry) {
         tileApp = null; tileNativeMedia = false; MediaBrowserHub.closeBrowseSession(uiSlot);
         HeliumCore.uiSetText(10, "", uiSlot);
         int sIdx = WebAppEntry.CATALOG.indexOf(entry);
         HeliumCore.uiOpenTile(sIdx >= 0 ? -100 - sIdx : -2, uiSlot);
-        if (onWebOpen != null) onWebOpen.accept(entry, sourcePkg);
+        if (onWebOpen != null) onWebOpen.accept(entry);
         dirty = true;
     }
     public void openNativeMediaTile(AppEntry entry, int appIdx) {
@@ -763,12 +762,12 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             if (entry == null) { goHome(); return; }
             if (!isLaunchablePkg(entry.packageName)) { openStoreForPkg(entry.packageName); goHome(); }
             else if (tileNativeMedia) {
-                if (Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(entry.packageName)) || entry.category == AppCategory.VIDEO) stopScreenShareForStreaming();
+                if (Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(entry.packageName)) || entry.category == AppCategory.VIDEO) stopUsbAudioForStreaming();
                 PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName); syncTelemetry(); dirty = true;
             } else {
                 boolean isAud = MEDIA_PKGS.contains(entry.packageName) || MediaBrowserHub.isAudioApp(getContext(), entry.packageName);
                 if (isAud) { DashChoices.setMediaPkg(getContext(), entry.packageName); activeMediaPkg.set(entry.packageName); try { MediaBrowserHub.wakeAndPlay(getContext(), entry.packageName); } catch (Throwable ignored) {} goHome(); }
-                else { stopScreenShareForStreaming(); PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName); goHome(); }
+                else { stopUsbAudioForStreaming(); PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName); goHome(); }
             }
         } else if (actId == 22) {
             tileApp = null; tileNativeMedia = false; MediaBrowserHub.closeBrowseSession(uiSlot); HeliumCore.uiSetText(10, "", uiSlot);
@@ -850,7 +849,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         if (webEntry == null && carMode && !isAudio && !isDrm) {
             for (WebAppEntry cand : WebAppEntry.CATALOG) if (!cand.drmStrict && cand.nativePkgs.contains(entry.packageName)) { webEntry = cand; break; }
         }
-        if (isDrm || entry.category == AppCategory.VIDEO) stopScreenShareForStreaming();
+        if (isDrm || entry.category == AppCategory.VIDEO) stopUsbAudioForStreaming();
         if (!isDrm && (isAudio || entry.category == AppCategory.VIDEO)) activeMediaPkg.set(entry.packageName);
         if (isAudio) {
             DashChoices.setMediaPkg(getContext(), entry.packageName);
@@ -859,7 +858,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         int dec = HeliumCore.tileOpenDecide(false, isDrm, webEntry != null, isAudio, Boolean.TRUE.equals(CarApps.ready.get()), carMode);
         if (dec == 0) { if (carMode) CarEmbed.open(getContext(), entry, surfaceDisplayId); else WebLoginActivity.openOrInstallAmniMap(getContext()); goHome(); }
         else if (dec == 1) { tileNativeMedia = false; MediaBrowserHub.closeBrowseSession(uiSlot); HeliumCore.uiSetText(10, "", uiSlot); HeliumCore.uiOpenTile(tileIdx, uiSlot); if (onTileOpen != null) onTileOpen.accept(entry); }
-        else if (dec == 2) { if (webEntry != null) openWebEntry(webEntry, entry.packageName); else { PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName); goHome(); } }
+        else if (dec == 2) { if (webEntry != null) openWebEntry(webEntry); else { PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName); goHome(); } }
         else if (dec == 3) { if (isDrm) PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName); openNativeMediaTile(entry, tileIdx); }
         else {
             if (PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName)) { goHome(); return; }

@@ -10,7 +10,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security issue (especially involving USB accessory handling, TLS/certificate verification, OTA SHA-256 verification, or local network Amni Link / Dev Bridge ports):
+If you discover a security issue (especially involving USB accessory handling, TLS/certificate verification, OTA SHA-256 verification, or app window access):
 
 1. Please report privately via GitHub Security Advisories on `Amnibro/Amni-Drive` or contact Amni-Scient directly rather than opening a public issue with exploit details.
 2. Include device model, Android version, Amni-Drive version, and reproduction steps.
@@ -20,5 +20,5 @@ If you discover a security issue (especially involving USB accessory handling, T
 
 - **OTA Integrity:** Every APK update downloaded from `amni-scient.com` is verified against its published SHA-256 checksum before launching the Android package installer.
 - **Log Scrubbing:** Crash and bug reports pass through the native Gold + Helium log scrubber (`helium/scrub.gold`) to redact emails, tokens, phone numbers, and IPs before leaving the device.
-- **Local Network Services:** Amni Link (`17321`/`17322`) and the opt-in Dev Bridge (`7931`, bearer-token authenticated) are intended strictly for local networks; never expose them to the public internet.
-- **DRM Compliance:** Amni-Drive does not bypass `FLAG_SECURE` or Widevine DRM. Streaming web playback uses standard Android WebView W3C EME (`RESOURCE_PROTECTED_MEDIA_ID`).
+- The [USB-started window helper](docs/usb-app-windows.md) runs under Android shell. It listens on loopback and requires a token from the Drive content provider. The provider limits access to Drive itself, shell and root.
+- Protected video stays in its native player on a supported display. Drive respects `FLAG_SECURE` and Widevine.

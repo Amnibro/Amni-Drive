@@ -8,8 +8,6 @@ import android.content.ContextWrapper;
 import android.content.pm.ApplicationInfo;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
-import android.net.LocalServerSocket;
-import android.net.LocalSocket;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,11 +23,9 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
-import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -54,11 +50,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 @SuppressLint({"PrivateApi", "BlockedPrivateApi", "DiscouragedPrivateApi"})
 public final class ShellAngel {
-    public static final String NAME = "amni-drive-shell";
     public static final int PORT = 37717;
     public static final String[] LOOPBACKS = { "127.0.0.1", "::1" };
-    public static final String PKG = "com.amni.drive";
-    public static final String DRM_PKG = "com.amni.drive.drm";
     public static final int VERSION = 18;
     public static final int MIN_COMPAT = 7;
     public static final int START = 1, TOUCH = 2, KEY = 3, KEEP = 5, HELLO = 6, TASKS = 7, DISPLAY = 8, INTENT = 10, DIAG = 11, AUTH = 12, TEXT = 13, KEY_META = 14;
@@ -78,7 +71,6 @@ public final class ShellAngel {
     private static final HashMap<Integer, Long> lastUnDeskMs = new HashMap<>();
     private static volatile boolean keeperUp;
     private static final HashMap<String, String> cachedTokens = new HashMap<>();
-    private static volatile Integer drmUid;
     private static volatile Object cachedAtm;
     private static volatile boolean atmResolved;
     private static void logReset() { try (FileOutputStream fos = new FileOutputStream(LOG_FILE, false)) { fos.write(new byte[0]); } catch (Throwable ignored) {} }
@@ -332,36 +324,6 @@ public final class ShellAngel {
             p.waitFor();
             return sb.toString();
         } catch (Throwable t) { return t.toString(); }
-    }
-    private static Integer uidForPkg(String pkg) {
-        Matcher m = Pattern.compile("package:" + Pattern.quote(pkg) + "\\s+uid:(\\d+)").matcher(sh("cmd", "package", "list", "packages", "-U", pkg));
-        return m.find() ? Integer.parseInt(m.group(1)) : null;
-    }
-    private static Set<Integer> allowedUids() {
-        Set<Integer> out = new HashSet<>();
-        Integer a = uidForPkg(PKG), b = uidForPkg(DRM_PKG);
-        drmUid = b;
-        if (a != null) out.add(a);
-        if (b != null) out.add(b);
-        return out;
-    }
-    private static Integer peerUid(Socket s) {
-        String[] paths = { "/proc/net/tcp6", "/proc/net/tcp" };
-        for (String path : paths) {
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(path)))) {
-                br.readLine();
-                String line;
-                while ((line = br.readLine()) != null) {
-                    String[] cols = line.trim().split("\\s+");
-                    if (cols.length > 7) {
-                        int lp = Integer.parseInt(cols[1].substring(cols[1].lastIndexOf(':') + 1), 16);
-                        int rp = Integer.parseInt(cols[2].substring(cols[2].lastIndexOf(':') + 1), 16);
-                        if (lp == s.getPort() && rp == PORT) return Integer.parseInt(cols[7]);
-                    }
-                }
-            } catch (Throwable ignored) {}
-        }
-        return null;
     }
     private static boolean tokenMatches(String got, String[] matchedAuth) {
         if (got == null || got.length() < 32) return false;
@@ -633,24 +595,24 @@ public final class ShellAngel {
             }
         }
     }
-    private static void serve(Closeable s, Integer peer, Set<Integer> uids, InputStream ins, OutputStream outs) {
+    private static void serve(Socket s, InputStream ins, OutputStream outs) {
         DataInputStream din = new DataInputStream(new BufferedInputStream(ins, 8192));
         DataOutputStream dout = new DataOutputStream(outs);
         long[] downAtRef = new long[1];
-        String[] authRef = { (peer != null && peer.equals(drmUid)) ? DRM_AUTHORITY : AUTHORITY };
+        String[] authRef = { AUTHORITY };
         try {
-            boolean authed = peer != null && uids.contains(peer);
+            boolean authed = false;
             while (true) {
                 int op = din.readInt();
                 if (op == AUTH) {
                     String tok = din.readUTF();
-                    boolean ok = tokenMatches(tok, authRef) || authed;
+                    boolean ok = tokenMatches(tok, authRef);
                     synchronized (dout) { dout.writeInt(ok ? 1 : 0); dout.flush(); }
-                    if (!ok) { log("refused peer auth token mismatch (peer=" + peer + ")"); break; }
+                    if (!ok) { log("refused invalid token"); break; }
                     authed = true;
                     continue;
                 }
-                if (!authed) { log("refused unauthenticated peer uid " + peer + " op=" + op); break; }
+                if (!authed) { log("refused unauthenticated op=" + op); break; }
                 handleOp(op, din, dout, downAtRef, authRef[0]);
             }
         } catch (Throwable ignored) {}
@@ -737,52 +699,29 @@ public final class ShellAngel {
     }
     public static void main(String[] args) throws Exception {
         logReset();
-        Set<Integer> uids = allowedUids();
-        if (uids.isEmpty()) { log("usage: ShellAngel [uid]"); return; }
-        LocalServerSocket local = null;
-        try { local = new LocalServerSocket(NAME); } catch (Throwable ignored) {}
         final ServerSocket tcp = bindTcp();
-        if (local == null && tcp == null) { log("angel already up"); return; }
+        if (tcp == null) { log("angel already up"); return; }
         try (FileOutputStream fos = new FileOutputStream("/data/local/tmp/amni_angel.pid")) { fos.write(String.valueOf(Process.myPid()).getBytes(StandardCharsets.UTF_8)); } catch (Throwable ignored) {}
-        System.out.println("amni-drive shell angel v" + VERSION + " up on @" + NAME + " and 127.0.0.1:" + PORT + " for uids " + uids);
-        log("shell angel v" + VERSION + " up uids=" + uids + " local=" + (local != null) + " tcp=" + (tcp != null));
+        log("shell angel v" + VERSION + " listening on " + tcp.getLocalSocketAddress());
         keeper();
-        final LocalServerSocket fLocal = local;
         String cp = System.getenv("CLASSPATH");
         if (cp != null) {
             Thread watchTh = new Thread(() -> {
                 while (new File(cp).exists()) { try { Thread.sleep(2000L); } catch (InterruptedException ignored) {} }
-                try { if (fLocal != null) fLocal.close(); } catch (Throwable ignored) {}
-                try { if (tcp != null) tcp.close(); } catch (Throwable ignored) {}
+                try { tcp.close(); } catch (Throwable ignored) {}
                 log("apk replaced; exiting old angel");
                 System.exit(0);
             }, "amni-angel-watch");
             watchTh.setDaemon(true);
             watchTh.start();
         }
-        if (fLocal != null) {
-            new Thread(() -> {
-                while (true) {
-                    try {
-                        LocalSocket s = fLocal.accept();
-                        if (s == null) continue;
-                        new Thread(() -> {
-                            Integer pUid = null;
-                            try { pUid = s.getPeerCredentials().getUid(); } catch (Throwable ignored) {}
-                            try { serve(s, pUid, uids, s.getInputStream(), s.getOutputStream()); } catch (Throwable ignored) {}
-                        }).start();
-                    } catch (Throwable ignored) {}
-                }
-            }).start();
-        }
-        while (tcp == null) { try { Thread.sleep(3_600_000L); } catch (InterruptedException ignored) {} }
         while (true) {
             try {
                 Socket s = tcp.accept();
                 if (s == null) continue;
                 s.setTcpNoDelay(true);
                 new Thread(() -> {
-                    try { serve(s, peerUid(s), uids, s.getInputStream(), s.getOutputStream()); } catch (Throwable ignored) {}
+                    try { serve(s, s.getInputStream(), s.getOutputStream()); } catch (Throwable ignored) {}
                 }).start();
             } catch (Throwable ignored) {}
         }

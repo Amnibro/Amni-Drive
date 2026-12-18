@@ -1,57 +1,401 @@
 use std
 into drive_logic.amni
 lang amni
-Pure native business logic, geometry, navigation math, display density, audio narration policy, motion classification, and app categorization for Amni-Drive.
-Function `norm_deg` takes `deg` as a 32-bit float and returns `deg` wrapped into `[0.0, 360.0)` as a 32-bit float using `fmod` so negative angles wrap cleanly into positive degrees.
-Function `angle_delta` takes `from_deg` and `to_deg` as 32-bit floats and returns the shortest signed angular difference from `from_deg` to `to_deg` in `[-180.0, 180.0)` as a 32-bit float.
-Function `cardinal_idx` takes `deg` as a 32-bit float and returns an 8-way compass sector index from 0 through 7 (`0` N, `1` NE, `2` E, `3` SE, `4` S, `5` SW, `6` W, `7` NW) by normalizing `deg` via `norm_deg`, dividing by 45.0, adding 0.5, truncating to a 32-bit integer, and taking modulo 8.
-Struct `HeadingOut` holds `has_held`, `from_gps`, and `trusted` as 32-bit integers (0 or 1) and `held` as a 32-bit float.
-Function `heading_step` takes `has_held`, `from_gps`, `trusted`, `has_bearing`, `has_speed`, and `has_compass` as 32-bit integers, and `held`, `bearing`, `speed`, `compass`, `enter`, `exit`, `gain`, and `jump` as 32-bit floats, returning `HeadingOut`. Set `spd` to `speed` when `has_speed` is nonzero else 0.0, and threshold `thr` to `exit` when `from_gps` is nonzero else `enter`. Set `next_gps` to 1 when `has_bearing` is nonzero and `spd` is at least `thr`, else 0. Choose a raw heading: when `next_gps` is nonzero use `bearing` (`has_raw` is 1); else when `trusted` is 0 and `has_compass` is nonzero use `compass` (`has_raw` is 1); else `has_raw` is 0. When `has_raw` is 1: if `has_held` is nonzero, compute `d` via `angle_delta(held, raw)`, set `step_gain` to `gain * 0.27` when absolute `d` exceeds `jump` else `gain`, and update `next_held` to `norm_deg(held + d * step_gain)`; otherwise set `next_held` to `norm_deg(raw)` and `next_has_held` to 1. Set `next_trusted` to 1 when `next_gps` is nonzero else `trusted`. Return `HeadingOut` with `next_has_held`, `next_gps`, `next_trusted`, and `next_held`.
-Function `map_embed_overlaps` takes `w_px`, `h_px`, and `dpi` as 32-bit integers and returns 1 when `w_px`, `h_px`, and `dpi` are positive and `w_px * 160.0 / dpi` is less than 600.0 and `h_px * 160.0 / dpi` is less than 624.0, else 0.
-Function `map_embed_dpi` takes `w_px`, `h_px`, and `device_dpi` as 32-bit integers and returns an optimal density integer. When `w_px`, `h_px`, or `device_dpi` is non-positive, return `device_dpi`. When `w_px * 160.0 / device_dpi` is at least 600.0 or `h_px * 160.0 / device_dpi` is at least 624.0, return `device_dpi`. Otherwise compute `min_dpi` as `device_dpi * 0.7`, `cand_w` as floor of `w_px * 160.0 / 600.0` cast to a 32-bit integer, and `cand_h` as floor of `h_px * 160.0 / 624.0` cast to a 32-bit integer. Among `cand_w` and `cand_h`, keep only those whose float value is at least `min_dpi`; return the larger surviving candidate, or `device_dpi` when neither survives.
-Function `map_pane_state` takes `has_map`, `drawn`, `on_car`, and `stuck` as 32-bit integers and returns a state ordinal: 0 (not installed) when `has_map` is 0; 1 (on car) when `on_car` is nonzero and `drawn` is 0; 2 (live) when `drawn` is nonzero; 3 (stuck) when `stuck` is nonzero; else 4 (starting).
-Function `real_app_mode` takes `installed`, `embed_capable`, and `engine_ready` as 32-bit integers and returns a mode ordinal: 3 (missing) when `installed` is 0; 0 (embed) when `embed_capable` is nonzero; 1 (engine) when `engine_ready` is nonzero; else 2 (needs engine).
-Function `narration_route` takes `car_audio` as a 32-bit integer and `output_types` as a read-only slice of 32-bit integers and returns a route ordinal: 0 (car) when `car_audio` is nonzero; 1 (external) when any element of `output_types` is not 1, not 2, and not 24; else 2 (speaker).
-Function `narration_verdict` takes `enabled`, `phone_ui`, `car_session`, `route`, and `ringer_mode` as 32-bit integers and returns a verdict ordinal: 1 (voice off) when `enabled` is 0; 2 (no session) when both `phone_ui` and `car_session` are 0; 0 (speak) when `route` is not 2 or `ringer_mode` equals 2; else 3 (ringer silenced).
-Function `narration_focus_granted` takes `result` as a 32-bit integer and returns 1 when `result` equals 1 else 0.
-Function `narration_stop_on_focus` takes `change` as a 32-bit integer and returns 1 when `change` equals -1 or -2 else 0.
-Function `auto_launch_allows` takes `trigger` (0 power, 1 bluetooth, 2 usb car, 3 android auto), `on_car`, `on_any_charger`, `on_chosen_bt`, `has_car_mac`, `mac_matches`, and `bt_class` as 32-bit integers and returns 1 when launch is allowed else 0. Trigger 0 returns `on_any_charger` nonzero. Triggers 2 and 3 return `on_car` nonzero. Trigger 1: when `has_car_mac` is nonzero return 1 if (`on_car` or `on_chosen_bt` is nonzero) and `mac_matches` is nonzero; else return 1 if `on_car` is nonzero and `bt_class` equals 1056 (`0x0420`).
-Function `ascii_lower` takes a byte `b` and returns `b + 32` when `b` is between `'A'` and `'Z'` else `b`.
-Function `contains_ci` takes `hay` and `needle` as read-only byte slices and returns true when `needle` occurs anywhere inside `hay` comparing ASCII letters case-insensitively.
-Function `equals_ci` takes `a` and `b` as read-only byte slices and returns true when both have equal length and every byte matches via `ascii_lower`.
-Function `is_car_accessory` takes `manufacturer` and `model` as read-only byte slices and returns 1 when `equals_ci(manufacturer, "android")` is true and `contains_ci(model, "android auto")` is true, else 0.
-Function `motion_step` takes `cur_state` (0 parked, 1 idling, 2 moving, 3 unknown), `moving_cnt`, `stopped_cnt`, `gear_parked`, `has_speed`, `has_acc`, `moving_samples`, and `stopped_samples` as 32-bit integers, and `speed_mps`, `acc_mps`, `moving_thresh`, and `max_acc` as 32-bit floats, returning a packed 32-bit integer `((next_state & 0xFF) << 16) | ((next_moving & 0xFF) << 8) | (next_stopped & 0xFF)`. When `gear_parked` is nonzero: `next_moving` is 0, `next_stopped` is `stopped_samples` clamped to 255, `next_state` is 0 (parked). Else when `has_speed` is 0 or (`has_acc` is nonzero and `acc_mps` exceeds `max_acc`): keep `moving_cnt` and `stopped_cnt`, set `next_state` to 0 when `cur_state` equals 0 else 3 (unknown). Else when `speed_mps` exceeds `moving_thresh`: increment `moving_cnt` (clamped to 255), reset `stopped_cnt` to 0, set `next_state` to 2 (moving) when new `moving_cnt` is at least `moving_samples` else `cur_state`. Otherwise increment `stopped_cnt` (clamped to 255), reset `moving_cnt` to 0, set `next_state` to 1 (idling) when new `stopped_cnt` is at least `stopped_samples` else `cur_state`.
-Function `classify_app` takes `pkg` as a read-only byte slice and `sys_cat` as a 32-bit integer and returns an `AppCategory` ordinal (0 video, 1 game, 2 interactive, 3 nav, 4 media, 5 comms, 6 safe):
-- Media (4) if `pkg` case-insensitively contains any of `"youtube.music"`, `"spotify"`, `"pandora"`, `"soundcloud"`, `"music"`, `"audible"`, `"podcast"`, `"tunein"`, `"iheart"`, `"deezer"`, `"tidal"`, `"amazon.mp3"`, `"pocketcasts"`, `"audioplayer"`.
-- Video (0) if `pkg` case-insensitively contains any of `"netflix"`, `"youtube"`, `"disney"`, `"hulu"`, `"hbo"`, `".max"`, `"primevideo"`, `"plex"`, `"vlc"`, `"twitch"`, `"tiktok"`, `"player"`, `"kodi"`, `"video"`.
-- Game (1) if `pkg` contains any of `"game"`, `"genshin"`, `"roblox"`, `"pubg"`, `"minecraft"`, `"mojang"`, `"supercell"`, `"among"`.
-- Interactive (2) if `pkg` contains any of `"chrome"`, `"firefox"`, `"browser"`, `"opera"`, `"brave"`, `"duckduckgo"`, `".edge"`.
-- Nav (3) if `pkg` contains any of `"maps"`, `"waze"`, `"navigation"`, `"sygic"`, `"tomtom"`, `"here"`.
-- Comms (5) if `pkg` contains any of `"whatsapp"`, `"messenger"`, `"telegram"`, `"signal"`, `"dialer"`, `"incallui"`, `".phone"`, `"mms"`, `"messaging"`, `"contacts"`.
-- Else fall back to Android `ApplicationInfo` `sys_cat`: 2 returns 0 (video), 0 returns 1 (game), 4 returns 2 (interactive), 1 returns 4 (media), 6 returns 3 (nav), any other returns 6 (safe).
-Function `lon_to_tile_x` takes `lon` as a 64-bit float and `z` as a 32-bit integer and returns `(lon + 180.0) / 360.0 * pow(2.0, z)` as a 64-bit float.
-Function `lat_to_tile_y` takes `lat` as a 64-bit float and `z` as a 32-bit integer and returns `(1.0 - log(tan(r) + 1.0 / cos(r)) / PI) / 2.0 * pow(2.0, z)` where `r` is `lat * PI / 180.0`, as a 64-bit float.
-Function `tile_x_to_lon` takes `x` as a 64-bit float and `z` as a 32-bit integer and returns `x / pow(2.0, z) * 360.0 - 180.0` as a 64-bit float.
-Function `tile_y_to_lat` takes `y` as a 64-bit float and `z` as a 32-bit integer and returns `atan(sinh(PI * (1.0 - 2.0 * y / pow(2.0, z)))) * 180.0 / PI` as a 64-bit float.
-Function `turn_stage` takes `dist_m` as a 64-bit float and returns 2 when `dist_m` is below 70.0, 1 when `dist_m` is below 320.0, else 0.
-Function `turn_arrow_id` takes `step_type` and `modifier` as read-only byte slices and returns an arrow code (0 arrive flag, 1 roundabout, 2 sharp/merge left, 3 sharp/merge right, 4 slight/ramp left, 5 slight/ramp right, 6 uturn, 7 left, 8 right, 9 straight):
-- 0 when `step_type` equals `"arrive"`
-- 1 when `step_type` equals `"roundabout"`, `"rotary"`, or `"roundabout turn"`
-- when `step_type` equals `"merge"`: 2 if `modifier` contains `"left"` else 3
-- when `step_type` equals `"off ramp"` or `"on ramp"`: 4 if `modifier` contains `"left"` else 5
-- 6 when `modifier` contains `"uturn"`
-- 2 when `modifier` equals `"sharp left"`, 3 when `"sharp right"`, 4 when `"slight left"`, 5 when `"slight right"`, 7 when `"left"`, 8 when `"right"`, else 9.
-Function `point_to_seg_dist_m` takes `ax`, `ay`, `bx`, and `by` as 64-bit floats (segment endpoints relative to the query point at origin) and returns the Euclidean distance from `(0, 0)` to the closest point on segment `(ax, ay)-(bx, by)` as a 64-bit float.
-Function `sanitize_name` takes `raw` as a read-only byte slice and `max_len` as a 32-bit integer and returns a growable byte buffer: skip control bytes (`<= 0x1F` or `0x7F`), collapse runs of spaces/tabs (`0x20`, `0x09`) into a single space while skipping leading whitespace, stop once output length reaches `max_len` (when `max_len` is positive), and trim any trailing space.
-Function `dial_wrap` takes `d` as a 32-bit float and `n` as a 32-bit integer and returns `d - n * floor(d / n + 0.5)` as a 32-bit float (returning `d` when `n` is non-positive).
-Function `media_progress_permille` takes `pos_ms`, `dur_ms`, and `elapsed_ms` as 64-bit integers, `speed` as a 32-bit float, and `playing` as a 32-bit integer, returning a 32-bit integer in `0..1000` or `-1`. Return `-1` when `dur_ms` is non-positive or `pos_ms` is negative. Compute `extra` as `(elapsed_ms as f64) * (speed as f64)` truncated to a 64-bit integer when `playing` is nonzero and `elapsed_ms` is positive, else 0. Clamp `pos_ms + extra` to `[0, dur_ms]`, multiply by 1000, and divide by `dur_ms`.
-Function `auto_night_mode` takes `source` (0 manual, 1 car, 2 phone light sensor), `car_night`, `has_car_night`, `has_lux`, and `cur_dark` as 32-bit integers, and `lux` as a 32-bit float, returning a 32-bit integer (`-1` no override, `0` force light, `1` force dark). When `source` equals 1: return 1 if `car_night` is nonzero else 0 when `has_car_night` is nonzero, else return `-1`. When `source` equals 2: return `-1` when `has_lux` is 0; otherwise when `cur_dark` is nonzero return 0 if `lux` is at least 80.0 else 1, and when `cur_dark` is 0 return 1 if `lux` is at most 25.0 else 0. For any other `source` return `-1`.
-Function `car_dpi` takes `width`, `height`, `width_margin`, and `height_margin` as 32-bit integers and returns a 32-bit integer car projection density. Compute `eff_w` as the larger of `width` minus `width_margin` and 480, `eff_h` as the larger of `height` minus `height_margin` and 360, `dpi_h` as `eff_h` as float times 160.0 divided by 415.0, `dpi_w` as `eff_w` as float times 160.0 divided by 690.0, and return the smaller of `dpi_h` and `dpi_w` plus 0.5 truncated to a 32-bit integer and clamped between 150 and 370.
-Function `auto_mute_action` takes `connected`, `speakers`, `bt_a2dp`, `enabled`, `cur_vol`, and `saved_vol` as 32-bit integers and returns 1 (mute phone media stream to 0 and remember `cur_vol`), 2 (restore saved volume when muted and clear saved state), or 0 (no change). Return 1 when `connected` is nonzero, `speakers` is nonzero, `bt_a2dp` is 0, `enabled` is nonzero, `saved_vol` is negative, and `cur_vol` is positive. Return 2 when `saved_vol` is non-negative and (`connected` is 0 or `speakers` is 0 or `bt_a2dp` is nonzero or `enabled` is 0). Otherwise return 0.
-Function `media_key_action` takes an Android `keycode` as a 32-bit integer and returns the media transport action: 1 toggle play or pause (79 headset hook, 85 play-pause), 2 play (126), 3 pause (127), 4 next (87), 5 previous (88), 7 stop (86), 8 fast forward (90), 9 rewind (89), else 0 for a non-media key.
-Function `auto_play_decide` takes `enabled`, `has_pkg`, `playing`, and `since_s` (seconds since the last auto-play attempt, negative when never) as 32-bit integers and returns 0 (do nothing) when `enabled` is 0, `playing` is nonzero, or `since_s` is from 0 to 76; otherwise returns 1 (wake and play the preferred music app) when `has_pkg` is nonzero, else 2 (resume the last media session with a play key).
-Function `main` exercises every function in `drive_logic` with concrete assertions (`norm_deg` of -10.0 equals 350.0, `angle_delta` from 350.0 to 10.0 equals 20.0, `cardinal_idx` of 90.0 equals 2 and of 359.0 equals 0, `map_embed_overlaps` of 800 by 480 at 240 equals 1, `phone_tile_dpi` of 1080 by 2000 equals 420, `map_pane_state` for all 5 states, `real_app_mode` for all 4 modes, `narration_route` and `narration_verdict` cases, `auto_launch_allows` and `is_car_accessory` of `"Android"` and `"Android Auto"` equals 1, `motion_step` parked, moving, idling, and unknown, `classify_app` of `"com.spotify.music"` with -1 equals 4 and of `"com.netflix.mediaclient"` with -1 equals 0, `tile_x_to_lon` of `lon_to_tile_x` of -84.388 at zoom 12 round-trips within 0.0001, `turn_stage` of 50.0 equals 2, `turn_arrow_id` of `"arrive"` and `""` equals 0, `point_to_seg_dist_m` of 0.0, 10.0, 20.0, 10.0 is within 0.001 of 10.0, `sanitize_name` of `"  Anthony\t\n  Bro  "` with max 24 equals `"Anthony Bro"`, `dial_wrap` of 3.0 and 4 equals -1.0, `media_progress_permille` of 30000, 100000, 5000, 1.0, 1 equals 350, `auto_night_mode` for manual returns -1, car night returns 1, sensor at 10.0 lux from light returns 1, sensor at 50.0 lux stays in current mode, sensor at 100.0 lux from dark returns 0, `car_dpi` of 1920, 1080, 0, 360 equals 278, `auto_mute_action` returns 1 on USB audio connect with volume 10 and saved -1, 0 while already muted, and 2 on disconnect, `media_key_action` of 85, 126, 127, 87, 88 equals 1, 2, 3, 4, 5 and of 66 equals 0, `auto_play_decide` of 1, 1, 0, -1 equals 1, of 1, 0, 0, -1 equals 2, of 1, 1, 1, -1 equals 0, of 0, 1, 0, -1 equals 0, of 1, 1, 0, 30 equals 0, and of 1, 1, 0, 77 equals 1) and prints `"drive_logic gold+helium ok"` on pass or `"drive_logic FAILED"` on failure.
 ```amni
+import math;
+extern fn fmod(x real, y real) real;
+extern fn atan(x real) real;
+extern fn sinh(x real) real;
+struct HeadingOut { has_held i32, from_gps i32, trusted i32, held f32 }
+fn norm_deg(deg f32) f32 {
+	var r = fmod(deg as real, 360.0);
+	if r < 0.0 { r += 360.0; }
+	let o = r as f32;
+	if o >= 360.0 { 0.0 } else { o }
+}
+fn angle_delta(from_deg f32, to_deg f32) f32 {
+	let d = norm_deg(to_deg - from_deg);
+	if d >= 180.0 { d - 360.0 } else { d }
+}
+fn cardinal_idx(deg f32) i32 {
+	let n = norm_deg(deg);
+	let i = (n / 45.0 + 0.5) as i32;
+	i % 8
+}
+fn heading_step(has_held i32, from_gps i32, trusted i32, has_bearing i32, has_speed i32, has_compass i32, held f32, bearing f32, speed f32, compass f32, enter f32, exit f32, gain f32, jump f32) HeadingOut {
+	let spd f32 = if has_speed != 0 { speed } else { 0.0 };
+	let thr f32 = if from_gps != 0 { exit } else { enter };
+	let next_gps i32 = if has_bearing != 0 && spd >= thr { 1 } else { 0 };
+	var raw f32 = 0.0;
+	var has_raw i32 = 0;
+	if next_gps != 0 {
+		raw = bearing;
+		has_raw = 1;
+	} else if trusted == 0 && has_compass != 0 {
+		raw = compass;
+		has_raw = 1;
+	}
+	var next_held f32 = held;
+	var next_has_held i32 = has_held;
+	if has_raw == 1 {
+		if has_held != 0 {
+			let d = angle_delta(held, raw);
+			let step_gain f32 = if abs(d) > jump { gain * 0.27 } else { gain };
+			next_held = norm_deg(held + d * step_gain);
+		} else {
+			next_held = norm_deg(raw);
+			next_has_held = 1;
+		}
+	}
+	let next_trusted i32 = if next_gps != 0 { 1 } else { trusted };
+	HeadingOut { has_held: next_has_held, from_gps: next_gps, trusted: next_trusted, held: next_held }
+}
+fn map_embed_overlaps(w_px i32, h_px i32, dpi i32) i32 {
+	if w_px > 0 && h_px > 0 && dpi > 0 {
+		let w = w_px as real * 160.0 / (dpi as real);
+		let h = h_px as real * 160.0 / (dpi as real);
+		if w < 600.0 && h < 624.0 { return 1; }
+	}
+	0
+}
+fn map_embed_dpi(w_px i32, h_px i32, device_dpi i32) i32 {
+	if w_px <= 0 || h_px <= 0 || device_dpi <= 0 { return device_dpi; }
+	let dd = device_dpi as real;
+	if w_px as real * 160.0 / dd >= 600.0 || h_px as real * 160.0 / dd >= 624.0 { return device_dpi; }
+	let min_dpi = dd * 0.7;
+	let cand_w = floor(w_px as real * 160.0 / 600.0) as i32;
+	let cand_h = floor(h_px as real * 160.0 / 624.0) as i32;
+	var best i32 = device_dpi;
+	var found = false;
+	if cand_w as real >= min_dpi {
+		best = cand_w;
+		found = true;
+	}
+	if cand_h as real >= min_dpi {
+		if !found || cand_h > best { best = cand_h; }
+		found = true;
+	}
+	best
+}
+fn map_pane_state(has_map i32, drawn i32, on_car i32, stuck i32) i32 {
+	if has_map == 0 { 0 }
+	else if on_car != 0 && drawn == 0 { 1 }
+	else if drawn != 0 { 2 }
+	else if stuck != 0 { 3 }
+	else { 4 }
+}
+fn narration_route(car_audio i32, output_types const i32[:]) i32 {
+	if car_audio != 0 { return 0; }
+	for t in output_types {
+		if t != 1 && t != 2 && t != 24 { return 1; }
+	}
+	2
+}
+fn narration_verdict(enabled i32, phone_ui i32, car_session i32, route i32, ringer_mode i32) i32 {
+	if enabled == 0 { 1 }
+	else if phone_ui == 0 && car_session == 0 { 2 }
+	else if route != 2 || ringer_mode == 2 { 0 }
+	else { 3 }
+}
+fn narration_focus_granted(result i32) i32 {
+	if result == 1 { 1 } else { 0 }
+}
+fn narration_stop_on_focus(change i32) i32 {
+	if change == -1 || change == -2 { 1 } else { 0 }
+}
+fn auto_launch_allows(trigger i32, on_car i32, on_any_charger i32, on_chosen_bt i32, has_car_mac i32, mac_matches i32, bt_class i32) i32 {
+	if trigger == 0 { return if on_any_charger != 0 { 1 } else { 0 }; }
+	if trigger == 2 || trigger == 3 { return if on_car != 0 { 1 } else { 0 }; }
+	if trigger == 1 {
+		if has_car_mac != 0 {
+			if (on_car != 0 || on_chosen_bt != 0) && mac_matches != 0 { return 1; }
+			return 0;
+		}
+		if on_car != 0 && bt_class == 1056 { return 1; }
+	}
+	0
+}
+fn ascii_lower(b byte) byte {
+	if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+}
+fn contains_ci(hay const byte[:], needle const byte[:]) bool {
+	if needle.len > hay.len { return false; }
+	for i in hay.len - needle.len + 1 {
+		var ok = true;
+		for j in needle.len {
+			if ascii_lower(hay[i + j]) != ascii_lower(needle[j]) {
+				ok = false;
+				break;
+			}
+		}
+		if ok { return true; }
+	}
+	false
+}
+fn equals_ci(a const byte[:], b const byte[:]) bool {
+	if a.len != b.len { return false; }
+	for i in a.len {
+		if ascii_lower(a[i]) != ascii_lower(b[i]) { return false; }
+	}
+	true
+}
+fn is_car_accessory(manufacturer const byte[:], model const byte[:]) i32 {
+	if equals_ci(manufacturer, "android") && contains_ci(model, "android auto") { 1 } else { 0 }
+}
+fn motion_step(cur_state i32, moving_cnt i32, stopped_cnt i32, gear_parked i32, has_speed i32, has_acc i32, moving_samples i32, stopped_samples i32, speed_mps f32, acc_mps f32, moving_thresh f32, max_acc f32) i32 {
+	var next_state i32 = cur_state;
+	var next_moving i32 = moving_cnt;
+	var next_stopped i32 = stopped_cnt;
+	if gear_parked != 0 {
+		next_moving = 0;
+		next_stopped = min(stopped_samples, 255);
+		next_state = 0;
+	} else if has_speed == 0 || (has_acc != 0 && acc_mps > max_acc) {
+		next_state = if cur_state == 0 { 0 } else { 3 };
+	} else if speed_mps > moving_thresh {
+		next_moving = min(moving_cnt + 1, 255);
+		next_stopped = 0;
+		if next_moving >= moving_samples { next_state = 2; }
+	} else {
+		next_stopped = min(stopped_cnt + 1, 255);
+		next_moving = 0;
+		if next_stopped >= stopped_samples { next_state = 1; }
+	}
+	((next_state & 0xFF) << 16) | ((next_moving & 0xFF) << 8) | (next_stopped & 0xFF)
+}
+fn classify_app(pkg const byte[:], sys_cat i32) i32 {
+	if contains_ci(pkg, "youtube.music") || contains_ci(pkg, "spotify") || contains_ci(pkg, "pandora") || contains_ci(pkg, "soundcloud") || contains_ci(pkg, "music") || contains_ci(pkg, "audible") || contains_ci(pkg, "podcast") || contains_ci(pkg, "tunein") || contains_ci(pkg, "iheart") || contains_ci(pkg, "deezer") || contains_ci(pkg, "tidal") || contains_ci(pkg, "amazon.mp3") || contains_ci(pkg, "pocketcasts") || contains_ci(pkg, "audioplayer") { return 4; }
+	if contains_ci(pkg, "netflix") || contains_ci(pkg, "youtube") || contains_ci(pkg, "disney") || contains_ci(pkg, "hulu") || contains_ci(pkg, "hbo") || contains_ci(pkg, ".max") || contains_ci(pkg, "primevideo") || contains_ci(pkg, "plex") || contains_ci(pkg, "vlc") || contains_ci(pkg, "twitch") || contains_ci(pkg, "tiktok") || contains_ci(pkg, "player") || contains_ci(pkg, "kodi") || contains_ci(pkg, "video") { return 0; }
+	if contains_ci(pkg, "game") || contains_ci(pkg, "genshin") || contains_ci(pkg, "roblox") || contains_ci(pkg, "pubg") || contains_ci(pkg, "minecraft") || contains_ci(pkg, "mojang") || contains_ci(pkg, "supercell") || contains_ci(pkg, "among") { return 1; }
+	if contains_ci(pkg, "chrome") || contains_ci(pkg, "firefox") || contains_ci(pkg, "browser") || contains_ci(pkg, "opera") || contains_ci(pkg, "brave") || contains_ci(pkg, "duckduckgo") || contains_ci(pkg, ".edge") { return 2; }
+	if contains_ci(pkg, "maps") || contains_ci(pkg, "waze") || contains_ci(pkg, "navigation") || contains_ci(pkg, "sygic") || contains_ci(pkg, "tomtom") || contains_ci(pkg, "here") { return 3; }
+	if contains_ci(pkg, "whatsapp") || contains_ci(pkg, "messenger") || contains_ci(pkg, "telegram") || contains_ci(pkg, "signal") || contains_ci(pkg, "dialer") || contains_ci(pkg, "incallui") || contains_ci(pkg, ".phone") || contains_ci(pkg, "mms") || contains_ci(pkg, "messaging") || contains_ci(pkg, "contacts") { return 5; }
+	match sys_cat {
+		2 => 0,
+		0 => 1,
+		4 => 2,
+		1 => 4,
+		6 => 3,
+		_ => 6,
+	}
+}
+fn lon_to_tile_x(lon real, z i32) real {
+	(lon + 180.0) / 360.0 * pow(2.0, z as real)
+}
+fn lat_to_tile_y(lat real, z i32) real {
+	let r = lat * PI / 180.0;
+	(1.0 - log(tan(r) + 1.0 / cos(r)) / PI) / 2.0 * pow(2.0, z as real)
+}
+fn tile_x_to_lon(x real, z i32) real {
+	x / pow(2.0, z as real) * 360.0 - 180.0
+}
+fn tile_y_to_lat(y real, z i32) real {
+	atan(sinh(PI * (1.0 - 2.0 * y / pow(2.0, z as real)))) * 180.0 / PI
+}
+fn turn_stage(dist_m real) i32 {
+	if dist_m < 70.0 { 2 } else if dist_m < 320.0 { 1 } else { 0 }
+}
+fn turn_arrow_id(step_type const byte[:], modifier const byte[:]) i32 {
+	if step_type == "arrive" { return 0; }
+	if step_type == "roundabout" || step_type == "rotary" || step_type == "roundabout turn" { return 1; }
+	if step_type == "merge" { return if contains_ci(modifier, "left") { 2 } else { 3 }; }
+	if step_type == "off ramp" || step_type == "on ramp" { return if contains_ci(modifier, "left") { 4 } else { 5 }; }
+	if contains_ci(modifier, "uturn") { return 6; }
+	if modifier == "sharp left" { 2 }
+	else if modifier == "sharp right" { 3 }
+	else if modifier == "slight left" { 4 }
+	else if modifier == "slight right" { 5 }
+	else if modifier == "left" { 7 }
+	else if modifier == "right" { 8 }
+	else { 9 }
+}
+fn point_to_seg_dist_m(ax real, ay real, bx real, by real) real {
+	let dx = bx - ax;
+	let dy = by - ay;
+	let l2 = dx * dx + dy * dy;
+	if l2 == 0.0 { return sqrt(ax * ax + ay * ay); }
+	let t = clamp(-(ax * dx + ay * dy) / l2, 0.0, 1.0);
+	let px = ax + t * dx;
+	let py = ay + t * dy;
+	sqrt(px * px + py * py)
+}
+fn sanitize_name(raw const byte[:], max_len i32) byte[>..] {
+	var out byte[>..] = [];
+	for b in raw {
+		if max_len > 0 && out.len >= max_len as int { break; }
+		if b == 0x20 || b == 0x09 {
+			if out.len > 0 && out[out.len - 1] != 0x20 { out.push(0x20); }
+		} else if b <= 0x1F || b == 0x7F {
+		} else {
+			out.push(b);
+		}
+	}
+	while out.len > 0 && out[out.len - 1] == 0x20 { out.pop(); }
+	out
+}
+fn dial_wrap(d f32, n i32) f32 {
+	if n <= 0 { return d; }
+	let dd = d as real;
+	let nn = n as real;
+	(dd - nn * floor(dd / nn + 0.5)) as f32
+}
+fn media_progress_permille(pos_ms int, dur_ms int, elapsed_ms int, speed f32, playing i32) i32 {
+	if dur_ms <= 0 || pos_ms < 0 { return -1; }
+	let extra int = if playing != 0 && elapsed_ms > 0 { (elapsed_ms as real * (speed as real)) as int } else { 0 };
+	let v = clamp(pos_ms + extra, 0, dur_ms);
+	(v * 1000 / dur_ms) as i32
+}
+fn auto_night_mode(source i32, car_night i32, has_car_night i32, has_lux i32, cur_dark i32, lux f32) i32 {
+	if source == 1 {
+		if car_night != 0 { return 1; }
+		if has_car_night != 0 { return 0; }
+		return -1;
+	}
+	if source == 2 {
+		if has_lux == 0 { return -1; }
+		if cur_dark != 0 {
+			return if lux >= 80.0 { 0 } else { 1 };
+		}
+		return if lux <= 25.0 { 1 } else { 0 };
+	}
+	-1
+}
+fn car_dpi(width i32, height i32, width_margin i32, height_margin i32) i32 {
+	let eff_w = max(width - width_margin, 480);
+	let eff_h = max(height - height_margin, 360);
+	let dpi_h = eff_h as real * 160.0 / 415.0;
+	let dpi_w = eff_w as real * 160.0 / 690.0;
+	let v = (min(dpi_h, dpi_w) + 0.5) as i32;
+	clamp(v, 150, 370)
+}
+fn auto_mute_action(connected i32, speakers i32, bt_a2dp i32, enabled i32, cur_vol i32, saved_vol i32) i32 {
+	if connected != 0 && speakers != 0 && bt_a2dp == 0 && enabled != 0 && saved_vol < 0 && cur_vol > 0 { return 1; }
+	if saved_vol >= 0 && (connected == 0 || speakers == 0 || bt_a2dp != 0 || enabled == 0) { return 2; }
+	0
+}
+fn media_key_action(keycode i32) i32 {
+	match keycode {
+		79 => 1,
+		85 => 1,
+		126 => 2,
+		127 => 3,
+		87 => 4,
+		88 => 5,
+		86 => 7,
+		90 => 8,
+		89 => 9,
+		_ => 0,
+	}
+}
+fn auto_play_decide(enabled i32, has_pkg i32, playing i32, since_s i32) i32 {
+	if enabled == 0 || playing != 0 || (since_s >= 0 && since_s < 77) { return 0; }
+	if has_pkg != 0 { 1 } else { 2 }
+}
+fn main() {
+	var ok = true;
+	fn chk(c bool) { if !c { ok = false; } }
+	chk(norm_deg(-10.0) == 350.0);
+	chk(angle_delta(350.0, 10.0) == 20.0);
+	chk(cardinal_idx(90.0) == 2);
+	chk(cardinal_idx(359.0) == 0);
+	chk(map_embed_overlaps(800, 480, 240) == 1);
+	chk(map_embed_overlaps(0, 480, 240) == 0);
+	chk(phone_tile_dpi(1080, 2000) == 420);
+	chk(map_pane_state(0, 0, 0, 0) == 0);
+	chk(map_pane_state(1, 0, 1, 0) == 1);
+	chk(map_pane_state(1, 1, 0, 0) == 2);
+	chk(map_pane_state(1, 0, 0, 1) == 3);
+	chk(map_pane_state(1, 0, 0, 0) == 4);
+	let outs_speaker i32[2] = [1, 2];
+	let outs_ext i32[2] = [2, 8];
+	chk(narration_route(1, outs_speaker) == 0);
+	chk(narration_route(0, outs_ext) == 1);
+	chk(narration_route(0, outs_speaker) == 2);
+	chk(narration_verdict(0, 1, 1, 2, 2) == 1);
+	chk(narration_verdict(1, 0, 0, 2, 2) == 2);
+	chk(narration_verdict(1, 1, 0, 2, 2) == 0);
+	chk(narration_verdict(1, 1, 0, 2, 1) == 3);
+	chk(narration_focus_granted(1) == 1);
+	chk(narration_stop_on_focus(-2) == 1);
+	chk(auto_launch_allows(0, 0, 1, 0, 0, 0, 0) == 1);
+	chk(auto_launch_allows(3, 1, 0, 0, 0, 0, 0) == 1);
+	chk(auto_launch_allows(1, 1, 0, 0, 0, 0, 1056) == 1);
+	chk(auto_launch_allows(1, 0, 0, 1, 1, 1, 0) == 1);
+	chk(is_car_accessory("Android", "Android Auto") == 1);
+	chk(motion_step(1, 0, 0, 1, 1, 0, 3, 5, 0.0, 0.0, 2.0, 5.0) == 5);
+	chk(motion_step(1, 2, 0, 0, 1, 0, 3, 5, 5.0, 0.0, 2.0, 5.0) == ((2 << 16) | (3 << 8)));
+	chk(motion_step(2, 0, 4, 0, 1, 0, 3, 5, 0.0, 0.0, 2.0, 5.0) == ((1 << 16) | 5));
+	chk(motion_step(2, 0, 0, 0, 0, 0, 3, 5, 0.0, 0.0, 2.0, 5.0) == (3 << 16));
+	chk(classify_app("com.spotify.music", -1) == 4);
+	chk(classify_app("com.netflix.mediaclient", -1) == 0);
+	chk(abs(tile_x_to_lon(lon_to_tile_x(-84.388, 12), 12) - -84.388) < 0.0001);
+	chk(turn_stage(50.0) == 2);
+	chk(turn_arrow_id("arrive", "") == 0);
+	chk(turn_arrow_id("", "") == 9);
+	chk(abs(point_to_seg_dist_m(0.0, 10.0, 20.0, 10.0) - 10.0) < 0.001);
+	let nm = sanitize_name("  Anthony\t\n  Bro  ", 24);
+	chk(nm == "Anthony Bro");
+	chk(dial_wrap(3.0, 4) == -1.0);
+	chk(media_key_action(85) == 1);
+	chk(media_key_action(126) == 2);
+	chk(media_key_action(127) == 3);
+	chk(media_key_action(87) == 4);
+	chk(media_key_action(88) == 5);
+	chk(media_key_action(66) == 0);
+	chk(auto_play_decide(1, 1, 0, -1) == 1);
+	chk(auto_play_decide(1, 0, 0, -1) == 2);
+	chk(auto_play_decide(1, 1, 1, -1) == 0);
+	chk(auto_play_decide(0, 1, 0, -1) == 0);
+	chk(auto_play_decide(1, 1, 0, 30) == 0);
+	chk(auto_play_decide(1, 1, 0, 77) == 1);
+	chk(media_progress_permille(30000, 100000, 5000, 1.0, 1) == 350);
+	chk(auto_night_mode(0, 0, 0, 0, 0, 0.0) == -1);
+	chk(auto_night_mode(1, 1, 1, 0, 0, 0.0) == 1);
+	chk(auto_night_mode(2, 0, 0, 1, 0, 10.0) == 1);
+	chk(auto_night_mode(2, 0, 0, 1, 0, 50.0) == 0);
+	chk(auto_night_mode(2, 0, 0, 1, 1, 50.0) == 1);
+	chk(auto_night_mode(2, 0, 0, 1, 1, 100.0) == 0);
+	chk(car_dpi(1920, 1080, 0, 360) == 278);
+	chk(auto_mute_action(1, 1, 0, 1, 10, -1) == 1);
+	chk(auto_mute_action(1, 1, 0, 1, 0, 10) == 0);
+	chk(auto_mute_action(0, 1, 0, 1, 0, 10) == 2);
+	chk(aap_should_open_audio_sink(0) == 0);
+	chk(aap_should_open_audio_sink(1) == 1);
+	chk(aap_audio_focus_reply(0, 1) == 3);
+	chk(aap_audio_focus_reply(1, 1) == 1);
+	chk(aap_audio_focus_reply(1, 2) == 2);
+	chk(aap_audio_focus_reply(1, 4) == 3);
+	chk(is_system_non_media_pkg("com.android.bluetooth") == 1);
+	chk(is_system_non_media_pkg("com.google.android.bluetooth") == 1);
+	chk(is_system_non_media_pkg("com.spotify.music") == 0);
+	let bt_outs const i32[2] = [2, 8];
+	let spk_outs const i32[1] = [2];
+	chk(bt_audio_connected(bt_outs[..], 0, 0) == 1);
+	chk(bt_audio_connected(spk_outs[..], 1, 0) == 1);
+	chk(bt_audio_connected(spk_outs[..], 0, 0) == 0);
+	chk(disconnect_pause_bt(2, -1, 1, 0) == 0);
+	chk(disconnect_pause_bt(2, -1, 0, 0) == 1);
+	chk(disconnect_pause_bt(3, 1024, 0, 0) == 1);
+	chk(virtual_display_flag_tier(37, 0) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384));
+	chk(virtual_display_flag_tier(36, 0) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768));
+	chk(virtual_display_flag_tier(37, 1) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768));
+	chk(virtual_display_flag_tier(37, 2) == (1 | 2 | 8 | 64 | 128 | 256 | 1024 | 2048 | 8192));
+	chk(virtual_display_flag_tier(37, 3) == (1 | 2 | 8 | 64 | 128 | 256 | 8192));
+	chk(virtual_display_flag_tier(37, 4) == (1 | 2 | 8 | 64 | 256));
+	chk(virtual_display_flag_tier(37, 5) == (1 | 2 | 8));
+	chk(virtual_display_flag_tier(37, 7) == -1);
+	chk(angel_version_usable(7, 7) == 1);
+	chk(angel_version_usable(10, 7) == 1);
+	chk(angel_version_usable(5, 7) == 0);
+	chk(embed_mask_for_slots(0, 0) == 0);
+	chk(embed_mask_for_slots(1, 0) == 1);
+	chk(embed_mask_for_slots(0, 1) == 2);
+	chk(embed_mask_for_slots(1, 1) == 3);
+	chk(abs(clamp_touch_coord(150.0, 100.0, 200.0, 400) - 100.0) < 0.01);
+	chk(clamp_touch_coord(50.0, 100.0, 200.0, 400) == 0.0);
+	chk(clamp_touch_coord(999.0, 100.0, 200.0, 400) == 399.0);
+	if ok { print("drive_logic gold+helium ok"); } else { print("drive_logic FAILED"); }
+}
 fn phone_tile_dpi(w i32, h i32) i32 {
 	clamp((min(w, h) as real * 160.0 / 380.0) as i32, 72, 420)
 }
@@ -75,44 +419,15 @@ fn disconnect_pause(kind i32, major_class i32) i32 {
 		_ => 0,
 	}
 }
-fn line_sep(s const byte[:], sep byte) const byte[:] {
-	for i in s.len {
-		if s[i] == sep { return s[..i]; }
-	}
-	s
-}
-fn adb_is_loopback(ip const byte[:]) i32 {
-	let c = line_sep(ip, '%');
-	if c == "::1" || c == "0:0:0:0:0:0:0:1" || (c.len >= 4 && c[0] == '1' && c[1] == '2' && c[2] == '7' && c[3] == '.') { 1 } else { 0 }
-}
-fn adb_is_local_ip(cand const byte[:], locals_csv const byte[:]) i32 {
-	let c0 = line_sep(cand, '%');
-	if c0.len == 0 { return 0; }
-	if adb_is_loopback(c0) != 0 { return 1; }
-	var start = 0;
-	for i in locals_csv.len + 1 {
-		if i == locals_csv.len || locals_csv[i] == ',' || locals_csv[i] == '\n' {
-			if i > start && line_sep(locals_csv[start..i], '%') == c0 { return 1; }
-			start = i + 1;
-		}
-	}
-	0
-}
-fn adb_pick_port(tls_port i32, tcp_port i32, saved_port i32) i32 {
-	if tls_port > 0 { tls_port } else if tcp_port > 0 { tcp_port } else if saved_port > 0 { saved_port } else { -1 }
-}
 fn media_play_fallback(bridged i32, has_preferred i32, has_installed i32) i32 {
 	if bridged != 0 { 0 } else if has_preferred != 0 { 1 } else if has_installed != 0 { 2 } else { 3 }
 }
 fn tile_open_decide(is_map i32, is_drm i32, has_web i32, is_audio i32, engine_ready i32, car_mode i32) i32 {
 	if is_map != 0 { return 0; }
-	if is_drm != 0 { return if drm_play_mode(1 - car_mode, is_drm, 0, has_web) == 0 { 4 } else { 3 }; }
+	if is_drm != 0 { return if car_mode != 0 { 3 } else { 4 }; }
 	if engine_ready != 0 { return 1; }
 	if is_audio != 0 { return if car_mode != 0 { 3 } else { 4 }; }
 	if has_web != 0 { 2 } else { 4 }
-}
-fn drm_play_mode(is_physical i32, is_drm_pkg i32, non_screenshare i32, has_web i32) i32 {
-	if is_drm_pkg != 0 { if is_physical != 0 { 0 } else { 2 } } else if has_web == 0 && non_screenshare != 0 { 2 } else { 1 }
 }
 fn trim_ws(s const byte[:]) const byte[:] {
 	var a = 0;
@@ -297,28 +612,6 @@ fn virtual_display_flag_tier(sdk i32, tier i32) i32 {
 		5 => 1 | 2 | 8,
 		_ => -1,
 	}
-}
-fn adb_wifi_available(has_wifi_any_net i32, active_wifi i32, wifi_mgr_on i32) i32 {
-	if has_wifi_any_net != 0 || active_wifi != 0 || wifi_mgr_on != 0 { 1 } else { 0 }
-}
-fn adb_should_upgrade_angel(cur_ver i32, target_ver i32, min_compat i32, has_wifi i32, wireless_on i32, tcp_5555 i32) i32 {
-	if cur_ver < min_compat || min_compat <= 0 { 1 } else if cur_ver >= target_ver { 0 } else if has_wifi != 0 || wireless_on != 0 || tcp_5555 != 0 { 1 } else { 0 }
-}
-fn adb_extract_port(raw const byte[:]) i32 {
-	var cur i32 = 0;
-	var digits = 0;
-	for i in raw.len + 1 {
-		let is_dig = i < raw.len && raw[i] >= '0' && raw[i] <= '9';
-		if is_dig {
-			if digits < 7 { cur = cur * 10 + ((raw[i] - '0') as i32); }
-			digits += 1;
-		} else {
-			if (digits == 4 || digits == 5) && cur >= 1024 && cur <= 65535 { return cur; }
-			cur = 0;
-			digits = 0;
-		}
-	}
-	-1
 }
 fn angel_version_usable(version i32, min_compat i32) i32 {
 	if version >= min_compat && min_compat > 0 { 1 } else { 0 }

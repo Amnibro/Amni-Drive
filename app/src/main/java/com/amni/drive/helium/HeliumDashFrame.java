@@ -245,13 +245,13 @@ public final class HeliumDashFrame extends FrameLayout {
             }
             CarApps.open(context, CarApps.TILE, entry.packageName, carMode);
         };
-        dash.onWebOpen = (entry, sourcePkg) -> {
+        dash.onWebOpen = entry -> {
             webModeActive = true; hideKeyboard();
             hideTile(tileView, CarApps.TILE);
             hideTile(mediaTileView, CarApps.MEDIA);
             CarApps.close(CarApps.MEDIA, carMode);
             CarWebPanelView wv = ensureWebPanelView(); wv.applyStyle(currentPalette, AppFont.typefaceFor(context, currentFont));
-            wv.openEntry(entry, sourcePkg); wv.resumeWeb(); wv.setVisibility(View.VISIBLE);
+            wv.openEntry(entry); wv.resumeWeb(); wv.setVisibility(View.VISIBLE);
         };
         dash.onNavFocus = () -> {
             webModeActive = false; hideKeyboard();

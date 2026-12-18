@@ -191,24 +191,6 @@ fn waa_decode_hdr(data const byte[:]) int {
 	let id = get_u16_be(data, 2);
 	((id as int) << 32) | (len as int)
 }
-fn link_encode_frame(msg_type i32, payload const byte[:]) byte[>..] {
-	var out byte[>..] = [];
-	put_u32_be(out, 0x414D4E49);
-	out.push(2);
-	out.push((msg_type & 255) as! byte);
-	out.push(0);
-	put_u32_be(out, payload.len as! i32);
-	out.append(payload);
-	out
-}
-fn link_decode_hdr(data const byte[:]) int {
-	if data.len < 11 { return -1; }
-	if get_u32_be(data, 0) != 0x414D4E49 { return -1; }
-	if data[4] != 2 { return -1; }
-	let len = get_u32_be(data, 7);
-	if len < 0 || len > 8000000 { return -1; }
-	((data[5] as int) << 32) | (len as int)
-}
 fn aa_session_next_state(cur i32, ev i32) i32 {
 	match ev {
 		0 => if cur == 0 || cur == 5 || cur == 6 { 1 } else { cur },
@@ -236,8 +218,6 @@ fn main() {
 	if aap_parse_media_ack(co) != 9 { ok = false; }
 	let w = waa_encode_frame(0x1234, "xy");
 	if waa_decode_hdr(w) != ((0x1234 << 32) | 2) { ok = false; }
-	let l = link_encode_frame(5, "xyz");
-	if link_decode_hdr(l) != ((5 << 32) | 3) { ok = false; }
 	if aa_session_next_state(0, 0) != 1 { ok = false; }
 	if aa_session_next_state(1, 1) != 2 { ok = false; }
 	if aa_session_next_state(2, 2) != 3 { ok = false; }

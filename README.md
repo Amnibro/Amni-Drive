@@ -69,16 +69,6 @@ Connect your Android phone to a car display over USB or wirelessly. Maps and pla
       <br/><sub><b>Instant Cross-Tab Search</b> — native Helium touch keyboard and one-tap topic chips filtering every setting across all tabs.</sub>
     </td>
   </tr>
-  <tr>
-    <td width="50%">
-      <img src="docs/screenshots/drm_web_media.png" alt="Netflix in the web browser" />
-      <br/><sub><b>Protected video</b> uses the installed app on a compatible external display or the phone. Watch only while parked.</sub>
-    </td>
-    <td width="50%">
-      <img src="docs/screenshots/drm_youtube.png" alt="In-Panel Web Media Browser running YouTube" />
-      <br/><sub><b>Streaming apps</b> open natively when installed. Web support varies by provider.</sub>
-    </td>
-  </tr>
 </table>
 
 </details>
@@ -88,7 +78,7 @@ Connect your Android phone to a car display over USB or wirelessly. Maps and pla
 ## Connection options and controls
 
 ### Pure Gold + Helium Native Core (`libamni_drive_he.so`)
-Amni-Drive has zero external runtime dependencies—no Jetpack Compose, MapLibre, AndroidX, Shizuku, or ADB libraries. Its renderer, 13 cockpit layouts, 39 themes, typography scaling, 3D dash roller physics, AAP & Wireless AA wire framing, session FSM, turn phrasing, polyline math, DRM package routing, log scrubber, and settings search all compile from **Gold** (`helium/*.gold`) to native **Helium** C-ABI libraries.
+The renderer, 13 cockpit layouts, 39 themes, typography scaling, 3D dash roller physics, AAP & Wireless AA wire framing, session FSM, turn phrasing, polyline math, DRM package routing, log scrubber, and settings search all compile from **Gold** (`helium/*.gold`) to native **Helium** C-ABI libraries.
 
 ### Three Connection Modes
 | Mode | Transport | Best For |
@@ -98,6 +88,7 @@ Amni-Drive has zero external runtime dependencies—no Jetpack Compose, MapLibre
 | **Native Launcher** | Fullscreen Android `HOME` launcher | Dedicated Android dashboards, tablets, & phone mounts |
 
 ### Driver-First Cockpit Features
+- Protected video opens in the installed app on the phone or a compatible secure display. If the app is missing, select its catalog entry to open the store. Watch only while parked.
 - **Auto Light / Dark Mode:** Follow your **car head unit's headlight/night signal**, your **phone's ambient light sensor** (with anti-flicker hysteresis), or pick manually from **39 live themes**.
 - **Unified Settings Studio:** One integrated screen with a **39-Theme Preview Dropdown** (live miniature cockpit swatches), **live cross-tab Search**, 7 bundled fonts (Atkinson Hyperlegible, Archivo, JetBrains Mono, Source Serif, System), and 4 live text scales.
 - **Customizable Controls Dock & Focus Mode:** Show or hide individual dock buttons, place **1-tap Swap Map ↔ Media** right on the dock, switch Left Rail / Bottom Dock / Right Rail, or enter **Focus Mode** to hide the dock completely.
@@ -112,7 +103,7 @@ Amni-Drive has zero external runtime dependencies—no Jetpack Compose, MapLibre
 1. Install **Amni-Drive** (and **Amni-Map** via the Car Suite ZIP or **Settings → APPS**).
 2. In **Settings → CAR**, tap **Android Auto App Info** and disable or clear defaults on stock Android Auto so Amni-Drive connects over USB directly.
 3. Grant **Media & notification access** in **Settings → SETUP** so your music apps appear and control cleanly in the Media pod.
-4. Plug your phone into your car's Android Auto USB port (or start Wireless AA) and tap **Always open Amni-Drive**.
+4. For full music app windows, [start the helper over USB](docs/usb-app-windows.md) before connecting to the car. Connect to the car’s Android Auto USB port or start Wireless AA and tap **Always open Amni-Drive**.
 5. While parked, choose **Media → Spotify → Home** to put Spotify beside the map. Tap **Search** or **Your Library** inside Spotify. Hold **NAV** to type a destination.
 
 ---
