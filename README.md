@@ -2,9 +2,7 @@
 
 # Amni-Drive
 
-**Open-source USB & Wireless Android Auto replacement — powered by Gold + Helium.**
-
-Phone as the brain, factory car screen as the display. No root, no ADB required, no account, SHA-256 verified OTA updates, and a slim ~12 MB pure native cockpit.
+Connect your Android phone to the car’s display over USB or wirelessly. Setup works without root or ADB.
 
 [![Version](https://img.shields.io/github/v/release/Amnibro/Amni-Drive?label=Release&color=00D48A&style=for-the-badge)](https://github.com/Amnibro/Amni-Drive/releases/latest)
 [![Engine](https://img.shields.io/badge/Core-Gold%20%2B%20Helium-111827?style=for-the-badge&logoColor=00D48A)](helium/)
@@ -36,6 +34,9 @@ Phone as the brain, factory car screen as the display. No root, no ADB required,
 ---
 
 ## Visual Tour
+
+<details>
+<summary>Dashboard, navigation and media screenshots</summary>
 
 <table>
   <tr>
@@ -71,7 +72,7 @@ Phone as the brain, factory car screen as the display. No root, no ADB required,
   <tr>
     <td width="50%">
       <img src="docs/screenshots/drm_web_media.png" alt="DRM-Safe In-Panel W3C EME Media Browser running Netflix" />
-      <br/><sub><b>DRM-Safe W3C EME Media Browser</b> — standard hardware-accelerated browser with shared cookies, desktop toggle, and honest <code>PHONE + CAR AUDIO</code> fallback instead of black-screen capture.</sub>
+      <br/><sub><b>Media browser</b> — switch to desktop view or choose <code>PHONE + CAR AUDIO</code> for protected video.</sub>
     </td>
     <td width="50%">
       <img src="docs/screenshots/drm_youtube.png" alt="In-Panel Web Media Browser running YouTube" />
@@ -80,9 +81,11 @@ Phone as the brain, factory car screen as the display. No root, no ADB required,
   </tr>
 </table>
 
+</details>
+
 ---
 
-## What Makes Amni-Drive Different
+## Connection options and controls
 
 ### Pure Gold + Helium Native Core (`libamni_drive_he.so`)
 Amni-Drive removes Jetpack Compose, MapLibre, and AndroidX Car App Library overhead from the launcher APK. Its renderer, 13 cockpit layouts, 39 themes, typography scaling, 3D dash roller physics, AAP/Wireless AA/Amni Link wire framing, session FSM, turn phrasing, polyline math, DRM package routing, log scrubber, and settings search all compile from **Gold** (`helium/*.gold`) to native **Helium** C-ABI libraries.
@@ -105,7 +108,7 @@ Amni-Drive removes Jetpack Compose, MapLibre, and AndroidX Car App Library overh
 
 ---
 
-## Quick Setup (Zero ADB)
+## Quick setup
 
 1. Install **Amni-Drive** (and **Amni-Map v3.0.0** via the Car Suite ZIP or **Settings → APPS**).
 2. In **Settings → WIRE**, tap **Android Auto App Info** and disable or clear defaults on stock Android Auto so Amni-Drive can claim USB directly.
