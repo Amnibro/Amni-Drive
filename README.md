@@ -2,7 +2,7 @@
 
 # Amni-Drive
 
-Connect your Android phone to the car’s display over USB or wirelessly. Setup works without root or ADB.
+Connect your Android phone to a car display over USB or wirelessly. Maps and playback controls work on their own. [Full app windows](docs/usb-app-windows.md) use an optional helper started from a trusted computer.
 
 [![Version](https://img.shields.io/github/v/release/Amnibro/Amni-Drive?label=Release&color=00D48A&style=for-the-badge)](https://github.com/Amnibro/Amni-Drive/releases/latest)
 [![Engine](https://img.shields.io/badge/Core-Gold%20%2B%20Helium-111827?style=for-the-badge&logoColor=00D48A)](helium/)
@@ -102,7 +102,7 @@ Amni-Drive has zero external runtime dependencies—no Jetpack Compose, MapLibre
 - **Unified Settings Studio:** One integrated screen with a **39-Theme Preview Dropdown** (live miniature cockpit swatches), **live cross-tab Search**, 7 bundled fonts (Atkinson Hyperlegible, Archivo, JetBrains Mono, Source Serif, System), and 4 live text scales.
 - **Customizable Controls Dock & Focus Mode:** Show or hide individual dock buttons, place **1-tap Swap Map ↔ Media** right on the dock, switch Left Rail / Bottom Dock / Right Rail, or enter **Focus Mode** to hide the dock completely.
 - **USB Car Audio + Auto Phone Mute:** Stream app audio over USB without Bluetooth and automatically silence phone media volume on connect (restoring your prior volume on disconnect).
-- **Clean Android Auto-Style Media & Streaming:** Album art, track/artist/album, progress scrubber, and `<< | PLAY/PAUSE | >>` controls directly on the Home cockpit, plus a full native audio deck (library, queue, app switcher, and voice playback for Spotify, YouTube Music, Apple Music, Audible, VLC, and more), clean in-panel web streaming for non-DRM video (YouTube, Twitch, Plex, Tubi, Pluto TV), and native Widevine L1 launch / car controls for protected services (Netflix, Disney+, Prime Video, Max, Hulu, etc.) on phone or HDCP external displays.
+- **Native music windows.** Browse Spotify or YouTube Music beside the map with the window helper running. Without it, Drive offers the playback controls, library and queue that each app shares with Android. Protected video opens on the phone or a compatible external display.
 - **Live Companion Amni-Map v3.0.0:** Installs in one tap from **Settings → APPS**, rendering live inside the map pod with **Helium Precision Day & Night** styles, a **Helium metallic 3D-shaded Nav Puck**, compact frosted controls, and offline maps.
 
 ---
@@ -113,7 +113,7 @@ Amni-Drive has zero external runtime dependencies—no Jetpack Compose, MapLibre
 2. In **Settings → CAR**, tap **Android Auto App Info** and disable or clear defaults on stock Android Auto so Amni-Drive connects over USB directly.
 3. Grant **Media & notification access** in **Settings → SETUP** so your music apps appear and control cleanly in the Media pod.
 4. Plug your phone into your car's Android Auto USB port (or start Wireless AA) and tap **Always open Amni-Drive**.
-5. Tap the **Media** pod or **Media** dock button to browse libraries, switch music apps, or stream while parked. Hold **NAV** while parked to type a destination.
+5. While parked, choose **Media → Spotify → Home** to put Spotify beside the map. Tap **Search** or **Your Library** inside Spotify. Hold **NAV** to type a destination.
 
 ---
 

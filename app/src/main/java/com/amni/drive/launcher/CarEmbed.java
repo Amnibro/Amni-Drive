@@ -148,7 +148,7 @@ public final class CarEmbed {
     public static void full(String pkg, int displayId, boolean mirror) { shown.set(new Shown(pkg, pkg, displayId, SystemClock.uptimeMillis(), true, mirror, null)); }
     public static void home() { Shown s = shown.get(); if (s != null) shown.set(s.withFront(false)); cancelActiveDrag(); }
     public static void drop(int displayId) {
-        cancelActiveDrag(); shown.set(null); area = null; overlayBlocking = false; tileKeyboardBlocking = false;
+        cancelActiveDrag(); shown.set(null); area = null; overlayBlocking = false; tileKeyboardBlocking = false; CarApps.drop();
         Context a = bound;
         unbind();
         owners.values().removeIf(o -> !o.local);
@@ -208,11 +208,12 @@ public final class CarEmbed {
         if (act == MotionEvent.ACTION_DOWN) {
             if (target == 1) cancelActiveDrag();
             boolean blocked = interceptHit != null && interceptHit.test(ev.getX(), ev.getY());
-            target = blocked ? 0 : (hit(area, ev) && remote != null) ? 1 : 0;
+            target = blocked ? 0 : CarApps.pick(ev) ? 3 : (hit(area, ev) && remote != null) ? 1 : 0;
             if (target == 1) downAt = ev.getDownTime();
         }
         int cur = target;
         if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) target = 0;
+        if (cur == 3) { CarApps.touch(ev); return true; }
         int[] a = cur == 1 ? area : null;
         if (a == null) { if (cur == 1) cancelActiveDrag(); return root.dispatchTouchEvent(ev); }
         touch(ev, a[0], a[1], a[2] - a[0], a[3] - a[1]);
@@ -248,6 +249,7 @@ public final class CarEmbed {
     public static boolean key(KeyEvent ev, int displayId) {
         Shown s = on(displayId);
         if (s == null) return false;
+        if (s.slot != null) return CarApps.key(s.slot, ev);
         Message m = Message.obtain(null, KEY); m.obj = new KeyEvent(ev); send(m);
         return true;
     }

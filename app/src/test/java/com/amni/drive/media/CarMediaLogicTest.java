@@ -84,10 +84,10 @@ public final class CarMediaLogicTest {
         assertEquals(3, HeliumCore.tileOpenDecide(false, false, true, true, false, true));
         assertEquals(3, HeliumCore.tileOpenDecide(false, true, true, true, true, true));
         assertEquals(4, HeliumCore.tileOpenDecide(false, false, true, true, false, false));
-        assertEquals(4, HeliumCore.tileOpenDecide(false, false, false, true, true, false));
+        assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, false));
         assertEquals(3, HeliumCore.tileOpenDecide(false, true, false, false, true, true));
         assertEquals(4, HeliumCore.tileOpenDecide(false, true, false, false, true, false));
-        assertEquals(4, HeliumCore.tileOpenDecide(false, false, false, false, true, true));
+        assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, false, true, true));
         assertEquals(2, HeliumCore.tileOpenDecide(false, false, true, false, false, true));
     }
     @Test public void tappingMediaPodArtworkOpensMusicPickerWhileTransportStaysClean() {
@@ -269,7 +269,8 @@ public final class CarMediaLogicTest {
     @Test public void cleanManifestHasSingleLauncherAndZeroBridgeOrDebugClutter() throws Exception {
         String manifest = new String(Files.readAllBytes(Paths.get("src/main/AndroidManifest.xml")), StandardCharsets.UTF_8);
         assertEquals("Exactly one LAUNCHER activity allowed", 1, manifest.split("CATEGORY_LAUNCHER|category\\.LAUNCHER", -1).length - 1);
-        for (String banned : new String[] { "LinkActivity", "Shizuku", "TileSurfaceProvider", "SelfAdb", "MeshDevBridge", "MirrorGrant", "MirrorService", "MirrorTouch", "WRITE_SECURE_SETTINGS", "CHANGE_WIFI_MULTICAST_STATE" }) {
+        assertTrue(manifest.contains(".launcher.TileSurfaceProvider"));
+        for (String banned : new String[] { "LinkActivity", "Shizuku", "SelfAdb", "MeshDevBridge", "MirrorGrant", "MirrorService", "MirrorTouch", "WRITE_SECURE_SETTINGS", "CHANGE_WIFI_MULTICAST_STATE" }) {
             assertFalse("Manifest must not contain " + banned, manifest.contains(banned));
         }
         int slot = 7, w = 1280, h = 720;

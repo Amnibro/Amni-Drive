@@ -45,6 +45,7 @@ struct DriveUiState {
 	edgeless i32 = 0,
 	search_query byte[..128],
 	app_query byte[..128],
+	window_clock f32 = 0.0,
 	tutorial_step i32 = 0,
 	preset_idx i32 = 0,
 	layout_id i32 = 11,
@@ -184,6 +185,7 @@ fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
 	UI.search_layer = 0;
 	UI.search_query.clear();
 	UI.app_query.clear();
+	UI.window_clock = 0.0;
 	UI.nav_hold = 0.0;
 	UI.dirty = true;
 }
@@ -2173,6 +2175,13 @@ fn ui_render_rgba(w i32, h i32) Canvas {
 	c
 }
 fn ui_tick(dt f32) i32 {
+	if dt > 0.0 && (UI.screen == 0 || UI.screen == 5) {
+		UI.window_clock += dt;
+		if UI.window_clock >= 7.0 && UI.pending_action == 0 && !UI.dragging && UI.nav_hold <= 0.0 {
+			UI.window_clock = 0.0;
+			emit_action(if (UI.embed_flags & 2) != 0 { 39 } else { 37 }, 0);
+		}
+	}
 	if UI.nav_hold > 0.0 && !UI.moved { UI.nav_hold += dt; }
 	if UI.layout_id == 10 && (UI.screen == 0 || UI.screen == 2 || UI.screen == 3 || UI.screen == 4) {
 		let roll real = UI.roll_deg as real;

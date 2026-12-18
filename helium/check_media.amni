@@ -11,18 +11,20 @@ fn main() {
 	for ready in 2 {
 		let r = ready as i32;
 		verify(tile_open_decide(1, 0, 0, 0, r, 1) == 0, "map embeds directly");
-		verify(tile_open_decide(0, 0, 0, 0, r, 1) == 4, "non-web apps launch natively without pairing prompts");
-		verify(tile_open_decide(0, 0, 1, 0, r, 1) == 2, "non-DRM streaming opens in web panel");
+		verify(tile_open_decide(0, 0, 0, 0, r, 1) == (if r != 0 { 1 } else { 4 }), "installed app uses the available window");
+		verify(tile_open_decide(0, 0, 1, 0, r, 1) == (if r != 0 { 1 } else { 2 }), "installed streaming app before web fallback");
 		for web in 2 {
 			let w = web as i32;
 			verify(tile_open_decide(0, 1, w, 0, r, 1) == 3, "protected video uses native player and car controls");
 			verify(tile_open_decide(0, 1, w, 0, r, 0) == 4, "phone video stays native");
-			verify(tile_open_decide(0, 0, w, 1, r, 1) == 3, "car audio opens native media deck");
-			verify(tile_open_decide(0, 0, w, 1, r, 0) == 4, "phone audio launches native app");
+			verify(tile_open_decide(0, 0, w, 1, r, 1) == (if r != 0 { 1 } else { 3 }), "live music in car window");
+			verify(tile_open_decide(0, 0, w, 1, r, 0) == (if r != 0 { 1 } else { 4 }), "live music in phone window");
 			verify(drm_play_mode(0, 1, r, w) == 2 && drm_play_mode(1, 1, r, w) == 0, "DRM output respects display");
 		}
 	}
 	for pkg in ["com.spotify.music", "com.google.android.apps.youtube.music"] {
+		verify(tile_open_decide(0, is_drm_streaming_pkg(pkg), 0, is_audio_pkg(pkg), 1, 1) == 1, pkg);
+		verify(tile_open_decide(0, is_drm_streaming_pkg(pkg), 0, is_audio_pkg(pkg), 1, 0) == 1, pkg);
 		verify(tile_open_decide(0, is_drm_streaming_pkg(pkg), 0, is_audio_pkg(pkg), 0, 1) == 3, pkg);
 	}
 	for pkg in ["com.netflix.mediaclient", "com.disney.disneyplus", "com.amazon.avod.thirdpartyclient", "com.wbd.stream", "com.hulu.plus", "com.apple.atve.androidtv.appletv", "com.peacocktv.peacockandroid", "com.cbs.app", "com.crunchyroll.crunchyroid"] {
@@ -31,6 +33,12 @@ fn main() {
 	load_font_file("fonts/AtkinsonHyperlegible-Bold.ttf");
 	ui_select(1);
 	ui_init(0, 11, 1, 1);
+	ui_tick(7.0);
+	verify(ui_poll_action() >> 16 == 37, "discover a window opened after startup");
+	ui_set_flags(0, 0, 1983, 0, 0, 3);
+	ui_tick(7.0);
+	verify(ui_poll_action() >> 16 == 39, "check attached app while leaving it interactive");
+	ui_set_flags(0, 0, 1983, 0, 0, 0);
 	let home0 = ui_render_inset(800, 480, 0, 0);
 	for moving in 2 {
 		ui_set_telemetry(0, 0, 0, 0, 1, 0, 0);

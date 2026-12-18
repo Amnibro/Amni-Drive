@@ -46,7 +46,7 @@ Install Steps:
   2. Open Amni-Drive -> Settings -> APPS to install/update companion Amni apps anytime OTA.
   3. Open Amni-Drive -> Settings -> CAR -> tap Android Auto App Info and Disable/Clear defaults so Amni-Drive connects over car USB directly.
   4. Connect your phone to the car USB port and tap "Always open Amni-Drive".
-  5. Tap the Media pod or Media dock button for native library, queue, and playback controls. Hold NAV while parked to type a destination. Protected video plays on phone or HDCP external displays.
+  5. While parked, choose Media, Spotify and Home. Full app windows require the optional local helper. See https://github.com/Amnibro/Amni-Drive/blob/master/docs/usb-app-windows.md for USB setup. Hold NAV to type a destination. Protected video requires a compatible display.
 OTA Feeds:
   Amni-Drive: https://amni-scient.com/drive/android-latest.json
   Amni-Map:   https://amni-scient.com/map/android-latest.json
@@ -69,7 +69,7 @@ if [ "${UPLOAD:-0}" = "1" ]; then
   echo "=== Uploading to Amnibro/Amni-Scient site-downloads ==="
   "$GH" release upload site-downloads "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Scient --clobber
   echo "=== Publishing GitHub Release v${VER_NAME} on Amnibro/Amni-Drive ==="
-  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}). Clean Android Auto-style Media cockpit and deck with zero USB debugging prompts, zero dead bridges, single launcher icon, and zero external runtime dependencies. Hold NAV while parked to type a destination."
+  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}). Spotify and YouTube Music open beside the map when the local window helper is running. Start it from a trusted computer over USB. The car cable alone cannot start it. Hold NAV while parked to type a destination."
   if "$GH" release view "v${VER_NAME}" --repo Amnibro/Amni-Drive >/dev/null 2>&1; then
     "$GH" release upload "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --clobber
   else
