@@ -3,12 +3,12 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.PlaybackState;
 import com.amni.drive.helium.HeliumCore;
-import com.amni.drive.launcher.CarApps;
-import com.amni.drive.shell.ShellAngel;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -17,7 +17,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 public final class CarMediaLogicTest {
     private static List<int[]> hitsFor(int slot) {
@@ -81,31 +80,43 @@ public final class CarMediaLogicTest {
         assertEquals(1, HeliumCore.mediaPlayFallback(false, true, true));
         assertEquals(2, HeliumCore.mediaPlayFallback(false, false, true));
         assertEquals(3, HeliumCore.mediaPlayFallback(false, false, false));
+        assertEquals(0, HeliumCore.tileOpenDecide(true, false, false, false, false, true));
         assertEquals(3, HeliumCore.tileOpenDecide(false, false, true, true, false, true));
-        assertEquals(1, HeliumCore.tileOpenDecide(false, true, true, true, true, true));
+        assertEquals(3, HeliumCore.tileOpenDecide(false, true, true, true, true, true));
         assertEquals(4, HeliumCore.tileOpenDecide(false, false, true, true, false, false));
-        assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, false));
+        assertEquals(4, HeliumCore.tileOpenDecide(false, false, false, true, true, false));
         assertEquals(3, HeliumCore.tileOpenDecide(false, true, false, false, true, true));
         assertEquals(4, HeliumCore.tileOpenDecide(false, true, false, false, true, false));
-        assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, false, true, true));
+        assertEquals(4, HeliumCore.tileOpenDecide(false, false, false, false, true, true));
         assertEquals(2, HeliumCore.tileOpenDecide(false, false, true, false, false, true));
     }
-    @Test public void tappingMediaPodArtworkOpensMusicPickerWhilePlayPillStillToggles() {
+    @Test public void tappingMediaPodArtworkOpensMusicPickerWhileTransportStaysClean() {
         int slot = 7, w = 1280, h = 720;
         ByteBuffer buf = ByteBuffer.allocateDirect(w * h * 4);
         HeliumCore.uiInitHeadless(0, 11, 1, true, slot);
         assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
-        int[] playHit = null, pickerHit = null;
+        int[] prevHit = null, playHit = null, nextHit = null, pickerHit = null;
         for (int[] hit : hitsFor(slot)) {
+            assertFalse("No debugging/pairing button (kind 34) allowed on Home", hit[4] == 34);
+            if (hit[4] == 23) prevHit = hit;
             if (hit[4] == 24) playHit = hit;
+            if (hit[4] == 25) nextHit = hit;
             if (hit[4] == 52 && pickerHit == null) pickerHit = hit;
         }
+        assertNotNull("Media pod PREV missing", prevHit);
         assertNotNull("Media pod PLAY pill missing", playHit);
+        assertNotNull("Media pod NEXT missing", nextHit);
         assertNotNull("Media pod music-picker zone missing", pickerHit);
         HeliumCore.uiTouch(0, playHit[0] + playHit[2] * 0.5f, playHit[1] + playHit[3] * 0.5f, w, h, slot);
         HeliumCore.uiTouch(2, playHit[0] + playHit[2] * 0.5f, playHit[1] + playHit[3] * 0.5f, w, h, slot);
         assertEquals(1, HeliumCore.uiPollAction(slot) >>> 16);
         assertEquals(0, HeliumCore.uiGetPref(4, slot));
+        HeliumCore.uiTouch(0, prevHit[0] + prevHit[2] * 0.5f, prevHit[1] + prevHit[3] * 0.5f, w, h, slot);
+        HeliumCore.uiTouch(2, prevHit[0] + prevHit[2] * 0.5f, prevHit[1] + prevHit[3] * 0.5f, w, h, slot);
+        assertEquals(2, HeliumCore.uiPollAction(slot) >>> 16);
+        HeliumCore.uiTouch(0, nextHit[0] + nextHit[2] * 0.5f, nextHit[1] + nextHit[3] * 0.5f, w, h, slot);
+        HeliumCore.uiTouch(2, nextHit[0] + nextHit[2] * 0.5f, nextHit[1] + nextHit[3] * 0.5f, w, h, slot);
+        assertEquals(3, HeliumCore.uiPollAction(slot) >>> 16);
         HeliumCore.uiTouch(0, pickerHit[0] + pickerHit[2] * 0.5f, pickerHit[1] + 18f, w, h, slot);
         HeliumCore.uiTouch(2, pickerHit[0] + pickerHit[2] * 0.5f, pickerHit[1] + 18f, w, h, slot);
         assertEquals(1, HeliumCore.uiGetPref(4, slot));
@@ -234,10 +245,6 @@ public final class CarMediaLogicTest {
         assertEquals(100f, HeliumCore.clampTouchCoord(150f, 100f, 200f, 400), 0.01f);
         assertEquals(0f, HeliumCore.clampTouchCoord(10f, 100f, 200f, 400), 0.01f);
         assertEquals(399f, HeliumCore.clampTouchCoord(999f, 100f, 200f, 400), 0.01f);
-        String tok = CarApps.authToken();
-        assertEquals(64, tok.length());
-        for (int i = 0; i < tok.length(); i++) { char c = tok.charAt(i); assertTrue((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')); }
-        assertEquals(tok, CarApps.authToken());
         int slot = 7, w = 1280, h = 720;
         ByteBuffer buf = ByteBuffer.allocateDirect(w * h * 4);
         HeliumCore.uiInitHeadless(0, 11, 1, true, slot);
@@ -259,35 +266,21 @@ public final class CarMediaLogicTest {
         assertEquals(24, HeliumCore.uiPollAction(slot) >>> 16);
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0);
     }
-    @Test public void shellAngelApi37FlagsFlavorLaunchAndCarSurfaceOwnershipWork() {
-        int[] sdks = { 31, 33, 34, 36, 37 };
-        for (int sdk : sdks) {
-            for (int tier = 0; tier <= 5; tier++) {
-                assertEquals("ShellAngel.flagTierForSdk mismatch sdk=" + sdk + " tier=" + tier, HeliumCore.virtualDisplayFlagTier(sdk, tier), ShellAngel.flagTierForSdk(sdk, tier));
-            }
-            assertEquals(-1, ShellAngel.flagTierForSdk(sdk, 7));
+    @Test public void cleanManifestHasSingleLauncherAndZeroBridgeOrDebugClutter() throws Exception {
+        String manifest = new String(Files.readAllBytes(Paths.get("src/main/AndroidManifest.xml")), StandardCharsets.UTF_8);
+        assertEquals("Exactly one LAUNCHER activity allowed", 1, manifest.split("CATEGORY_LAUNCHER|category\\.LAUNCHER", -1).length - 1);
+        for (String banned : new String[] { "LinkActivity", "Shizuku", "TileSurfaceProvider", "SelfAdb", "MeshDevBridge", "MirrorGrant", "MirrorService", "MirrorTouch", "WRITE_SECURE_SETTINGS", "CHANGE_WIFI_MULTICAST_STATE" }) {
+            assertFalse("Manifest must not contain " + banned, manifest.contains(banned));
         }
-        int api37Tier0 = ShellAngel.flagTierForSdk(37, 0);
-        assertEquals(32203, api37Tier0);
-        assertEquals(0, api37Tier0 & 131072);
-        assertEquals(0, api37Tier0 & 32768);
-        assertTrue((api37Tier0 & 8) != 0);
-        assertTrue((api37Tier0 & 16384) != 0);
-        assertTrue(ShellAngel.VERSION >= 13);
-        assertTrue(HeliumCore.adbShouldUpgradeAngel(11, ShellAngel.VERSION, ShellAngel.MIN_COMPAT, true, false, false));
-        assertFalse(HeliumCore.adbShouldUpgradeAngel(11, ShellAngel.VERSION, ShellAngel.MIN_COMPAT, false, false, false));
-        String stdSh = ShellAngel.launchSh(ShellAngel.PKG);
-        String drmSh = ShellAngel.launchSh(ShellAngel.DRM_PKG);
-        assertTrue(stdSh.indexOf("pm path com.amni.drive ") < stdSh.indexOf("pm path com.amni.drive.drm "));
-        assertTrue(drmSh.indexOf("pm path com.amni.drive.drm ") < drmSh.indexOf("pm path com.amni.drive "));
-        CarApps.SurfaceOffer phone = new CarApps.SurfaceOffer(null, 500, 400, 200, false);
-        CarApps.SurfaceOffer car = new CarApps.SurfaceOffer(null, 720, 480, 240, true);
-        CarApps.SurfaceOffer invalid = new CarApps.SurfaceOffer(null, 0, 0, 200, true);
-        assertSame(car, CarApps.pickOwnerOffer(Arrays.asList(phone, car), s -> true));
-        assertSame(car, CarApps.pickOwnerOffer(Arrays.asList(car, phone), s -> true));
-        assertSame(phone, CarApps.pickOwnerOffer(Arrays.asList(phone, invalid), s -> true));
-        assertSame(phone, CarApps.pickOwnerOffer(Collections.singletonList(phone), s -> true));
-        assertNull(CarApps.pickOwnerOffer(Collections.singletonList(invalid), s -> true));
+        int slot = 7, w = 1280, h = 720;
+        ByteBuffer buf = ByteBuffer.allocateDirect(w * h * 4);
+        HeliumCore.uiInitHeadless(0, 11, 1, true, slot);
+        HeliumCore.uiSetText(5, "Spotify\tMusic & Audio\t1", slot);
+        HeliumCore.uiSetText(10, "NATIVE_MEDIA\tSpotify", slot);
+        HeliumCore.uiOpenTile(0, slot);
+        assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
+        for (int[] hit : hitsFor(slot)) assertFalse("No pairing/debugging button allowed on NATIVE_MEDIA", hit[4] == 34);
+        HeliumCore.uiInitHeadless(0, 11, 1, true, 0);
     }
     @Test public void mediaSessionBinderCallsAreSnapshottedBeforeUse() throws Exception {
         assertFalse(CarMediaControl.isPlaying((MediaController) null));

@@ -15,8 +15,8 @@ android {
         applicationId = "com.amni.drive"
         minSdk = 26
         targetSdk = 36
-        versionCode = 155
-        versionName = "3.2.1"
+        versionCode = 157
+        versionName = "3.3.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     flavorDimensions += "edition"
@@ -79,9 +79,6 @@ configurations.all {
     exclude(group = "androidx.annotation")
 }
 dependencies {
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
-    implementation("com.github.MuntashirAkon.spake2-java:spake2-android:2.2.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

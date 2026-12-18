@@ -265,7 +265,7 @@ public final class CarWebPanelView extends FrameLayout {
         boolean extHdcp = PhysicalDisplayHost.isPhysicalExternalConnected();
         String instPkg = (sourcePkg != null && !sourcePkg.trim().isEmpty()) ? sourcePkg : entry.findInstalledPackage(getContext());
         phoneFallbackBtn.setText(extHdcp ? "HDMI L1 APP" : instPkg != null ? "NATIVE L1" : "BROWSER");
-        if (entry.drmStrict || BuildConfig.NON_SCREENSHARE_DRM) {
+        if (entry.drmStrict) {
             String badge = CarDrmProbe.badgeText(false, BuildConfig.NON_SCREENSHARE_DRM);
             drmText.setText(entry.label + " - " + badge + (instPkg != null ? " - Tap NATIVE L1 for full HD" : ""));
             drmBanner.setVisibility(View.VISIBLE);

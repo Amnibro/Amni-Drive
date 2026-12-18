@@ -8,9 +8,7 @@ import com.amni.drive.gate.GateManager;
 import com.amni.drive.gate.GatePolicy;
 import com.amni.drive.helium.HeliumCore;
 import com.amni.drive.helium.HeliumSettings;
-import com.amni.drive.link.LinkProto;
 import com.amni.drive.map.GeoMath;
-import com.amni.drive.shell.ShellAngel;
 import com.amni.drive.ui.DashChoices;
 import com.amni.drive.ui.WebAppEntry;
 import com.amni.drive.ui.WebLoginActivity;
@@ -18,7 +16,6 @@ import com.amni.drive.wire.AaAapVersion;
 import com.amni.drive.wire.AaPb;
 import com.amni.drive.wire.WirelessAaProto;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -60,12 +57,6 @@ public final class HeliumNativeBridgeTest {
         assertNotNull(waaFrame);
         assertEquals(WirelessAaProto.MSG_WIFI_INFO_REQUEST, waaFrame.msgId);
         assertTrue(Arrays.equals(payload, waaFrame.payload));
-        ByteArrayOutputStream linkOut = new ByteArrayOutputStream();
-        LinkProto.write(linkOut, LinkProto.PING, payload);
-        LinkProto.Msg linkRead = LinkProto.read(new ByteArrayInputStream(linkOut.toByteArray()));
-        assertNotNull(linkRead);
-        assertEquals(LinkProto.PING, linkRead.type);
-        assertTrue(Arrays.equals(payload, linkRead.payload));
         assertEquals(Integer.valueOf(1), HeliumCore.aaSessionNextState(0, 0));
         assertEquals(Integer.valueOf(2), HeliumCore.aaSessionNextState(1, 1));
         assertEquals(Integer.valueOf(6), HeliumCore.aaSessionNextState(2, 4));
@@ -151,12 +142,6 @@ public final class HeliumNativeBridgeTest {
     }
     @Test public void nativeMediaPodEmbedFlagsAndPhoneTileDpi() {
         assertTrue(HeliumCore.available);
-        assertEquals(18, ShellAngel.VERSION);
-        assertEquals(7, ShellAngel.MIN_COMPAT);
-        assertEquals(11, ShellAngel.DIAG);
-        assertEquals(12, ShellAngel.AUTH);
-        assertEquals(13, ShellAngel.TEXT);
-        assertEquals(14, ShellAngel.KEY_META);
         assertEquals(11, HeliumCore.voiceIntentKind("Costco in Google Maps"));
         assertEquals("Costco", HeliumCore.voiceIntentQuery("Costco in Google Maps"));
         assertEquals(12, HeliumCore.voiceIntentKind("Navigate to 123 Oak St on Google Maps"));
@@ -176,7 +161,10 @@ public final class HeliumNativeBridgeTest {
         List<Integer> hitsFallback = new ArrayList<>();
         int nf = HeliumCore.uiGetPref(11, 7);
         for (int i = 0; i < nf; i++) hitsFallback.add(HeliumCore.uiGetPref(100 + i * 6 + 4, 7));
-        assertTrue(hitsFallback.contains(34));
+        assertFalse(hitsFallback.contains(34));
+        assertTrue(hitsFallback.contains(23));
+        assertTrue(hitsFallback.contains(24));
+        assertTrue(hitsFallback.contains(25));
         assertTrue(hitsFallback.contains(52));
         int playCountFallback = 0;
         for (int k : hitsFallback) if (k == 24) playCountFallback++;

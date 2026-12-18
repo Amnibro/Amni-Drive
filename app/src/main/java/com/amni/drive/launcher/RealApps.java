@@ -24,7 +24,7 @@ public final class RealApps {
         return !installed ? Mode.MISSING : embedCapable ? Mode.EMBED : engineReady ? Mode.ENGINE : Mode.NEEDS_ENGINE;
     }
     public static boolean isInstalled(Context ctx, String pkg) { try { return ctx.getPackageManager().getLaunchIntentForPackage(pkg) != null; } catch (Throwable ignored) { return false; } }
-    public static Mode mode(Context ctx, String pkg) { return decide(isInstalled(ctx, pkg), CarEmbed.supports(ctx, pkg), Boolean.TRUE.equals(CarApps.ready.get())); }
+    public static Mode mode(Context ctx, String pkg) { return decide(isInstalled(ctx, pkg), CarEmbed.supports(ctx, pkg), false); }
     public static boolean isMediaApp(AppEntry e, Set<String> discovered) {
         if (NOT_MEDIA.contains(e.packageName) || HeliumCore.isSystemNonMediaPkg(e.packageName)) return false;
         if (e.category == AppCategory.MEDIA || e.category == AppCategory.VIDEO || discovered.contains(e.packageName)) return true;
@@ -41,7 +41,6 @@ public final class RealApps {
         list.sort(Comparator.comparing(a -> a.label.toLowerCase()));
         return list;
     }
-    public static void startEngine(Context ctx) { CarApps.probe(); CarEngine.turnOn(ctx.getApplicationContext()); }
     public static boolean openOnPhone(Context ctx, Intent i) {
         try { ctx.getApplicationContext().startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), ActivityOptions.makeBasic().setLaunchDisplayId(0).toBundle()); return true; } catch (Throwable ignored) { return false; }
     }

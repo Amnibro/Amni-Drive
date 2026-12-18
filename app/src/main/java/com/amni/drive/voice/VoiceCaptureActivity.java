@@ -9,12 +9,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.view.Display;
 import android.view.WindowManager;
-import com.amni.drive.MainActivity;
-import com.amni.drive.launcher.CarApps;
 import java.util.ArrayList;
 import java.util.Locale;
 public final class VoiceCaptureActivity extends Activity {
@@ -26,15 +23,11 @@ public final class VoiceCaptureActivity extends Activity {
     public static boolean launch(Context ctx, int mode) {
         Context appCtx = ctx.getApplicationContext();
         Intent i = new Intent(appCtx, VoiceCaptureActivity.class).putExtra(EXTRA_MODE, mode).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-        boolean ok = false;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) appCtx.startActivity(i, ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle());
             else appCtx.startActivity(i);
-            ok = true;
-        } catch (Throwable ignored) {}
-        if (ok && Settings.canDrawOverlays(appCtx)) return true;
-        if (Boolean.TRUE.equals(CarApps.ready.get())) return CarApps.openComponentOnDisplay(Display.DEFAULT_DISPLAY, appCtx.getPackageName() + "/" + VoiceCaptureActivity.class.getName());
-        return ok;
+            return true;
+        } catch (Throwable ignored) { return false; }
     }
     @SuppressWarnings("deprecation")
     @Override protected void onCreate(Bundle savedInstanceState) {

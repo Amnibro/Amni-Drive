@@ -5,7 +5,5 @@
     <application>
         <service android:name=".wire.AudioCaptureService" tools:node="remove" />
         <activity android:name=".wire.AudioCaptureGrantActivity" tools:node="remove" />
-        <activity android:name=".launcher.MirrorGrant" tools:node="remove" />
-        <service android:name=".launcher.MirrorService" tools:node="remove" />
     </application>
 </manifest>

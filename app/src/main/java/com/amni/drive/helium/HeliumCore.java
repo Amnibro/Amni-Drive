@@ -370,9 +370,10 @@ public final class HeliumCore {
     public static int uiSetTelemetryState(int speedMph, int tempF, boolean btOn, boolean playing, boolean mapOk, boolean wirelessOn, int otaState, int uiSlot) {
         return withUiSlot(uiSlot, () -> { if (!available) return 0; try { return nativeUiSetTelemetry(speedMph, tempF, btOn ? 1 : 0, playing ? 1 : 0, mapOk ? 1 : 0, wirelessOn ? 1 : 0, otaState); } catch (Throwable ignored) { return 0; } });
     }
-    public static int uiSetLive(int progressPermille, int bearingDeg, boolean tempKnown, boolean speedKnown) { return uiSetLive(progressPermille, bearingDeg, tempKnown, speedKnown, 0); }
-    public static int uiSetLive(int progressPermille, int bearingDeg, boolean tempKnown, boolean speedKnown, int uiSlot) {
-        return withUiSlot(uiSlot, () -> { if (!available) return 0; try { return nativeUiSetLive(progressPermille, bearingDeg, (tempKnown ? 1 : 0) | (speedKnown ? 2 : 0)); } catch (Throwable ignored) { return 0; } });
+    public static int uiSetLive(int progressPermille, int bearingDeg, boolean tempKnown, boolean speedKnown) { return uiSetLive(progressPermille, bearingDeg, tempKnown, speedKnown, false, 0); }
+    public static int uiSetLive(int progressPermille, int bearingDeg, boolean tempKnown, boolean speedKnown, int uiSlot) { return uiSetLive(progressPermille, bearingDeg, tempKnown, speedKnown, false, uiSlot); }
+    public static int uiSetLive(int progressPermille, int bearingDeg, boolean tempKnown, boolean speedKnown, boolean inMotion, int uiSlot) {
+        return withUiSlot(uiSlot, () -> { if (!available) return 0; try { return nativeUiSetLive(progressPermille, bearingDeg, (tempKnown ? 1 : 0) | (speedKnown ? 2 : 0) | (inMotion ? 4 : 0)); } catch (Throwable ignored) { return 0; } });
     }
     public static byte[] latin1(String text) {
         if (text == null) return new byte[0];
@@ -557,8 +558,8 @@ public final class HeliumCore {
         try { return nativeMediaPlayFallback(bridged ? 1 : 0, hasPreferred ? 1 : 0, hasInstalled ? 1 : 0); } catch (Throwable ignored) { return 3; }
     }
     public static int tileOpenDecide(boolean isMap, boolean isDrm, boolean hasWeb, boolean isAudio, boolean engineReady, boolean carMode) {
-        if (!available) return isMap ? 0 : isAudio ? (carMode && engineReady ? 1 : !carMode ? 4 : 3) : isDrm && hasWeb ? 2 : engineReady ? 1 : hasWeb ? 2 : !carMode ? 4 : 5;
-        try { return nativeTileOpenDecide(isMap ? 1 : 0, isDrm ? 1 : 0, hasWeb ? 1 : 0, isAudio ? 1 : 0, engineReady ? 1 : 0, carMode ? 1 : 0); } catch (Throwable ignored) { return 5; }
+        if (!available) return isMap ? 0 : (isDrm && !isAudio) ? (carMode ? 3 : 4) : isAudio ? (carMode ? 3 : 4) : hasWeb ? 2 : 4;
+        try { return nativeTileOpenDecide(isMap ? 1 : 0, isDrm ? 1 : 0, hasWeb ? 1 : 0, isAudio ? 1 : 0, engineReady ? 1 : 0, carMode ? 1 : 0); } catch (Throwable ignored) { return 4; }
     }
     public static int voiceIntentKind(String raw) { if (!available) return 1; try { return nativeVoiceIntentKind(utf8(raw)); } catch (Throwable ignored) { return 1; } }
     public static String voiceIntentQuery(String raw) {

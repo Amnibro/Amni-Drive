@@ -23,9 +23,6 @@ import android.view.Display;
 import android.view.KeyEvent;
 import com.amni.drive.helium.HeliumCore;
 import com.amni.drive.helium.HeliumSettings;
-import com.amni.drive.launcher.CarApps;
-import com.amni.drive.launcher.CarEngine;
-import com.amni.drive.shell.SelfAdb;
 import com.amni.drive.ui.DashChoices;
 import com.amni.drive.ui.WebAppEntry;
 import java.util.ArrayList;
@@ -361,13 +358,6 @@ public final class MediaBrowserHub {
             if (seen.add(st.pkg) && installed.size() < 8) installed.add(st.pkg);
         } else {
             for (String p : discoverInstalledAudioPackages(app)) { if (seen.add(p) && installed.size() < 8) installed.add(p); }
-        }
-        if (!isDrmStream && !Boolean.TRUE.equals(CarApps.ready.get())) {
-            CarEngine.Step stEng = CarEngine.refresh(app);
-            String adbMsg = SelfAdb.detail.get();
-            String sub = adbMsg != null && !adbMsg.trim().isEmpty() ? adbMsg : stEng.hint;
-            sb.append("B\tShow full ").append(label).append(" UI on car dash\t").append(HeliumSettings.clean(sub)).append('\t').append(stEng.button).append('\n');
-            acts.add(k -> { BrowseActionHook h = browseActionHook; if (h != null) h.onAction(slot, 2, st.pkg); });
         }
         if (installed.size() >= 2) {
             StringBuilder lbls = new StringBuilder();

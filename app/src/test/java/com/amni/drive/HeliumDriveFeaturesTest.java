@@ -68,8 +68,8 @@ public final class HeliumDriveFeaturesTest {
         assertEquals(12, CarMic.payload(1, frame).length);
         assertNull(CarMic.payload(2, frame));
         assertNull(CarMic.payload(0, new byte[8]));
-        for (CarSession.Path row : CarSession.paths(true, true, true, 7, 7, true, true)) assertTrue(row.ok);
-        for (CarSession.Path row : CarSession.paths(true, true, true, 7, 7, false, true)) if ("keyboard".equals(row.name)) assertFalse(row.ok);
+        for (CarSession.Path row : CarSession.paths(true, true, true, true, true)) assertTrue(row.ok);
+        for (CarSession.Path row : CarSession.paths(true, false, false, false, false)) if ("mic".equals(row.name) || "audio".equals(row.name)) assertFalse(row.ok);
     }
     @Test public void defaultThemeEnablesSwapFocusDockAndCarNightMode() {
         UiTheme th = new UiTheme();

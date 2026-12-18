@@ -53,7 +53,6 @@ public final class ConfigStore {
             getBool("carmode", true),
             getBool("autocar", true),
             DriveConfig.normalizePath(getStr("aapath", DriveConfig.PATH_AUTO)),
-            getBool("meshbridge", false),
             getBool("voicenav", true),
             getBool("msgbanner", true),
             getBool("msgread", false),
@@ -78,7 +77,6 @@ public final class ConfigStore {
     public void setAutoCarMode(boolean v) { put("carmode", v ? "1" : "0"); }
     public void setAutoStartOnCar(boolean v) { put("autocar", v ? "1" : "0"); }
     public void setAaPathMode(String v) { put("aapath", DriveConfig.normalizePath(v)); }
-    public void setMeshBridge(boolean v) { put("meshbridge", v ? "1" : "0"); }
     public void setVoiceNav(boolean v) { put("voicenav", v ? "1" : "0"); }
     public void setMsgBanner(boolean v) { put("msgbanner", v ? "1" : "0"); }
     public void setMsgAutoRead(boolean v) { put("msgread", v ? "1" : "0"); }
@@ -91,11 +89,6 @@ public final class ConfigStore {
             HeliumCore.storeSet(SLOT, "master", "0", false);
             HeliumCore.storeSet(SLOT, "driver", "0", false);
             HeliumCore.storeSet(SLOT, "gate_off_default_v13", "1", true);
-            dirty = true;
-        }
-        if (!getBool("mesh_off_default_v217", false)) {
-            HeliumCore.storeSet(SLOT, "meshbridge", "0", false);
-            HeliumCore.storeSet(SLOT, "mesh_off_default_v217", "1", true);
             dirty = true;
         }
         if (!getBool("msgread_off_default_v311", false)) {

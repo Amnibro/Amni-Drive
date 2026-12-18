@@ -1,14 +1,8 @@
 package com.amni.drive;
 import com.amni.drive.helium.HeliumCore;
-import com.amni.drive.shell.HeliumAdbClient;
 import com.amni.drive.wire.AaPb;
-import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
-import java.security.cert.CertificateFactory;
-import java.security.cert.X509Certificate;
-import java.security.interfaces.RSAPublicKey;
-import java.util.Arrays;
 import java.util.Base64;
 import org.junit.Test;
 import static org.junit.Assert.assertArrayEquals;
@@ -38,51 +32,6 @@ public final class HeliumModulesTest {
             assertEquals("1", HeliumCore.storeGet(11, "onboarded"));
             assertEquals("CARBON", HeliumCore.storeGet(11, "theme_preset"));
         } finally { tmp.delete(); }
-    }
-    @Test public void heliumAdbPacketsX509CertPubkeyAndPairingGcmRoundTrip() throws Exception {
-        assertTrue(HeliumCore.available);
-        byte[] payload = "host::\0".getBytes(StandardCharsets.UTF_8);
-        byte[] pkt = HeliumCore.adbEncodePacket(0x4E584E43, 0x01000001, 1024 * 1024, payload);
-        assertNotNull(pkt);
-        assertEquals(24 + payload.length, pkt.length);
-        assertTrue(HeliumCore.adbValidateHeader(pkt));
-        byte[][] kc = HeliumAdbClient.generateSelfSignedKeyAndCert("Amni-Drive");
-        assertNotNull(kc);
-        X509Certificate cert = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(kc[1]));
-        cert.verify(cert.getPublicKey());
-        RSAPublicKey pub = (RSAPublicKey) cert.getPublicKey();
-        byte[] mod = pub.getModulus().toByteArray();
-        if (mod.length == 257 && mod[0] == 0) mod = Arrays.copyOfRange(mod, 1, 257);
-        byte[] adbKey = HeliumCore.adbEncodePubkey(mod, pub.getPublicExponent().intValue(), "amni@test");
-        assertNotNull(adbKey);
-        assertTrue(new String(adbKey, StandardCharsets.UTF_8).contains(" amni@test"));
-        byte[] tok = new byte[20];
-        for (int i = 0; i < 20; i++) tok[i] = (byte) (i + 1);
-        byte[] padded = HeliumCore.adbPadToken(tok);
-        assertNotNull(padded);
-        assertEquals(256, padded.length);
-        assertEquals(0x00, padded[0] & 0xFF);
-        assertEquals(0x01, padded[1] & 0xFF);
-        byte[] spake = new byte[32];
-        for (int i = 0; i < 32; i++) spake[i] = (byte) (0xA0 + i);
-        byte[] gcmKey = HeliumCore.adbPairDeriveKey(spake);
-        assertNotNull(gcmKey);
-        assertEquals(16, gcmKey.length);
-        byte[] peerInfo = HeliumCore.adbPairPeerInfo(0, adbKey);
-        assertNotNull(peerInfo);
-        assertEquals(8192, peerInfo.length);
-        byte[] ct = HeliumCore.adbPairGcm(true, gcmKey, 0L, peerInfo);
-        assertNotNull(ct);
-        assertEquals(peerInfo.length + 16, ct.length);
-        byte[] pt = HeliumCore.adbPairGcm(false, gcmKey, 0L, ct);
-        assertNotNull(pt);
-        assertArrayEquals(peerInfo, pt);
-        byte[] hdr = HeliumCore.adbPairEncodeHdr(1, ct.length);
-        assertNotNull(hdr);
-        assertEquals(6, hdr.length);
-        long dec = HeliumCore.adbPairDecodeHdr(hdr);
-        assertEquals(1, (int) (dec >>> 32));
-        assertEquals(ct.length, (int) (dec & 0xFFFFFFFFL));
     }
     @Test public void heliumNetSha256WeatherHttpTilesAndPemWork() {
         assertTrue(HeliumCore.available);

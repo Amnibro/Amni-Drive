@@ -14,8 +14,6 @@ import com.amni.drive.diag.CrashReporter;
 import com.amni.drive.display.PhysicalDisplayHost;
 import com.amni.drive.helium.HeliumDashFrame;
 import com.amni.drive.helium.HeliumSettings;
-import com.amni.drive.launcher.CarApps;
-import com.amni.drive.launcher.CarEngine;
 import com.amni.drive.phone.CarPhoneBridge;
 import com.amni.drive.ui.CrashReportActivity;
 import com.amni.drive.update.OtaUpdater;
@@ -118,8 +116,6 @@ public final class MainActivity extends Activity {
         ((AmniDriveApp) getApplication()).tracker.acquire(this);
         CarPhoneBridge.start(this);
         PhysicalDisplayHost.start(this);
-        CarApps.probe();
-        CarEngine.refresh(this);
     }
     @Override protected void onStop() {
         ((AmniDriveApp) getApplication()).tracker.release(this);

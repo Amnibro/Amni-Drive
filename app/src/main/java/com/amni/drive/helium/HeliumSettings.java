@@ -12,19 +12,12 @@ import android.provider.Settings;
 import com.amni.drive.AmniDriveApp;
 import com.amni.drive.Bg;
 import com.amni.drive.BuildConfig;
-import com.amni.drive.LinkActivity;
 import com.amni.drive.MainActivity;
 import com.amni.drive.config.ConfigStore;
 import com.amni.drive.config.DriveConfig;
 import com.amni.drive.display.CarDrmProbe;
 import com.amni.drive.display.PhysicalDisplayHost;
-import com.amni.drive.launcher.CarApps;
-import com.amni.drive.launcher.CarEngine;
-import com.amni.drive.launcher.MirrorTouch;
-import com.amni.drive.link.LinkProto;
 import com.amni.drive.map.LocationTracker;
-import com.amni.drive.shell.SelfAdb;
-import com.amni.drive.shell.ShellAngel;
 import com.amni.drive.ui.AmniMapPrefs;
 import com.amni.drive.ui.AmniMapStudio;
 import com.amni.drive.ui.AmniPalette;
@@ -49,7 +42,6 @@ import com.amni.drive.wire.AudioCaptureGrantActivity;
 import com.amni.drive.wire.CarBluetooth;
 import com.amni.drive.wire.CarMic;
 import com.amni.drive.wire.CarSession;
-import com.amni.drive.wire.MeshDevBridgeService;
 import com.amni.drive.wire.PhoneAudioMute;
 import com.amni.drive.wire.ProjectionHostService;
 import com.amni.drive.wire.WirelessAaService;
@@ -65,7 +57,7 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.UnaryOperator;
 public final class HeliumSettings {
-    public static final List<String> TABS = Arrays.asList("LOOK", "SETUP", "APPS", "MAP", "WIRE", "ABOUT");
+    public static final List<String> TABS = Arrays.asList("LOOK", "SETUP", "APPS", "MAP", "CAR", "ABOUT");
     public static final int LOOKS_TAB = 0;
     public static volatile Consumer<WebAppEntry> onOpenWebApp;
     public static volatile String msg;
@@ -84,7 +76,6 @@ public final class HeliumSettings {
     private static final ConcurrentHashMap<Integer, List<IntConsumer>> tapsBySlot = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Integer, Consumer<WebAppEntry>> webOpeners = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Integer, Runnable> tutorialOpeners = new ConcurrentHashMap<>();
-    private static volatile long lastProbe = 0L;
     private static volatile boolean trackerKicked = false;
     public static void registerSlot(int slot, Consumer<WebAppEntry> onWeb, Runnable onTutorial) { webOpeners.put(slot, onWeb); tutorialOpeners.put(slot, onTutorial); }
     public static void unregisterSlot(int slot) { tapsBySlot.remove(slot); webOpeners.remove(slot); tutorialOpeners.remove(slot); }
@@ -157,7 +148,7 @@ public final class HeliumSettings {
         if ("SETUP".equals(u) || "GENERAL".equals(u) || "TUTORIAL".equals(u)) return 1;
         if ("APPS".equals(u) || "UPDATES".equals(u) || "MEDIA".equals(u) || "DRM".equals(u)) return 2;
         if ("MAP".equals(u) || "AMNI-MAP".equals(u) || "NAV".equals(u)) return 3;
-        if ("WIRE".equals(u) || "AMNI WIRE".equals(u) || "CAR / USB".equals(u) || "LINK".equals(u)) return 4;
+        if ("CAR".equals(u) || "WIRE".equals(u) || "AMNI WIRE".equals(u) || "CAR / USB".equals(u)) return 4;
         if ("ABOUT".equals(u)) return 5;
         return 0;
     }
@@ -197,7 +188,7 @@ public final class HeliumSettings {
         boolean themeMatch = queryMatches(query, "theme color dark light appearance preset");
         if (!themeMatch) for (AmniPreset p : AmniPreset.values()) if (queryMatches(query, p.label)) { themeMatch = true; break; }
         if (themeMatch) { all.h("Themes (39 live previews)"); all.d("Theme Studio", "Matching themes shown below"); }
-        String[] secNames = { "LOOK", "SETUP", "APPS", "MAP", "WIRE", "ABOUT" };
+        String[] secNames = { "LOOK", "SETUP", "APPS", "MAP", "CAR", "ABOUT" };
         Rows[] secRows = { new Rows(), new Rows(), new Rows(), new Rows(), new Rows(), new Rows() };
         look(secRows[0], a); setup(secRows[1], ctx, a, slot); apps(secRows[2], ctx, slot); map(secRows[3], a); wire(secRows[4], ctx, a); about(secRows[5], ctx, slot);
         int matched = themeMatch ? 1 : 0;
@@ -236,8 +227,6 @@ public final class HeliumSettings {
     }
     @SuppressLint("MissingPermission")
     private static void setup(Rows r, Context ctx, AmniDriveApp a, int slot) {
-        long now = System.currentTimeMillis();
-        if (now - lastProbe > 2300L) { lastProbe = now; CarApps.probe(); CarEngine.refresh(ctx); }
         DriveConfig cfg = a.configStore.current();
         ConfigStore cs = a.configStore;
         r.h("Setup tutorial");
@@ -260,12 +249,12 @@ public final class HeliumSettings {
         if (Boolean.TRUE.equals(CarSession.live.get())) {
             boolean btAud = CarBluetooth.isAudioConnected(ctx);
             Map<String, String> labels = new HashMap<>();
-            labels.put("display", "Car screen"); labels.put("apps-in-windows", "Apps in car windows"); labels.put("audio", "Car speakers"); labels.put("mic", "Microphone"); labels.put("keyboard", "Car keyboard");
-            for (CarSession.Path p : CarSession.paths(true, CarSession.speakers, Boolean.TRUE.equals(CarMic.available.get()), Boolean.TRUE.equals(CarApps.ready.get()) ? ShellAngel.VERSION : -1, ShellAngel.VERSION, MirrorTouch.me != null, VoiceSearch.hasMicPermission(ctx), btAud)) {
+            labels.put("display", "Car screen"); labels.put("audio", "Car speakers"); labels.put("mic", "Microphone");
+            for (CarSession.Path p : CarSession.paths(true, CarSession.speakers, Boolean.TRUE.equals(CarMic.available.get()), VoiceSearch.hasMicPermission(ctx), btAud)) {
                 String d = p.detail.isEmpty() ? "" : Character.toUpperCase(p.detail.charAt(0)) + p.detail.substring(1);
                 r.i(labels.getOrDefault(p.name, p.name), d, p.ok);
             }
-            r.i("Car sound", btAud ? "Playing natively over car Bluetooth." : Boolean.TRUE.equals(AaAudioStreamer.armed.get()) ? "USB audio bridge active." : "Connect car Bluetooth for native audio.", btAud || Boolean.TRUE.equals(AaAudioStreamer.armed.get()));
+            r.i("Car sound", btAud ? "Playing natively over car Bluetooth." : Boolean.TRUE.equals(AaAudioStreamer.armed.get()) ? "USB car audio active." : "Connect car Bluetooth for native audio.", btAud || Boolean.TRUE.equals(AaAudioStreamer.armed.get()));
         } else r.n("Plug into the car and these fill in automatically.");
         r.h("Auto-start");
         r.t("Start on power", "Open dash when plugged into car power.", cfg.autoStartOnPower, cs::setAutoPower);
@@ -330,16 +319,7 @@ public final class HeliumSettings {
         List<String> catLbls = new ArrayList<>();
         for (WebAppEntry e : WebAppEntry.CATALOG) catLbls.add(e.label);
         r.c("Open streaming or web app", catLbls, -1, i -> { Consumer<WebAppEntry> fn = webOpeners.getOrDefault(slot, onOpenWebApp); if (fn != null) fn.accept(WebAppEntry.CATALOG.get(i)); });
-        r.n("While parked, follow the media panel prompt on your phone to pair Spotify or YouTube Music. Hold NAV to type a destination. Protected video needs a compatible phone or external display.");
-        CarEngine.Step st = CarEngine.refresh(ctx);
-        boolean on = st == CarEngine.Step.RUNNING, wifiOn = SelfAdb.wirelessSettingOn(ctx);
-        String diag = CarApps.lastDiag.get(); if (diag != null && diag.trim().isEmpty()) diag = null;
-        String adbMsg = !on ? SelfAdb.detail.get() : null; if (adbMsg != null && adbMsg.trim().isEmpty()) adbMsg = null;
-        String prefix = on ? "ON. " : wifiOn ? "WIRELESS DEBUGGING ON. " : "OFF. ";
-        String desc = (on && diag != null) ? prefix + diag : adbMsg != null ? prefix + adbMsg : prefix + st.hint;
-        r.h("Apps on the car screen");
-        r.b("Open apps inside car windows", desc, st.button, () -> CarEngine.turnOn(ctx));
-        if (!on) r.n("From a computer you can also run: " + ShellAngel.COMMAND);
+        r.n("Tap any music app in Music & Nav for native library, queue, and voice controls. Hold NAV while parked to type a destination. Protected video plays on your phone or HDCP external display.");
         r.h("Default media app");
         String curMedia = DashChoices.mediaPkg(ctx);
         String[][] cands = { { "com.spotify.music", "Spotify" }, { "com.google.android.apps.youtube.music", "YT Music" }, { "com.apple.android.music", "Apple Music" }, { "com.audible.application", "Audible" }, { "au.com.shiftyjelly.pocketcasts", "Pocket Casts" }, { "org.videolan.vlc", "VLC" } };
@@ -381,7 +361,7 @@ public final class HeliumSettings {
             if (ok) { if (c.pkg.equals(curMap)) selNav = navApps.size(); navApps.add(c); navLbls.add(c.label); }
         }
         if (!navApps.isEmpty()) r.c("Car dash map app", navLbls, selNav, i -> DashChoices.setMapPkg(a, navApps.get(i).pkg));
-        r.n("Amni-Map automatically falls back to your phone's Google/Android Geocoder for addresses and businesses missing from OpenStreetMap and adds a 1-tap 'Search in Google Maps' row. Or pick Google Maps / Waze above (or in Apps & Media) to run it live inside your car dash Map pane.");
+        r.n("Amni-Map runs live inside your car dash with offline geocoder fallback and 1-tap Google Maps search. Or choose Google Maps or Waze above to launch directly on your phone.");
         UiTheme th = a.themeStore.current();
         boolean light = AmniPalette.paletteFor(th.preset, th.accent).isLight;
         AmniMapPrefs m = AmniMapStudio.ensureLoaded(a);
@@ -442,8 +422,8 @@ public final class HeliumSettings {
         if (!BuildConfig.NON_SCREENSHARE_DRM) {
             boolean armed = Boolean.TRUE.equals(AaAudioStreamer.armed.get());
             r.h("Car speaker audio (USB / Wi-Fi)");
-            r.i("USB audio bridge", Boolean.TRUE.equals(AaAudioStreamer.streaming.get()) ? "Playing through car speakers now." : armed ? "Armed. Streams audio over USB without Bluetooth." : "Optional. Stream phone audio over USB without Bluetooth.", armed);
-            r.b(armed ? "Turn off audio bridge" : "Turn on audio bridge", "", armed ? "TURN OFF" : "TURN ON", () -> { if (Boolean.TRUE.equals(AaAudioStreamer.armed.get())) AaAudioStreamer.stopAll(ctx); else AudioCaptureGrantActivity.launch(ctx); });
+            r.i("USB car audio", Boolean.TRUE.equals(AaAudioStreamer.streaming.get()) ? "Playing through car speakers now." : armed ? "Armed. Streams audio over USB without Bluetooth." : "Optional. Stream phone audio over USB without Bluetooth.", armed);
+            r.b(armed ? "Turn off USB car audio" : "Turn on USB car audio", "", armed ? "TURN OFF" : "TURN ON", () -> { if (Boolean.TRUE.equals(AaAudioStreamer.armed.get())) AaAudioStreamer.stopAll(ctx); else AudioCaptureGrantActivity.launch(ctx); });
         } else {
             r.h("Non-Screenshare DRM Audio");
             r.i("MediaProjection stripped", "Car audio routes over native Bluetooth / HDMI so Widevine DRM never blanks.", true);
@@ -451,21 +431,16 @@ public final class HeliumSettings {
         r.h("Connection controls");
         int pIdx = -1; for (int i = 0; i < PATH_VAL.length; i++) if (PATH_VAL[i].equals(cfg.aaPathMode)) { pIdx = i; break; }
         r.c("Path mode", PATH_LBL, pIdx, i -> a.configStore.setAaPathMode(PATH_VAL[i]));
-        r.b("Take USB link now", "Sets mode to OWN and claims USB.", "CLAIM", () -> { a.configStore.setAaPathMode(DriveConfig.PATH_OWN); AoaProbeService.claim(ctx); });
-        r.b("Start full car screen", "Starts virtual display projection.", "START", () -> ProjectionHostService.start(ctx));
-        r.b("Check connection", "Runs session watcher tick.", "CHECK", () -> AaSessionWatchService.tick(ctx));
-        r.h("Amni Link & Dev Bridge");
-        r.b("Amni Link (Wi-Fi head unit)", "Port " + LinkProto.PORT + " / video " + LinkProto.VIDEO_PORT + ".", "OPEN", () -> open(ctx, new Intent(ctx, LinkActivity.class)));
-        r.i("Mesh dev token", MeshDevBridgeService.token(ctx), null);
-        r.b("Start dev bridge", "HTTP port " + MeshDevBridgeService.PORT + ".", "START", () -> MeshDevBridgeService.start(ctx));
-        r.b("Stop dev bridge", "", "STOP", () -> MeshDevBridgeService.stop(ctx));
+        r.b("Connect car USB now", "Sets mode to OWN and connects to car USB.", "CONNECT", () -> { a.configStore.setAaPathMode(DriveConfig.PATH_OWN); AoaProbeService.claim(ctx); });
+        r.b("Start full car screen", "Starts car screen projection.", "START", () -> ProjectionHostService.start(ctx));
+        r.b("Check connection", "Checks current car USB / wireless session.", "CHECK", () -> AaSessionWatchService.tick(ctx));
     }
     private static void about(Rows r, Context ctx, int slot) {
         OtaUpdater.OtaState o = OtaUpdater.state.get();
         OtaUpdater.RemoteRelease rel = o.selfRelease;
         r.h("About & updates");
         String ed = BuildConfig.NON_SCREENSHARE_DRM ? " · Non-Screenshare DRM Edition" : "";
-        r.i("Amni-Drive v" + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ")" + ed, o.selfUpdateAvailable && rel != null ? "Update v" + rel.versionName + " is ready." : "Pure Gold + Helium native car dash. Zero Kotlin, zero AndroidX.", !o.selfUpdateAvailable);
+        r.i("Amni-Drive v" + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ")" + ed, o.selfUpdateAvailable && rel != null ? "Update v" + rel.versionName + " is ready." : "Pure Gold + Helium native car dash. Zero external dependencies.", !o.selfUpdateAvailable);
         if (o.downloadingId != null) r.i("Downloading", Math.max(0, Math.min(100, (int) (o.downloadProgress * 100f))) + "%", null);
         if (o.errorMsg != null) r.i("Update problem", o.errorMsg, false);
         if (o.selfUpdateAvailable && rel != null) r.b("Install update", "Amni-Drive v" + rel.versionName, "INSTALL", () -> { if (OtaUpdater.state.get().downloadingId == null) Bg.io(() -> OtaUpdater.downloadAndInstall(ctx, "amni-drive", "Amni-Drive v" + rel.versionName, rel.url, rel.sha256)); });

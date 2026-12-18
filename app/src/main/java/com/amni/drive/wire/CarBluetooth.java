@@ -21,7 +21,6 @@ import android.view.Display;
 import com.amni.drive.AmniDriveApp;
 import com.amni.drive.Bg;
 import com.amni.drive.helium.HeliumCore;
-import com.amni.drive.launcher.CarApps;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -150,11 +149,7 @@ public final class CarBluetooth {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) appCtx.startActivity(full, ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle());
             else appCtx.startActivity(full);
             return true;
-        } catch (Throwable ignored) {}
-        String action = full.getAction() != null ? full.getAction() : "";
-        String data = full.getDataString() != null ? full.getDataString() : "";
-        String pkg = full.getPackage() != null ? full.getPackage() : "";
-        return CarApps.openIntentOnDisplay(Display.DEFAULT_DISPLAY, action, data, pkg);
+        } catch (Throwable ignored) { return false; }
     }
     public static void openSettings(Context ctx) {
         ensureCarAudioConnected(ctx, "", true);

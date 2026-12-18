@@ -225,13 +225,14 @@ public final class MultiSurfaceAndTutorialTest {
                 HeliumCore.uiInitHeadless(0, 11, 1, true, slot);
                 HeliumCore.uiSetFontScale(fs, slot);
                 HeliumCore.uiSetText(5, "Spotify\tMusic & Audio\t1\n", slot);
-                HeliumCore.uiSetText(10, "Spotify: Wireless debugging is ON - tap to connect car windows.\tCONNECT NOW\tPLAY AUDIO NOW", slot);
+                HeliumCore.uiSetText(10, "Spotify is not installed on this device.\tINSTALL APP\tAPPS", slot);
                 HeliumCore.uiOpenTile(0, slot);
                 assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
                 OtaBannerOverlapTest.Hit b1 = null, b2 = null;
                 for (OtaBannerOverlapTest.Hit hh : hitsFor(slot)) {
-                    if (hh.kind == 34 && b1 == null) b1 = hh;
-                    if (hh.kind == 37 && b2 == null) b2 = hh;
+                    assertTrue("No legacy pairing button allowed", hh.kind != 34);
+                    if (hh.kind == 37 && b1 == null) b1 = hh;
+                    if (hh.kind == 10 && hh.arg == 1 && b1 != null && hh.y > b1.y) b2 = hh;
                 }
                 assertNotNull(b1); assertNotNull(b2);
                 assertTrue(!b1.intersects(b2));

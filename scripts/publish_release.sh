@@ -44,9 +44,9 @@ Included signed Android APKs for Android 8.0 or later
 Install Steps:
   1. Install 01-${DRIVE_ASSET} (or 02-${DRM_ASSET} for zero-screenshare DRM) and 03-${MAP_ASSET} on your Android phone.
   2. Open Amni-Drive -> Settings -> APPS to install/update companion Amni apps anytime OTA.
-  3. Open Amni-Drive -> Settings -> WIRE -> tap Android Auto App Info and Disable/Clear defaults so Amni-Drive claims your car USB port directly.
+  3. Open Amni-Drive -> Settings -> CAR -> tap Android Auto App Info and Disable/Clear defaults so Amni-Drive connects over car USB directly.
   4. Connect your phone to the car USB port and tap "Always open Amni-Drive".
-  5. For a full music app beside the map, read the USB setup and permission details at https://github.com/Amnibro/Amni-Drive/blob/master/docs/usb-app-windows.md before starting the window helper. On cellular, tap Recheck to find the running helper. Hold NAV while parked to type a destination. Protected video requires a compatible display.
+  5. Tap the Media pod or Media dock button for native library, queue, and playback controls. Hold NAV while parked to type a destination. Protected video plays on phone or HDCP external displays.
 OTA Feeds:
   Amni-Drive: https://amni-scient.com/drive/android-latest.json
   Amni-Map:   https://amni-scient.com/map/android-latest.json
@@ -69,7 +69,7 @@ if [ "${UPLOAD:-0}" = "1" ]; then
   echo "=== Uploading to Amnibro/Amni-Scient site-downloads ==="
   "$GH" release upload site-downloads "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Scient --clobber
   echo "=== Publishing GitHub Release v${VER_NAME} on Amnibro/Amni-Drive ==="
-  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}). Drive checks for an app window helper started from an authorized computer over USB. On cellular, tap Recheck to look for the helper without opening Wi-Fi settings. The car cable alone cannot start it. Hold NAV while parked to type a destination. Protected video still requires a supported display."
+  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}). Clean Android Auto-style Media cockpit and deck with zero USB debugging prompts, zero dead bridges, single launcher icon, and zero external runtime dependencies. Hold NAV while parked to type a destination."
   if "$GH" release view "v${VER_NAME}" --repo Amnibro/Amni-Drive >/dev/null 2>&1; then
     "$GH" release upload "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --clobber
   else

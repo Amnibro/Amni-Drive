@@ -12,7 +12,6 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import com.amni.drive.ApkFileProvider;
 import com.amni.drive.BuildConfig;
-import com.amni.drive.launcher.CarApps;
 import com.amni.drive.media.MediaSessionBridge;
 import com.amni.drive.ui.CrashReportActivity;
 import com.amni.drive.wire.AaAudioStreamer;
@@ -103,7 +102,7 @@ public final class CrashReporter {
         hdr.append("App: Amni-Drive v").append(BuildConfig.VERSION_NAME).append(" (build ").append(BuildConfig.VERSION_CODE).append(")\n");
         hdr.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append(" (").append(Build.PRODUCT).append(") Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
         hdr.append("PhoneDisplay: ").append(dm.widthPixels).append('x').append(dm.heightPixels).append(" @ ").append(dm.densityDpi).append("dpi\n");
-        hdr.append("State: cert=").append(cert != null ? cert.source : "n/a").append("(root=").append(cert != null ? cert.googleRootVerified : "null").append(") waa=").append(waa != null ? waa.phase : "idle").append(" audioArmed=").append(AaAudioStreamer.armed.get()).append(" audioLive=").append(AaAudioStreamer.streaming.get()).append(" shellAngel=").append(CarApps.ready.get()).append(" notifMedia=").append(MediaSessionBridge.hasAccess(ctx)).append('\n');
+        hdr.append("State: cert=").append(cert != null ? cert.source : "n/a").append("(root=").append(cert != null ? cert.googleRootVerified : "null").append(") waa=").append(waa != null ? waa.phase : "idle").append(" audioArmed=").append(AaAudioStreamer.armed.get()).append(" audioLive=").append(AaAudioStreamer.streaming.get()).append(" notifMedia=").append(MediaSessionBridge.hasAccess(ctx)).append('\n');
         if (perf != null) hdr.append("Perf: fps=").append(perf.videoFps).append(" drops=").append(perf.videoDrops).append(" unacked=").append(perf.videoUnacked).append(" avgBytes=").append(perf.avgFrameBytes).append(" touches=").append(perf.touches).append('\n');
         if (threadName != null) hdr.append("Thread: ").append(threadName).append('\n');
         StringBuilder crumbs = new StringBuilder();

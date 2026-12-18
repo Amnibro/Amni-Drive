@@ -13,7 +13,6 @@ import com.amni.drive.gate.speed.MotionConfig;
 import com.amni.drive.launcher.AppEntry;
 import com.amni.drive.launcher.AppInventory;
 import com.amni.drive.launcher.AppLauncher;
-import com.amni.drive.launcher.CarApps;
 import com.amni.drive.launcher.CarEmbed;
 import java.util.List;
 public final class DriveController {
@@ -52,14 +51,8 @@ public final class DriveController {
         DisplayRole role = useRear ? DisplayRole.REAR_PASSENGER : DisplayRole.PRIMARY_DRIVER;
         GateDecision decision = GateManager.decide(GateManager.input(entry.category, role, state, cfg, passenger));
         if (decision.allow) {
-            if (surfaceDisplayId != null) {
-                String slot = CarEmbed.MAP_PKG.equals(entry.packageName) ? CarApps.MAP : CarApps.MEDIA;
-                CarApps.probe();
-                if (Boolean.TRUE.equals(CarApps.ready.get())) {
-                    CarApps.open(app, slot, entry.packageName);
-                    CarEmbed.slot(entry.packageName, entry.label, surfaceDisplayId, slot);
-                } else if (CarEmbed.supports(app, entry.packageName)) CarEmbed.open(app, entry, surfaceDisplayId);
-            } else launcher.launch(entry, useRear ? rearId : null);
+            if (surfaceDisplayId != null && CarEmbed.supports(app, entry.packageName)) CarEmbed.open(app, entry, surfaceDisplayId);
+            else launcher.launch(entry, useRear ? rearId : null);
         }
         return decision;
     }

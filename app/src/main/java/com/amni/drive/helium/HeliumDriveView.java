@@ -18,7 +18,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.provider.Settings;
 import android.view.Choreographer;
 import android.view.Display;
 import android.view.MotionEvent;
@@ -33,16 +32,12 @@ import com.amni.drive.config.DriveConfig;
 import com.amni.drive.display.PhysicalDisplayHost;
 import com.amni.drive.gate.AppCategory;
 import com.amni.drive.launcher.AppEntry;
-import com.amni.drive.launcher.CarApps;
 import com.amni.drive.launcher.CarEmbed;
-import com.amni.drive.launcher.CarEngine;
-import com.amni.drive.launcher.CarMirror;
 import com.amni.drive.launcher.RealApps;
 import com.amni.drive.media.MediaBrowserHub;
 import com.amni.drive.media.MediaSessionBridge;
 import com.amni.drive.media.NowPlaying;
 import com.amni.drive.phone.CarPhoneBridge;
-import com.amni.drive.shell.SelfAdb;
 import com.amni.drive.ui.AmniMapStudio;
 import com.amni.drive.ui.AmniPalette;
 import com.amni.drive.ui.AmniPreset;
@@ -64,7 +59,6 @@ import com.amni.drive.wire.AaAudioStreamer;
 import com.amni.drive.wire.AaPostTls;
 import com.amni.drive.wire.AoaProbeService;
 import com.amni.drive.wire.CarBluetooth;
-import com.amni.drive.wire.CarSession;
 import com.amni.drive.wire.WirelessAaService;
 import java.nio.ByteBuffer;
 import java.text.SimpleDateFormat;
@@ -124,7 +118,6 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
     public final int uiSlot;
     public final StateBox<String> activeMediaPkg = new StateBox<>(null);
     public Consumer<LayoutSnapshot> onLayoutSnapshot;
-    public Consumer<AppEntry> onTileOpen;
     public BiConsumer<WebAppEntry, String> onWebOpen;
     public Runnable onNavFocus, onTileBack, onTileKeyboard, onPhoneSearch;
     public Consumer<Boolean> onAppSearch;
@@ -263,16 +256,6 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         return isLaunchableMediaPkg(p) ? p : null;
     }
     public String currentTilePkg() { AppEntry a = tileApp; return (a != null && !tileNativeMedia) ? a.packageName : null; }
-    private void triggerLiveAppConnect() {
-        CarEngine.Step step = CarEngine.refresh(getContext());
-        String msg = (step == CarEngine.Step.PAIR || step == CarEngine.Step.NO_HELPER || step == CarEngine.Step.WIRELESS_ON) ? "CHECK PHONE: Open Wireless debugging -> Pair device with pairing code"
-            : (step == CarEngine.Step.NEEDS_OK || step == CarEngine.Step.HELPER_OFF) ? "CHECK PHONE: Tap Allow in Shizuku" : "Connecting live native app window...";
-        VoiceSearch.postStatus(msg, 8500L);
-        CarEngine.turnOn(getContext());
-        refreshTileStatus();
-        syncTelemetry();
-        dirty = true;
-    }
     private void clearUnsubs() { for (Runnable u : unsubs) { try { u.run(); } catch (Throwable ignored) {} } unsubs.clear(); }
     public void startHost() {
         AmniDriveApp app = (AmniDriveApp) getContext().getApplicationContext();
@@ -280,9 +263,8 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         CarPhoneBridge.start(getContext());
         PhysicalDisplayHost.start(getContext());
         activeMediaPkg.set(resolveDashMediaPkg());
-        CarEngine.ensure(getContext());
         HeliumSettings.registerSlot(uiSlot, this::openCatalogEntry, this::openTutorial);
-        MediaBrowserHub.browseActionHook = (slot, kind, pkg) -> { if (slot == uiSlot) { if (kind == 1) triggerVoiceSearch(); else if (kind == 2) triggerLiveAppConnect(); } };
+        MediaBrowserHub.browseActionHook = (slot, kind, pkg) -> { if (slot == uiSlot && kind == 1) triggerVoiceSearch(); };
         if (carMode) {
             CarEmbed.interceptHit = (x, y) -> { int[] winLoc = new int[2]; getLocationInWindow(winLoc); return hasUiButtonAt(x - winLoc[0], y - winLoc[1]); };
         }
@@ -319,19 +301,6 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         unsubs.add(CarPhoneBridge.callSpeaker.listen(v -> callSync.run()));
         unsubs.add(CarPhoneBridge.callSecs.listen(v -> callSync.run()));
         unsubs.add(DashChoices.changed.listen(v -> main.post(() -> { if (initialized) { syncTelemetry(); dirty = true; } })));
-        unsubs.add(CarApps.ready.listen(rdy -> main.post(() -> {
-            if (!initialized) return;
-            if (activeMediaPkg.get() == null) activeMediaPkg.set(resolveDashMediaPkg());
-            AppEntry curTile = tileApp;
-            if (Boolean.TRUE.equals(rdy) && curTile != null && HeliumCore.uiGetPref(4, uiSlot) == 5 && !Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(curTile.packageName)) && isLaunchablePkg(curTile.packageName)) {
-                int idx = -1;
-                for (int i = 0; i < sortedApps.size(); i++) if (curTile.packageName.equals(sortedApps.get(i).packageName)) { idx = i; break; }
-                tileNativeMedia = false; MediaBrowserHub.closeBrowseSession(uiSlot);
-                HeliumCore.uiSetText(10, "", uiSlot); HeliumCore.uiOpenTile(idx, uiSlot);
-                if (onTileOpen != null) onTileOpen.accept(curTile);
-            }
-            refreshTileStatus(); dirty = true;
-        })));
         unsubs.add(MediaSessionBridge.nowPlaying.listen(np -> main.post(() -> {
             if (!initialized) return;
             if (activeMediaPkg.get() == null && np != null && isLaunchableMediaPkg(np.pkg)) activeMediaPkg.set(np.pkg);
@@ -345,13 +314,8 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         })));
         if (pollTask != null) pollTask.cancel(false);
         pollTask = Bg.SCHED.scheduleAtFixedRate(() -> {
-            AaPostTls.CarSensorState sensors = AaPostTls.carSensors.get();
-            CarEngine.Step step = CarEngine.step.get();
-            String setup = step == CarEngine.Step.RUNNING ? "\t\t\t\t" : SelfAdb.wifiConnected(app) + "\t" + SelfAdb.wirelessSettingOn(app) + "\t" + SelfAdb.paired(app) + "\t" + SelfAdb.canNotify(app) + "\t" + SelfAdb.developerOptions(app);
-            String window = step.name() + "\t" + SelfAdb.state.get().name() + "\t" + carMode + "\t" + CarSession.live.get() + "\t" + CarApps.attached(CarApps.MEDIA) + "\t" + setup + "\t" + (sensors.speedMps != null && sensors.speedMps > 0 || Boolean.FALSE.equals(sensors.parkingBrake));
             main.post(() -> {
                 if (!initialized || destroyed) return;
-                HeliumCore.uiSetText(20, window, uiSlot);
                 syncTelemetry();
                 int scr = HeliumCore.uiGetPref(4, uiSlot);
                 if (scr == 3 || scr == 4) refreshSettings();
@@ -423,7 +387,6 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
     }
     private void stopScreenShareForStreaming() {
         if (Boolean.TRUE.equals(AaAudioStreamer.armed.get())) AaAudioStreamer.stopAll(getContext());
-        if (Boolean.TRUE.equals(CarMirror.live.get())) CarMirror.stop(getContext());
     }
     private boolean openStoreForPkg(String pkg) {
         return RealApps.openOnPhone(getContext(), new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -433,6 +396,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         if (!entry.isStreamingApp()) { openWebEntry(entry, null); return; }
         stopScreenShareForStreaming();
         String instPkg = entry.findInstalledPackage(getContext());
+        if (carMode && !entry.drmStrict) { openWebEntry(entry, instPkg); return; }
         if (instPkg != null) {
             List<AppEntry> pool = sortedApps;
             for (int i = 0; i < pool.size(); i++) {
@@ -442,7 +406,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
             launchEntryDecision(new AppEntry(instPkg, "", entry.label, AppCategory.VIDEO), sIdx >= 0 ? -100 - sIdx : -2);
             return;
         }
-        openWebEntry(entry, instPkg);
+        openWebEntry(entry, null);
     }
     public void openWebEntry(WebAppEntry entry, String sourcePkg) {
         tileApp = null; tileNativeMedia = false; MediaBrowserHub.closeBrowseSession(uiSlot);
@@ -569,13 +533,9 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
     private void refreshTileStatus() {
         if (tileNativeMedia) return;
         AppEntry app = tileApp;
-        if (app == null || Boolean.TRUE.equals(CarApps.ready.get())) { HeliumCore.uiSetText(10, "", uiSlot); return; }
-        if (!isLaunchablePkg(app.packageName)) { HeliumCore.uiSetText(10, app.label + " is not installed on this device.\t\tINSTALL NATIVE APP", uiSlot); return; }
-        CarEngine.Step st = CarEngine.refresh(getContext());
-        boolean isAud = MEDIA_PKGS.contains(app.packageName) || MediaBrowserHub.isAudioApp(getContext(), app.packageName);
-        String adbDet = SelfAdb.state.get() == SelfAdb.State.FAILED ? SelfAdb.detail.get() : null;
-        String hint = adbDet != null && !adbDet.trim().isEmpty() ? adbDet : st.hint;
-        HeliumCore.uiSetText(10, app.label + ": " + hint + "\t" + st.button + (isAud ? "\tPLAY AUDIO NOW" : "\tOPEN NATIVE APP"), uiSlot);
+        if (app == null) { HeliumCore.uiSetText(10, "", uiSlot); return; }
+        if (!isLaunchablePkg(app.packageName)) { HeliumCore.uiSetText(10, app.label + " is not installed on this device.\tINSTALL APP\tAPPS", uiSlot); return; }
+        HeliumCore.uiSetText(10, "", uiSlot);
     }
     private void pushArt(Bitmap src) {
         if (src == lastArtSrc) return;
@@ -618,8 +578,10 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         String otaNotice = ota.statusMsg != null && !ota.statusMsg.trim().isEmpty() && (ota.pendingInstallApkPath != null || ota.checking || ota.statusMsg.startsWith("UNLOCK") || ota.statusMsg.startsWith("ALLOW")) ? ota.statusMsg : (ota.errorMsg != null && !ota.errorMsg.trim().isEmpty() ? ota.errorMsg : null);
         Integer tf = tempF;
         int otaState = HeliumCore.otaBannerState(ota.downloadingId != null || ota.checking, ota.pendingInstallApkPath != null, voiceMsg != null || otaNotice != null, OtaBannerHook.actionable(ota.hasActionableBanner()));
+        AaPostTls.CarSensorState sensors = AaPostTls.carSensors.get();
+        boolean inMotion = (sensors.speedMps != null && sensors.speedMps > 0f) || Boolean.FALSE.equals(sensors.parkingBrake);
         HeliumCore.uiSetTelemetryState(mph, tf != null ? tf : 0, btOn, musicActive, mapOk, wirelessOn, otaState, uiSlot);
-        HeliumCore.uiSetLive(MediaSessionBridge.progressPermille(), heading != null ? Math.round(heading) : -1, tf != null, speedKnown, uiSlot);
+        HeliumCore.uiSetLive(MediaSessionBridge.progressPermille(), heading != null ? Math.round(heading) : -1, tf != null, speedKnown, inMotion, uiSlot);
         HeliumCore.uiSetText(0, timeFmt.format(new Date()), uiSlot);
         HeliumCore.uiSetText(1, np != null && !np.title.trim().isEmpty() ? np.title : musicActive ? ((fbLbl != null ? fbLbl : "Audio") + " playing") : fbLbl != null ? "Choose music" : "", uiSlot);
         HeliumCore.uiSetText(2, np != null && !np.artist.trim().isEmpty() ? np.artist : (np == null && fbLbl != null) ? "Tap to switch apps" : "", uiSlot);
@@ -627,7 +589,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         HeliumCore.uiSetText(13, np != null ? np.album : "", uiSlot);
         pushArt(np != null ? np.art : null);
         HeliumCore.uiSetText(8, HeliumLive.navLine(loc != null, heading, speedKnown ? mph : null), uiSlot);
-        String mapSub = !CarEmbed.MAP_PKG.equals(chosenMap) && !Boolean.TRUE.equals(CarApps.ready.get()) ? chosenMapLbl + " · Tap here to show live on car dash" : !CarEmbed.MAP_PKG.equals(chosenMap) ? "Tap to open " + chosenMapLbl : !mapOk ? "Tap to install Amni-Map" : (!carMode && Boolean.TRUE.equals(CarEmbed.carMap.get())) ? "Map is on the car screen" : "Tap to open Amni-Map";
+        String mapSub = !CarEmbed.MAP_PKG.equals(chosenMap) ? "Tap to open " + chosenMapLbl : !mapOk ? "Tap to install Amni-Map" : (!carMode && Boolean.TRUE.equals(CarEmbed.carMap.get())) ? "Map is on the car screen" : "Tap to open Amni-Map";
         HeliumCore.uiSetText(9, mapSub, uiSlot);
         boolean mapMissing = false;
         for (OtaUpdater.CompanionAppStatus a : ota.apps) if ("amni-map".equals(a.app.id) && !a.installed) { mapMissing = true; break; }
@@ -746,7 +708,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         else if (actId == 5) {
             String chosenMap = DashChoices.resolveMapPkg(getContext());
             if (CarEmbed.MAP_PKG.equals(chosenMap)) WebLoginActivity.openOrInstallAmniMap(getContext());
-            else { Intent li = getContext().getPackageManager().getLaunchIntentForPackage(chosenMap); if (li != null) RealApps.openOnPhone(getContext(), li); if (!Boolean.TRUE.equals(CarApps.ready.get())) triggerLiveAppConnect(); }
+            else { Intent li = getContext().getPackageManager().getLaunchIntentForPackage(chosenMap); if (li != null) RealApps.openOnPhone(getContext(), li); }
         } else if (actId == 6) {
             AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
             if (am != null) { try { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI); } catch (Throwable ignored) {} }
@@ -771,17 +733,7 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         } else if (actId == 15) {
             if (tileNativeMedia && HeliumCore.uiGetPref(4, uiSlot) == 5) { MediaBrowserHub.tapBrowseRow(arg, uiSlot); syncTelemetry(); dirty = true; }
             else { HeliumSettings.tap(arg, uiSlot); refreshSettings(); applyTheme(app.themeStore.current()); main.postDelayed(this::refreshSettings, 700L); }
-        } else if (actId == 16) triggerLiveAppConnect();
-        else if (actId == 37) CarEngine.ensure(getContext());
-        else if (actId == 38) { CarEngine.ensure(getContext()); DashChoices.changed.set(DashChoices.changed.get() + 1); }
-        else if (actId == 39) {
-            if (CarApps.attached(CarApps.MEDIA)) CarApps.keep(CarApps.MEDIA, CarApps.shown.get().get(CarApps.MEDIA));
-            Bg.io(CarApps::pingNow);
-        }
-        else if (actId == 40) CarBluetooth.startOnDefaultDisplay(getContext(), new Intent(Settings.ACTION_WIFI_SETTINGS));
-        else if (actId == 41) SelfAdb.beginPairing(getContext());
-        else if (actId == 42) CarEmbed.kbPulse.set(SystemClock.uptimeMillis());
-        else if (actId == 43) CarBluetooth.startOnDefaultDisplay(getContext(), new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).putExtra(":settings:fragment_args_key", "toggle_adb_wireless"));
+        } else if (actId == 42) CarEmbed.kbPulse.set(SystemClock.uptimeMillis());
         else if (actId == 17) app.themeStore.setSwapMapMedia(arg != 0);
         else if (actId == 18) app.themeStore.setFocusMode(arg != 0);
         else if (actId == 19) refreshSettings();
@@ -868,35 +820,30 @@ public final class HeliumDriveView extends SurfaceView implements SurfaceHolder.
         }
         if (isThirdPartyNav) {
             DashChoices.setMapPkg(getContext(), entry.packageName);
-            if (!Boolean.TRUE.equals(CarApps.ready.get())) {
-                if (carMode) triggerLiveAppConnect(); else CarEngine.ensure(getContext());
-                Intent li = getContext().getPackageManager().getLaunchIntentForPackage(entry.packageName);
-                if (li != null) RealApps.openOnPhone(getContext(), li);
-            } else if (!carMode && Boolean.TRUE.equals(CarSession.live.get())) {
-                Intent li = getContext().getPackageManager().getLaunchIntentForPackage(entry.packageName);
-                if (li != null) RealApps.openOnPhone(getContext(), li);
-            }
+            Intent li = getContext().getPackageManager().getLaunchIntentForPackage(entry.packageName);
+            if (li != null) RealApps.openOnPhone(getContext(), li);
             goHome(); dirty = true; return;
         }
         boolean isDrm = Boolean.TRUE.equals(HeliumCore.isDrmStreamingPkg(entry.packageName));
         boolean isAudio = !isDrm && (entry.category == AppCategory.MEDIA || MEDIA_PKGS.contains(entry.packageName) || MediaBrowserHub.isAudioApp(getContext(), entry.packageName));
         WebAppEntry webEntry = isAudio || isDrm ? null : WebAppEntry.matchPackage(entry.packageName);
+        if (webEntry == null && carMode && !isAudio && !isDrm) {
+            for (WebAppEntry cand : WebAppEntry.CATALOG) if (!cand.drmStrict && cand.nativePkgs.contains(entry.packageName)) { webEntry = cand; break; }
+        }
         if (isDrm || entry.category == AppCategory.VIDEO) stopScreenShareForStreaming();
         if (!isDrm && (isAudio || entry.category == AppCategory.VIDEO)) activeMediaPkg.set(entry.packageName);
         if (isAudio) {
             DashChoices.setMediaPkg(getContext(), entry.packageName);
             MediaBrowserHub.probeRecentMedia(getContext(), true);
         }
-        if (!Boolean.TRUE.equals(CarApps.ready.get()) && !isDrm) CarEngine.ensure(getContext());
-        int dec = HeliumCore.tileOpenDecide(false, isDrm, webEntry != null, isAudio, Boolean.TRUE.equals(CarApps.ready.get()), carMode);
+        int dec = HeliumCore.tileOpenDecide(false, isDrm, webEntry != null, isAudio, false, carMode);
         if (dec == 0) { if (carMode) CarEmbed.open(getContext(), entry, surfaceDisplayId); else WebLoginActivity.openOrInstallAmniMap(getContext()); goHome(); }
-        else if (dec == 1) { tileNativeMedia = false; MediaBrowserHub.closeBrowseSession(uiSlot); HeliumCore.uiSetText(10, "", uiSlot); HeliumCore.uiOpenTile(tileIdx, uiSlot); if (onTileOpen != null) onTileOpen.accept(entry); }
         else if (dec == 2) { if (webEntry != null) openWebEntry(webEntry, entry.packageName); else { PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName); goHome(); } }
         else if (dec == 3) { if (isDrm) PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName); openNativeMediaTile(entry, tileIdx); }
-        else if (dec == 4) {
+        else {
             if (PhysicalDisplayHost.launchNativeL1(getContext(), entry.packageName)) { goHome(); return; }
             openNativeMediaTile(entry, tileIdx);
-        } else { tileNativeMedia = false; MediaBrowserHub.closeBrowseSession(uiSlot); HeliumCore.uiOpenTile(tileIdx, uiSlot); if (onNavFocus != null) onNavFocus.run(); refreshTileStatus(); }
+        }
         dirty = true;
     }
 }

@@ -28,7 +28,7 @@ import com.amni.drive.AmniDriveApp;
 import com.amni.drive.Bg;
 import com.amni.drive.StateBox;
 import com.amni.drive.helium.HeliumCore;
-import com.amni.drive.launcher.CarApps;
+import com.amni.drive.launcher.AppLauncher;
 import com.amni.drive.launcher.CarEmbed;
 import com.amni.drive.media.CarMediaControl;
 import com.amni.drive.media.IncomingMsg;
@@ -151,7 +151,7 @@ public final class WebLoginActivity extends Activity {
                 boolean autoGo = kind == 2 || kind == 12;
                 if (!CarEmbed.MAP_PKG.equals(targetPkg)) {
                     if (explicitGmaps) DashChoices.setMapPkg(ctx, targetPkg);
-                    CarApps.openGeoQuery(ctx, CarApps.NAV, targetPkg, arg, autoGo);
+                    AppLauncher.openGeoQuery(ctx, targetPkg, arg, autoGo);
                     announce(ctx, (autoGo ? "Routing to " : "Searching ") + arg + " in " + DashChoices.mapLabel(ctx, targetPkg), stCb);
                 } else {
                     CarEmbed.attach(ctx, CarEmbed.MAP_PKG);

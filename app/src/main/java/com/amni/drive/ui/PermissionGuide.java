@@ -9,9 +9,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
-import com.amni.drive.launcher.CarApps;
-import com.amni.drive.launcher.MirrorTouch;
-import com.amni.drive.launcher.RealApps;
 import com.amni.drive.media.AmniNotifListener;
 import com.amni.drive.media.MediaSessionBridge;
 import com.amni.drive.wire.CarBluetooth;
@@ -20,7 +17,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 public final class PermissionGuide {
-    public enum Id { LOCATION, NOTIFICATIONS, NEARBY, MIC, PHONE, CONTACTS, OVERLAY, MEDIA_ACCESS, ENGINE, ACCESSIBILITY, INSTALL, BATTERY }
+    public enum Id { LOCATION, NOTIFICATIONS, NEARBY, MIC, PHONE, CONTACTS, OVERLAY, MEDIA_ACCESS, INSTALL, BATTERY }
     public static final class Item {
         public final Id id;
         public final String emoji, title, why;
@@ -39,17 +36,15 @@ public final class PermissionGuide {
     public static List<Item> items(int sdk) {
         List<Item> out = new ArrayList<>();
         out.add(new Item(Id.LOCATION, "L", "Location", "Live map, heading and turn-by-turn need your GPS.", false));
-        if (sdk >= 33) out.add(new Item(Id.NOTIFICATIONS, "N", "Notifications", "Shows the drive-session and Wi-Fi/USB link notices.", false));
-        if (sdk >= 31) out.add(new Item(Id.NEARBY, "B", "Nearby devices (Bluetooth)", "Pairs with your car stereo or wireless Android Auto adapter.", false));
+        if (sdk >= 33) out.add(new Item(Id.NOTIFICATIONS, "N", "Notifications", "Shows active car session and update alerts.", false));
+        if (sdk >= 31) out.add(new Item(Id.NEARBY, "B", "Nearby devices (Bluetooth)", "Connects with your car stereo or wireless Android Auto adapter.", false));
         out.add(new Item(Id.MIC, "M", "Microphone", "Voice calling, destination and song search from the car screen.", true));
         out.add(new Item(Id.PHONE, "H", "Phone & hands-free calls", "Place, answer, and end calls right from the Car Phone screen.", true));
         out.add(new Item(Id.CONTACTS, "C", "Contacts & call history", "Browse recents, search contacts, and say Call <name>.", true));
-        out.add(new Item(Id.OVERLAY, "O", "Display over other apps", "Lets Amni-Drive come up on its own when you plug in with the phone locked.", false));
-        out.add(new Item(Id.MEDIA_ACCESS, "A", "Media & notification access", "Reads and controls what Spotify, YouTube Music and others are playing.", false));
-        out.add(new Item(Id.ENGINE, "E", "Real apps on the car screen", "One-time setup so Spotify and other installed apps open inside the car windows.", true));
-        out.add(new Item(Id.ACCESSIBILITY, "T", "Touch for shared screen", "Only used if you choose screen sharing instead of real apps.", true));
+        out.add(new Item(Id.OVERLAY, "O", "Display over other apps", "Lets Amni-Drive appear cleanly when you plug into your car.", false));
+        out.add(new Item(Id.MEDIA_ACCESS, "A", "Media & notification access", "Shows and controls Spotify, YouTube Music, and your other media apps.", false));
         out.add(new Item(Id.INSTALL, "U", "Install updates", "Lets Amni-Drive install signed updates and Amni companion apps.", true));
-        out.add(new Item(Id.BATTERY, "P", "Keep running in background", "Stops battery saver from killing the car link mid-drive.", true));
+        out.add(new Item(Id.BATTERY, "P", "Keep running in background", "Prevents battery saver from interrupting car projection mid-drive.", true));
         return out;
     }
     public static Summary summarize(List<boolean[]> states) {
@@ -75,14 +70,6 @@ public final class PermissionGuide {
         if (id == Id.CONTACTS) return new String[] { Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALL_LOG };
         return null;
     }
-    public static boolean accessibilityOn(Context ctx) {
-        String me = new ComponentName(ctx, MirrorTouch.class).flattenToString();
-        String sh = new ComponentName(ctx, MirrorTouch.class).flattenToShortString();
-        String s = "";
-        try { String v = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES); if (v != null) s = v; } catch (Throwable ignored) {}
-        for (String part : s.split(":")) if (part.equalsIgnoreCase(me) || part.equalsIgnoreCase(sh)) return true;
-        return false;
-    }
     public static boolean isGranted(Context ctx, Id id) {
         switch (id) {
             case LOCATION: return has(ctx, Manifest.permission.ACCESS_FINE_LOCATION);
@@ -93,8 +80,6 @@ public final class PermissionGuide {
             case CONTACTS: return has(ctx, Manifest.permission.READ_CONTACTS) && has(ctx, Manifest.permission.READ_CALL_LOG);
             case OVERLAY: return Settings.canDrawOverlays(ctx);
             case MEDIA_ACCESS: return MediaSessionBridge.hasAccess(ctx);
-            case ENGINE: return CarApps.ready.get();
-            case ACCESSIBILITY: return accessibilityOn(ctx);
             case INSTALL: return ctx.getPackageManager().canRequestPackageInstalls();
             case BATTERY: {
                 PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
@@ -109,7 +94,6 @@ public final class PermissionGuide {
             case MEDIA_ACCESS: return Build.VERSION.SDK_INT >= 30
                 ? new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, new ComponentName(ctx, AmniNotifListener.class).flattenToString())
                 : new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
-            case ACCESSIBILITY: return new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
             case INSTALL: return new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.getPackageName()));
             case BATTERY: return new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
             default: return null;
@@ -119,7 +103,6 @@ public final class PermissionGuide {
     public static boolean isSkipped(Context ctx, Id id) { return prefs(ctx).getBoolean(id.name(), false); }
     public static void setSkipped(Context ctx, Id id, boolean v) { prefs(ctx).edit().putBoolean(id.name(), v).apply(); }
     public static void grant(Context ctx, Id id, Consumer<String[]> runtime) {
-        if (id == Id.ENGINE) { RealApps.startEngine(ctx); return; }
         String[] perms = runtimePerms(id);
         if (perms != null) { runtime.accept(perms); return; }
         Intent i = settingsIntent(ctx, id);

@@ -238,8 +238,8 @@ public final class DriveV31UpgradesTest {
         assertEquals(2, HeliumCore.drmPlayMode(false, true, true, false));
         assertEquals(3, HeliumCore.tileOpenDecide(false, true, true, false, true, true));
         assertEquals(4, HeliumCore.tileOpenDecide(false, true, true, false, true, false));
-        assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, true));
-        assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, false));
+        assertEquals(3, HeliumCore.tileOpenDecide(false, false, false, true, true, true));
+        assertEquals(4, HeliumCore.tileOpenDecide(false, false, false, true, true, false));
         assertEquals(BuildConfig.APPLICATION_ID.endsWith(".drm"), BuildConfig.NON_SCREENSHARE_DRM);
     }
     @Test public void appsScreenSearchBarFiltersCatalogAndOverFortyEightInstalledApps() {
