@@ -43,9 +43,10 @@ public final class CarApps {
     public static final class SurfaceOffer {
         public final Surface surface;
         public final int w, h, dpi;
-        public final boolean carOwned;
-        public SurfaceOffer(Surface surface, int w, int h, int dpi, boolean carOwned) {
-            this.surface = surface; this.w = w; this.h = h; this.dpi = dpi; this.carOwned = carOwned;
+        public final boolean carOwned, secure;
+        public SurfaceOffer(Surface surface, int w, int h, int dpi, boolean carOwned) { this(surface, w, h, dpi, carOwned, false); }
+        public SurfaceOffer(Surface surface, int w, int h, int dpi, boolean carOwned, boolean secure) {
+            this.surface = surface; this.w = w; this.h = h; this.dpi = dpi; this.carOwned = carOwned; this.secure = secure;
         }
     }
     public static SurfaceOffer pickOwnerOffer(Iterable<SurfaceOffer> list, Predicate<Surface> validCheck) {
@@ -66,7 +67,7 @@ public final class CarApps {
         public volatile String pkg, started, launching, pendingUri;
         public volatile int[] area;
         public volatile int w, h, dpi, remote = -1, startedDisplay = -1, launchingDisplay = -1;
-        public volatile boolean attached, keep, carOwned, recovered;
+        public volatile boolean attached, keep, carOwned, recovered, wantSecure, secure;
         public volatile Surface surf;
         public Slot(String name) { this.name = name; }
     }
@@ -171,8 +172,18 @@ public final class CarApps {
         Conn c = openConn(500, readMs);
         try (Closeable cl = c.closeable) { return block.run(c.out, c.inp); }
     }
-    private static int remoteDisplay(String name, int w, int h, int dpi) {
+    private static int remoteDisplay(String name, int w, int h, int dpi, boolean wantSecure, boolean[] gotSecure) {
+        if (gotSecure != null && gotSecure.length > 0) gotSecure[0] = false;
         try {
+            if (wantSecure && w > 0 && h > 0 && angelVersionCached() >= 20) {
+                return rpc(4000, (o, i) -> {
+                    o.writeInt(ShellAngel.DISPLAY_SECURE); o.writeUTF(name); o.writeInt(w); o.writeInt(h); o.writeInt(dpi); o.writeBoolean(true); o.flush();
+                    int id = i.readInt();
+                    boolean sec = i.readBoolean();
+                    if (gotSecure != null && gotSecure.length > 0) gotSecure[0] = sec;
+                    return id;
+                });
+            }
             return rpc(4000, (o, i) -> { o.writeInt(ShellAngel.DISPLAY); o.writeUTF(name); o.writeInt(w); o.writeInt(h); o.writeInt(dpi); o.flush(); return i.readInt(); });
         } catch (Throwable t) {
             Log.w(TAG, "remote display " + name + ": " + t.getMessage());
@@ -271,12 +282,29 @@ public final class CarApps {
             }
         });
     }
+    public static boolean isSecureDisplay(String name) { synchronized (slots) { Slot s = slots.get(name); return s != null && live(s) && s.secure; } }
     public static void touchIn(String name, MotionEvent ev) {
         Slot s;
         synchronized (slots) { s = slots.get(name); }
         Integer id = s != null ? idOf(s) : null;
         if (s == null || id == null || !s.attached) return;
         int act = ev.getActionMasked();
+        if (angelVersionCached() >= 20) {
+            int cnt = Math.max(1, Math.min(10, ev.getPointerCount()));
+            int rawAct = ev.getAction();
+            int[] pids = new int[cnt];
+            float[] xs = new float[cnt], ys = new float[cnt];
+            for (int i = 0; i < cnt; i++) {
+                pids[i] = ev.getPointerId(i);
+                xs[i] = HeliumCore.clampTouchCoord(ev.getX(i), 0f, s.w, s.w);
+                ys[i] = HeliumCore.clampTouchCoord(ev.getY(i), 0f, s.h, s.h);
+            }
+            tx(o -> {
+                o.writeInt(ShellAngel.MULTI_TOUCH); o.writeInt(id); o.writeInt(rawAct); o.writeInt(cnt);
+                for (int i = 0; i < cnt; i++) { o.writeInt(pids[i]); o.writeFloat(xs[i]); o.writeFloat(ys[i]); }
+            });
+            return;
+        }
         if ((ev.getPointerId(ev.getActionIndex()) != 0 && act != MotionEvent.ACTION_MOVE) || act == MotionEvent.ACTION_POINTER_DOWN || act == MotionEvent.ACTION_POINTER_UP) return;
         int idx = Math.max(0, ev.findPointerIndex(0));
         float x = HeliumCore.clampTouchCoord(ev.getX(idx), 0f, s.w, s.w), y = HeliumCore.clampTouchCoord(ev.getY(idx), 0f, s.h, s.h);
@@ -417,10 +445,11 @@ public final class CarApps {
         next.remove(name);
         shown.set(next);
     }
-    public static void surface(Context ctx, String name, Surface surface, int w, int h, int dpi) { surface(ctx, name, surface, w, h, dpi, false); }
-    public static void surface(Context ctx, String name, Surface surface, int w, int h, int dpi, boolean carOwned) {
+    public static void surface(Context ctx, String name, Surface surface, int w, int h, int dpi) { surface(ctx, name, surface, w, h, dpi, false, false); }
+    public static void surface(Context ctx, String name, Surface surface, int w, int h, int dpi, boolean carOwned) { surface(ctx, name, surface, w, h, dpi, carOwned, false); }
+    public static void surface(Context ctx, String name, Surface surface, int w, int h, int dpi, boolean carOwned, boolean secure) {
         if (MAP.equals(name)) localSurface(ctx, name, surface, w, h, dpi);
-        else remoteSurface(ctx, name, surface, w, h, dpi, carOwned);
+        else remoteSurface(ctx, name, surface, w, h, dpi, carOwned, secure);
     }
     public static void detachSurface(Context ctx, String name, Surface surface) {
         if (MAP.equals(name)) { localSurface(ctx, name, null, 0, 0, 0); return; }
@@ -473,10 +502,10 @@ public final class CarApps {
         synchronized (gens) { gen = gens.getOrDefault(name, 0) + 1; gens.put(name, gen); }
         io.execute(() -> {
             synchronized (gens) { if (!Integer.valueOf(gen).equals(gens.get(name))) return; }
-            remoteDisplay(name, 0, 0, 0);
+            remoteDisplay(name, 0, 0, 0, false, null);
         });
     }
-    private static void remoteSurface(Context ctx, String name, Surface surface, int w, int h, int dpi, boolean carOwned) {
+    private static void remoteSurface(Context ctx, String name, Surface surface, int w, int h, int dpi, boolean carOwned, boolean secure) {
         Slot s = slot(name);
         s.keep = true;
         if (surface == null || !surface.isValid() || w <= 0 || h <= 0) {
@@ -486,7 +515,7 @@ public final class CarApps {
         SurfaceOffer best;
         synchronized (slots) {
             s.owners.remove(surface);
-            s.owners.put(surface, new SurfaceOffer(surface, w, h, Math.max(72, Math.min(640, dpi)), carOwned));
+            s.owners.put(surface, new SurfaceOffer(surface, w, h, Math.max(72, Math.min(640, dpi)), carOwned, secure));
             s.owners.values().removeIf(o -> o.surface == null || !o.surface.isValid());
             best = pickOwnerOffer(s.owners.values(), null);
         }
@@ -496,13 +525,13 @@ public final class CarApps {
         String name = s.name;
         Surface surface = offer.surface;
         int w = offer.w, h = offer.h, d = offer.dpi;
-        boolean carOwned = offer.carOwned;
+        boolean carOwned = offer.carOwned, wantSec = offer.secure;
         synchronized (offers) { offers.put(name, surface); }
         int gen;
         synchronized (gens) { gen = gens.getOrDefault(name, 0) + 1; gens.put(name, gen); }
         io.execute(() -> {
             synchronized (gens) { if (!Integer.valueOf(gen).equals(gens.get(name))) return; }
-            boolean sameGeom = s.remote >= 0 && s.attached && s.w == w && s.h == h && s.dpi == d && s.surf == surface && s.carOwned == carOwned;
+            boolean sameGeom = s.remote >= 0 && s.attached && s.w == w && s.h == h && s.dpi == d && s.surf == surface && s.carOwned == carOwned && s.wantSecure == wantSec;
             if (sameGeom) {
                 String want = s.pkg;
                 boolean okStarted = want != null && want.equals(s.started) && s.startedDisplay == s.remote;
@@ -513,18 +542,19 @@ public final class CarApps {
                 }
                 return;
             }
-            int id = remoteDisplay(name, w, h, d);
+            boolean[] gotSec = new boolean[1];
+            int id = remoteDisplay(name, w, h, d, wantSec, gotSec);
             if (id < 0) {
                 fetchDiag();
                 if (MAP.equals(name)) {
                     synchronized (offers) { offers.remove(name); }
                     new Handler(Looper.getMainLooper()).post(() -> localSurface(ctx, name, surface, w, h, d));
-                } else { s.attached = false; s.remote = -1; s.started = null; s.startedDisplay = -1; s.launching = null; s.launchingDisplay = -1; syncAttached(); }
+                } else { s.attached = false; s.remote = -1; s.secure = false; s.started = null; s.startedDisplay = -1; s.launching = null; s.launchingDisplay = -1; syncAttached(); }
                 return;
             }
             if (s.vd != null) { try { s.vd.release(); } catch (Throwable ignored) {} s.vd = null; }
             boolean same = live(s) && s.remote == id;
-            s.w = w; s.h = h; s.dpi = d; s.surf = surface; s.carOwned = carOwned; s.remote = id; s.attached = true;
+            s.w = w; s.h = h; s.dpi = d; s.surf = surface; s.carOwned = carOwned; s.wantSecure = wantSec; s.secure = gotSec[0]; s.remote = id; s.attached = true;
             if (!same) { s.started = null; s.startedDisplay = -1; s.launching = null; s.launchingDisplay = -1; }
             syncAttached();
             fetchDiag();
@@ -566,6 +596,22 @@ public final class CarApps {
         if (s == null || s.area == null) return;
         Integer id = idOf(s);
         if (id == null) return;
+        if (angelVersionCached() >= 20) {
+            int cnt = Math.max(1, Math.min(10, ev.getPointerCount()));
+            int rawAct = ev.getAction();
+            int[] pids = new int[cnt];
+            float[] xs = new float[cnt], ys = new float[cnt];
+            for (int i = 0; i < cnt; i++) {
+                pids[i] = ev.getPointerId(i);
+                xs[i] = HeliumCore.clampTouchCoord(ev.getX(i), s.area[0], s.area[2] - s.area[0], s.w);
+                ys[i] = HeliumCore.clampTouchCoord(ev.getY(i), s.area[1], s.area[3] - s.area[1], s.h);
+            }
+            tx(o -> {
+                o.writeInt(ShellAngel.MULTI_TOUCH); o.writeInt(id); o.writeInt(rawAct); o.writeInt(cnt);
+                for (int i = 0; i < cnt; i++) { o.writeInt(pids[i]); o.writeFloat(xs[i]); o.writeFloat(ys[i]); }
+            });
+            return;
+        }
         int act = ev.getActionMasked();
         float x = HeliumCore.clampTouchCoord(ev.getX(), s.area[0], s.area[2] - s.area[0], s.w);
         float y = HeliumCore.clampTouchCoord(ev.getY(), s.area[1], s.area[3] - s.area[1], s.h);

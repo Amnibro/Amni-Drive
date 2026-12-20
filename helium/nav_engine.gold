@@ -192,7 +192,7 @@ fn main() {
 }
 fn is_drm_streaming_pkg(pkg const byte[:]) i32 {
 	if is_audio_pkg(pkg) != 0 { return 0; }
-	let toks = ["netflix", "disney", "hulu", "wbd.stream", "hbo", "primevideo", "amazon.avod", "peacock", "paramount", "cbs.ott", "com.cbs.app", "apple.atve", "crunchyroll", "starz", "showtime", "discoveryplus", "espn"];
+	let toks = ["netflix", "disney", "hulu", "wbd.stream", ".hbo", "hbomax", "primevideo", "amazon.avod", "peacock", "paramount", "cbs.ott", "com.cbs.app", "apple.atve", "crunchyroll", "starz", "showtime", "discoveryplus", "espn"];
 	for t in toks {
 		if contains_ci(pkg, t) { return 1; }
 	}

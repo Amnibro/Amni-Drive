@@ -162,23 +162,32 @@ public final class HeliumNativeBridgeTest {
         int nf = HeliumCore.uiGetPref(11, 7);
         for (int i = 0; i < nf; i++) hitsFallback.add(HeliumCore.uiGetPref(100 + i * 6 + 4, 7));
         assertFalse(hitsFallback.contains(34));
-        assertTrue(hitsFallback.contains(23));
-        assertTrue(hitsFallback.contains(24));
-        assertTrue(hitsFallback.contains(25));
+        assertFalse(hitsFallback.contains(23));
+        assertFalse(hitsFallback.contains(24));
+        assertFalse(hitsFallback.contains(25));
+        assertTrue(hitsFallback.contains(85));
         assertTrue(hitsFallback.contains(52));
-        int playCountFallback = 0;
-        for (int k : hitsFallback) if (k == 24) playCountFallback++;
-        assertTrue(playCountFallback >= 1);
         HeliumCore.uiSetFlags(false, false, 0, false, 0, 3, 7);
         HeliumCore.uiRender(buf, w, h, 7);
         List<Integer> hitsLive = new ArrayList<>();
         int nl = HeliumCore.uiGetPref(11, 7);
         for (int i = 0; i < nl; i++) hitsLive.add(HeliumCore.uiGetPref(100 + i * 6 + 4, 7));
         assertFalse(hitsLive.contains(34));
+        assertFalse(hitsLive.contains(85));
         assertFalse(hitsLive.contains(52));
-        int playCountLive = 0;
-        for (int k : hitsLive) if (k == 24) playCountLive++;
-        assertEquals(playCountFallback - 1, playCountLive);
         HeliumCore.uiSetFlags(false, false, 0, false, 0, 0, 7);
+    }
+    @Test public void momentumFixGateRejectsSpikesAndAdaptsPollFrequency() {
+        double[] d = new double[3];
+        int[] st = new int[2];
+        assertTrue(HeliumCore.momentumFixGate(42.7500, -73.7500, 0.0, 0.0, 42.75005, -73.7500, 0.2, 10.0, 2.0, 0.12, true, 0, d, st));
+        assertEquals(0, st[0]);
+        assertEquals(5000, st[1]);
+        assertTrue(HeliumCore.momentumFixGate(42.7500, -73.7500, 0.0, 0.0, 42.7508, -73.7500, 0.5, 10.0, 1.0, 0.08, true, 0, d, st));
+        assertEquals(-1, st[0]);
+        assertEquals(1000, st[1]);
+        assertTrue(HeliumCore.momentumFixGate(42.7500, -73.7500, 28.0, 0.0, 42.75063, -73.7500, 28.4, 5.0, 2.5, 0.15, true, 0, d, st));
+        assertEquals(1, st[0]);
+        assertEquals(2500, st[1]);
     }
 }

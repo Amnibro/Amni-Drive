@@ -52,8 +52,8 @@ fn presets() Preset[>..] {
 }
 fn preset_rows() Preset[>..] {
 	var r Preset[>..] = [];
-	r.push(Preset{"amni_dark", "Amni", 0xFF0A0A0A, 0xFF00FF9D, false});
-	r.push(Preset{"amni_light", "Amni Light", 0xFFF4F4F4, 0xFF00875A, true});
+	r.push(Preset{"amni_dark", "Amni", 0xFF0E131B, 0xFFC89B4E, false});
+	r.push(Preset{"amni_light", "Amni Light", 0xFFF4F1EA, 0xFF8A6318, true});
 	r.push(Preset{"haven", "Haven", 0xFF191B28, 0xFF7C5CFC, false});
 	r.push(Preset{"amni_haven", "Amni Haven", 0xFF0A0A0A, 0xFF7C5CFC, false});
 	r.push(Preset{"amni_ai", "Amni AI", 0xFF0A0A0A, 0xFFFFB74D, false});

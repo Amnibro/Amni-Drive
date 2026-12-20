@@ -95,7 +95,7 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 	}
 	var plan = CockpitPlan { screen_w: screen_w, screen_h: screen_h, layout_id: layout_id, dock_rect: dock, stage_rect: stage, portrait: portrait, dock_bottom: dock_bottom, buttons: [], pods: [] };
 	if !focus_mode {
-		var eff_mask i32 = if dock_mask <= 0 { 1983 } else { dock_mask };
+		var eff_mask i32 = if dock_mask <= 0 { 143 } else { dock_mask };
 		if (eff_mask & 2047) == 0 { eff_mask = eff_mask | 128; }
 		let bits i32[11] = [0, 1, 2, 9, 3, 8, 10, 4, 5, 6, 7];
 		let b_ids i32[11] = [1, 2, 3, 13, 4, 12, 14, 7, 8, 5, 6];
@@ -250,7 +250,7 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 		cockpit_split(plan, 0, k_left, k_right, lf, sx, sy, sw, sh, g, portrait);
 		if !focus_mode { cockpit_add_chips(plan, sx + sw - 8.0, sy + 8.0, g); }
 	} else if layout_id == 7 {
-		let lf f32 = if swap_map_media { 0.43 } else { 0.57 };
+		let lf f32 = if swap_map_media { 0.45 } else if portrait { 0.54 } else { 0.57 };
 		cockpit_split(plan, 0, k_left, k_right, lf, sx, sy, sw, sh, g, true);
 		if !focus_mode { cockpit_add_chips(plan, sx + sw - 8.0, sy + 8.0, g); }
 	} else if layout_id == 8 {
@@ -259,7 +259,7 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 		cockpit_add_pod(plan, 0, 0, sx, sy, sw, sh);
 		if !focus_mode { cockpit_add_chips(plan, sx + sw - 8.0, sy + 8.0, g); }
 	} else if layout_id == 11 {
-		let f f32 = if portrait { 0.66 } else { 0.68 };
+		let f f32 = if portrait { 0.61 } else { 0.70 };
 		let lf f32 = if swap_map_media { 1.0 - f } else { f };
 		cockpit_split(plan, 0, k_left, k_right, lf, sx, sy, sw, sh, g, portrait);
 	} else if layout_id == 12 {

@@ -61,6 +61,7 @@ public final class HeliumSettings {
     public static final int LOOKS_TAB = 0;
     public static volatile Consumer<WebAppEntry> onOpenWebApp;
     public static volatile String msg;
+    private static volatile boolean showAdvanced;
     private static final long[] ACCENT_HEX = { 0xFF00FF9DL, 0xFF7C5CFCL, 0xFF5BA8FFL, 0xFF00E5FFL, 0xFFFF8A3DL, 0xFFFFD700L, 0xFFFF5A5AL, 0xFFFF2D6FL, 0xFF14FE17L, 0xFFFFFFFFL };
     private static final List<String> ACCENT_LBL = Arrays.asList("Mint", "Violet", "Sky", "Cyan", "Orange", "Gold", "Red", "Rose", "Lime", "White");
     private static final float[] UI_SCALE_VAL = { 0.85f, 1.0f, 1.15f, 1.30f };
@@ -229,22 +230,24 @@ public final class HeliumSettings {
     private static void setup(Rows r, Context ctx, AmniDriveApp a, int slot) {
         DriveConfig cfg = a.configStore.current();
         ConfigStore cs = a.configStore;
-        r.h("Setup tutorial");
-        r.b("Interactive tutorial & setup guide", "Walk through layout, theme, audio, and car connection steps.", "TUTORIAL", () -> triggerTutorial(ctx, slot));
+        List<PermissionGuide.Item> items = PermissionGuide.items();
+        int left = 0;
+        for (PermissionGuide.Item it : items) if (!PermissionGuide.isGranted(ctx, it.id)) left++;
+        if (left > 0) {
+            r.h("Ready to drive (" + left + " left)");
+            for (PermissionGuide.Item item : items) {
+                if (!PermissionGuide.isGranted(ctx, item.id)) r.b(item.title, item.why, "ALLOW", () -> PermissionGuide.grant(ctx, item.id, p -> perm(ctx, p)));
+            }
+        }
         r.h("Car audio & focus");
         r.t("Auto-mute phone on USB car audio", "Sets phone media volume to 0 when USB car audio connects and restores your previous volume on disconnect.", cfg.autoMutePhoneOnCarAudio, v -> { cs.setAutoMutePhoneOnCarAudio(v); PhoneAudioMute.sync(ctx); });
         r.t("Voice guidance", "Spoken turn-by-turn directions. Music ducks while it speaks.", cfg.voiceNav, v -> { cs.setVoiceNav(v); AmniMapStudio.update(ctx, false, p -> p.withVoiceMode(v ? "all" : "mute")); });
         r.t("Message banner", "Shows incoming message sender and app on the dash.", cfg.msgBanner, cs::setMsgBanner);
         r.t("Read messages aloud", "Off by default. Turn on to speak incoming messages aloud.", cfg.msgAutoRead, cs::setMsgAutoRead);
         r.t("Full screen", "Hides Android status and navigation bars while driving.", cfg.huFullscreen, cs::setHuFullscreen);
-        List<PermissionGuide.Item> items = PermissionGuide.items();
-        int left = 0;
-        for (PermissionGuide.Item it : items) if (!PermissionGuide.isGranted(ctx, it.id)) left++;
-        r.h(left == 0 ? "Permissions - all set" : "Allow once (" + left + " left)");
-        for (PermissionGuide.Item item : items) {
-            if (PermissionGuide.isGranted(ctx, item.id)) r.i(item.title, item.why, true);
-            else r.b(item.title, item.why, "ALLOW", () -> PermissionGuide.grant(ctx, item.id, p -> perm(ctx, p)));
-        }
+        if (left == 0) r.i("Permissions", "All set for driving.", true);
+        r.h("Setup guide");
+        r.b("Quick setup guide", "Walk through layout, theme, audio, and car connection.", "OPEN", () -> triggerTutorial(ctx, slot));
         r.h("Car status");
         if (Boolean.TRUE.equals(CarSession.live.get())) {
             boolean btAud = CarBluetooth.isAudioConnected(ctx);
@@ -311,15 +314,17 @@ public final class HeliumSettings {
         r.c("Fallback map style", Arrays.asList("AUTO - MATCH THEME", "DARK", "LIGHT", "SATELLITE"), th.basemap + 1, i -> ts.setBasemap(i - 1));
     }
     private static void apps(Rows r, Context ctx, int slot) {
-        r.h("DRM & Non-Screenshare Streaming");
-        CarDrmProbe.DrmInfo drm = CarDrmProbe.snapshot();
-        boolean extDisp = PhysicalDisplayHost.isPhysicalExternalConnected();
-        r.i("Widevine Hardware DRM", "Security " + drm.securityLevel + " - HDCP " + drm.hdcpLevel + " (max " + drm.maxHdcpLevel + ")" + (BuildConfig.NON_SCREENSHARE_DRM ? " - Non-Screenshare Edition" : ""), drm.l1Ready);
-        r.i("External display", extDisp ? PhysicalDisplayHost.externalDisplayName.get() : "No external display found. Protected video needs a compatible video input.", extDisp);
+        r.h("Streaming audio");
+        if (showAdvanced) {
+            CarDrmProbe.DrmInfo drm = CarDrmProbe.snapshot();
+            boolean extDisp = PhysicalDisplayHost.isPhysicalExternalConnected();
+            r.i("Playback security", "Widevine " + drm.securityLevel + " - HDCP " + drm.hdcpLevel + " (max " + drm.maxHdcpLevel + ")" + (BuildConfig.NON_SCREENSHARE_DRM ? " - Streaming Edition" : ""), drm.l1Ready);
+            r.i("External display", extDisp ? PhysicalDisplayHost.externalDisplayName.get() : "No external display connected.", extDisp);
+        }
         List<String> catLbls = new ArrayList<>();
         for (WebAppEntry e : WebAppEntry.CATALOG) catLbls.add(e.label);
         r.c("Open streaming or web app", catLbls, -1, i -> { Consumer<WebAppEntry> fn = webOpeners.getOrDefault(slot, onOpenWebApp); if (fn != null) fn.accept(WebAppEntry.CATALOG.get(i)); });
-        r.n("Tap any music app in Music & Nav for native library, queue, and voice controls. Hold NAV while parked to type a destination. Protected video plays on your phone or HDCP external display.");
+        r.n("Open Spotify, YouTube Music, Netflix, Disney+, Hulu, or any installed app directly in live app windows. Hold NAV while parked to type a destination.");
         r.h("Default media app");
         String curMedia = DashChoices.mediaPkg(ctx);
         String[][] cands = { { "com.spotify.music", "Spotify" }, { "com.google.android.apps.youtube.music", "YT Music" }, { "com.apple.android.music", "Apple Music" }, { "com.audible.application", "Audible" }, { "au.com.shiftyjelly.pocketcasts", "Pocket Casts" }, { "org.videolan.vlc", "VLC" } };
@@ -361,7 +366,7 @@ public final class HeliumSettings {
             if (ok) { if (c.pkg.equals(curMap)) selNav = navApps.size(); navApps.add(c); navLbls.add(c.label); }
         }
         if (!navApps.isEmpty()) r.c("Car dash map app", navLbls, selNav, i -> DashChoices.setMapPkg(a, navApps.get(i).pkg));
-        r.n("Amni-Map runs live inside your car dash with offline geocoder fallback and 1-tap Google Maps search. Or choose Google Maps or Waze above to launch directly on your phone.");
+        r.n("Choose Amni-Map, Google Maps, or Waze above to run real navigation live inside your dash pane.");
         UiTheme th = a.themeStore.current();
         boolean light = AmniPalette.paletteFor(th.preset, th.accent).isLight;
         AmniMapPrefs m = AmniMapStudio.ensureLoaded(a);
@@ -397,43 +402,43 @@ public final class HeliumSettings {
         if (LocationTracker.hasLocationPermission(ctx) && a.tracker.location.get() == null && !trackerKicked) {
             trackerKicked = true; try { a.tracker.start(); AoaProbeService.refreshForeground(ctx); } catch (Throwable ignored) {}
         }
-        r.h("USB & wireless connection");
-        Boolean gh = null;
-        try { gh = ctx.getPackageManager().getApplicationInfo("com.google.android.projection.gearhead", 0).enabled; } catch (Throwable ignored) {}
-        r.i("Google Android Auto", Boolean.TRUE.equals(gh) ? "Turned on. Disable or clear defaults if it steals USB." : "Off or not installed. Amni-Drive claims USB directly.", !Boolean.TRUE.equals(gh));
-        if (gh != null) r.b("Android Auto app info", "Disable or clear defaults so Amni-Drive owns USB.", "APP INFO", () -> appInfo(ctx, "com.google.android.projection.gearhead"));
-        AaCertStore.CertStatus cert = AaCertStore.status(ctx);
-        int refusal = AaCertStore.lastAuthStatus != null ? AaCertStore.lastAuthStatus : 0;
-        boolean good = cert.googleRootVerified && !cert.expired && refusal == 0;
-        String certSub = ("DOWNLOADED".equals(cert.source) || "IMPORTED".equals(cert.source) ? cert.source + ", valid until " + cert.expiryLabel() : "Built-in fallback.") + (refusal != 0 ? " Last refusal: " + refusal + "." : "");
-        r.i("Head unit certificate", certSub, good);
-        r.b("Download certificate", "Downloads and verifies against Google root.", "DOWNLOAD", () -> {
-            msg = "Downloading certificate...";
-            Bg.io(() -> {
-                try { msg = "Certificate installed, valid until " + AaCertStore.downloadFromIscle(ctx).expiryLabel(); }
-                catch (Throwable t) { msg = "Download failed: " + t.getMessage(); }
-            });
-        });
-        if (!"FALLBACK".equals(cert.source)) r.b("Clear certificate", "Revert to built-in fallback.", "CLEAR", () -> { AaCertStore.clearDownloaded(ctx); AaCertStore.clearImported(ctx); msg = "Certificate cleared"; });
+        r.h("Car connection");
         WirelessAaService.WirelessState waa = WirelessAaService.state.get();
-        r.i("Wireless AA: " + waa.phase, (!waa.ssid.trim().isEmpty() ? "Wi-Fi: " + waa.ssid + ". " : "") + waa.lastLog, waa.running);
-        r.b(waa.running ? "Stop wireless AA" : "Start wireless AA", "Bluetooth + Wi-Fi port 5277.", waa.running ? "STOP" : "START", () -> { if (WirelessAaService.state.get().running) WirelessAaService.stop(ctx); else WirelessAaService.start(ctx); });
-        r.b("Connect Wi-Fi 192.168.43.1", "Direct TCP to car adapter.", "CONNECT", () -> WirelessAaService.connectTcp(ctx, "192.168.43.1", 5277));
+        r.i("Car wireless", waa.running ? ("Connected" + (!waa.ssid.trim().isEmpty() ? " - " + waa.ssid : "")) : "Ready to connect wirelessly.", waa.running);
+        r.b(waa.running ? "Stop car wireless" : "Start car wireless", "Connects without a cable.", waa.running ? "STOP" : "START", () -> { if (WirelessAaService.state.get().running) WirelessAaService.stop(ctx); else WirelessAaService.start(ctx); });
+        r.b("Connect car", "Reconnects to your car screen.", "CONNECT", () -> { a.configStore.setAaPathMode(DriveConfig.PATH_OWN); AoaProbeService.claim(ctx); });
+        r.b("Check connection", "Checks your current car session.", "CHECK", () -> AaSessionWatchService.tick(ctx));
         if (!BuildConfig.NON_SCREENSHARE_DRM) {
             boolean armed = Boolean.TRUE.equals(AaAudioStreamer.armed.get());
-            r.h("Car speaker audio (USB / Wi-Fi)");
-            r.i("USB car audio", Boolean.TRUE.equals(AaAudioStreamer.streaming.get()) ? "Playing through car speakers now." : armed ? "Armed. Streams audio over USB without Bluetooth." : "Optional. Stream phone audio over USB without Bluetooth.", armed);
-            r.b(armed ? "Turn off USB car audio" : "Turn on USB car audio", "", armed ? "TURN OFF" : "TURN ON", () -> { if (Boolean.TRUE.equals(AaAudioStreamer.armed.get())) AaAudioStreamer.stopAll(ctx); else AudioCaptureGrantActivity.launch(ctx); });
-        } else {
-            r.h("Non-Screenshare DRM Audio");
-            r.i("MediaProjection stripped", "Car audio routes over native Bluetooth / HDMI so Widevine DRM never blanks.", true);
+            r.h("Car speaker audio");
+            r.i("USB car audio", Boolean.TRUE.equals(AaAudioStreamer.streaming.get()) ? "Playing through car speakers now." : armed ? "Ready to play over USB." : "Optional. Stream audio over USB without Bluetooth.", armed);
+            r.b(armed ? "Turn off USB audio" : "Turn on USB audio", "", armed ? "TURN OFF" : "TURN ON", () -> { if (Boolean.TRUE.equals(AaAudioStreamer.armed.get())) AaAudioStreamer.stopAll(ctx); else AudioCaptureGrantActivity.launch(ctx); });
         }
-        r.h("Connection controls");
-        int pIdx = -1; for (int i = 0; i < PATH_VAL.length; i++) if (PATH_VAL[i].equals(cfg.aaPathMode)) { pIdx = i; break; }
-        r.c("Path mode", PATH_LBL, pIdx, i -> a.configStore.setAaPathMode(PATH_VAL[i]));
-        r.b("Connect car USB now", "Sets mode to OWN and connects to car USB.", "CONNECT", () -> { a.configStore.setAaPathMode(DriveConfig.PATH_OWN); AoaProbeService.claim(ctx); });
-        r.b("Start full car screen", "Starts car screen projection.", "START", () -> ProjectionHostService.start(ctx));
-        r.b("Check connection", "Checks current car USB / wireless session.", "CHECK", () -> AaSessionWatchService.tick(ctx));
+        r.t("Advanced", "Show connection diagnostics, certificates, and manual options.", showAdvanced, v -> showAdvanced = v);
+        if (showAdvanced) {
+            Boolean gh = null;
+            try { gh = ctx.getPackageManager().getApplicationInfo("com.google.android.projection.gearhead", 0).enabled; } catch (Throwable ignored) {}
+            r.i("Google Android Auto", Boolean.TRUE.equals(gh) ? "Enabled. Clear defaults if it takes over USB." : "Off or not installed.", !Boolean.TRUE.equals(gh));
+            if (gh != null) r.b("Android Auto app info", "Open system settings for Android Auto.", "APP INFO", () -> appInfo(ctx, "com.google.android.projection.gearhead"));
+            AaCertStore.CertStatus cert = AaCertStore.status(ctx);
+            int refusal = AaCertStore.lastAuthStatus != null ? AaCertStore.lastAuthStatus : 0;
+            boolean good = cert.googleRootVerified && !cert.expired && refusal == 0;
+            String certSub = ("DOWNLOADED".equals(cert.source) || "IMPORTED".equals(cert.source) ? cert.source + ", valid until " + cert.expiryLabel() : "Built-in fallback.") + (refusal != 0 ? " Last refusal: " + refusal + "." : "");
+            r.i("Head unit certificate", certSub, good);
+            r.b("Download certificate", "Downloads and verifies against Google root.", "DOWNLOAD", () -> {
+                msg = "Downloading certificate...";
+                Bg.io(() -> {
+                    try { msg = "Certificate installed, valid until " + AaCertStore.downloadFromIscle(ctx).expiryLabel(); }
+                    catch (Throwable t) { msg = "Download failed: " + t.getMessage(); }
+                });
+            });
+            if (!"FALLBACK".equals(cert.source)) r.b("Clear certificate", "Revert to built-in fallback.", "CLEAR", () -> { AaCertStore.clearDownloaded(ctx); AaCertStore.clearImported(ctx); msg = "Certificate cleared"; });
+            r.b("Direct adapter connect", "TCP 192.168.43.1:5277.", "CONNECT", () -> WirelessAaService.connectTcp(ctx, "192.168.43.1", 5277));
+            int pIdx = -1; for (int i = 0; i < PATH_VAL.length; i++) if (PATH_VAL[i].equals(cfg.aaPathMode)) { pIdx = i; break; }
+            r.c("Path mode", PATH_LBL, pIdx, i -> a.configStore.setAaPathMode(PATH_VAL[i]));
+            r.b("Start full car screen", "Starts car screen projection.", "START", () -> ProjectionHostService.start(ctx));
+            if (BuildConfig.NON_SCREENSHARE_DRM) r.i("Streaming audio path", "Audio routes over Bluetooth or HDMI.", true);
+        }
     }
     private static void about(Rows r, Context ctx, int slot) {
         OtaUpdater.OtaState o = OtaUpdater.state.get();

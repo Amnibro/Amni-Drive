@@ -61,7 +61,7 @@ public final class DriveV31UpgradesTest {
             ByteBuffer buf = ByteBuffer.allocateDirect(w * h * 4);
             for (float fs : scales) {
                 HeliumCore.uiInitHeadless(0, 11, 1, true, slot);
-                HeliumCore.uiSetFlags(false, false, DockButtons.DEFAULT_MASK, false, 0, 0, slot);
+                HeliumCore.uiSetFlags(false, false, DockButtons.DEFAULT_MASK | DockButtons.THEME | DockButtons.LAYOUT, false, 0, 0, slot);
                 HeliumCore.uiSetFontScale(fs, slot);
                 assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
                 int[] themeBtn = findHit(slot, 57, 0);
@@ -74,7 +74,7 @@ public final class DriveV31UpgradesTest {
                 assertEquals(1, HeliumCore.uiGetPref(28, slot));
                 assertEquals(0, HeliumCore.uiPollAction(slot));
                 HeliumCore.uiInitHeadless(0, 11, 1, true, slot);
-                HeliumCore.uiSetFlags(false, false, DockButtons.DEFAULT_MASK, false, 0, 0, slot);
+                HeliumCore.uiSetFlags(false, false, DockButtons.DEFAULT_MASK | DockButtons.THEME | DockButtons.LAYOUT, false, 0, 0, slot);
                 HeliumCore.uiSetFontScale(fs, slot);
                 assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
                 for (int wantLayout : expectedLayouts) {
@@ -222,8 +222,9 @@ public final class DriveV31UpgradesTest {
     }
     @Test public void nativePlaybackRoutingAndStreamingCatalogWork() {
         assertEquals(17, WebAppEntry.CATALOG.size());
-        assertEquals(3, HeliumCore.tileOpenDecide(false, true, true, false, true, true));
-        assertEquals(4, HeliumCore.tileOpenDecide(false, true, true, false, true, false));
+        assertEquals(1, HeliumCore.tileOpenDecide(false, true, true, false, true, true));
+        assertEquals(1, HeliumCore.tileOpenDecide(false, true, true, false, true, false));
+        assertEquals(4, HeliumCore.tileOpenDecide(false, true, true, false, false, true));
         assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, true));
         assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, false));
         assertEquals(BuildConfig.APPLICATION_ID.endsWith(".drm"), BuildConfig.NON_SCREENSHARE_DRM);

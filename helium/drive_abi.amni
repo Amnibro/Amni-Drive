@@ -780,3 +780,11 @@ export fn he_drive_contact_score(q_ptr uint, q_len i32, name_ptr uint, name_len 
 	let nm = ffi::bytes(name_ptr, if name_ptr != 0 && name_len > 0 { name_len } else { 0 });
 	contact_match_score(q[..], nm[..])
 }
+export fn he_drive_momentum_fix_gate(cur_lat real, cur_lon real, cur_spd real, cur_brg real, exp_lat real, exp_lon real, has_exp i32, raw_lat real, raw_lon real, raw_spd real, raw_acc real, dt_s real, imu_mps2 real, has_imu i32, to_turn_m real, spike_streak i32, out_d_ptr uint, out_i_ptr uint) i32 {
+	let r = momentum_fix_gate(cur_lat, cur_lon, cur_spd, cur_brg, exp_lat, exp_lon, has_exp, raw_lat, raw_lon, raw_spd, raw_acc, dt_s, imu_mps2, has_imu, to_turn_m, spike_streak);
+	var dp real[3] = [r.lat, r.lon, r.speed];
+	var ip i32[2] = [r.accept, r.poll_ms];
+	ffi::write(out_d_ptr, bytes_of(dp));
+	ffi::write(out_i_ptr, bytes_of(ip));
+	1
+}

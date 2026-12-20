@@ -1,7 +1,7 @@
 package com.amni.drive.ui;
 public enum AmniPreset {
-    AMNI_DARK("Amni", 0xFF0A0A0AL, 0xFF00FF9DL, false),
-    AMNI_LIGHT("Amni Light", 0xFFF4F4F4L, 0xFF00875AL, true),
+    AMNI_DARK("Amni", 0xFF0E131BL, 0xFFC89B4EL, false),
+    AMNI_LIGHT("Amni Light", 0xFFF4F1EAL, 0xFF8A6318L, true),
     HAVEN("Haven", 0xFF191B28L, 0xFF7C5CFCL, false),
     AMNI_HAVEN("Amni Haven", 0xFF0A0A0AL, 0xFF7C5CFCL, false),
     AMNI_AI("Amni AI", 0xFF0A0A0AL, 0xFFFFB74DL, false),

@@ -13,7 +13,7 @@ public final class DockButtons {
     public static final int THEME = 256;
     public static final int PHONE = 512;
     public static final int LAYOUT = 1024;
-    public static final int DEFAULT_MASK = NAV | MEDIA | APPS | VOICE | SWAP | FOCUS | SETTINGS | THEME | PHONE | LAYOUT;
+    public static final int DEFAULT_MASK = NAV | MEDIA | APPS | VOICE | SETTINGS;
     public static final class Entry {
         public final int bit;
         public final String label;

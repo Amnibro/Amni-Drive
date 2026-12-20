@@ -197,6 +197,7 @@ public final class HeliumCore {
     private static native byte[] nativePhoneDigits(byte[] raw);
     private static native byte[] nativePhoneFormat(byte[] raw);
     private static native int nativeContactScore(byte[] query, byte[] name);
+    private static native int nativeMomentumFixGate(double curLat, double curLon, double curSpd, double curBrg, double expLat, double expLon, int hasExp, double rawLat, double rawLon, double rawSpd, double rawAcc, double dtS, double imuMps2, int hasImu, double toTurnM, int spikeStreak, double[] outD, int[] outI);
     private static byte[] utf8(String s) { return s == null ? new byte[0] : s.getBytes(StandardCharsets.UTF_8); }
     private static String fromUtf8(byte[] b) { return b == null ? null : new String(b, StandardCharsets.UTF_8); }
     private static byte[] readAll(InputStream in) throws Exception {
@@ -533,7 +534,7 @@ public final class HeliumCore {
         try { return nativeMediaPlayFallback(bridged ? 1 : 0, hasPreferred ? 1 : 0, hasInstalled ? 1 : 0); } catch (Throwable ignored) { return 3; }
     }
     public static int tileOpenDecide(boolean isMap, boolean isDrm, boolean hasWeb, boolean isAudio, boolean engineReady, boolean carMode) {
-        if (!available) return isMap ? 0 : (isDrm && !isAudio) ? (carMode ? 3 : 4) : isAudio ? (carMode ? 3 : 4) : hasWeb ? 2 : 4;
+        if (!available) return isMap ? 0 : engineReady ? 1 : (isDrm || isAudio) ? 4 : hasWeb ? 2 : 4;
         try { return nativeTileOpenDecide(isMap ? 1 : 0, isDrm ? 1 : 0, hasWeb ? 1 : 0, isAudio ? 1 : 0, engineReady ? 1 : 0, carMode ? 1 : 0); } catch (Throwable ignored) { return 4; }
     }
     public static int voiceIntentKind(String raw) { if (!available) return 1; try { return nativeVoiceIntentKind(utf8(raw)); } catch (Throwable ignored) { return 1; } }
@@ -661,4 +662,12 @@ public final class HeliumCore {
     public static String phoneDigits(String raw) { if (!available || raw == null) return ""; try { String s = fromUtf8(nativePhoneDigits(utf8(raw))); return s == null ? "" : s; } catch (Throwable ignored) { return ""; } }
     public static String phoneFormat(String raw) { if (!available || raw == null) return ""; try { String s = fromUtf8(nativePhoneFormat(utf8(raw))); return s == null ? "" : s; } catch (Throwable ignored) { return ""; } }
     public static int contactScore(String query, String name) { if (!available || query == null || name == null) return 0; try { return nativeContactScore(utf8(query), utf8(name)); } catch (Throwable ignored) { return 0; } }
+    public static boolean momentumFixGate(double curLat, double curLon, double curSpd, double curBrg, double rawLat, double rawLon, double rawSpd, double rawAcc, double dtS, double imuMps2, boolean hasImu, int spikeStreak, double[] outD, int[] outI) {
+        if (!available || outD == null || outD.length < 3 || outI == null || outI.length < 2) {
+            if (outD != null && outD.length >= 3) { outD[0] = rawLat; outD[1] = rawLon; outD[2] = Math.max(0.0, rawSpd); }
+            if (outI != null && outI.length >= 2) { outI[0] = 1; outI[1] = 1000; }
+            return false;
+        }
+        try { return nativeMomentumFixGate(curLat, curLon, curSpd, curBrg, 0.0, 0.0, 0, rawLat, rawLon, rawSpd, rawAcc, dtS, imuMps2, hasImu ? 1 : 0, 0.0, spikeStreak, outD, outI) != 0; } catch (Throwable ignored) { return false; }
+    }
 }

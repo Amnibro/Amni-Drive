@@ -135,6 +135,7 @@ extern int32_t he_drive_ui_get_dial(uint64_t out_ptr, int32_t out_cap);
 extern int32_t he_drive_phone_digits(uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
 extern int32_t he_drive_phone_format(uint64_t in_ptr, int32_t in_len, uint64_t out_ptr, int32_t out_cap);
 extern int32_t he_drive_contact_score(uint64_t q_ptr, int32_t q_len, uint64_t name_ptr, int32_t name_len);
+extern int32_t he_drive_momentum_fix_gate(double cur_lat, double cur_lon, double cur_spd, double cur_brg, double exp_lat, double exp_lon, int32_t has_exp, double raw_lat, double raw_lon, double raw_spd, double raw_acc, double dt_s, double imu_mps2, int32_t has_imu, double to_turn_m, int32_t spike_streak, uint64_t out_d_ptr, uint64_t out_i_ptr);
 JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeGate(JNIEnv *env, jclass cls, jint ds, jint on, jint pass, jint cat) {
     (void)env; (void)cls;
     return he_drive_gate(ds, on, pass, cat);
@@ -1329,4 +1330,17 @@ JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeContactScore(
     if (p1) (*env)->ReleaseByteArrayElements(env, query, p1, JNI_ABORT);
     if (p2) (*env)->ReleaseByteArrayElements(env, name, p2, JNI_ABORT);
     return r;
+}
+JNIEXPORT jint JNICALL Java_com_amni_drive_helium_HeliumCore_nativeMomentumFixGate(JNIEnv *env, jclass cls, jdouble curLat, jdouble curLon, jdouble curSpd, jdouble curBrg, jdouble expLat, jdouble expLon, jint hasExp, jdouble rawLat, jdouble rawLon, jdouble rawSpd, jdouble rawAcc, jdouble dtS, jdouble imuMps2, jint hasImu, jdouble toTurnM, jint spikeStreak, jdoubleArray outD, jintArray outI) {
+    (void)cls;
+    if (!outD || !outI || (*env)->GetArrayLength(env, outD) < 3 || (*env)->GetArrayLength(env, outI) < 2) return 0;
+    double db[3] = { rawLat, rawLon, rawSpd > 0.0 ? rawSpd : 0.0 };
+    int32_t ib[2] = { 1, 1000 };
+    int32_t ok = he_drive_momentum_fix_gate(curLat, curLon, curSpd, curBrg, expLat, expLon, hasExp, rawLat, rawLon, rawSpd, rawAcc, dtS, imuMps2, hasImu, toTurnM, spikeStreak, (uint64_t)(uintptr_t)db, (uint64_t)(uintptr_t)ib);
+    if (ok) {
+        jint ji[2] = { (jint)ib[0], (jint)ib[1] };
+        (*env)->SetDoubleArrayRegion(env, outD, 0, 3, db);
+        (*env)->SetIntArrayRegion(env, outI, 0, 2, ji);
+    }
+    return ok;
 }

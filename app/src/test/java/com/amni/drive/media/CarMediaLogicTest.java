@@ -70,48 +70,42 @@ public final class CarMediaLogicTest {
         assertEquals(2, HeliumCore.mediaPlayFallback(false, false, true));
         assertEquals(3, HeliumCore.mediaPlayFallback(false, false, false));
         assertEquals(0, HeliumCore.tileOpenDecide(true, false, false, false, false, true));
-        assertEquals(3, HeliumCore.tileOpenDecide(false, false, true, true, false, true));
-        assertEquals(3, HeliumCore.tileOpenDecide(false, true, true, true, true, true));
+        assertEquals(4, HeliumCore.tileOpenDecide(false, false, true, true, false, true));
+        assertEquals(1, HeliumCore.tileOpenDecide(false, true, true, true, true, true));
         assertEquals(4, HeliumCore.tileOpenDecide(false, false, true, true, false, false));
         assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, true, true, false));
-        assertEquals(3, HeliumCore.tileOpenDecide(false, true, false, false, true, true));
-        assertEquals(4, HeliumCore.tileOpenDecide(false, true, false, false, true, false));
+        assertEquals(1, HeliumCore.tileOpenDecide(false, true, false, false, true, true));
+        assertEquals(1, HeliumCore.tileOpenDecide(false, true, false, false, true, false));
+        assertEquals(4, HeliumCore.tileOpenDecide(false, true, false, false, false, true));
         assertEquals(1, HeliumCore.tileOpenDecide(false, false, false, false, true, true));
         assertEquals(2, HeliumCore.tileOpenDecide(false, false, true, false, false, true));
     }
-    @Test public void tappingMediaPodArtworkOpensMusicPickerWhileTransportStaysClean() {
+    @Test public void tappingMediaPodOpensRealAppOrPickerWithoutFakePlayer() {
         int slot = 7, w = 1280, h = 720;
         ByteBuffer buf = ByteBuffer.allocateDirect(w * h * 4);
         HeliumCore.uiInitHeadless(0, 11, 1, true, slot);
         assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
-        int[] prevHit = null, playHit = null, nextHit = null, pickerHit = null;
+        int[] openHit = null, pickerHit = null;
         for (int[] hit : hitsFor(slot)) {
-            if (hit[4] == 23) prevHit = hit;
-            if (hit[4] == 24) playHit = hit;
-            if (hit[4] == 25) nextHit = hit;
+            if (hit[4] == 85 && openHit == null) openHit = hit;
             if (hit[4] == 52 && pickerHit == null) pickerHit = hit;
+            assertFalse("No fake media prev hit", hit[4] == 23);
+            assertFalse("No fake media play hit", hit[4] == 24);
+            assertFalse("No fake media next hit", hit[4] == 25);
         }
-        assertNotNull("Media pod PREV missing", prevHit);
-        assertNotNull("Media pod PLAY pill missing", playHit);
-        assertNotNull("Media pod NEXT missing", nextHit);
-        assertNotNull("Media pod music-picker zone missing", pickerHit);
-        HeliumCore.uiTouch(0, playHit[0] + playHit[2] * 0.5f, playHit[1] + playHit[3] * 0.5f, w, h, slot);
-        HeliumCore.uiTouch(2, playHit[0] + playHit[2] * 0.5f, playHit[1] + playHit[3] * 0.5f, w, h, slot);
-        assertEquals(1, HeliumCore.uiPollAction(slot) >>> 16);
+        assertNotNull("Media pod OPEN APP hit missing", openHit);
+        assertNotNull("Media pod SWITCH APP picker hit missing", pickerHit);
+        HeliumCore.uiTouch(0, openHit[0] + openHit[2] * 0.5f, openHit[1] + openHit[3] * 0.5f, w, h, slot);
+        HeliumCore.uiTouch(2, openHit[0] + openHit[2] * 0.5f, openHit[1] + openHit[3] * 0.5f, w, h, slot);
+        assertEquals(43, HeliumCore.uiPollAction(slot) >>> 16);
         assertEquals(0, HeliumCore.uiGetPref(4, slot));
-        HeliumCore.uiTouch(0, prevHit[0] + prevHit[2] * 0.5f, prevHit[1] + prevHit[3] * 0.5f, w, h, slot);
-        HeliumCore.uiTouch(2, prevHit[0] + prevHit[2] * 0.5f, prevHit[1] + prevHit[3] * 0.5f, w, h, slot);
-        assertEquals(2, HeliumCore.uiPollAction(slot) >>> 16);
-        HeliumCore.uiTouch(0, nextHit[0] + nextHit[2] * 0.5f, nextHit[1] + nextHit[3] * 0.5f, w, h, slot);
-        HeliumCore.uiTouch(2, nextHit[0] + nextHit[2] * 0.5f, nextHit[1] + nextHit[3] * 0.5f, w, h, slot);
-        assertEquals(3, HeliumCore.uiPollAction(slot) >>> 16);
-        HeliumCore.uiTouch(0, pickerHit[0] + pickerHit[2] * 0.5f, pickerHit[1] + 18f, w, h, slot);
-        HeliumCore.uiTouch(2, pickerHit[0] + pickerHit[2] * 0.5f, pickerHit[1] + 18f, w, h, slot);
+        HeliumCore.uiTouch(0, pickerHit[0] + pickerHit[2] * 0.5f, pickerHit[1] + pickerHit[3] * 0.5f, w, h, slot);
+        HeliumCore.uiTouch(2, pickerHit[0] + pickerHit[2] * 0.5f, pickerHit[1] + pickerHit[3] * 0.5f, w, h, slot);
         assertEquals(1, HeliumCore.uiGetPref(4, slot));
         assertEquals(1, HeliumCore.uiGetPref(27, slot));
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0);
     }
-    @Test public void navDockButtonTogglesFullMapAndNativeMediaDeckRendersWithoutWeb() {
+    @Test public void navDockButtonTogglesFullMapAndLiveAppTileRendersWithFullButton() {
         int slot = 7, w = 1280, h = 720;
         ByteBuffer buf = ByteBuffer.allocateDirect(w * h * 4);
         HeliumCore.uiInitHeadless(0, 11, 1, true, slot);
@@ -136,14 +130,13 @@ public final class CarMediaLogicTest {
         assertEquals(22, act2 >>> 16);
         assertEquals(11, act2 & 0xFFFF);
         assertEquals(11, HeliumCore.uiGetPref(1, slot));
-        HeliumCore.uiSetText(10, "NATIVE_MEDIA\tSpotify", slot);
-        HeliumCore.uiSetText(6, "H\tLIBRARY\nB\tLiked Songs\tSpotify\tPLAY\n", slot);
+        HeliumCore.uiSetText(10, "", slot);
         HeliumCore.uiOpenTile(0, slot);
         assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
-        assertEquals(0, HeliumCore.uiGetPref(8, slot));
-        Set<Integer> mediaHits = new HashSet<>();
-        for (int[] hit : hitsFor(slot)) mediaHits.add(hit[4]);
-        assertTrue(mediaHits.containsAll(Arrays.asList(22, 23, 24, 25, 33, 37)));
+        assertTrue(HeliumCore.uiGetPref(8, slot) > 0);
+        Set<Integer> tileHits = new HashSet<>();
+        for (int[] hit : hitsFor(slot)) tileHits.add(hit[4]);
+        assertTrue(tileHits.containsAll(Arrays.asList(10, 37, 54, 55)));
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0);
     }
     @Test public void voiceIntentAndOtaBannerStateRoutePlacesToMapAndMusicToMedia() {
@@ -254,7 +247,7 @@ public final class CarMediaLogicTest {
         ByteBuffer buf = ByteBuffer.allocateDirect(w * h * 4);
         HeliumCore.uiInitHeadless(0, 11, 1, true, slot);
         HeliumCore.uiSetText(5, "Spotify\tMusic & Audio\t1", slot);
-        HeliumCore.uiSetText(10, "NATIVE_MEDIA\tSpotify", slot);
+        HeliumCore.uiSetText(10, "", slot);
         HeliumCore.uiOpenTile(0, slot);
         assertEquals(w * h * 4, HeliumCore.uiRenderInset(buf, w, h, 0, 0, slot));
         HeliumCore.uiInitHeadless(0, 11, 1, true, 0);

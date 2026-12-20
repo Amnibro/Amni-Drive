@@ -79,7 +79,7 @@ struct DriveUiState {
 	media_h i32 = 0,
 	swap_map_media i32 = 0,
 	focus_mode i32 = 0,
-	dock_mask i32 = 1983,
+	dock_mask i32 = 143,
 	high_contrast i32 = 0,
 	embed_flags i32 = 0,
 	custom_acc u32 = 0,
@@ -127,7 +127,7 @@ fn ui_ensure_cur() {
 		UI.progress_permille = -1;
 		UI.bearing_deg = -1;
 		UI.tile_app_idx = -1;
-		UI.dock_mask = 1983;
+		UI.dock_mask = 143;
 		UI.font_scale = 1.0;
 		UI.search_kbd = 1;
 		UI.dirty = true;
@@ -240,7 +240,7 @@ fn ui_set_voice(active i32) i32 {
 }
 fn ui_set_flags(swap_map_media i32, focus_mode i32, dock_mask i32, high_contrast i32, custom_acc i32, embed_flags i32) {
 	ui_ensure_cur();
-	let mask i32 = if dock_mask == 0 { 1983 } else { dock_mask };
+	let mask i32 = if dock_mask == 0 { 143 } else { dock_mask };
 	let acc u32 = custom_acc as! u32;
 	let embed i32 = embed_flags & 7;
 	let edge i32 = (embed_flags >> 3) & 1;

@@ -1,4 +1,5 @@
 package com.amni.drive;
+import com.amni.drive.ui.DockButtons;
 import com.amni.drive.helium.HeliumCore;
 import com.amni.drive.helium.HeliumSettings;
 import com.amni.drive.ui.TileLayout;
@@ -48,6 +49,7 @@ public final class MultiSurfaceAndTutorialTest {
         HeliumCore.uiInitHeadless(0, 11, 1, false, phoneSlot);
         assertEquals(2, HeliumCore.uiGetPref(4, phoneSlot));
         HeliumCore.uiInitHeadless(0, 11, 1, true, carSlot);
+        HeliumCore.uiSetFlags(false, false, DockButtons.DEFAULT_MASK | DockButtons.SWAP, false, 0, 0, carSlot);
         assertEquals(0, HeliumCore.uiGetPref(4, carSlot));
         assertEquals(2, HeliumCore.uiGetPref(4, phoneSlot));
         HeliumCore.uiInitHeadless(0, 11, 1, true, phoneSlot);

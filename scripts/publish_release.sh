@@ -69,7 +69,7 @@ if [ "${UPLOAD:-0}" = "1" ]; then
   echo "=== Uploading to Amnibro/Amni-Scient site-downloads ==="
   "$GH" release upload site-downloads "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Scient --clobber
   echo "=== Publishing GitHub Release v${VER_NAME} on Amnibro/Amni-Drive ==="
-  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}). Spotify and YouTube Music open beside the map when the local window helper is running. Start it from a trusted computer over USB. The car cable alone cannot start it. Hold NAV while parked to type a destination."
+  NOTES="Amni-Drive v${VER_NAME} (build ${VER_CODE}). Runs real interactive Spotify, YouTube Music, Netflix/DRM apps (ShellAngel v20 multi-touch & secure display), and Google Maps right inside Amni-Drive with zero placeholder media/nav cards, plus Gold+Helium momentum-gated adaptive GPS polling (5s parked, 2.5s highway cruise, instant IMU wake-up)."
   if "$GH" release view "v${VER_NAME}" --repo Amnibro/Amni-Drive >/dev/null 2>&1; then
     "$GH" release upload "v${VER_NAME}" "$STAGE/$DRIVE_ASSET" "$STAGE/$DRM_ASSET" "$STAGE/$MAP_ASSET" "$STAGE/$SUITE_ASSET" --repo Amnibro/Amni-Drive --clobber
   else

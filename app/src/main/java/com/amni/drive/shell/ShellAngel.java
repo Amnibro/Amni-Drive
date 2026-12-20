@@ -53,17 +53,18 @@ import java.util.regex.Pattern;
 public final class ShellAngel {
     public static final int PORT = 37717;
     public static final String[] LOOPBACKS = { "127.0.0.1", "::1" };
-    public static final int VERSION = 19;
+    public static final int VERSION = 20;
     public static final int MIN_COMPAT = 7;
-    public static final int START = 1, TOUCH = 2, KEY = 3, KEEP = 5, HELLO = 6, TASKS = 7, DISPLAY = 8, INTENT = 10, DIAG = 11, AUTH = 12, TEXT = 13, KEY_META = 14;
+    public static final int START = 1, TOUCH = 2, KEY = 3, KEEP = 5, HELLO = 6, TASKS = 7, DISPLAY = 8, INTENT = 10, DIAG = 11, AUTH = 12, TEXT = 13, KEY_META = 14, MULTI_TOUCH = 15, DISPLAY_SECURE = 17;
     private static final String AUTHORITY = "com.amni.drive.tile";
     private static final String DRM_AUTHORITY = "com.amni.drive.drm.tile";
     private static final String SHELL = "com.android.shell";
-    private static final int FLAG_PUBLIC = 1, FLAG_PRESENTATION = 2, FLAG_OWN_CONTENT_ONLY = 8, FLAG_SUPPORTS_TOUCH = 64, FLAG_ROTATES_WITH_CONTENT = 128, FLAG_DESTROY_CONTENT_ON_REMOVAL = 256, FLAG_TRUSTED = 1024, FLAG_OWN_DISPLAY_GROUP = 2048, FLAG_ALWAYS_UNLOCKED = 4096, FLAG_TOUCH_FEEDBACK_DISABLED = 8192, FLAG_OWN_FOCUS = 16384, FLAG_DEVICE_DISPLAY_GROUP = 32768, FLAG_ALLOWS_CONTENT_MODE_SWITCH = 131072;
+    private static final int FLAG_PUBLIC = 1, FLAG_PRESENTATION = 2, FLAG_SECURE = 4, FLAG_OWN_CONTENT_ONLY = 8, FLAG_SUPPORTS_TOUCH = 64, FLAG_ROTATES_WITH_CONTENT = 128, FLAG_DESTROY_CONTENT_ON_REMOVAL = 256, FLAG_TRUSTED = 1024, FLAG_OWN_DISPLAY_GROUP = 2048, FLAG_ALWAYS_UNLOCKED = 4096, FLAG_TOUCH_FEEDBACK_DISABLED = 8192, FLAG_OWN_FOCUS = 16384, FLAG_DEVICE_DISPLAY_GROUP = 32768, FLAG_ALLOWS_CONTENT_MODE_SWITCH = 131072;
     private static final File LOG_FILE = new File("/data/local/tmp/amni_angel.log");
     private static volatile String lastErr = "";
     private static volatile int lastTier = -1;
     private static final HashMap<String, VirtualDisplay> displays = new HashMap<>();
+    private static final HashMap<String, Boolean> displaySecure = new HashMap<>();
     private static volatile Context cachedCtx;
     private static volatile Object injectTarget;
     private static volatile Method injectMethod;
@@ -295,7 +296,8 @@ public final class ShellAngel {
         }
         return sb.toString();
     }
-    private static synchronized int setDisplay(String name, int w, int h, int dpi, String prefAuth) {
+    private static synchronized int setDisplay(String name, int w, int h, int dpi, String prefAuth, boolean wantSecure, boolean[] gotSecure) {
+        if (gotSecure != null && gotSecure.length > 0) gotSecure[0] = false;
         try {
             VirtualDisplay existing = displays.get(name);
             if (w <= 0 || h <= 0) {
@@ -304,30 +306,52 @@ public final class ShellAngel {
             }
             Surface surf = fetchSurface(name, prefAuth);
             if (surf == null) { err("no surface for " + name); return -1; }
+            boolean exSec = Boolean.TRUE.equals(displaySecure.get(name));
             if (existing != null) {
-                try {
-                    if (existing.getDisplay() != null && existing.getDisplay().isValid()) {
-                        existing.resize(w, h, dpi);
-                        existing.setSurface(surf);
-                        int exId = existing.getDisplay().getDisplayId();
-                        lockDisplayOrientation(windowManager(), exId);
-                        return exId;
-                    }
-                } catch (Throwable ignored) {}
+                if (!wantSecure || exSec) {
+                    try {
+                        if (existing.getDisplay() != null && existing.getDisplay().isValid()) {
+                            existing.resize(w, h, dpi);
+                            existing.setSurface(surf);
+                            int exId = existing.getDisplay().getDisplayId();
+                            lockDisplayOrientation(windowManager(), exId);
+                            if (gotSecure != null && gotSecure.length > 0) gotSecure[0] = exSec;
+                            return exId;
+                        }
+                    } catch (Throwable ignored) {}
+                }
                 try { existing.release(); } catch (Throwable ignored) {}
                 displays.remove(name);
+                displaySecure.remove(name);
             }
             Constructor<DisplayManager> dmc = DisplayManager.class.getDeclaredConstructor(Context.class);
             dmc.setAccessible(true);
             DisplayManager dm = dmc.newInstance(fakeContext());
             Throwable[] lastEx = new Throwable[1];
             int sdk = Build.VERSION.SDK_INT;
+            if (wantSecure) {
+                int secFlags = flagTierForSdk(sdk, 0) | FLAG_SECURE;
+                VirtualDisplay svd = tryCreateDisplay(dm, name, w, h, dpi, surf, secFlags, 0, lastEx);
+                if (svd != null) {
+                    displays.put(name, svd);
+                    displaySecure.put(name, true);
+                    lastTier = 0;
+                    lastErr = "";
+                    int sid = svd.getDisplay().getDisplayId();
+                    log("display " + sid + " SECURE for " + name + " " + w + "x" + h + "@" + dpi + " flags=" + secFlags);
+                    configureDisplay(sid);
+                    if (gotSecure != null && gotSecure.length > 0) gotSecure[0] = true;
+                    return sid;
+                }
+                log("display " + name + " FLAG_SECURE unavailable; falling back to standard tiers");
+            }
             for (int tier = 0; tier <= 5; tier++) {
                 int flags = flagTierForSdk(sdk, tier);
                 if (flags < 0) break;
                 VirtualDisplay vd = tryCreateDisplay(dm, name, w, h, dpi, surf, flags, tier, lastEx);
                 if (vd != null) {
                     displays.put(name, vd);
+                    displaySecure.put(name, false);
                     lastTier = tier;
                     lastErr = "";
                     log("display " + vd.getDisplay().getDisplayId() + " for " + name + " " + w + "x" + h + "@" + dpi + " tier=" + tier + " flags=" + flags);
@@ -604,7 +628,38 @@ public final class ShellAngel {
             }
             case HELLO: synchronized (dout) { dout.writeInt(VERSION); dout.flush(); } break;
             case TASKS: { int n = tasksOn(din.readInt()); synchronized (dout) { dout.writeInt(n); dout.flush(); } break; }
-            case DISPLAY: { int id = setDisplay(din.readUTF(), din.readInt(), din.readInt(), din.readInt(), prefAuth); synchronized (dout) { dout.writeInt(id); dout.flush(); } break; }
+            case MULTI_TOUCH: {
+                int disp = din.readInt(), rawAct = din.readInt(), count = Math.max(1, Math.min(10, din.readInt()));
+                int masked = rawAct & MotionEvent.ACTION_MASK;
+                long now = SystemClock.uptimeMillis();
+                if (masked == MotionEvent.ACTION_DOWN) { downAtRef[0] = now; focus(disp); }
+                long t0 = downAtRef[0] > 0L ? downAtRef[0] : now;
+                MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[count];
+                MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[count];
+                for (int i = 0; i < count; i++) {
+                    int pid = din.readInt();
+                    float px = din.readFloat(), py = din.readFloat();
+                    props[i] = new MotionEvent.PointerProperties();
+                    props[i].id = pid;
+                    props[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+                    coords[i] = new MotionEvent.PointerCoords();
+                    coords[i].x = px;
+                    coords[i].y = py;
+                    coords[i].pressure = (masked == MotionEvent.ACTION_UP || masked == MotionEvent.ACTION_CANCEL) ? 0f : 1f;
+                    coords[i].size = 0.07f;
+                }
+                MotionEvent ev = MotionEvent.obtain(t0, now, rawAct, count, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+                sendInput(ev, disp);
+                ev.recycle();
+                break;
+            }
+            case DISPLAY: { int id = setDisplay(din.readUTF(), din.readInt(), din.readInt(), din.readInt(), prefAuth, false, null); synchronized (dout) { dout.writeInt(id); dout.flush(); } break; }
+            case DISPLAY_SECURE: {
+                boolean[] gotSec = new boolean[1];
+                int id = setDisplay(din.readUTF(), din.readInt(), din.readInt(), din.readInt(), prefAuth, din.readBoolean(), gotSec);
+                synchronized (dout) { dout.writeInt(id); dout.writeBoolean(gotSec[0]); dout.flush(); }
+                break;
+            }
             case INTENT: {
                 int disp = din.readInt();
                 String act = din.readUTF(), uri = din.readUTF(), pkg = din.readUTF();
@@ -711,15 +766,22 @@ public final class ShellAngel {
         } catch (Throwable ignored) { return -1; }
     }
     private static ServerSocket bindTcp() {
-        for (int attempt = 0; attempt < 10; attempt++) {
-            for (String host : LOOPBACKS) {
-                try {
-                    ServerSocket ss = new ServerSocket();
-                    ss.setReuseAddress(true);
-                    ss.bind(new InetSocketAddress(InetAddress.getByName(host), PORT), 17);
-                    return ss;
-                } catch (Throwable ignored) {}
-            }
+        for (int attempt = 0; attempt < 12; attempt++) {
+            try {
+                ServerSocket ss = new ServerSocket();
+                ss.setReuseAddress(true);
+                ss.bind(new InetSocketAddress(InetAddress.getByName(LOOPBACKS[0]), PORT), 17);
+                return ss;
+            } catch (Throwable ignored) {}
+            try { Thread.sleep(250L); } catch (InterruptedException ignored) {}
+        }
+        for (int attempt = 0; attempt < 4; attempt++) {
+            try {
+                ServerSocket ss = new ServerSocket();
+                ss.setReuseAddress(true);
+                ss.bind(new InetSocketAddress(InetAddress.getByName(LOOPBACKS[1]), PORT), 17);
+                return ss;
+            } catch (Throwable ignored) {}
             try { Thread.sleep(250L); } catch (InterruptedException ignored) {}
         }
         return null;
@@ -734,7 +796,7 @@ public final class ShellAngel {
         String cp = System.getenv("CLASSPATH");
         if (cp != null) {
             Thread watchTh = new Thread(() -> {
-                while (new File(cp).exists()) { try { Thread.sleep(2000L); } catch (InterruptedException ignored) {} }
+                while (new File(cp).exists()) { try { Thread.sleep(400L); } catch (InterruptedException ignored) {} }
                 try { tcp.close(); } catch (Throwable ignored) {}
                 log("apk replaced; exiting old angel");
                 System.exit(0);

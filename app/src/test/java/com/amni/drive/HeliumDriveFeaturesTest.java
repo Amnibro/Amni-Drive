@@ -77,8 +77,15 @@ public final class HeliumDriveFeaturesTest {
         assertEquals(TileLayout.MAP_FOCUS, th.tileLayout);
         assertEquals(AppFont.ATKINSON_BOLD, th.appFont);
         assertEquals(7, AppFont.values().length);
-        assertTrue((th.dockMask & DockButtons.SWAP) != 0);
-        assertTrue((th.dockMask & DockButtons.FOCUS) != 0);
+        assertTrue((th.dockMask & DockButtons.NAV) != 0);
+        assertTrue((th.dockMask & DockButtons.MEDIA) != 0);
+        assertTrue((th.dockMask & DockButtons.APPS) != 0);
+        assertTrue((th.dockMask & DockButtons.VOICE) != 0);
+        assertTrue((th.dockMask & DockButtons.SETTINGS) != 0);
+        assertEquals(0, th.dockMask & DockButtons.THEME);
+        assertEquals(0, th.dockMask & DockButtons.LAYOUT);
+        assertEquals(0, th.dockMask & DockButtons.SWAP);
+        assertEquals(0, th.dockMask & DockButtons.FOCUS);
         assertFalse(th.focusMode);
         assertFalse(th.swapMapMedia);
     }

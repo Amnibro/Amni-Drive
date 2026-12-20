@@ -20,20 +20,32 @@ fn main() {
 		verify(tile_open_decide(0, 0, 1, 0, r, 1) == (if r != 0 { 1 } else { 2 }), "installed streaming app before web fallback");
 		for web in 2 {
 			let w = web as i32;
-			verify(tile_open_decide(0, 1, w, 0, r, 1) == 3, "protected video uses native player and car controls");
-			verify(tile_open_decide(0, 1, w, 0, r, 0) == 4, "phone video stays native");
-			verify(tile_open_decide(0, 0, w, 1, r, 1) == (if r != 0 { 1 } else { 3 }), "live music in car window");
-			verify(tile_open_decide(0, 0, w, 1, r, 0) == (if r != 0 { 1 } else { 4 }), "live music in phone window");
+			verify(tile_open_decide(0, 1, w, 0, r, 1) == (if r != 0 { 1 } else { 4 }), "drm app runs live in window or native L1");
+			verify(tile_open_decide(0, 1, w, 0, r, 0) == (if r != 0 { 1 } else { 4 }), "phone drm app runs live or native L1");
+			verify(tile_open_decide(0, 0, w, 1, r, 1) == (if r != 0 { 1 } else { 4 }), "live music in car window or native");
+			verify(tile_open_decide(0, 0, w, 1, r, 0) == (if r != 0 { 1 } else { 4 }), "live music in phone window or native");
 		}
 	}
-	for pkg in ["com.spotify.music", "com.google.android.apps.youtube.music"] {
+	for pkg in ["com.spotify.music", "com.google.android.apps.youtube.music", "com.netflix.mediaclient"] {
 		verify(tile_open_decide(0, is_drm_streaming_pkg(pkg), 0, is_audio_pkg(pkg), 1, 1) == 1, pkg);
 		verify(tile_open_decide(0, is_drm_streaming_pkg(pkg), 0, is_audio_pkg(pkg), 1, 0) == 1, pkg);
-		verify(tile_open_decide(0, is_drm_streaming_pkg(pkg), 0, is_audio_pkg(pkg), 0, 1) == 3, pkg);
+		verify(tile_open_decide(0, is_drm_streaming_pkg(pkg), 0, is_audio_pkg(pkg), 0, 1) == 4, pkg);
 	}
 	for pkg in ["com.netflix.mediaclient", "com.disney.disneyplus", "com.amazon.avod.thirdpartyclient", "com.wbd.stream", "com.hulu.plus", "com.apple.atve.androidtv.appletv", "com.peacocktv.peacockandroid", "com.cbs.app", "com.crunchyroll.crunchyroid"] {
 		verify(is_drm_streaming_pkg(pkg) == 1, pkg);
 	}
+	let mg_park = momentum_fix_gate(42.7500, -73.7500, 0.0, 0.0, 0.0, 0.0, 0, 42.75005, -73.7500, 0.2, 10.0, 2.0, 0.12, 1, 0.0, 0);
+	let mg_spike = momentum_fix_gate(42.7500, -73.7500, 0.0, 0.0, 0.0, 0.0, 0, 42.7508, -73.7500, 0.5, 10.0, 1.0, 0.08, 1, 0.0, 0);
+	let mg_rec = momentum_fix_gate(42.7500, -73.7500, 0.0, 0.0, 0.0, 0.0, 0, 42.7508, -73.7500, 12.0, 10.0, 1.0, 0.2, 1, 0.0, 2);
+	let mg_hwy = momentum_fix_gate(42.7500, -73.7500, 28.0, 0.0, 0.0, 0.0, 0, 42.75063, -73.7500, 28.4, 5.0, 2.5, 0.15, 1, 1800.0, 0);
+	verify(mg_park.accept == 0 && mg_park.poll_ms == 5000, "parked drift held with 5s battery poll");
+	verify(mg_spike.accept == -1 && mg_spike.poll_ms == 1000, "multipath spike rejected and rechecked fast");
+	verify(mg_rec.accept == 1 && abs(mg_rec.lat - 42.7508) < 0.00001, "two consecutive fixes recover tunnel exit");
+	verify(mg_hwy.accept == 1 && mg_hwy.poll_ms == 2500, "steady highway cruise drops to 2.5s poll");
+	let mg_idle = momentum_fix_gate(42.7500, -73.7500, 0.0, 0.0, 0.0, 0.0, 0, 42.7512, -73.7500, 0.0, 10.0, 25.0, 0.10, 1, 0.0, 0);
+	verify(mg_idle.accept == -1 && mg_idle.poll_ms == 1000, "long-idle parked multipath jump rejected");
+	verify(is_drm_streaming_pkg("com.google.android.googlequicksearchbox") == 0, "google quicksearchbox is not hbo drm");
+	verify(is_drm_streaming_pkg("com.hbo.hbonow") == 1, "hbo remains drm");
 	load_font_file("fonts/AtkinsonHyperlegible-Bold.ttf");
 	ui_select(1);
 	ui_init(0, 11, 1, 1);
@@ -64,32 +76,30 @@ fn main() {
 		let h = heights[j] as i32;
 		ui_init(0, 11, 1, 1);
 		ui_set_font_scale(1.35);
-		ui_set_text(5, "Spotify\tMusic & Audio\t1\nNetflix\tDRM Streaming\t0");
-		ui_set_text(10, "NATIVE_MEDIA\tSpotify");
+		ui_set_text(5, "Spotify\tMusic & Audio\t1\nNetflix\tDRM Streaming\t1");
+		ui_set_text(10, "");
 		ui_open_tile(0);
 		let deck = ui_render_inset(w, h, 23, 17);
-		verify(has_hit(37) && has_hit(22) && has_hit(23) && has_hit(24) && has_hit(25), "music deck keeps voice, open app, and transport");
+		verify(UI.tile_w > 0 && UI.tile_h > 0 && has_hit(37) && has_hit(54), "live app tile keeps back and fullscreen controls");
 		for z in UI.hits {
-			if z.kind == 37 || z.kind == 22 || z.kind == 23 || z.kind == 24 || z.kind == 25 {
-				verify(z.x >= 0.0 && z.x + z.w <= w as f32 && z.y >= 23.0 && z.y + z.h <= (h - 17) as f32, "library actions inside safe area");
+			if z.kind == 37 || z.kind == 54 || z.kind == 55 {
+				verify(z.x >= 0.0 && z.x + z.w <= w as f32 && z.y >= 23.0 && z.y + z.h <= (h - 17) as f32, "tile actions inside safe area");
 			}
 		}
-		ui_set_text(10, "NATIVE_MEDIA\tNetflix");
 		ui_open_tile(1);
 		let drm = ui_render_inset(w, h, 23, 17);
-		verify(has_hit(37) && has_hit(22) && has_hit(24), "protected video stays clean with open app and controls");
+		verify(UI.tile_w > 0 && UI.tile_h > 0 && has_hit(37) && has_hit(54), "drm app opens live tile with fullscreen option");
 		ui_init(0, 11, 1, 1);
 		ui_set_flags(0, 0, 1983, 0, 0, 0);
 		let home = ui_render_inset(w, h, 23, 17);
 		if UI.media_w > 110 && UI.media_h > 110 {
-			verify(has_hit(24) && has_hit(52), "media pod has play/pause and picker");
-			if w >= 800 { verify(has_hit(23) && has_hit(25), "full media pod exposes prev and next transport"); }
+			verify(has_hit(85) && has_hit(52) && !has_hit(23) && !has_hit(24) && !has_hit(25), "media pod has real-app open & switch without fake player");
 			for z in UI.hits {
-				if z.kind == 23 || z.kind == 24 || z.kind == 25 || z.kind == 52 {
-					verify(z.x >= 0.0 && z.x + z.w <= w as f32 && z.y >= 23.0 && z.y + z.h <= (h - 17) as f32, "media controls inside safe area");
+				if z.kind == 85 || z.kind == 52 {
+					verify(z.x >= 0.0 && z.x + z.w <= w as f32 && z.y >= 23.0 && z.y + z.h <= (h - 17) as f32, "media actions inside safe area");
 				}
 			}
-			verify(tap_kind(24, w as f32, h as f32) && ui_poll_action() >> 16 == 1, "play/pause toggles playback");
+			verify(tap_kind(85, w as f32, h as f32) && ui_poll_action() >> 16 == 43, "open app action triggers real app launch");
 			verify(tap_kind(84, w as f32, h as f32) && ui_get_pref(4) == 1 && ui_get_pref(27) == 1 && ui_poll_action() == 0, "media dock opens picker cleanly");
 		}
 	}
