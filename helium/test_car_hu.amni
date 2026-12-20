@@ -1,0 +1,264 @@
+import std;
+import os;
+import ffi;
+import net.sock;
+import net.tls;
+import aap;
+import drive_aap;
+extern "libc.so.6?" {
+	fn k_socketpair(d i32, t i32, p i32, sv uint) i32 = "socketpair";
+}
+fn u16_be(b const byte[:], o int) i32 { ((b[o] as i32) << 8) | (b[o + 1] as i32) }
+fn put_u16_be(out byte[>..]&, v i32) { out.push(((v >> 8) & 255) as! byte); out.push((v & 255) as! byte); }
+fn aap_frame(ch i32, fl i32, mid i32, body const byte[:]) byte[>..] {
+	var pl byte[>..] = [];
+	put_u16_be(pl, mid);
+	pl.append(body);
+	var out byte[>..] = [];
+	encode_frame_header(ch as! byte, fl as! byte, pl.len as! u16, pl.len as u32, out);
+	out.append(pl[..]);
+	out
+}
+fn send_all(fd int, d const byte[:]) bool {
+	var o = 0;
+	while o < d.len {
+		let n = net::send(fd, d[o..]);
+		if n < 0 { if n == net::AGAIN { let _ = net::wait_one(fd, 4, 50); continue; } return false; }
+		o += n;
+	}
+	true
+}
+fn pop_frame(rx byte[>..]&, ch i32&, fl i32&, pl byte[>..]&) bool {
+	pl.clear();
+	if rx.len < 4 { return false; }
+	let h = decode_frame_header(rx[..]);
+	if h.header_size <= 0 { return false; }
+	let need = (h.header_size as int) + (h.length as int);
+	if rx.len < need { return false; }
+	ch = h.channel as i32;
+	fl = h.flags as i32;
+	if h.length > 0 { pl.append(rx[(h.header_size as int)..need]); }
+	var rem byte[>..] = [];
+	if need < rx.len { rem.append(rx[need..]); }
+	rx = rem;
+	true
+}
+fn make_sd_rsp() byte[>..] {
+	var vc byte[>..] = [];
+	aapx_pb_u32(vc, 1, 1);
+	aapx_pb_u32(vc, 5, 160);
+	var av byte[>..] = [];
+	aapx_pb_u32(av, 1, 3);
+	aapx_pb_bytes(av, 4, vc[..]);
+	var s1 byte[>..] = [];
+	aapx_pb_u32(s1, 1, 1);
+	aapx_pb_bytes(s1, 3, av[..]);
+	var ts byte[>..] = [];
+	aapx_pb_u32(ts, 1, 800);
+	aapx_pb_u32(ts, 2, 480);
+	var inp byte[>..] = [];
+	aapx_pb_u32(inp, 1, 85);
+	aapx_pb_bytes(inp, 2, ts[..]);
+	var s2 byte[>..] = [];
+	aapx_pb_u32(s2, 1, 2);
+	aapx_pb_bytes(s2, 4, inp[..]);
+	var st1 byte[>..] = [];
+	aapx_pb_u32(st1, 1, 1);
+	var sn byte[>..] = [];
+	aapx_pb_bytes(sn, 1, st1[..]);
+	var s3 byte[>..] = [];
+	aapx_pb_u32(s3, 1, 3);
+	aapx_pb_bytes(s3, 2, sn[..]);
+	var rsp byte[>..] = [];
+	aapx_pb_bytes(rsp, 1, s1[..]);
+	aapx_pb_bytes(rsp, 1, s2[..]);
+	aapx_pb_bytes(rsp, 1, s3[..]);
+	rsp
+}
+fn make_touch_msg() byte[>..] {
+	var pt byte[>..] = [];
+	aapx_pb_u32(pt, 1, 400);
+	aapx_pb_u32(pt, 2, 240);
+	aapx_pb_u32(pt, 3, 0);
+	var te byte[>..] = [];
+	aapx_pb_bytes(te, 1, pt[..]);
+	aapx_pb_u32(te, 2, 0);
+	aapx_pb_u32(te, 3, 0);
+	var ir byte[>..] = [];
+	aapx_pb_bytes(ir, 3, te[..]);
+	ir
+}
+fn pump_relay(t net::Tls&, wire_fd int, side_fd int, rx byte[>..]&, hs_mode bool) bool {
+	var tmp byte[16384];
+	let ev = net::wait_one(wire_fd, 1, 25);
+	if (ev & 1) != 0 {
+		let n = net::recv_into(wire_fd, tmp[..]);
+		if n > 0 { rx.append(tmp[..n]); }
+		else if n == 0 { return false; }
+	}
+	var ch i32 = 0; var fl i32 = 0; var pl byte[>..] = [];
+	while hs_mode && rx.len >= 4 {
+		let h = decode_frame_header(rx[..]);
+		if h.header_size <= 0 || rx.len < (h.header_size as int) + (h.length as int) { break; }
+		if (h.flags & 8) != 0 { break; }
+		if !pop_frame(rx, ch, fl, pl) { break; }
+		if ch == 0 && pl.len >= 2 && u16_be(pl[..], 0) == 3 {
+			if !send_all(side_fd, pl[2..]) { return false; }
+		}
+	}
+	let _ = net::tls_pump(t);
+	let sev = net::wait_one(side_fd, 1, 10);
+	if (sev & 1) != 0 {
+		let m = net::recv_into(side_fd, tmp[..]);
+		if m > 0 {
+			if !send_all(wire_fd, aap_frame(0, 3, 3, tmp[..m])[..]) { return false; }
+		}
+	}
+	true
+}
+fn tx_aap_tls(t net::Tls&, wire_fd int, side_fd int, ch i32, ctl bool, mid i32, body const byte[:]) bool {
+	var pl byte[>..] = [];
+	put_u16_be(pl, mid);
+	pl.append(body);
+	if !net::tls_write(t, pl[..]) { return false; }
+	let _ = net::tls_pump(t);
+	var cbuf byte[32768];
+	var total byte[>..] = [];
+	for _ in 8 {
+		let ev = net::wait_one(side_fd, 1, 20);
+		if (ev & 1) == 0 { break; }
+		let n = net::recv_into(side_fd, cbuf[..]);
+		if n <= 0 { break; }
+		total.append(cbuf[..n]);
+	}
+	if total.len == 0 { return false; }
+	let fl = 8 | 3 | (if ctl { 4 } else { 0 });
+	var out byte[>..] = [];
+	encode_frame_header(ch as! byte, fl as! byte, total.len as! u16, total.len as u32, out);
+	out.append(total[..]);
+	send_all(wire_fd, out[..])
+}
+fn has_annexb(b const byte[:]) bool {
+	var i = 0;
+	while i + 3 < b.len {
+		if b[i] == 0 && b[i + 1] == 0 && (b[i + 2] == 1 || (i + 4 < b.len && b[i + 2] == 0 && b[i + 3] == 1)) { return true; }
+		i += 1;
+	}
+	false
+}
+fn main() {
+	var port = 15277;
+	let av = args();
+	if av.len >= 2 { let p, ok = parse_int(av[1][..]); if ok { port = p; } }
+	if av.len >= 3 {
+		var sp byte[>..] = [];
+		if read_file(av[2][..], sp) { net::tls_pin(sp[..]); }
+	}
+	let fd = net::connect_raw(0x7F000001, port);
+	assert(fd >= 0);
+	assert(net::wait_one(fd, 4, 3000) > 0 && net::connected(fd) == 0);
+	let _ = net::nodelay(fd, true);
+	var rx byte[>..] = [];
+	var tmp byte[16384];
+	var ver_done = false;
+	var ch i32 = 0; var fl i32 = 0; var pl byte[>..] = [];
+	let t0 = clock();
+	while !ver_done && clock() - t0 < 8.0 {
+		let ev = net::wait_one(fd, 1, 100);
+		if (ev & 1) != 0 {
+			let n = net::recv_into(fd, tmp[..]);
+			if n > 0 { rx.append(tmp[..n]); } else if n == 0 { break; }
+		}
+		while pop_frame(rx, ch, fl, pl) {
+			if ch == 0 && pl.len >= 2 && u16_be(pl[..], 0) == 1 {
+				var vr byte[>..] = [];
+				put_u16_be(vr, 1); put_u16_be(vr, 7); put_u16_be(vr, 0);
+				assert(send_all(fd, aap_frame(0, 3, 2, vr[..])[..]));
+				ver_done = true;
+				break;
+			}
+		}
+	}
+	assert(ver_done);
+	print("PASS: AAP Version negotiated\n");
+	var sv i32[2] = [-1, -1];
+	assert(k_socketpair(1, 1 | 2048, 0, ffi::ptr(bytes_of(sv))) == 0);
+	let cli_fd = sv[0] as int;
+	let side_fd = sv[1] as int;
+	var t = net::tls_adopt(cli_fd, "Android Auto", "");
+	t.verify = 0;
+	let _ = net::tls_pump(t);
+	let t1 = clock();
+	while net::tls_state(t) == net::TLS_HANDSHAKE && clock() - t1 < 12.0 {
+		if !pump_relay(t, fd, side_fd, rx, true) { break; }
+	}
+	assert(net::tls_state(t) == net::TLS_OPEN);
+	print("PASS: Real TLSv1.2 handshake complete\n");
+	var got_auth = false;
+	var got_sd = false;
+	var got_setup = false;
+	var got_start = false;
+	var got_sps = false;
+	var got_idr = false;
+	var video_bytes = 0;
+	var app byte[>..] = [];
+	var reasm Reassembler;
+	var comp byte[>..] = [];
+	var touched = false;
+	let t2 = clock();
+	while clock() - t2 < 18.0 && !(got_sps && got_idr && touched) {
+		let ev = net::wait_one(fd, 1, 50);
+		if (ev & 1) != 0 {
+			let n = net::recv_into(fd, tmp[..]);
+			if n > 0 { rx.append(tmp[..n]); } else if n == 0 { break; }
+		}
+		while pop_frame(rx, ch, fl, pl) {
+			if (fl & 8) != 0 {
+				let _ = send_all(side_fd, pl[..]);
+				let _ = net::tls_pump(t);
+				app.clear();
+				let _ = net::tls_read(t, app);
+				if app.len == 0 { continue; }
+				let h = FrameHeader { channel: ch as! byte, flags: fl as! byte, length: app.len as! u16, total_length: app.len as u32, header_size: 4 };
+				if !reassemble_push(reasm, h, app[..], comp) || comp.len < 2 { continue; }
+				let mid = u16_be(comp[..], 0);
+				let body = comp[2..];
+				if ch == 0 && mid == 4 { got_auth = true; print("PASS: AuthComplete rx\n"); }
+				else if ch == 0 && mid == 5 { got_sd = true; assert(tx_aap_tls(t, fd, side_fd, 0, false, 6, make_sd_rsp()[..])); print("PASS: ServiceDiscovery rx+rsp\n"); }
+				else if mid == 7 { var cr byte[>..] = []; aapx_pb_u32(cr, 1, 0); assert(tx_aap_tls(t, fd, side_fd, ch, true, 8, cr[..])); }
+				else if ch == 1 && mid == 0x8000 {
+					got_setup = true;
+					var mc byte[>..] = [];
+					aapx_pb_u32(mc, 1, 2); aapx_pb_u32(mc, 2, 4); aapx_pb_u32(mc, 3, 0);
+					assert(tx_aap_tls(t, fd, side_fd, 1, false, 0x8003, mc[..]));
+					print("PASS: MEDIA_SETUP rx -> MEDIA_CONFIG tx\n");
+				} else if ch == 1 && mid == 0x8001 {
+					got_start = true;
+					var vf byte[>..] = [];
+					aapx_pb_u32(vf, 1, 1); aapx_pb_u32(vf, 2, 0);
+					assert(tx_aap_tls(t, fd, side_fd, 1, false, 0x8008, vf[..]));
+					print("PASS: MEDIA_START rx -> VIDEO_FOCUS tx\n");
+				} else if ch == 1 && mid == 1 {
+					if has_annexb(body) { got_sps = true; print("PASS: H.264 CodecConfig Annex-B ", body.len, " B\n"); }
+				} else if ch == 1 && mid == 0 {
+					if body.len > 8 && has_annexb(body[8..]) {
+						got_idr = true;
+						video_bytes += body.len - 8;
+						var ack byte[>..] = []; aapx_pb_u32(ack, 1, 0); aapx_pb_u32(ack, 2, 1);
+						let _ = tx_aap_tls(t, fd, side_fd, 1, false, 0x8004, ack[..]);
+						if !touched {
+							touched = true;
+							let _ = tx_aap_tls(t, fd, side_fd, 2, false, 0x8001, make_touch_msg()[..]);
+							print("PASS: H.264 MEDIA_DATA Annex-B ", body.len - 8, " B + touch tx\n");
+						}
+					}
+				}
+			}
+		}
+	}
+	assert(got_auth && got_sd && got_setup && got_start && got_sps && got_idr);
+	print("ALL PASS: video_bytes=", video_bytes, "\n");
+	let _ = net::close(side_fd);
+	net::tls_close(t);
+	let _ = net::close(fd);
+}

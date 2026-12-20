@@ -1,0 +1,1405 @@
+import std;
+import os;
+import math;
+import ffi;
+import base64;
+import crypto.hash;
+import net.sock;
+import net.http_client;
+import android_hw;
+import aap;
+import drive_aap;
+namespace drive_car;
+extern "libc.so?" {
+	fn c_read(fd i32, buf uint, n uint) int = "read";
+	fn c_write(fd i32, buf uint, n uint) int = "write";
+	fn c_close(fd i32) i32 = "close";
+	fn c_malloc(n uint) uint = "malloc";
+	fn c_free(p uint) = "free";
+}
+extern "libmediandk.so?" {
+	fn mc_enc(mime uint) uint = "AMediaCodec_createEncoderByType";
+	fn mc_cfg(c uint, f uint, s uint, k uint, fl u32) i32 = "AMediaCodec_configure";
+	fn mc_start(c uint) i32 = "AMediaCodec_start";
+	fn mc_stop(c uint) i32 = "AMediaCodec_stop";
+	fn mc_del(c uint) i32 = "AMediaCodec_delete";
+	fn mc_deq_in(c uint, us i64) int = "AMediaCodec_dequeueInputBuffer";
+	fn mc_get_in(c uint, idx uint, sz uint) uint = "AMediaCodec_getInputBuffer";
+	fn mc_q_in(c uint, idx uint, off uint, sz uint, pts u64, fl u32) i32 = "AMediaCodec_queueInputBuffer";
+	fn mc_deq_out(c uint, info uint, us i64) int = "AMediaCodec_dequeueOutputBuffer";
+	fn mc_get_out(c uint, idx uint, sz uint) uint = "AMediaCodec_getOutputBuffer";
+	fn mc_rel_out(c uint, idx uint, ren u8) i32 = "AMediaCodec_releaseOutputBuffer";
+	fn mc_set_par(c uint, p uint) i32 = "AMediaCodec_setParameters";
+	fn mf_new() uint = "AMediaFormat_new";
+	fn mf_del(f uint) i32 = "AMediaFormat_delete";
+	fn mf_str(f uint, k uint, v uint) = "AMediaFormat_setString";
+	fn mf_i32(f uint, k uint, v i32) = "AMediaFormat_setInt32";
+}
+extern "libSDL3.so.0?" {
+	fn sdl_jni() uint = "SDL_GetAndroidJNIEnv";
+	fn sdl_act() uint = "SDL_GetAndroidActivity";
+	fn sdl_req_perm(perm uint, cb uint, ud uint) bool = "SDL_RequestAndroidPermission";
+}
+let AA_GOOGLE_ROOT_SHA256 = "49e52efc13ad2ed09f204c3b10698bd84bb7105f510558aa14b8119a5c4ad17f";
+let AA_CERT_URL = "https://raw.githubusercontent.com/iscle/android-auto-certificates/main/android-auto/latest/certificate.pem";
+let AA_KEY_URL = "https://raw.githubusercontent.com/iscle/android-auto-certificates/main/android-auto/latest/private-key.pem";
+let AA_WAA_UUID = "4de17a00-52cb-11e6-bdf4-0800200c9a66";
+let AA_P12_PASS = "amni_aa_research";
+let AA_TCP_PORT = 5277;
+struct CarCmd { kind i32, port i32, arg i32, host byte[..127] }
+struct CarBtEv { port i32, host byte[..127] }
+struct CarFrame { ptr uint, w i32, h i32, len i32, fmt i32, seq i32 }
+struct CarEv { kind i32, a i32, b i32, c i32, x f32, y f32, lat real, lon real, spd real, brg f32, text byte[..127] }
+struct CarIo { kind i32, fd i32, alive bool }
+struct CarSsl { eng uint, app_in uint, app_out uint, net_in uint, net_out uint, app_in_p uint, app_out_p uint, net_in_p uint, net_out_p uint, cap i32, carry byte[>..] }
+struct CarEnc { codec uint, w i32, h i32, color_fmt i32, yuv byte[>..], cfg byte[>..], pts_us u64 }
+struct CarWorkerCfg { vm uint, act_ref uint, pref byte[..127], pkg byte[..127], p12_ptr uint, p12_len i32 }
+struct CarBtCfg { vm uint, act_ref uint }
+var DC_INITED = false;
+var DC_STATE i32 = 0;
+var DC_VIDEO_LIVE = false;
+var DC_VIDEO_W i32 = 800;
+var DC_VIDEO_H i32 = 480;
+var DC_VIDEO_FPS i32 = 15;
+var DC_FPS_LIVE i32 = 0;
+var DC_STATUS byte[>..] = [];
+var DC_CERT_SRC i32 = 0;
+var DC_CERT_OK = false;
+var DC_CERT_INFO byte[>..] = [];
+var DC_VM uint = 0;
+var DC_ACT_REF uint = 0;
+var DC_PKG byte[>..] = [];
+var DC_PREF byte[>..] = [];
+var DC_BT_PERM_ASKED = false;
+fn dc_hex_low(b const byte[:]) byte[>..] {
+	let hx = "0123456789abcdef";
+	var o byte[>..] = [];
+	for c in b { let v = c as int; o.push(hx[(v >> 4) & 15]); o.push(hx[v & 15]); }
+	o
+}
+fn dc_sha256_hex(b const byte[:]) byte[>..] {
+	let d = crypto::sha256(b);
+	dc_hex_low(d[..])
+}
+fn dc_is_ws(c byte) bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+fn dc_pem_count(pem const byte[:]) i32 {
+	var cnt i32 = 0;
+	var p = 0;
+	while p < pem.len {
+		let k = find(pem[p..], "-----BEGIN ");
+		if k < 0 { break; }
+		let e = find(pem[p + k..], "-----END ");
+		if e < 0 { break; }
+		cnt += 1;
+		p = p + k + e + 9;
+	}
+	cnt
+}
+fn dc_pem_decode_at(pem const byte[:], idx i32, out byte[>..]&) bool {
+	out.clear();
+	var cur i32 = 0;
+	var p = 0;
+	while p < pem.len {
+		let k = find(pem[p..], "-----BEGIN ");
+		if k < 0 { return false; }
+		let s0 = p + k;
+		let e0 = find(pem[s0..], "-----");
+		if e0 < 0 { return false; }
+		let s1 = find(pem[s0 + e0 + 5..], "-----");
+		if s1 < 0 { return false; }
+		let body_s = s0 + e0 + 5 + s1 + 5;
+		let end_k = find(pem[body_s..], "-----END ");
+		if end_k < 0 { return false; }
+		if cur == idx {
+			var b64 byte[>..] = [];
+			for c in pem[body_s..body_s + end_k] { if !dc_is_ws(c) { b64.push(c); } }
+			return b64.len > 0 && base64::decode(out, b64[..]);
+		}
+		cur += 1;
+		p = body_s + end_k + 9;
+	}
+	false
+}
+fn dc_der_tlv(tag byte, content const byte[:]) byte[>..] {
+	var o byte[>..] = [];
+	o.push(tag);
+	let n = content.len;
+	if n < 128 { o.push(n as! byte); }
+	else if n <= 255 { o.push(0x81); o.push(n as! byte); }
+	else { o.push(0x82); o.push((n >> 8) as! byte); o.push((n & 255) as! byte); }
+	o.append(content);
+	o
+}
+fn dc_pkcs1_to_pkcs8(pkcs1 const byte[:]) byte[>..] {
+	let alg byte[15] = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
+	let ver byte[3] = [0x02, 0x01, 0x00];
+	let oct = dc_der_tlv(0x04, pkcs1);
+	var body byte[>..] = [];
+	body.append(ver[..]);
+	body.append(alg[..]);
+	body.append(oct[..]);
+	dc_der_tlv(0x30, body[..])
+}
+fn dc_pem_has_google_root(cert_pem const byte[:]) bool {
+	let cnt = dc_pem_count(cert_pem);
+	var der byte[>..] = [];
+	for i in cnt {
+		if dc_pem_decode_at(cert_pem, i as i32, der) {
+			let hx = dc_sha256_hex(der[..]);
+			if hx[..] == AA_GOOGLE_ROOT_SHA256 { return true; }
+		}
+	}
+	false
+}
+fn dc_cert_dir(pref const byte[:]) byte[>..] { str(pref, "/aa_certs") }
+fn dc_cert_load_pem(pref const byte[:], out_cert byte[>..]&, out_key byte[>..]&, out_src i32&, out_ok bool&) bool {
+	let d = dc_cert_dir(pref);
+	out_cert.clear(); out_key.clear(); out_src = 0; out_ok = false;
+	if read_file(str(d[..], "/imported_cert.pem")[..], out_cert) && read_file(str(d[..], "/imported_key.pem")[..], out_key) && dc_pem_count(out_cert[..]) > 0 && dc_pem_count(out_key[..]) > 0 {
+		out_src = 2; out_ok = dc_pem_has_google_root(out_cert[..]); return true;
+	}
+	out_cert.clear(); out_key.clear();
+	if read_file(str(d[..], "/carservice_cert.pem")[..], out_cert) && read_file(str(d[..], "/carservice_key.pem")[..], out_key) && dc_pem_count(out_cert[..]) > 0 && dc_pem_count(out_key[..]) > 0 {
+		out_src = 1; out_ok = dc_pem_has_google_root(out_cert[..]); return true;
+	}
+	out_cert.clear(); out_key.clear(); false
+}
+fn dc_emit_state(st i32, vlive i32, fps i32, txt const byte[:]) {
+	var ev = CarEv { kind: 1, a: st, b: vlive, c: fps, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] };
+	ev.text.append(txt[..min(txt.len, 127)]);
+	qput(ev);
+}
+fn dc_emit_cert(src i32, ok bool, txt const byte[:]) {
+	var ev = CarEv { kind: 2, a: src, b: if ok { 1 } else { 0 }, c: 0, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] };
+	ev.text.append(txt[..min(txt.len, 127)]);
+	qput(ev);
+}
+fn dc_refresh_cert_status(pref const byte[:]) {
+	var c byte[>..] = []; var k byte[>..] = []; var src i32 = 0; var ok = false;
+	if dc_cert_load_pem(pref, c, k, src, ok) {
+		let nm = if src == 2 { if ok { "Imported (Google root OK)" } else { "Imported (custom root)" } } else { if ok { "Downloaded (Google root OK)" } else { "Downloaded (unverified)" } };
+		dc_emit_cert(src, ok, nm);
+	} else {
+		dc_emit_cert(0, false, "Self-signed fallback (tap DOWNLOAD for factory cars)");
+	}
+}
+fn dc_download_cert(pref const byte[:]) {
+	let d = dc_cert_dir(pref);
+	make_dir(d[..]);
+	var cl = net::HttpClient { .. };
+	let rc = net::http_client_get(cl, AA_CERT_URL, 9000);
+	let rk = net::http_client_get(cl, AA_KEY_URL, 9000);
+	if !rc.ok || rc.status != 200 || !rk.ok || rk.status != 200 {
+		dc_emit_cert(0, false, "Cert download failed (check network)"); return;
+	}
+	if dc_pem_count(rc.body[..]) <= 0 || dc_pem_count(rk.body[..]) <= 0 || !dc_pem_has_google_root(rc.body[..]) {
+		dc_emit_cert(0, false, "Cert rejected (Google root SHA-256 mismatch)"); return;
+	}
+	if write_file_atomic(str(d[..], "/carservice_cert.pem")[..], rc.body[..]) && write_file_atomic(str(d[..], "/carservice_key.pem")[..], rk.body[..]) {
+		dc_emit_cert(1, true, "Downloaded (Google root OK)");
+	} else {
+		dc_emit_cert(0, false, "Cert save failed");
+	}
+}
+fn dc_clear_cert(pref const byte[:]) {
+	let d = dc_cert_dir(pref);
+	let _ = delete_file(str(d[..], "/carservice_cert.pem")[..]);
+	let _ = delete_file(str(d[..], "/carservice_key.pem")[..]);
+	let _ = delete_file(str(d[..], "/imported_cert.pem")[..]);
+	let _ = delete_file(str(d[..], "/imported_key.pem")[..]);
+	dc_emit_cert(0, false, "Self-signed fallback (tap DOWNLOAD for factory cars)");
+}
+fn dc_j_del(e uint, o uint) { if o != 0 { c_call(android_hw::japi(e, 23), e, o); } }
+fn dc_j_gref(e uint, o uint) uint { if o == 0 { 0 } else { c_call<uint>(android_hw::japi(e, 21), e, o) } }
+fn dc_j_dgref(e uint, o uint) { if o != 0 { c_call(android_hw::japi(e, 22), e, o); } }
+fn dc_j_str_get(e uint, js uint, out byte[>..]&) {
+	out.clear();
+	if js == 0 { return; }
+	let p = c_call<uint>(android_hw::japi(e, 169), e, js, 0 as uint);
+	if p != 0 { out.append(ffi::cstr(p)[..]); c_call(android_hw::japi(e, 170), e, js, p); }
+}
+fn dc_j_new_bytes(e uint, b const byte[:]) uint {
+	let arr = c_call<uint>(android_hw::japi(e, 176), e, b.len as i32);
+	if !android_hw::jgood(e, arr) { return 0; }
+	if b.len > 0 { c_call(android_hw::japi(e, 208), e, arr, 0 as i32, b.len as i32, ffi::ptr(b)); }
+	arr
+}
+fn dc_j_get_bytes(e uint, arr uint, n i32, out byte[>..]&) {
+	out.clear();
+	if arr == 0 || n <= 0 { return; }
+	out.resize(n as int, 0);
+	c_call(android_hw::japi(e, 200), e, arr, 0 as i32, n, ffi::ptr(out[..]));
+}
+fn dc_j_new_chars(e uint, s const byte[:]) uint {
+	let arr = c_call<uint>(android_hw::japi(e, 177), e, s.len as i32);
+	if !android_hw::jgood(e, arr) { return 0; }
+	if s.len > 0 {
+		var u u16[>..] = [];
+		for c in s { u.push(c as u16); }
+		c_call(android_hw::japi(e, 209), e, arr, 0 as i32, s.len as i32, ffi::ptr(bytes_of(u[..])));
+	}
+	arr
+}
+fn dc_j_arr_len(e uint, arr uint) i32 { if arr == 0 { 0 } else { c_call<i32>(android_hw::japi(e, 171), e, arr) } }
+fn dc_j_arr_obj(e uint, arr uint, idx i32) uint { if arr == 0 { 0 } else { c_call<uint>(android_hw::japi(e, 173), e, arr, idx) } }
+fn dc_j_set_obj(e uint, arr uint, idx i32, val uint) { if arr != 0 { c_call(android_hw::japi(e, 174), e, arr, idx, val); } }
+fn dc_j_new_oarr(e uint, n i32, cls uint) uint { c_call<uint>(android_hw::japi(e, 172), e, n, cls, 0 as uint) }
+fn dc_j_dbuf(e uint, p uint, cap i32) uint { c_call<uint>(android_hw::japi(e, 229), e, p, cap as i64) }
+fn dc_j_sfield_obj(e uint, c uint, name const byte[:], sig const byte[:]) uint {
+	let n = str(name, "\0"); let d = str(sig, "\0");
+	let fid = c_call<uint>(android_hw::japi(e, 144), e, c, ffi::ptr(n[..]), ffi::ptr(d[..]));
+	if !android_hw::jgood(e, fid) { 0 } else { c_call<uint>(android_hw::japi(e, 145), e, c, fid) }
+}
+fn dc_j_sfield_i32(e uint, c uint, name const byte[:], sig const byte[:]) i32 {
+	let n = str(name, "\0"); let d = str(sig, "\0");
+	let fid = c_call<uint>(android_hw::japi(e, 144), e, c, ffi::ptr(n[..]), ffi::ptr(d[..]));
+	if !android_hw::jgood(e, fid) { 0 } else { c_call<i32>(android_hw::japi(e, 150), e, c, fid) }
+}
+fn dc_attach_env(vm uint) uint {
+	if vm == 0 { return 0; }
+	var out uint[1] = [0];
+	let r = c_call<i32>(android_hw::japi(vm, 4), vm, ffi::ptr(bytes_of(out)), 0 as uint);
+	if r == 0 { out[0] } else { 0 }
+}
+fn dc_detach_env(vm uint) { if vm != 0 { c_call<i32>(android_hw::japi(vm, 5), vm); } }
+fn dc_put_u16_be(out byte[>..]&, v i32) { out.push(((v >> 8) & 255) as! byte); out.push((v & 255) as! byte); }
+fn dc_put_u32_be(out byte[>..]&, v u32) { out.push(((v >> 24) & 255) as! byte); out.push(((v >> 16) & 255) as! byte); out.push(((v >> 8) & 255) as! byte); out.push((v & 255) as! byte); }
+fn dc_put_u64_be(out byte[>..]&, v u64) { dc_put_u32_be(out, (v >> 32) as! u32); dc_put_u32_be(out, (v & 0xFFFFFFFF) as! u32); }
+fn dc_u16_be(b const byte[:], off int) i32 { ((b[off] as i32) << 8) | (b[off + 1] as i32) }
+fn dc_io_read(io CarIo&, out byte[:], wait_ms i32) int {
+	if !io.alive || io.fd < 0 { return -1; }
+	let ev = net::wait_one(io.fd as int, 1, wait_ms as int);
+	if ev < 0 { return if ev == net::INTR { 0 } else { -1 }; }
+	if ev == 0 { return 0; }
+	if (ev & 24) != 0 && (ev & 1) == 0 { io.alive = false; return -1; }
+	let n = if io.kind == 1 { c_read(io.fd, ffi::ptr(out), out.len as uint) } else { net::recv_into(io.fd as int, out) };
+	if n == 0 { io.alive = false; return -1; }
+	if n < 0 { return if io.kind == 2 && n == net::AGAIN { 0 } else { io.alive = false; -1 }; }
+	n
+}
+fn dc_io_write_all(io CarIo&, data const byte[:]) bool {
+	if !io.alive || io.fd < 0 { return false; }
+	var off = 0;
+	while off < data.len {
+		let n = if io.kind == 1 { c_write(io.fd, ffi::ptr(data[off..]), (data.len - off) as uint) } else { net::send(io.fd as int, data[off..]) };
+		if n < 0 {
+			if io.kind == 2 && n == net::AGAIN { let _ = net::wait_one(io.fd as int, 4, 50); continue; }
+			io.alive = false; return false;
+		}
+		if n == 0 { io.alive = false; return false; }
+		off += n;
+	}
+	true
+}
+fn dc_io_close(io CarIo&) {
+	if io.fd >= 0 {
+		if io.kind == 1 { let _ = c_close(io.fd); } else { let _ = net::close(io.fd as int); }
+		io.fd = -1;
+	}
+	io.alive = false;
+}
+fn dc_aap_msg_plain(ch i32, flags i32, msg_id i32, body const byte[:]) byte[>..] {
+	var pl byte[>..] = [];
+	dc_put_u16_be(pl, msg_id);
+	pl.append(body);
+	var out byte[>..] = [];
+	encode_frame_header(ch as! byte, flags as! byte, pl.len as! u16, pl.len as u32, out);
+	out.append(pl[..]);
+	out
+}
+fn dc_norm_tls_body(raw const byte[:]) const byte[:] {
+	if raw.len >= 5 && raw[0] == 0x00 && raw[1] == 0x03 && raw[2] == 0x16 { raw[2..] } else { raw }
+}
+fn dc_ssl_build_km(e uint, pref const byte[:], p12_bytes const byte[:]) uint {
+	var cp byte[>..] = []; var kp byte[>..] = []; var src i32 = 0; var ok = false;
+	let c_ks = android_hw::jcls(e, "java/security/KeyStore");
+	let m_ks_inst = android_hw::jmid(e, c_ks, "getInstance", "(Ljava/lang/String;)Ljava/security/KeyStore;", 113);
+	let s_p12 = android_hw::jstr(e, "PKCS12");
+	let ks = if android_hw::jgood(e, m_ks_inst) && android_hw::jgood(e, s_p12) { android_hw::jcall_obj(e, 116, c_ks, m_ks_inst, s_p12, 0, 0, 0) } else { 0 };
+	if !android_hw::jgood(e, ks) { return 0; }
+	let c_kmf = android_hw::jcls(e, "javax/net/ssl/KeyManagerFactory");
+	let m_kmf_alg = android_hw::jmid(e, c_kmf, "getDefaultAlgorithm", "()Ljava/lang/String;", 113);
+	let alg = if android_hw::jgood(e, m_kmf_alg) { android_hw::jcall_obj(e, 116, c_kmf, m_kmf_alg, 0, 0, 0, 0) } else { 0 };
+	let m_kmf_get = android_hw::jmid(e, c_kmf, "getInstance", "(Ljava/lang/String;)Ljavax/net/ssl/KeyManagerFactory;", 113);
+	let kmf = if android_hw::jgood(e, alg) && android_hw::jgood(e, m_kmf_get) { android_hw::jcall_obj(e, 116, c_kmf, m_kmf_get, alg, 0, 0, 0) } else { 0 };
+	if !android_hw::jgood(e, kmf) { return 0; }
+	let m_ks_load = android_hw::jmid(e, c_ks, "load", "(Ljava/io/InputStream;[C)V", 33);
+	let m_kmf_init = android_hw::jmid(e, c_kmf, "init", "(Ljava/security/KeyStore;[C)V", 33);
+	let m_kmf_gms = android_hw::jmid(e, c_kmf, "getKeyManagers", "()[Ljavax/net/ssl/KeyManager;", 33);
+	if dc_cert_load_pem(pref, cp, kp, src, ok) {
+		let cnt = dc_pem_count(cp[..]);
+		let c_cf = android_hw::jcls(e, "java/security/cert/CertificateFactory");
+		let m_cf_i = android_hw::jmid(e, c_cf, "getInstance", "(Ljava/lang/String;)Ljava/security/cert/CertificateFactory;", 113);
+		let s_x509 = android_hw::jstr(e, "X.509");
+		let cf = if android_hw::jgood(e, m_cf_i) && android_hw::jgood(e, s_x509) { android_hw::jcall_obj(e, 116, c_cf, m_cf_i, s_x509, 0, 0, 0) } else { 0 };
+		let c_cert = android_hw::jcls(e, "java/security/cert/Certificate");
+		let c_bais = android_hw::jcls(e, "java/io/ByteArrayInputStream");
+		let m_bais = android_hw::jmid(e, c_bais, "<init>", "([B)V", 33);
+		let m_gen_c = android_hw::jmid(e, c_cf, "generateCertificate", "(Ljava/io/InputStream;)Ljava/security/cert/Certificate;", 33);
+		let chain = if android_hw::jgood(e, cf) && android_hw::jgood(e, c_cert) { dc_j_new_oarr(e, cnt, c_cert) } else { 0 };
+		var der byte[>..] = [];
+		var loaded i32 = 0;
+		for i in cnt {
+			if dc_pem_decode_at(cp[..], i as i32, der) {
+				let ba = dc_j_new_bytes(e, der[..]);
+				let bis = if ba != 0 { android_hw::jcall_obj(e, 30, c_bais, m_bais, ba, 0, 0, 0) } else { 0 };
+				let co = if android_hw::jgood(e, bis) { android_hw::jcall_obj(e, 36, cf, m_gen_c, bis, 0, 0, 0) } else { 0 };
+				if android_hw::jgood(e, co) { dc_j_set_obj(e, chain, loaded, co); loaded += 1; }
+			}
+		}
+		var kder byte[>..] = [];
+		let is_pkcs1 = find(kp[..], "BEGIN RSA PRIVATE KEY") >= 0;
+		if loaded > 0 && dc_pem_decode_at(kp[..], 0, kder) {
+			let p8 = if is_pkcs1 { dc_pkcs1_to_pkcs8(kder[..]) } else { copy(kder) };
+			let kba = dc_j_new_bytes(e, p8[..]);
+			let c_spec = android_hw::jcls(e, "java/security/spec/PKCS8EncodedKeySpec");
+			let m_spec = android_hw::jmid(e, c_spec, "<init>", "([B)V", 33);
+			let spec = if kba != 0 && android_hw::jgood(e, m_spec) { android_hw::jcall_obj(e, 30, c_spec, m_spec, kba, 0, 0, 0) } else { 0 };
+			let c_kf = android_hw::jcls(e, "java/security/KeyFactory");
+			let m_kf_i = android_hw::jmid(e, c_kf, "getInstance", "(Ljava/lang/String;)Ljava/security/KeyFactory;", 113);
+			let m_gen_k = android_hw::jmid(e, c_kf, "generatePrivate", "(Ljava/security/spec/KeySpec;)Ljava/security/PrivateKey;", 33);
+			var pkey uint = 0;
+			if android_hw::jgood(e, spec) && android_hw::jgood(e, m_kf_i) && android_hw::jgood(e, m_gen_k) {
+				let sr = android_hw::jstr(e, "RSA");
+				let kfr = android_hw::jcall_obj(e, 116, c_kf, m_kf_i, sr, 0, 0, 0);
+				if android_hw::jgood(e, kfr) {
+					let pk = android_hw::jcall_obj(e, 36, kfr, m_gen_k, spec, 0, 0, 0);
+					if android_hw::jgood(e, pk) { pkey = pk; }
+				}
+				if pkey == 0 {
+					let se = android_hw::jstr(e, "EC");
+					let kfe = android_hw::jcall_obj(e, 116, c_kf, m_kf_i, se, 0, 0, 0);
+					if android_hw::jgood(e, kfe) {
+						let pk = android_hw::jcall_obj(e, 36, kfe, m_gen_k, spec, 0, 0, 0);
+						if android_hw::jgood(e, pk) { pkey = pk; }
+					}
+				}
+			}
+			if pkey != 0 {
+				let empty_pw = dc_j_new_chars(e, "");
+				android_hw::jcall_void(e, 63, ks, m_ks_load, 0, 0, 0, 0);
+				let m_set_k = android_hw::jmid(e, c_ks, "setKeyEntry", "(Ljava/lang/String;Ljava/security/Key;[C[Ljava/security/cert/Certificate;)V", 33);
+				let sa = android_hw::jstr(e, "aa");
+				if android_hw::jgood(e, m_set_k) && android_hw::jgood(e, sa) {
+					android_hw::jcall_void(e, 63, ks, m_set_k, sa, pkey, empty_pw, chain);
+					if android_hw::jgood(e, 1) {
+						android_hw::jcall_void(e, 63, kmf, m_kmf_init, ks, empty_pw, 0, 0);
+						if android_hw::jgood(e, 1) {
+							let kms = android_hw::jcall_obj(e, 36, kmf, m_kmf_gms, 0, 0, 0, 0);
+							if android_hw::jgood(e, kms) { return kms; }
+						}
+					}
+				}
+			}
+		}
+	}
+	if p12_bytes.len > 0 {
+		let ba = dc_j_new_bytes(e, p12_bytes);
+		let c_bais = android_hw::jcls(e, "java/io/ByteArrayInputStream");
+		let m_bais = android_hw::jmid(e, c_bais, "<init>", "([B)V", 33);
+		let bis = if ba != 0 && android_hw::jgood(e, m_bais) { android_hw::jcall_obj(e, 30, c_bais, m_bais, ba, 0, 0, 0) } else { 0 };
+		let pw = dc_j_new_chars(e, AA_P12_PASS);
+		if android_hw::jgood(e, bis) && pw != 0 {
+			android_hw::jcall_void(e, 63, ks, m_ks_load, bis, pw, 0, 0);
+			if android_hw::jgood(e, 1) {
+				android_hw::jcall_void(e, 63, kmf, m_kmf_init, ks, pw, 0, 0);
+				if android_hw::jgood(e, 1) {
+					let kms = android_hw::jcall_obj(e, 36, kmf, m_kmf_gms, 0, 0, 0, 0);
+					if android_hw::jgood(e, kms) { return kms; }
+				}
+			}
+		}
+	}
+	0
+}
+fn dc_ssl_free(e uint, ssl CarSsl&) {
+	if e != 0 && ssl.eng != 0 {
+		dc_j_dgref(e, ssl.eng);
+		dc_j_dgref(e, ssl.app_in);
+		dc_j_dgref(e, ssl.app_out);
+		dc_j_dgref(e, ssl.net_in);
+		dc_j_dgref(e, ssl.net_out);
+	}
+	ssl.eng = 0;
+	if ssl.app_in_p != 0 { c_free(ssl.app_in_p); ssl.app_in_p = 0; }
+	if ssl.app_out_p != 0 { c_free(ssl.app_out_p); ssl.app_out_p = 0; }
+	if ssl.net_in_p != 0 { c_free(ssl.net_in_p); ssl.net_in_p = 0; }
+	if ssl.net_out_p != 0 { c_free(ssl.net_out_p); ssl.net_out_p = 0; }
+	ssl.carry.clear();
+}
+fn dc_ssl_new(e uint, pref const byte[:], p12_bytes const byte[:]) CarSsl {
+	var ssl = CarSsl { eng: 0, app_in: 0, app_out: 0, net_in: 0, net_out: 0, app_in_p: 0, app_out_p: 0, net_in_p: 0, net_out_p: 0, cap: 65536, carry: [] };
+	if e == 0 || c_call<i32>(android_hw::japi(e, 19), e, 64 as i32) < 0 { return ssl; }
+	let km = dc_ssl_build_km(e, pref, p12_bytes);
+	if km != 0 {
+		let c_sc = android_hw::jcls(e, "javax/net/ssl/SSLContext");
+		let m_sc_i = android_hw::jmid(e, c_sc, "getInstance", "(Ljava/lang/String;)Ljavax/net/ssl/SSLContext;", 113);
+		let s_tls = android_hw::jstr(e, "TLSv1.2");
+		let sc = if android_hw::jgood(e, m_sc_i) && android_hw::jgood(e, s_tls) { android_hw::jcall_obj(e, 116, c_sc, m_sc_i, s_tls, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, sc) {
+			let m_init = android_hw::jmid(e, c_sc, "init", "([Ljavax/net/ssl/KeyManager;[Ljavax/net/ssl/TrustManager;Ljava/security/SecureRandom;)V", 33);
+			android_hw::jcall_void(e, 63, sc, m_init, km, 0, 0, 0);
+			if android_hw::jgood(e, 1) {
+				let m_ce = android_hw::jmid(e, c_sc, "createSSLEngine", "()Ljavax/net/ssl/SSLEngine;", 33);
+				let eng = if android_hw::jgood(e, m_ce) { android_hw::jcall_obj(e, 36, sc, m_ce, 0, 0, 0, 0) } else { 0 };
+				if android_hw::jgood(e, eng) {
+					let ce = android_hw::jobj_cls(e, eng);
+					let m_ucm = android_hw::jmid(e, ce, "setUseClientMode", "(Z)V", 33);
+					let m_nca = android_hw::jmid(e, ce, "setNeedClientAuth", "(Z)V", 33);
+					let m_wca = android_hw::jmid(e, ce, "setWantClientAuth", "(Z)V", 33);
+					let m_ep = android_hw::jmid(e, ce, "setEnabledProtocols", "([Ljava/lang/String;)V", 33);
+					let m_bh = android_hw::jmid(e, ce, "beginHandshake", "()V", 33);
+					if android_hw::jgood(e, m_ucm) { android_hw::jcall_void(e, 63, eng, m_ucm, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+					if android_hw::jgood(e, m_nca) { android_hw::jcall_void(e, 63, eng, m_nca, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+					if android_hw::jgood(e, m_wca) { android_hw::jcall_void(e, 63, eng, m_wca, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+					let c_str = android_hw::jcls(e, "java/lang/String");
+					let parr = dc_j_new_oarr(e, 1, c_str);
+					if parr != 0 && android_hw::jgood(e, m_ep) {
+						dc_j_set_obj(e, parr, 0, s_tls);
+						android_hw::jcall_void(e, 63, eng, m_ep, parr, 0, 0, 0);
+						let _ = android_hw::jgood(e, 1);
+					}
+					if android_hw::jgood(e, m_bh) { android_hw::jcall_void(e, 63, eng, m_bh, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+					ssl.app_in_p = c_malloc(ssl.cap as uint);
+					ssl.app_out_p = c_malloc(ssl.cap as uint);
+					ssl.net_in_p = c_malloc(ssl.cap as uint);
+					ssl.net_out_p = c_malloc(ssl.cap as uint);
+					ssl.eng = dc_j_gref(e, eng);
+					ssl.app_in = dc_j_gref(e, dc_j_dbuf(e, ssl.app_in_p, ssl.cap));
+					ssl.app_out = dc_j_gref(e, dc_j_dbuf(e, ssl.app_out_p, ssl.cap));
+					ssl.net_in = dc_j_gref(e, dc_j_dbuf(e, ssl.net_in_p, ssl.cap));
+					ssl.net_out = dc_j_gref(e, dc_j_dbuf(e, ssl.net_out_p, ssl.cap));
+				}
+			}
+		}
+	}
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+	if ssl.eng == 0 || ssl.app_in == 0 || ssl.net_in == 0 || ssl.net_out == 0 || ssl.app_out == 0 { dc_ssl_free(e, ssl); }
+	ssl
+}
+fn dc_buf_prep(e uint, buf uint, ptr uint, data const byte[:]) {
+	if data.len > 0 { ffi::write(ptr, data); }
+	let cb = android_hw::jcls(e, "java/nio/Buffer");
+	let m_clr = android_hw::jmid(e, cb, "clear", "()Ljava/nio/Buffer;", 33);
+	let m_lim = android_hw::jmid(e, cb, "limit", "(I)Ljava/nio/Buffer;", 33);
+	let _ = android_hw::jcall_obj(e, 36, buf, m_clr, 0, 0, 0, 0);
+	let _ = android_hw::jcall_obj(e, 36, buf, m_lim, data.len as uint, 0, 0, 0);
+}
+fn dc_buf_clear(e uint, buf uint) {
+	let cb = android_hw::jcls(e, "java/nio/Buffer");
+	let m_clr = android_hw::jmid(e, cb, "clear", "()Ljava/nio/Buffer;", 33);
+	let _ = android_hw::jcall_obj(e, 36, buf, m_clr, 0, 0, 0, 0);
+}
+fn dc_buf_pos(e uint, buf uint) i32 {
+	let cb = android_hw::jcls(e, "java/nio/Buffer");
+	let m_pos = android_hw::jmid(e, cb, "position", "()I", 33);
+	android_hw::jcall_i32(e, 51, buf, m_pos, 0, 0)
+}
+fn dc_ssl_run_tasks(e uint, eng uint) {
+	let ce = android_hw::jobj_cls(e, eng);
+	let m_gt = android_hw::jmid(e, ce, "getDelegatedTask", "()Ljava/lang/Runnable;", 33);
+	let c_r = android_hw::jcls(e, "java/lang/Runnable");
+	let m_run = android_hw::jmid(e, c_r, "run", "()V", 33);
+	for _ in 16 {
+		let t = android_hw::jcall_obj(e, 36, eng, m_gt, 0, 0, 0, 0);
+		if !android_hw::jgood(e, t) { break; }
+		android_hw::jcall_void(e, 63, t, m_run, 0, 0, 0, 0);
+		let _ = android_hw::jgood(e, 1);
+	}
+}
+fn dc_enum_name(e uint, o uint, out byte[>..]&) {
+	out.clear();
+	if o == 0 { return; }
+	let c = android_hw::jobj_cls(e, o);
+	let m = android_hw::jmid(e, c, "name", "()Ljava/lang/String;", 33);
+	let s = if android_hw::jgood(e, m) { android_hw::jcall_obj(e, 36, o, m, 0, 0, 0, 0) } else { 0 };
+	if android_hw::jgood(e, s) { dc_j_str_get(e, s, out); }
+}
+fn dc_ssl_wrap(e uint, ssl CarSsl&, plain const byte[:], out byte[>..]&) bool {
+	out.clear();
+	if e == 0 || ssl.eng == 0 || c_call<i32>(android_hw::japi(e, 19), e, 24 as i32) < 0 { return false; }
+	var ok = true;
+	var off = 0;
+	let ce = android_hw::jobj_cls(e, ssl.eng);
+	let m_wrap = android_hw::jmid(e, ce, "wrap", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)Ljavax/net/ssl/SSLEngineResult;", 33);
+	let c_res = android_hw::jcls(e, "javax/net/ssl/SSLEngineResult");
+	let m_st = android_hw::jmid(e, c_res, "getStatus", "()Ljavax/net/ssl/SSLEngineResult$Status;", 33);
+	let m_hs = android_hw::jmid(e, c_res, "getHandshakeStatus", "()Ljavax/net/ssl/SSLEngineResult$HandshakeStatus;", 33);
+	let m_bc = android_hw::jmid(e, c_res, "bytesConsumed", "()I", 33);
+	var st byte[>..] = []; var hs byte[>..] = [];
+	var tmp byte[>..] = [];
+	while off < plain.len || plain.len == 0 {
+		let chunk_n = min(plain.len - off, 16384);
+		dc_buf_prep(e, ssl.app_in, ssl.app_in_p, plain[off..off + chunk_n]);
+		dc_buf_clear(e, ssl.net_out);
+		let res = android_hw::jcall_obj(e, 36, ssl.eng, m_wrap, ssl.app_in, ssl.net_out, 0, 0);
+		if !android_hw::jgood(e, res) { ok = false; break; }
+		dc_enum_name(e, android_hw::jcall_obj(e, 36, res, m_st, 0, 0, 0, 0), st);
+		dc_enum_name(e, android_hw::jcall_obj(e, 36, res, m_hs, 0, 0, 0, 0), hs);
+		let prod = dc_buf_pos(e, ssl.net_out) as int;
+		if prod > 0 { tmp.resize(prod, 0); ffi::read(ssl.net_out_p, tmp[..]); out.append(tmp[..]); }
+		if st[..] == "CLOSED" { ok = false; break; }
+		if hs[..] == "NEED_TASK" { dc_ssl_run_tasks(e, ssl.eng); }
+		let cons = android_hw::jcall_i32(e, 51, res, m_bc, 0, 0) as int;
+		off += cons;
+		if plain.len == 0 || (cons == 0 && prod == 0) { break; }
+	}
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+	ok
+}
+fn dc_ssl_unwrap(e uint, ssl CarSsl&, cipher const byte[:], out byte[>..]&) bool {
+	out.clear();
+	if e == 0 || ssl.eng == 0 { return false; }
+	if cipher.len == 0 && ssl.carry.len == 0 { return true; }
+	var inp byte[>..] = [];
+	if ssl.carry.len > 0 { inp.append(ssl.carry[..]); ssl.carry.clear(); }
+	inp.append(cipher);
+	if c_call<i32>(android_hw::japi(e, 19), e, 24 as i32) < 0 { return false; }
+	var ok = true;
+	var off = 0;
+	let ce = android_hw::jobj_cls(e, ssl.eng);
+	let m_un = android_hw::jmid(e, ce, "unwrap", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)Ljavax/net/ssl/SSLEngineResult;", 33);
+	let c_res = android_hw::jcls(e, "javax/net/ssl/SSLEngineResult");
+	let m_st = android_hw::jmid(e, c_res, "getStatus", "()Ljavax/net/ssl/SSLEngineResult$Status;", 33);
+	let m_hs = android_hw::jmid(e, c_res, "getHandshakeStatus", "()Ljavax/net/ssl/SSLEngineResult$HandshakeStatus;", 33);
+	let m_bc = android_hw::jmid(e, c_res, "bytesConsumed", "()I", 33);
+	var st byte[>..] = []; var hs byte[>..] = [];
+	var tmp byte[>..] = [];
+	while off < inp.len {
+		let chunk_n = min(inp.len - off, ssl.cap);
+		dc_buf_prep(e, ssl.net_in, ssl.net_in_p, inp[off..off + chunk_n]);
+		dc_buf_clear(e, ssl.app_out);
+		let res = android_hw::jcall_obj(e, 36, ssl.eng, m_un, ssl.net_in, ssl.app_out, 0, 0);
+		if !android_hw::jgood(e, res) { ok = false; break; }
+		dc_enum_name(e, android_hw::jcall_obj(e, 36, res, m_st, 0, 0, 0, 0), st);
+		dc_enum_name(e, android_hw::jcall_obj(e, 36, res, m_hs, 0, 0, 0, 0), hs);
+		if st[..] == "BUFFER_UNDERFLOW" { ssl.carry.append(inp[off..]); break; }
+		if st[..] == "CLOSED" { ok = false; break; }
+		let prod = dc_buf_pos(e, ssl.app_out) as int;
+		if prod > 0 { tmp.resize(prod, 0); ffi::read(ssl.app_out_p, tmp[..]); out.append(tmp[..]); }
+		if hs[..] == "NEED_TASK" { dc_ssl_run_tasks(e, ssl.eng); }
+		let cons = android_hw::jcall_i32(e, 51, res, m_bc, 0, 0) as int;
+		if cons == 0 && prod == 0 { break; }
+		off += cons;
+	}
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+	ok
+}
+fn dc_ssl_hs_step(e uint, ssl CarSsl&, hs_out byte[>..]&) {
+	hs_out.clear();
+	if c_call<i32>(android_hw::japi(e, 19), e, 16 as i32) < 0 { return; }
+	let ce = android_hw::jobj_cls(e, ssl.eng);
+	let m_hs = android_hw::jmid(e, ce, "getHandshakeStatus", "()Ljavax/net/ssl/SSLEngineResult$HandshakeStatus;", 33);
+	let ho = android_hw::jcall_obj(e, 36, ssl.eng, m_hs, 0, 0, 0, 0);
+	if android_hw::jgood(e, ho) { dc_enum_name(e, ho, hs_out); }
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+}
+fn dc_rx_pop_aap(rx byte[>..]&, ch i32&, flags i32&, total_len u32&, out_pl byte[>..]&) bool {
+	out_pl.clear();
+	if rx.len < 4 { return false; }
+	let hdr = decode_frame_header(rx[..]);
+	if hdr.header_size <= 0 { return false; }
+	let need = (hdr.header_size as int) + (hdr.length as int);
+	if rx.len < need { return false; }
+	ch = hdr.channel as i32;
+	flags = hdr.flags as i32;
+	total_len = hdr.total_length;
+	if hdr.length > 0 { out_pl.append(rx[(hdr.header_size as int)..need]); }
+	var rem byte[>..] = [];
+	if need < rx.len { rem.append(rx[need..]); }
+	rx = rem;
+	true
+}
+fn dc_negotiate_and_tls(e uint, io CarIo&, ssl CarSsl&, rx byte[>..]&) bool {
+	var reasm Reassembler;
+	var msg_pl byte[>..] = [];
+	var comp byte[>..] = [];
+	var seeds byte[>..][>..] = [];
+	var sent_ver = false;
+	var ver_ok = false;
+	var t0 = clock();
+	var rb byte[16384];
+	while io.alive && clock() - t0 < 12.0 && !ver_ok {
+		if !sent_ver {
+			var vb byte[>..] = [];
+			dc_put_u16_be(vb, 1); dc_put_u16_be(vb, 1);
+			if !dc_io_write_all(io, dc_aap_msg_plain(0, 3, 1, vb[..])[..]) { return false; }
+			sent_ver = true;
+		}
+		var ch i32 = 0; var fl i32 = 0; var tlen u32 = 0;
+		while dc_rx_pop_aap(rx, ch, fl, tlen, msg_pl) {
+			let hdr = FrameHeader { channel: ch as! byte, flags: fl as! byte, length: msg_pl.len as! u16, total_length: tlen, header_size: 4 };
+			if reassemble_push(reasm, hdr, msg_pl[..], comp) && comp.len >= 2 {
+				let mid = dc_u16_be(comp[..], 0);
+				let body = comp[2..];
+				if mid == 1 && body.len >= 4 {
+					let hm = dc_u16_be(body, 0);
+					let hn = dc_u16_be(body, 2);
+					let rm = if hm < 1 || (hm == 1 && hn <= 7) { hm } else { 1 };
+					let rn = if hm < 1 || (hm == 1 && hn <= 7) { hn } else { 7 };
+					var rb2 byte[>..] = [];
+					dc_put_u16_be(rb2, rm); dc_put_u16_be(rb2, rn); dc_put_u16_be(rb2, 0);
+					if !dc_io_write_all(io, dc_aap_msg_plain(0, 3, 2, rb2[..])[..]) { return false; }
+					ver_ok = true;
+				} else if mid == 2 && body.len >= 6 {
+					ver_ok = dc_u16_be(body, 4) == 0;
+				} else if mid == 3 {
+					var s byte[>..] = []; s.append(dc_norm_tls_body(body)); seeds.push(copy(s));
+					ver_ok = true;
+				}
+			}
+		}
+		if !ver_ok {
+			let n = dc_io_read(io, rb[..], 150);
+			if n > 0 { rx.append(rb[..n]); }
+		}
+	}
+	if !ver_ok { return false; }
+	dc_emit_state(7, 0, 0, "TLSv1.2 handshake with car...");
+	var hs byte[>..] = [];
+	var net_in_acc byte[>..] = [];
+	for s in seeds { net_in_acc.append(s[..]); }
+	var wrapped byte[>..] = [];
+	var app_tmp byte[>..] = [];
+	var t1 = clock();
+	while io.alive && clock() - t1 < 15.0 {
+		dc_ssl_hs_step(e, ssl, hs);
+		if hs[..] == "FINISHED" || hs[..] == "NOT_HANDSHAKING" { return true; }
+		if hs[..] == "NEED_TASK" {
+			if c_call<i32>(android_hw::japi(e, 19), e, 8 as i32) >= 0 { dc_ssl_run_tasks(e, ssl.eng); c_call<uint>(android_hw::japi(e, 20), e, 0 as uint); }
+			continue;
+		}
+		if hs[..] == "NEED_WRAP" {
+			if !dc_ssl_wrap(e, ssl, "", wrapped) { return false; }
+			if wrapped.len > 0 && !dc_io_write_all(io, dc_aap_msg_plain(0, 3, 3, wrapped[..])[..]) { return false; }
+			continue;
+		}
+		var ch i32 = 0; var fl i32 = 0; var tlen u32 = 0;
+		while dc_rx_pop_aap(rx, ch, fl, tlen, msg_pl) {
+			if ch == 0 && msg_pl.len >= 2 && dc_u16_be(msg_pl[..], 0) == 3 {
+				net_in_acc.append(dc_norm_tls_body(msg_pl[2..]));
+			}
+		}
+		if net_in_acc.len == 0 {
+			let n = dc_io_read(io, rb[..], 120);
+			if n > 0 { rx.append(rb[..n]); }
+			continue;
+		}
+		let snap = copy(net_in_acc);
+		net_in_acc.clear();
+		if !dc_ssl_unwrap(e, ssl, snap[..], app_tmp) { return false; }
+		if ssl.carry.len > 0 {
+			net_in_acc.append(ssl.carry[..]);
+			ssl.carry.clear();
+			let n = dc_io_read(io, rb[..], 80);
+			if n > 0 { rx.append(rb[..n]); }
+		}
+	}
+	false
+}
+fn dc_enc_free(enc CarEnc&) {
+	if enc.codec != 0 { let _ = mc_stop(enc.codec); let _ = mc_del(enc.codec); enc.codec = 0; }
+	enc.cfg.clear();
+}
+fn dc_enc_open(w i32, h i32, fps i32) CarEnc {
+	let ew = max(320, (w / 2) * 2);
+	let eh = max(240, (h / 2) * 2);
+	var enc = CarEnc { codec: 0, w: ew, h: eh, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
+	enc.yuv.resize((ew * eh * 3) / 2, 0);
+	let fmts i32[2] = [21, 19];
+	for cf in fmts {
+		let mime = str("video/avc\0");
+		let c = mc_enc(ffi::ptr(mime[..]));
+		if c == 0 { continue; }
+		let f = mf_new();
+		if f == 0 { let _ = mc_del(c); continue; }
+		let km = str("mime\0"); let kw = str("width\0"); let kh = str("height\0");
+		let kb = str("bitrate\0"); let kf = str("frame-rate\0"); let ki = str("i-frame-interval\0"); let kc = str("color-format\0");
+		mf_str(f, ffi::ptr(km[..]), ffi::ptr(mime[..]));
+		mf_i32(f, ffi::ptr(kw[..]), ew);
+		mf_i32(f, ffi::ptr(kh[..]), eh);
+		mf_i32(f, ffi::ptr(kb[..]), max(1500000, ew * eh * 3));
+		mf_i32(f, ffi::ptr(kf[..]), clamp(fps, 10, 30));
+		mf_i32(f, ffi::ptr(ki[..]), 1);
+		mf_i32(f, ffi::ptr(kc[..]), cf);
+		let r1 = mc_cfg(c, f, 0, 0, 1 as u32);
+		let _ = mf_del(f);
+		if r1 == 0 && mc_start(c) == 0 {
+			enc.codec = c; enc.color_fmt = cf; return enc;
+		}
+		let _ = mc_del(c);
+	}
+	enc
+}
+fn dc_enc_req_key(enc CarEnc&) {
+	if enc.codec == 0 { return; }
+	let p = mf_new();
+	if p == 0 { return; }
+	let k = str("request-sync\0");
+	mf_i32(p, ffi::ptr(k[..]), 0);
+	let _ = mc_set_par(enc.codec, p);
+	let _ = mf_del(p);
+}
+fn dc_rgba_to_yuv420(src const byte[:], sw i32, sh i32, fmt i32, dst byte[:], dw i32, dh i32, nv12 bool) {
+	let ysz = (dw * dh) as int;
+	let uv_off = ysz;
+	let v_off = ysz + ysz / 4;
+	let bgra = fmt == 2;
+	var dy = 0;
+	while dy < (dh as int) {
+		let sy = (dy * (sh as int)) / (dh as int);
+		var dx = 0;
+		while dx < (dw as int) {
+			let sx = (dx * (sw as int)) / (dw as int);
+			let sp = (sy * (sw as int) + sx) * 4;
+			let r = src[if bgra { sp + 2 } else { sp }] as i32;
+			let g = src[sp + 1] as i32;
+			let b = src[if bgra { sp } else { sp + 2 }] as i32;
+			let yv = clamp(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16, 16, 235);
+			dst[dy * (dw as int) + dx] = yv as! byte;
+			if (dy & 1) == 0 && (dx & 1) == 0 {
+				let uv = clamp(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128, 16, 240);
+				let vv = clamp(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128, 16, 240);
+				let row = dy >> 1; let col = dx >> 1;
+				if nv12 {
+					let o = uv_off + row * (dw as int) + col * 2;
+					dst[o] = uv as! byte; dst[o + 1] = vv as! byte;
+				} else {
+					let o = row * ((dw as int) >> 1) + col;
+					dst[uv_off + o] = uv as! byte; dst[v_off + o] = vv as! byte;
+				}
+			}
+			dx += 1;
+		}
+		dy += 1;
+	}
+}
+fn dc_tx_enc(e uint, io CarIo&, ssl CarSsl&, ch i32, control bool, msg_id i32, body const byte[:]) bool {
+	var plain byte[>..] = [];
+	dc_put_u16_be(plain, msg_id);
+	plain.append(body);
+	let base_fl = 8 | (if control { 4 } else { 0 });
+	var off = 0;
+	var cipher byte[>..] = [];
+	var frame byte[>..] = [];
+	while off < plain.len || plain.len == 0 {
+		let cn = min(16384, plain.len - off);
+		let first = off == 0;
+		let last = off + cn == plain.len;
+		let fl = base_fl | (if first { 1 } else { 0 }) | (if last { 2 } else { 0 });
+		if !dc_ssl_wrap(e, ssl, plain[off..off + cn], cipher) { return false; }
+		frame.clear();
+		encode_frame_header(ch as! byte, fl as! byte, cipher.len as! u16, plain.len as u32, frame);
+		frame.append(cipher[..]);
+		if !dc_io_write_all(io, frame[..]) { return false; }
+		off += cn;
+		if plain.len == 0 { break; }
+	}
+	true
+}
+fn dc_enc_drain(e uint, io CarIo&, ssl CarSsl&, av_ch i32, enc CarEnc&, vlive bool, unacked i32&, wait_us i64) {
+	if enc.codec == 0 || av_ch <= 0 { return; }
+	var info byte[24];
+	var sz_arr uint[1] = [0];
+	var nalu byte[>..] = [];
+	for _ in 8 {
+		let idx = mc_deq_out(enc.codec, ffi::ptr(info[..]), wait_us);
+		if idx < 0 { break; }
+		let off = (info[0] as int) | ((info[1] as int) << 8) | ((info[2] as int) << 16) | ((info[3] as int) << 24);
+		let sz = (info[4] as int) | ((info[5] as int) << 8) | ((info[6] as int) << 16) | ((info[7] as int) << 24);
+		let fl = (info[16] as u32) | ((info[17] as u32) << 8) | ((info[18] as u32) << 16) | ((info[19] as u32) << 24);
+		var pts u64 = 0;
+		for k in 8 { pts = pts | ((info[8 + k] as u64) << ((k * 8) as u64)); }
+		let op = mc_get_out(enc.codec, idx as uint, ffi::ptr(bytes_of(sz_arr)));
+		if op != 0 && sz > 0 {
+			nalu.resize(sz, 0);
+			ffi::read(op + (off as uint), nalu[..]);
+			if (fl & 2) != 0 {
+				enc.cfg.clear(); enc.cfg.append(nalu[..]);
+				let _ = dc_tx_enc(e, io, ssl, av_ch, false, 1, nalu[..]);
+			} else if vlive {
+				var body byte[>..] = [];
+				dc_put_u64_be(body, pts);
+				body.append(nalu[..]);
+				if dc_tx_enc(e, io, ssl, av_ch, false, 0, body[..]) { unacked += 1; }
+			}
+		}
+		let _ = mc_rel_out(enc.codec, idx as uint, 0 as u8);
+	}
+}
+fn dc_sd_req_body() byte[>..] {
+	var o byte[>..] = [];
+	aapx_pb_bytes(o, 4, "Android Auto");
+	aapx_pb_bytes(o, 5, "Google");
+	aapx_pb_bytes(o, 6, "Amni-Drive");
+	o
+}
+fn dc_ch_open_body(ch_id i32) byte[>..] {
+	var o byte[>..] = [];
+	aapx_pb_u32(o, 1, 0);
+	aapx_pb_u32(o, 2, ch_id as u32);
+	o
+}
+fn dc_key_bind_body() byte[>..] {
+	let keys i32[17] = [3, 4, 19, 20, 21, 22, 23, 66, 79, 85, 86, 87, 88, 89, 90, 126, 127];
+	var o byte[>..] = [];
+	for k in keys { aapx_pb_u32(o, 1, k as u32); }
+	o
+}
+fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via const byte[:]) {
+	dc_emit_state(6, 0, 0, str("AAP handshake (", via, ")...")[..]);
+	var ssl = dc_ssl_new(e, pref, p12);
+	if ssl.eng == 0 { dc_emit_state(0, 0, 0, "TLSv1.2 context init failed"); return; }
+	var rx byte[>..] = [];
+	if !dc_negotiate_and_tls(e, io, ssl, rx) {
+		dc_ssl_free(e, ssl);
+		dc_emit_state(0, 0, 0, "AAP/TLS handshake failed");
+		return;
+	}
+	var ac byte[>..] = []; aapx_pb_u32(ac, 1, 0);
+	let _ = dc_tx_enc(e, io, ssl, 0, false, 4, ac[..]);
+	let _ = dc_tx_enc(e, io, ssl, 0, false, 5, dc_sd_req_body()[..]);
+	dc_emit_state(7, 0, 0, str("TLSv1.2 live (", via, ") - awaiting car discovery")[..]);
+	var av_ch i32 = -1; var in_ch i32 = -1; var sens_ch i32 = -1; var bt_ch i32 = -1;
+	var vw i32 = 800; var vh i32 = 480; var tw i32 = 0; var th i32 = 0;
+	var vlive = false; var unacked i32 = 0; var max_unacked i32 = 4;
+	var fps_cnt i32 = 0; var fps_t = clock(); var last_ping = clock(); var last_ack = clock();
+	var enc = CarEnc { codec: 0, w: 800, h: 480, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
+	var reasm Reassembler;
+	var pl byte[>..] = []; var dec byte[>..] = []; var comp byte[>..] = [];
+	var rb byte[32768];
+	while io.alive {
+		let cmd, cok = qpoll<CarCmd>();
+		if cok {
+			if cmd.kind == 3 || cmd.kind < 0 { break; }
+			else if cmd.kind == 4 { dc_download_cert(pref); }
+			else if cmd.kind == 5 { dc_clear_cert(pref); }
+			else if cmd.kind == 7 { dc_refresh_cert_status(pref); }
+		}
+		let fr, fok = qpoll<CarFrame>();
+		if fok {
+			if vlive && enc.codec != 0 && fr.ptr != 0 && fr.len >= (fr.w as int) * (fr.h as int) * 4 {
+				if unacked >= max(2, max_unacked) && clock() - last_ack > 0.4 { unacked = 0; }
+				if unacked < max(2, max_unacked) {
+					var sbuf byte[>..] = []; sbuf.resize(fr.len as int, 0); ffi::read(fr.ptr, sbuf[..]);
+					dc_rgba_to_yuv420(sbuf[..], fr.w, fr.h, fr.fmt, enc.yuv[..], enc.w, enc.h, enc.color_fmt == 21);
+					var sz_a uint[1] = [0];
+					let iidx = mc_deq_in(enc.codec, 15000);
+					if iidx >= 0 {
+						let ip = mc_get_in(enc.codec, iidx as uint, ffi::ptr(bytes_of(sz_a)));
+						let need = enc.yuv.len;
+						if ip != 0 && (sz_a[0] as int) >= need {
+							ffi::write(ip, enc.yuv[..]);
+							enc.pts_us += 66667;
+							let _ = mc_q_in(enc.codec, iidx as uint, 0, need as uint, enc.pts_us, 0);
+							fps_cnt += 1;
+						}
+					}
+					dc_enc_drain(e, io, ssl, av_ch, enc, vlive, unacked, 8000);
+				}
+			}
+			if fr.ptr != 0 { c_free(fr.ptr); }
+		}
+		let n = dc_io_read(io, rb[..], 16);
+		if n > 0 { rx.append(rb[..n]); }
+		var ch i32 = 0; var fl i32 = 0; var tlen u32 = 0;
+		while dc_rx_pop_aap(rx, ch, fl, tlen, pl) {
+			if (fl & 8) != 0 {
+				if !dc_ssl_unwrap(e, ssl, pl[..], dec) { continue; }
+			} else { dec.clear(); dec.append(pl[..]); }
+			let hdr = FrameHeader { channel: ch as! byte, flags: fl as! byte, length: dec.len as! u16, total_length: tlen, header_size: 4 };
+			if !reassemble_push(reasm, hdr, dec[..], comp) || comp.len < 2 { continue; }
+			let mid = dc_u16_be(comp[..], 0);
+			let body = comp[2..];
+			if ch == 0 {
+				if mid == 4 {
+					let st = aapx_parse_varint_field(body, 1, -1);
+					if st == -3 { dc_emit_state(8, 0, 0, "Car rejected cert (-3) - tap DOWNLOAD AA CERT"); }
+					else if st != 0 { dc_emit_state(8, 0, 0, str("AuthComplete status=", st)[..]); }
+				} else if mid == 6 {
+					let disc = aapx_parse_discovery(body);
+					var p = 0;
+					while p < disc.len {
+						var le = p; while le < disc.len && disc[le] != '\n' { le += 1; }
+						let row = disc[p..le]; p = le + 1;
+						var cols int[11]; var cc = 0;
+						for c, idx in row { if c == '\t' && cc < 11 { cols[cc] = idx; cc += 1; } }
+						if cc < 6 { continue; }
+						let cid_v, _ = parse_int(row[..cols[0]]);
+						let cid = cid_v as i32;
+						let kind = row[cols[0] + 1..cols[1]];
+						let vsp = row[cols[3] + 1..cols[4]];
+						if kind == "av" && av_ch < 0 {
+							av_ch = cid;
+							var f0 = find(vsp, ",");
+							if f0 > 0 {
+								let ww, _ = parse_int(vsp[..f0]);
+								let rest = vsp[f0 + 1..];
+								let f1 = find(rest, ",");
+								if f1 > 0 { let hh, _ = parse_int(rest[..f1]); if ww >= 320 && hh >= 240 { vw = min(1280, ww as i32); vh = min(720, hh as i32); } }
+							}
+							let _ = dc_tx_enc(e, io, ssl, av_ch, true, 7, dc_ch_open_body(av_ch)[..]);
+						} else if kind == "input" && in_ch < 0 {
+							in_ch = cid;
+							if cc >= 7 {
+								let ts = row[cols[5] + 1..cols[6]];
+								let cm = find(ts, ",");
+								if cm > 0 {
+									let a1, _ = parse_int(ts[..cm]); let a2, _ = parse_int(ts[cm + 1..]);
+									tw = a1 as i32; th = a2 as i32;
+								}
+							}
+							let _ = dc_tx_enc(e, io, ssl, in_ch, true, 7, dc_ch_open_body(in_ch)[..]);
+						} else if kind == "sensor" && sens_ch < 0 {
+							sens_ch = cid;
+							let _ = dc_tx_enc(e, io, ssl, sens_ch, true, 7, dc_ch_open_body(sens_ch)[..]);
+						} else if kind == "bt" && bt_ch < 0 {
+							bt_ch = cid;
+							let _ = dc_tx_enc(e, io, ssl, bt_ch, true, 7, dc_ch_open_body(bt_ch)[..]);
+						}
+					}
+					if av_ch < 0 { av_ch = 1; let _ = dc_tx_enc(e, io, ssl, av_ch, true, 7, dc_ch_open_body(av_ch)[..]); }
+				} else if mid == 11 { let _ = dc_tx_enc(e, io, ssl, 0, false, 12, body); }
+				else if mid == 13 { var nf byte[>..] = []; aapx_pb_u32(nf, 1, 2); let _ = dc_tx_enc(e, io, ssl, 0, false, 14, nf[..]); }
+				else if mid == 18 { var af byte[>..] = []; aapx_pb_u32(af, 1, aapx_parse_varint_field(body, 1, 4) as u32); let _ = dc_tx_enc(e, io, ssl, 0, false, 19, af[..]); }
+				else if mid == 15 { let _ = dc_tx_enc(e, io, ssl, 0, false, 16, ""); io.alive = false; break; }
+			} else if mid == 8 {
+				if aapx_parse_varint_field(body, 1, -1) == 0 {
+					if ch == av_ch { var vb byte[>..] = []; aapx_pb_u32(vb, 1, 3); let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8000, vb[..]); }
+					else if ch == in_ch { let _ = dc_tx_enc(e, io, ssl, in_ch, false, 0x8002, dc_key_bind_body()[..]); }
+					else if ch == sens_ch {
+						let sts i32[5] = [1, 3, 7, 10, 13];
+						for st in sts { var sb byte[>..] = []; aapx_pb_u32(sb, 1, st as u32); aapx_pb_u32(sb, 2, 1000); let _ = dc_tx_enc(e, io, ssl, sens_ch, false, 0x8001, sb[..]); }
+					}
+				}
+			} else if ch == av_ch {
+				if mid == 0x8003 {
+					var mc i32[18] = [0; 18];
+					aapx_parse_media_config(body, mc);
+					max_unacked = max(2, mc[1]);
+					let cidx = if mc[2] > 0 { mc[3] } else { 0 };
+					if !vlive {
+						enc = dc_enc_open(vw, vh, 15);
+						vlive = true;
+						var sb byte[>..] = []; aapx_pb_u32(sb, 1, 0); aapx_pb_u32(sb, 2, cidx as u32);
+						let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8001, sb[..]);
+						var vf byte[>..] = []; aapx_pb_u32(vf, 2, 1); aapx_pb_u32(vf, 3, 0);
+						let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8007, vf[..]);
+						qput(CarEv { kind: 8, a: enc.w, b: enc.h, c: 15, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
+						dc_emit_state(9, 1, 0, str("LIVE ", via, " ", enc.w, "x", enc.h, if enc.codec != 0 { " H.264" } else { " (no encoder)" })[..]);
+					}
+				} else if mid == 0x8004 {
+					let cnt = max(1, aapx_parse_varint_field(body, 2, 1));
+					unacked = max(0, unacked - cnt);
+					last_ack = clock();
+				} else if mid == 0x8008 {
+					if enc.cfg.len > 0 { let _ = dc_tx_enc(e, io, ssl, av_ch, false, 1, enc.cfg[..]); }
+					dc_enc_req_key(enc);
+				} else if mid == 0x8009 {
+					let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x800A, body);
+				}
+			} else if ch == sens_ch && mid == 0x8003 {
+				var sout i32[16] = [0; 16];
+				let m = aapx_parse_sensor_event(body, sout);
+				if m != 0 {
+					let lat = (sout[5] as real) * 1e-7; let lon = (sout[6] as real) * 1e-7;
+					let spd = (sout[4] as real) * 1e-3; let brg = (sout[10] as real) * 1e-6;
+					qput(CarEv { kind: 7, a: m, b: sout[1], c: sout[2] | (sout[3] << 1), x: 0.0, y: 0.0, lat: lat, lon: lon, spd: spd, brg: brg as! f32, text: [] });
+				}
+			} else if ch == bt_ch {
+				if mid == 0x8001 { var bpr byte[>..] = []; aapx_pb_u32(bpr, 1, 0); aapx_pb_u32(bpr, 2, 1); let _ = dc_tx_enc(e, io, ssl, bt_ch, false, 0x8002, bpr[..]); }
+				else if mid == 0x8003 { var bar byte[>..] = []; aapx_pb_u32(bar, 1, 0); let _ = dc_tx_enc(e, io, ssl, bt_ch, false, 0x8004, bar[..]); }
+			} else if ch == in_ch && mid == 0x8001 {
+				var ks i32[34] = [0; 34];
+				let kn = aapx_parse_key_events(body, ks);
+				for i in kn { qput(CarEv { kind: 4, a: ks[(i as int) * 2], b: ks[(i as int) * 2 + 1], c: 0, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] }); }
+				var rs i32[34] = [0; 34];
+				let rn = aapx_parse_rel_events(body, rs);
+				for i in rn { qput(CarEv { kind: 5, a: rs[(i as int) * 2], b: rs[(i as int) * 2 + 1], c: 0, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] }); }
+				var tr i32[36] = [0; 36];
+				if aapx_parse_touch_report(body, tr) != 0 {
+					let ai = if tr[1] >= 0 && tr[1] < tr[2] { tr[1] as int } else { 0 };
+					let dw = max(1.0, (if tw > 0 { tw } else { vw }) as f32);
+					let dh = max(1.0, (if th > 0 { th } else { vh }) as f32);
+					let nx = clamp((tr[3 + ai * 3] as f32) / dw, 0.0, 1.0);
+					let ny = clamp((tr[4 + ai * 3] as f32) / dh, 0.0, 1.0);
+					let ta i32 = if tr[0] == 0 { 0 } else if tr[0] == 2 { 1 } else if tr[0] == 1 { 2 } else { 3 };
+					qput(CarEv { kind: 3, a: ta, b: 0, c: 0, x: nx, y: ny, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
+				}
+			}
+		}
+		if clock() - last_ping > 4.0 { last_ping = clock(); let _ = dc_tx_enc(e, io, ssl, 0, false, 11, ""); }
+		if clock() - fps_t >= 1.0 {
+			fps_t = clock();
+			if vlive { dc_emit_state(9, 1, fps_cnt, str("LIVE ", via, " ", enc.w, "x", enc.h, " ", fps_cnt, "fps")[..]); }
+			fps_cnt = 0;
+		}
+		if vlive { dc_enc_drain(e, io, ssl, av_ch, enc, vlive, unacked, 0); }
+	}
+	dc_enc_free(enc);
+	dc_ssl_free(e, ssl);
+	dc_emit_state(0, 0, 0, "Car disconnected - waiting for USB or Wi-Fi");
+}
+fn dc_is_car_acc(mfr const byte[:], mdl const byte[:]) bool {
+	if mfr == "Android" && mdl == "Android Auto" { return true; }
+	contains_ci(mfr, "android") || contains_ci(mdl, "auto") || contains_ci(mdl, "car")
+}
+fn dc_usb_open(e uint, act uint, pkg const byte[:], ask_perm bool, out_st i32&) i32 {
+	out_st = 1;
+	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 48 as i32) < 0 { return -1; }
+	var fd i32 = -1;
+	let ac = android_hw::jobj_cls(e, act);
+	let m_svc = android_hw::jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+	let s_usb = android_hw::jstr(e, "usb");
+	let um = if android_hw::jgood(e, m_svc) && android_hw::jgood(e, s_usb) { android_hw::jcall_obj(e, 36, act, m_svc, s_usb, 0, 0, 0) } else { 0 };
+	if android_hw::jgood(e, um) {
+		let cum = android_hw::jobj_cls(e, um);
+		let m_list = android_hw::jmid(e, cum, "getAccessoryList", "()[Landroid/hardware/usb/UsbAccessory;", 33);
+		let lst = if android_hw::jgood(e, m_list) { android_hw::jcall_obj(e, 36, um, m_list, 0, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, lst) {
+			let n = dc_j_arr_len(e, lst);
+			let m_hp = android_hw::jmid(e, cum, "hasPermission", "(Landroid/hardware/usb/UsbAccessory;)Z", 33);
+			let m_rp = android_hw::jmid(e, cum, "requestPermission", "(Landroid/hardware/usb/UsbAccessory;Landroid/app/PendingIntent;)V", 33);
+			let m_oa = android_hw::jmid(e, cum, "openAccessory", "(Landroid/hardware/usb/UsbAccessory;)Landroid/os/ParcelFileDescriptor;", 33);
+			var mfr byte[>..] = []; var mdl byte[>..] = [];
+			for i in n {
+				let acc = dc_j_arr_obj(e, lst, i as i32);
+				if !android_hw::jgood(e, acc) { continue; }
+				let ca = android_hw::jobj_cls(e, acc);
+				let m_mf = android_hw::jmid(e, ca, "getManufacturer", "()Ljava/lang/String;", 33);
+				let m_md = android_hw::jmid(e, ca, "getModel", "()Ljava/lang/String;", 33);
+				dc_j_str_get(e, if android_hw::jgood(e, m_mf) { android_hw::jcall_obj(e, 36, acc, m_mf, 0, 0, 0, 0) } else { 0 }, mfr);
+				dc_j_str_get(e, if android_hw::jgood(e, m_md) { android_hw::jcall_obj(e, 36, acc, m_md, 0, 0, 0, 0) } else { 0 }, mdl);
+				if !dc_is_car_acc(mfr[..], mdl[..]) { continue; }
+				if android_hw::jcall_bool(e, 39, um, m_hp, acc, 0) {
+					let pfd = android_hw::jcall_obj(e, 36, um, m_oa, acc, 0, 0, 0);
+					if android_hw::jgood(e, pfd) {
+						let cpfd = android_hw::jobj_cls(e, pfd);
+						let m_df = android_hw::jmid(e, cpfd, "detachFd", "()I", 33);
+						fd = if android_hw::jgood(e, m_df) { android_hw::jcall_i32(e, 51, pfd, m_df, 0, 0) } else { -1 };
+						let m_cl = android_hw::jmid(e, cpfd, "close", "()V", 33);
+						if android_hw::jgood(e, m_cl) { android_hw::jcall_void(e, 63, pfd, m_cl, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+					} else { out_st = 3; }
+				} else {
+					out_st = 2;
+					if ask_perm && android_hw::jgood(e, m_rp) {
+						let c_int = android_hw::jcls(e, "android/content/Intent");
+						let m_ic = android_hw::jmid(e, c_int, "<init>", "(Ljava/lang/String;)V", 33);
+						let s_act = android_hw::jstr(e, "com.amni.drive.USB_PERM");
+						let intent = if android_hw::jgood(e, m_ic) && android_hw::jgood(e, s_act) { android_hw::jcall_obj(e, 30, c_int, m_ic, s_act, 0, 0, 0) } else { 0 };
+						if android_hw::jgood(e, intent) && pkg.len > 0 {
+							let m_sp = android_hw::jmid(e, c_int, "setPackage", "(Ljava/lang/String;)Landroid/content/Intent;", 33);
+							let sp = android_hw::jstr(e, pkg);
+							if android_hw::jgood(e, m_sp) && android_hw::jgood(e, sp) { let _ = android_hw::jcall_obj(e, 36, intent, m_sp, sp, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+						}
+						let c_pi = android_hw::jcls(e, "android/app/PendingIntent");
+						let m_pi = android_hw::jmid(e, c_pi, "getBroadcast", "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;", 113);
+						let pi = if android_hw::jgood(e, m_pi) && android_hw::jgood(e, intent) { android_hw::jcall_obj(e, 116, c_pi, m_pi, act, 707, intent, 0x02000000) } else { 0 };
+						if android_hw::jgood(e, pi) { android_hw::jcall_void(e, 63, um, m_rp, acc, pi, 0, 0); let _ = android_hw::jgood(e, 1); }
+					}
+				}
+				break;
+			}
+		}
+	}
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+	fd
+}
+fn dc_waa_write(e uint, os_obj uint, msg_id i32, body const byte[:]) bool {
+	var pkt byte[>..] = [];
+	dc_put_u16_be(pkt, (2 + body.len) as i32);
+	dc_put_u16_be(pkt, msg_id);
+	pkt.append(body);
+	let ba = dc_j_new_bytes(e, pkt[..]);
+	if ba == 0 { return false; }
+	let c = android_hw::jobj_cls(e, os_obj);
+	let m = android_hw::jmid(e, c, "write", "([B)V", 33);
+	android_hw::jcall_void(e, 63, os_obj, m, ba, 0, 0, 0);
+	android_hw::jgood(e, 1)
+}
+fn dc_waa_read_exact(e uint, is_obj uint, n i32, out byte[>..]&) bool {
+	out.clear();
+	let ba = c_call<uint>(android_hw::japi(e, 176), e, max(1, n));
+	if !android_hw::jgood(e, ba) { return false; }
+	let c = android_hw::jobj_cls(e, is_obj);
+	let m = android_hw::jmid(e, c, "read", "([BII)I", 33);
+	var got i32 = 0;
+	var chunk byte[>..] = [];
+	while got < n {
+		let args uint[3] = [ba, got as uint, (n - got) as uint];
+		let r = c_call<i32>(android_hw::japi(e, 51), e, is_obj, m, ffi::ptr(bytes_of(args)));
+		if !android_hw::jgood(e, 1) || r <= 0 { return false; }
+		got += r;
+	}
+	dc_j_get_bytes(e, ba, n, chunk);
+	out.append(chunk[..]);
+	true
+}
+thread_fn dc_bt_worker() {
+	let cfg = qget<CarBtCfg>();
+	let e = dc_attach_env(cfg.vm);
+	if e == 0 || cfg.act_ref == 0 { return; }
+	loop {
+		if c_call<i32>(android_hw::japi(e, 19), e, 48 as i32) < 0 { break; }
+		let c_ver = android_hw::jcls(e, "android/os/Build$VERSION");
+		let sdk = dc_j_sfield_i32(e, c_ver, "SDK_INT", "I");
+		var perm_ok = sdk < 31;
+		if !perm_ok {
+			let ac = android_hw::jobj_cls(e, cfg.act_ref);
+			let m_cp = android_hw::jmid(e, ac, "checkSelfPermission", "(Ljava/lang/String;)I", 33);
+			let sp = android_hw::jstr(e, "android.permission.BLUETOOTH_CONNECT");
+			perm_ok = android_hw::jgood(e, m_cp) && android_hw::jgood(e, sp) && android_hw::jcall_i32(e, 51, cfg.act_ref, m_cp, sp, 0) == 0;
+		}
+		if perm_ok {
+			let ac = android_hw::jobj_cls(e, cfg.act_ref);
+			let m_svc = android_hw::jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+			let s_bt = android_hw::jstr(e, "bluetooth");
+			let bm = if android_hw::jgood(e, m_svc) && android_hw::jgood(e, s_bt) { android_hw::jcall_obj(e, 36, cfg.act_ref, m_svc, s_bt, 0, 0, 0) } else { 0 };
+			let c_bm = if android_hw::jgood(e, bm) { android_hw::jobj_cls(e, bm) } else { 0 };
+			let m_ad = if c_bm != 0 { android_hw::jmid(e, c_bm, "getAdapter", "()Landroid/bluetooth/BluetoothAdapter;", 33) } else { 0 };
+			let ad = if m_ad != 0 { android_hw::jcall_obj(e, 36, bm, m_ad, 0, 0, 0, 0) } else { 0 };
+			if android_hw::jgood(e, ad) {
+				let c_ad = android_hw::jobj_cls(e, ad);
+				let m_en = android_hw::jmid(e, c_ad, "isEnabled", "()Z", 33);
+				let on = android_hw::jgood(e, m_en) && android_hw::jcall_bool(e, 39, ad, m_en, 0, 0);
+				if on {
+					let c_uuid = android_hw::jcls(e, "java/util/UUID");
+					let m_fu = android_hw::jmid(e, c_uuid, "fromString", "(Ljava/lang/String;)Ljava/util/UUID;", 113);
+					let su = android_hw::jstr(e, AA_WAA_UUID);
+					let uu = if android_hw::jgood(e, m_fu) && android_hw::jgood(e, su) { android_hw::jcall_obj(e, 116, c_uuid, m_fu, su, 0, 0, 0) } else { 0 };
+					let m_rf = android_hw::jmid(e, c_ad, "listenUsingRfcommWithServiceRecord", "(Ljava/lang/String;Ljava/util/UUID;)Landroid/bluetooth/BluetoothServerSocket;", 33);
+					let sn = android_hw::jstr(e, "Android Auto");
+					let srv = if android_hw::jgood(e, m_rf) && android_hw::jgood(e, sn) && android_hw::jgood(e, uu) { android_hw::jcall_obj(e, 36, ad, m_rf, sn, uu, 0, 0) } else { 0 };
+					if android_hw::jgood(e, srv) {
+						let csrv = android_hw::jobj_cls(e, srv);
+						let m_acc = android_hw::jmid(e, csrv, "accept", "()Landroid/bluetooth/BluetoothSocket;", 33);
+						let m_scl = android_hw::jmid(e, csrv, "close", "()V", 33);
+						let sock = android_hw::jcall_obj(e, 36, srv, m_acc, 0, 0, 0, 0);
+						android_hw::jcall_void(e, 63, srv, m_scl, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1);
+						if android_hw::jgood(e, sock) {
+							let csk = android_hw::jobj_cls(e, sock);
+							let m_in = android_hw::jmid(e, csk, "getInputStream", "()Ljava/io/InputStream;", 33);
+							let m_ou = android_hw::jmid(e, csk, "getOutputStream", "()Ljava/io/OutputStream;", 33);
+							let m_cl = android_hw::jmid(e, csk, "close", "()V", 33);
+							let inp = android_hw::jcall_obj(e, 36, sock, m_in, 0, 0, 0, 0);
+							let outp = android_hw::jcall_obj(e, 36, sock, m_ou, 0, 0, 0, 0);
+							if android_hw::jgood(e, inp) && android_hw::jgood(e, outp) {
+								dc_emit_state(4, 0, 0, "Car Bluetooth connected - negotiating Wi-Fi...");
+								let _ = dc_waa_write(e, outp, 2, "");
+								var hdr byte[>..] = []; var pld byte[>..] = [];
+								let dl = clock() + 25.0;
+								while clock() < dl {
+									if !dc_waa_read_exact(e, inp, 4, hdr) { break; }
+									let ln = dc_u16_be(hdr[..], 0);
+									let mid = dc_u16_be(hdr[..], 2);
+									if ln < 2 || ln > 4096 { break; }
+									if ln > 2 && !dc_waa_read_exact(e, inp, ln - 2, pld) { break; }
+									if ln == 2 { pld.clear(); }
+									if mid == 4 {
+										let vp = aapx_waa_parse_wifi_ver(pld[..]);
+										let vr = aapx_waa_encode_wifi_ver(vp >> 16, vp & 0xFFFF, 0);
+										let _ = dc_waa_write(e, outp, 5, vr[..]);
+									} else if mid == 1 || mid == 7 {
+										let st = aapx_waa_parse_wifi_start(pld[..]);
+										let tab = find(st[..], "\t");
+										if tab > 0 {
+											let p_v, _ = parse_int(st[tab + 1..]);
+											let wp = clamp(p_v as i32, 1, 65535);
+											if mid == 1 {
+												let sr = aapx_waa_encode_wifi_start(st[..tab], wp, 0, 1);
+												let _ = dc_waa_write(e, outp, 7, sr[..]);
+											}
+											var be = CarBtEv { port: wp, host: [] };
+											be.host.append(st[..min(tab, 127)]);
+											qput(be);
+										}
+									}
+								}
+							}
+							android_hw::jcall_void(e, 63, sock, m_cl, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1);
+						}
+					}
+				}
+			}
+		}
+		c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+		sleep_ms(3500);
+	}
+	dc_detach_env(cfg.vm);
+}
+fn dc_connect_host_port(host const byte[:], port i32) i32 {
+	let ip, ok = net::parse_ip(host);
+	if !ok { return -1; }
+	let fd = net::connect_raw(ip, port as int);
+	if fd < 0 { return -1; }
+	let ev = net::wait_one(fd, 4, 2500);
+	if ev <= 0 || net::connected(fd) != 0 { let _ = net::close(fd); return -1; }
+	let _ = net::nodelay(fd, true);
+	fd as i32
+}
+thread_fn dc_worker() {
+	let cfg = qget<CarWorkerCfg>();
+	let e = dc_attach_env(cfg.vm);
+	var p12 byte[>..] = [];
+	if cfg.p12_ptr != 0 && cfg.p12_len > 0 {
+		p12.resize(cfg.p12_len as int, 0);
+		ffi::read(cfg.p12_ptr, p12[..]);
+		c_free(cfg.p12_ptr);
+	}
+	dc_refresh_cert_status(cfg.pref[..]);
+	let listen_fd = net::listen_raw(0, AA_TCP_PORT, 8);
+	var last_usb = -10.0;
+	var asked_usb = false;
+	var last_st i32 = -1;
+	loop {
+		let cmd, cok = qpoll<CarCmd>();
+		if cok {
+			if cmd.kind < 0 { break; }
+			if cmd.kind == 1 { last_usb = -10.0; asked_usb = false; }
+			else if cmd.kind == 2 && cmd.host.len > 0 {
+				dc_emit_state(5, 0, 0, str("Connecting TCP ", cmd.host[..], ":", cmd.port, "...")[..]);
+				let cfd = dc_connect_host_port(cmd.host[..], cmd.port);
+				if cfd >= 0 {
+					var io = CarIo { kind: 2, fd: cfd, alive: true };
+					dc_run_session(e, io, cfg.pref[..], p12[..], "TCP");
+					dc_io_close(io);
+				} else {
+					dc_emit_state(0, 0, 0, str("TCP connect failed: ", cmd.host[..], ":", cmd.port)[..]);
+				}
+			} else if cmd.kind == 4 { dc_download_cert(cfg.pref[..]); }
+			else if cmd.kind == 5 { dc_clear_cert(cfg.pref[..]); }
+			else if cmd.kind == 7 { dc_refresh_cert_status(cfg.pref[..]); }
+		}
+		let bev, bok = qpoll<CarBtEv>();
+		if bok && bev.host.len > 0 {
+			let cfd = dc_connect_host_port(bev.host[..], bev.port);
+			if cfd >= 0 {
+				var io = CarIo { kind: 2, fd: cfd, alive: true };
+				dc_run_session(e, io, cfg.pref[..], p12[..], "Wireless");
+				dc_io_close(io);
+			}
+		}
+		let fr, fok = qpoll<CarFrame>();
+		if fok && fr.ptr != 0 { c_free(fr.ptr); }
+		if listen_fd >= 0 {
+			let lev = net::wait_one(listen_fd, 1, 20);
+			if (lev & 1) != 0 {
+				let cfd = net::accept(listen_fd);
+				if cfd >= 0 {
+					let _ = net::nodelay(cfd, true);
+					var io = CarIo { kind: 2, fd: cfd as i32, alive: true };
+					dc_run_session(e, io, cfg.pref[..], p12[..], "TCP:5277");
+					dc_io_close(io);
+				}
+			}
+		}
+		if e != 0 && cfg.act_ref != 0 && clock() - last_usb >= 1.5 {
+			last_usb = clock();
+			var ust i32 = 1;
+			let ufd = dc_usb_open(e, cfg.act_ref, cfg.pkg[..], !asked_usb, ust);
+			if ufd >= 0 {
+				asked_usb = false;
+				var io = CarIo { kind: 1, fd: ufd, alive: true };
+				dc_run_session(e, io, cfg.pref[..], p12[..], "USB AOA");
+				dc_io_close(io);
+			} else if ust != last_st {
+				last_st = ust;
+				if ust == 2 { asked_usb = true; dc_emit_state(2, 0, 0, "Approve USB prompt on phone"); }
+				else if ust == 3 { dc_emit_state(3, 0, 0, "USB busy (Google AA active)"); }
+				else { dc_emit_state(1, 0, 0, "Waiting for car USB or Wi-Fi :5277"); }
+			}
+		} else if e == 0 {
+			sleep_ms(100);
+		}
+	}
+	if listen_fd >= 0 { let _ = net::close(listen_fd); }
+	if e != 0 && cfg.act_ref != 0 { dc_j_dgref(e, cfg.act_ref); }
+	dc_detach_env(cfg.vm);
+}
+fn dc_init(pref_dir const byte[:], pkg const byte[:]) {
+	if DC_INITED { return; }
+	DC_INITED = true;
+	DC_PREF.clear(); DC_PREF.append(pref_dir);
+	DC_PKG.clear(); DC_PKG.append(pkg);
+	DC_STATUS.clear(); DC_STATUS.append("Waiting for car USB or Wi-Fi :5277");
+	DC_CERT_INFO.clear(); DC_CERT_INFO.append("Self-signed fallback");
+	if !android_hw::hw_is_android() { return; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 { return; }
+	var real_pkg byte[>..] = [];
+	if c_call<i32>(android_hw::japi(e, 19), e, 8 as i32) >= 0 {
+		let ac = android_hw::jobj_cls(e, act);
+		let m_pn = android_hw::jmid(e, ac, "getPackageName", "()Ljava/lang/String;", 33);
+		let jpn = if android_hw::jgood(e, m_pn) { android_hw::jcall_obj(e, 36, act, m_pn, 0, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, jpn) { dc_j_str_get(e, jpn, real_pkg); }
+		c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+	}
+	if real_pkg.len > 0 { DC_PKG.clear(); DC_PKG.append(real_pkg[..]); }
+	var vm_arr uint[1] = [0];
+	let _ = c_call<i32>(android_hw::japi(e, 219), e, ffi::ptr(bytes_of(vm_arr)));
+	DC_VM = vm_arr[0];
+	DC_ACT_REF = dc_j_gref(e, act);
+	let bt_ref = dc_j_gref(e, act);
+	let p12 = embed_file("assets/amni_aa_host.p12");
+	let p12_p = if p12.len > 0 { c_malloc(p12.len as uint) } else { 0 };
+	if p12_p != 0 { ffi::write(p12_p, p12); }
+	let _ = thread_spawn(dc_worker);
+	var cfg = CarWorkerCfg { vm: DC_VM, act_ref: DC_ACT_REF, pref: [], pkg: [], p12_ptr: p12_p, p12_len: p12.len as i32 };
+	cfg.pref.append(pref_dir[..min(pref_dir.len, 127)]);
+	cfg.pkg.append(DC_PKG[..min(DC_PKG.len, 127)]);
+	qput(cfg);
+	let _ = thread_spawn(dc_bt_worker);
+	qput(CarBtCfg { vm: DC_VM, act_ref: bt_ref });
+}
+fn dc_req_bt_perm() {
+	if !android_hw::hw_is_android() || DC_BT_PERM_ASKED { return; }
+	DC_BT_PERM_ASKED = true;
+	let p = str("android.permission.BLUETOOTH_CONNECT\0");
+	let _ = sdl_req_perm(ffi::ptr(p[..]), 0, 0);
+}
+fn dc_retry_usb() {
+	dc_req_bt_perm();
+	qput(CarCmd { kind: 1, port: 0, arg: 0, host: [] });
+}
+fn dc_connect_tcp(spec const byte[:]) bool {
+	let sp = trim(spec);
+	if sp.len == 0 { return false; }
+	let col = find(sp, ":");
+	let host = if col >= 0 { trim(sp[..col]) } else { sp };
+	var port i32 = AA_TCP_PORT;
+	if col >= 0 { let pv, ok = parse_int(trim(sp[col + 1..])); if ok && pv >= 1 && pv <= 65535 { port = pv as i32; } }
+	let _, ok_ip = net::parse_ip(host);
+	if !ok_ip { return false; }
+	var c = CarCmd { kind: 2, port: port, arg: 0, host: [] };
+	c.host.append(host[..min(host.len, 127)]);
+	qput(c);
+	true
+}
+fn dc_disconnect() { qput(CarCmd { kind: 3, port: 0, arg: 0, host: [] }); }
+fn dc_download_cert_async() { qput(CarCmd { kind: 4, port: 0, arg: 0, host: [] }); }
+fn dc_clear_cert_async() { qput(CarCmd { kind: 5, port: 0, arg: 0, host: [] }); }
+fn dc_submit_rgba(px const byte[:], w i32, h i32, fmt i32, seq i32) {
+	if !DC_VIDEO_LIVE || px.len < (w as int) * (h as int) * 4 { return; }
+	let p = c_malloc(px.len as uint);
+	if p == 0 { return; }
+	ffi::write(p, px);
+	qput(CarFrame { ptr: p, w: w, h: h, len: px.len as i32, fmt: fmt, seq: seq });
+}
+fn dc_poll(out CarEv&) bool {
+	let ev, ok = qpoll<CarEv>();
+	if !ok { return false; }
+	if ev.kind == 1 {
+		DC_STATE = ev.a;
+		DC_VIDEO_LIVE = ev.b != 0;
+		DC_FPS_LIVE = ev.c;
+		DC_STATUS.clear(); DC_STATUS.append(ev.text[..]);
+	} else if ev.kind == 2 {
+		DC_CERT_SRC = ev.a;
+		DC_CERT_OK = ev.b != 0;
+		DC_CERT_INFO.clear(); DC_CERT_INFO.append(ev.text[..]);
+	} else if ev.kind == 8 {
+		DC_VIDEO_W = ev.a; DC_VIDEO_H = ev.b; DC_VIDEO_FPS = ev.c;
+	}
+	out = ev;
+	true
+}

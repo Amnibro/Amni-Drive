@@ -22,6 +22,7 @@ import route_engine;
 import hours_and_nodes;
 import map_net;
 import drive_hud;
+import drive_car;
 extern "libc.so?" {
 	fn c_localtime(t uint, tm uint) uint = "localtime_r";
 }
@@ -86,7 +87,9 @@ struct DriveState {
 	last_save_s real = 0.0,
 	down_x f32 = 0.0,
 	down_y f32 = 0.0,
-	map_moved bool = false
+	map_moved bool = false,
+	car_last_x f32 = 0.0,
+	car_last_y f32 = 0.0
 }
 var DS = DriveState { .. };
 var DS_PREF byte[>..] = [];
@@ -117,6 +120,10 @@ var DS_KBD_DIRTY = true;
 var DS_SLOT_TEX gfx::Texture[3];
 var DS_SLOT_TW i32[3] = [0, 0, 0];
 var DS_SLOT_TH i32[3] = [0, 0, 0];
+var DS_CAR_IP byte[>..] = [];
+var DS_CAR_CAP_BUF byte[>..] = [];
+var DS_CAR_CAP_LAST real = 0.0;
+var DS_CAR_CAP_SEQ i32 = 0;
 fn ds_map_theme_name(i i32) const byte[:] {
 	match clamp(i, 0, 12) {
 		0 => "Night Neon",
@@ -180,6 +187,7 @@ fn ds_save_all() {
 	let _ = ds_set(0, "last_lat", str(DS.car_lat)[..], 0);
 	let _ = ds_set(0, "last_lon", str(DS.car_lon)[..], 0);
 	let _ = ds_set(0, "media_pkg", DS_MEDIA_PKG[..], 1);
+	let _ = ds_set(0, "car_ip", DS_CAR_IP[..], 1);
 }
 fn ds_sync_flags() {
 	let media_live i32 = if drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 { 1 } else { 0 };
@@ -290,11 +298,16 @@ fn ds_rebuild_settings() {
 		r.append("B\tReload embedded apps\tRefresh live media & nav windows\tRELOAD\n");
 		r.append("B\tOpen Amni-Map standalone\tLaunch full Amni-Map app\tOPEN\n");
 	} else if tab == 3 {
-		r.append("H\tVEHICLE & AUDIO\n");
-		r.append("I\tNative Vulkan 4x MSAA\t100% pure Helium cockpit + 3D map\t1\n");
+		r.append("H\tCAR HEAD UNIT (USB & WIRELESS)\n");
+		r.append(str("I\tConnection\t", drive_car::DC_STATUS[..], "\t", if drive_car::DC_STATE == 9 { 1 } else { 0 }, "\n")[..]);
+		r.append("B\tUSB & Bluetooth\tRetry AOA accessory & Wireless AA\tRETRY\n");
+		r.append(str("B\tWireless IP:5277\t", if DS_CAR_IP.len > 0 { DS_CAR_IP[..] } else { "Connect head unit by IP" }, "\tCONNECT\n")[..]);
+		r.append(str("I\tAA Certificate\t", drive_car::DC_CERT_INFO[..], "\t", if drive_car::DC_CERT_OK { 1 } else { 0 }, "\n")[..]);
+		r.append("B\tFactory car cert\tDownload Google-rooted cert (opt-in)\tDOWNLOAD\n");
+		r.append("B\tReset cert\tRevert to self-signed fallback\tCLEAR\n");
 		r.append("B\tRecenter GPS\tSnap 3D camera back to car\tCENTER\n");
 	} else {
-		r.append("H\tAMNI-DRIVE 4.0.1\n");
+		r.append("H\tAMNI-DRIVE 4.1.0\n");
 		r.append("I\tArchitecture\t100% Pure Helium (0 Java, 0 C, 0 Gradle)\t1\n");
 		r.append(str("I\tApp engine\t", if drive_apps::DA_READY { "amni_angel v22 active" } else { "Native launch ready" }, "\t", if drive_apps::DA_READY { 1 } else { 0 }, "\n")[..]);
 		r.append("B\tOpen Amni-Scient\tUpdates & downloads\tOPEN\n");
@@ -359,7 +372,13 @@ fn ds_handle_settings_row(arg i32) {
 			if DS_MEDIA_PKG.len > 0 { drive_apps::da_open_ex(0, DS_MEDIA_PKG[..], max(240, ui_get_pref(18)), max(240, ui_get_pref(19)), is_drm_streaming_pkg(DS_MEDIA_PKG[..]), 1); }
 		} else if row == 5 { let _ = android_hw::hw_launch_pkg("com.amniscient.map"); }
 	} else if tab == 3 {
-		if row == 2 { DS.follow = true; DS.cam_lat = DS.car_lat; DS.cam_lon = DS.car_lon; DS.hud_dirty = true; }
+		if row == 2 { drive_car::dc_retry_usb(); }
+		else if row == 3 {
+			let cur = if DS_CAR_IP.len > 0 { copy(DS_CAR_IP) } else { str("192.168.1.1:5277") };
+			ds_open_kbd(5, cur[..], "Head unit IP:port (e.g. 192.168.43.1:5277)");
+		} else if row == 5 { drive_car::dc_download_cert_async(); }
+		else if row == 6 { drive_car::dc_clear_cert_async(); }
+		else if row == 7 { DS.follow = true; DS.cam_lat = DS.car_lat; DS.cam_lon = DS.car_lon; DS.hud_dirty = true; }
 	} else if tab == 4 {
 		if row == 3 { let _ = android_hw::hw_open_url("https://amni-scient.com"); }
 	}
@@ -442,7 +461,7 @@ fn ds_open_kbd(mode i32, init_txt const byte[:], hint const byte[:]) {
 	DS.kbd_mode = mode;
 	DS.kbd_open = true;
 	let _ = kbd_set_style(DS.preset_idx, 0, DS.high_contrast, 1.0);
-	let _ = kbd_reset(if mode == 2 || mode == 4 { 0 } else { 1 }, init_txt, hint);
+	let _ = kbd_reset(if mode == 2 || mode == 4 || mode == 5 { 0 } else { 1 }, init_txt, hint);
 	DS_KBD_DIRTY = true;
 }
 fn ds_handle_kbd_event() {
@@ -469,6 +488,15 @@ fn ds_handle_kbd_event() {
 		DS_SEARCH_Q.clear(); DS_SEARCH_Q.append(txt);
 		DS.hud_dirty = true;
 		if ev == 4 { DS.kbd_open = false; ds_submit_search(txt, false); UI.dirty = true; }
+	} else if DS.kbd_mode == 5 {
+		if ev == 4 {
+			DS.kbd_open = false;
+			DS_CAR_IP.clear(); DS_CAR_IP.append(txt);
+			ds_save_all();
+			if !drive_car::dc_connect_tcp(txt) { android_hw::hw_toast("Invalid IP:port"); }
+			ds_rebuild_settings();
+			UI.dirty = true;
+		}
 	}
 }
 fn ds_hud_action(hid i32) {
@@ -718,6 +746,30 @@ fn ds_step_motion(dt real, now_s real) {
 		ds_sync_media_labels();
 		if ui_get_pref(4) == 4 { ds_rebuild_settings(); }
 	}
+	var cev = drive_car::CarEv { kind: 0, a: 0, b: 0, c: 0, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] };
+	for _ in 12 {
+		if !drive_car::dc_poll(cev) { break; }
+		if cev.kind == 1 || cev.kind == 2 {
+			if ui_get_pref(4) == 4 && ui_get_pref(5) == 3 { ds_rebuild_settings(); }
+		} else if cev.kind == 3 && DS.ui_w > 0 && DS.ui_h > 0 {
+			let cx = cev.x * (DS.ui_w as f32); let cy = cev.y * (DS.ui_h as f32);
+			let dx = if cev.a == 1 { cx - DS.car_last_x } else { 0.0 };
+			let dy = if cev.a == 1 { cy - DS.car_last_y } else { 0.0 };
+			DS.car_last_x = cx; DS.car_last_y = cy;
+			ds_pointer(cev.a, cx, cy, DS.ui_w, DS.ui_h, dx, dy);
+		} else if cev.kind == 4 && cev.b != 0 {
+			if cev.a == 4 { if ui_get_pref(4) == 5 { drive_apps::da_key(1, 4); } else { dispatch_hit(10, 0); } }
+			else if cev.a == 85 || cev.a == 87 || cev.a == 88 || cev.a == 126 || cev.a == 127 { ds_media_cmd(cev.a); }
+		} else if cev.kind == 5 && ui_get_pref(4) == 0 {
+			DS.cam_zoom = clamp(DS.cam_zoom + (cev.b as real) * 0.45, 11.0, 19.0); DS.hud_dirty = true;
+		} else if cev.kind == 7 {
+			if (cev.a & 16) != 0 && cev.lat >= -85.0 && cev.lat <= 85.0 && cev.lon >= -180.0 && cev.lon <= 180.0 {
+				DS.fix_lat = cev.lat; DS.fix_lon = cev.lon; DS.fix_time_ms = (time_ns() / 1000000) as i64; DS.fix_age = 0.0;
+				if (cev.a & 8) != 0 { DS.fix_spd = max(0.0, cev.spd); }
+				if (cev.a & 256) != 0 { DS.fix_brg = cev.brg; }
+			}
+		}
+	}
 	let sens = android_hw::hw_poll_sensors(dt);
 	if sens.imu_peak >= 0.55 { DS.still_s = 0.0; android_hw::hw_set_compass(true); }
 	else if DS.car_spd < 0.8 && DS.demo_on == 0 {
@@ -876,6 +928,7 @@ fn main() {
 		DS.lat = slat; DS.lon = slon; DS.car_lat = slat; DS.car_lon = slon; DS.fix_lat = slat; DS.fix_lon = slon; DS.cam_lat = slat; DS.cam_lon = slon;
 	}
 	let _ = ds_get(0, "media_pkg", DS_MEDIA_PKG);
+	let _ = ds_get(0, "car_ip", DS_CAR_IP);
 	if cli_theme >= 0 { DS.preset_idx = cli_theme; }
 	if cli_layout >= 0 { DS.layout_id = cli_layout; }
 	if cli_mtheme >= 0 { DS.map_theme = cli_mtheme; }
@@ -883,6 +936,7 @@ fn main() {
 	mvt::mvt_init(str(DS_PREF[..], "/tiles")[..]);
 	map_net::mn_init(DS_PREF[..]);
 	drive_apps::da_init(str(DS_PREF[..], "/angel")[..]);
+	drive_car::dc_init(DS_PREF[..], "com.amni.drive");
 	if DS_MEDIA_PKG.len == 0 || (drive_apps::APPS.len > 0 && drive_apps::da_find_pkg(DS_MEDIA_PKG[..]) < 0) {
 		DS_MEDIA_PKG.clear();
 		DS_MEDIA_PKG.append(drive_apps::da_default_media_pkg());
@@ -1022,6 +1076,15 @@ fn main() {
 			if kup { DS_KBD_CANVAS = kbd_render(sw, kh); DS_KBD_DIRTY = false; }
 			if DS_KBD_CANVAS.px.len >= (sw as int) * (kh as int) * 4 {
 				map_gpu::mg_blit_rgba(target, DS_KBD_TEX, DS_KBD_TW, DS_KBD_TH, sw, kh, DS_KBD_CANVAS.px[..], kup, 0, ky, sw, kh, false);
+			}
+		}
+		if drive_car::DC_VIDEO_LIVE && sw >= 64 && sh >= 64 && now_s - DS_CAR_CAP_LAST >= 0.07 {
+			DS_CAR_CAP_LAST = now_s;
+			let need = (sw as int) * (sh as int) * 4;
+			if DS_CAR_CAP_BUF.len != need { DS_CAR_CAP_BUF.resize(need, 0); }
+			if gfx::read_texture(target, gfx::Region{}, DS_CAR_CAP_BUF[..]) {
+				DS_CAR_CAP_SEQ += 1;
+				drive_car::dc_submit_rgba(DS_CAR_CAP_BUF[..], sw, sh, gfx::texture_info(target).format, DS_CAR_CAP_SEQ);
 			}
 		}
 		if frames > 0 && fno >= frames {
