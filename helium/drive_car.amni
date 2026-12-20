@@ -50,11 +50,14 @@ struct CarCmd { kind i32, port i32, arg i32, host byte[..127] }
 struct CarBtEv { port i32, host byte[..127] }
 struct CarFrame { ptr uint, w i32, h i32, len i32, fmt i32, seq i32 }
 struct CarEv { kind i32, a i32, b i32, c i32, x f32, y f32, lat real, lon real, spd real, brg f32, text byte[..127] }
-struct CarIo { kind i32, fd i32, alive bool }
+struct CarIo { kind i32, fd i32, gen i32, alive bool }
+struct CarVSpec { w i32, h i32, fps i32, dpi i32, wm i32, hm i32 }
+struct UsbRxStart { fd i32, gen i32 }
+struct UsbRxChunk { gen i32, ptr uint, len i32 }
 struct CarSsl { eng uint, app_in uint, app_out uint, net_in uint, net_out uint, app_in_p uint, app_out_p uint, net_in_p uint, net_out_p uint, cap i32, carry byte[>..] }
-struct CarEnc { codec uint, w i32, h i32, color_fmt i32, yuv byte[>..], cfg byte[>..], pts_us u64 }
+struct CarEnc { codec uint, w i32, h i32, wm i32, hm i32, color_fmt i32, yuv byte[>..], cfg byte[>..], pts_us u64 }
 struct CarWorkerCfg { vm uint, act_ref uint, pref byte[..127], pkg byte[..127], p12_ptr uint, p12_len i32 }
-struct CarBtCfg { vm uint, act_ref uint }
+struct CarBtCfg { vm uint, act_ref uint, pkg byte[..127] }
 var DC_INITED = false;
 var DC_STATE i32 = 0;
 var DC_VIDEO_LIVE = false;
@@ -266,15 +269,49 @@ fn dc_put_u16_be(out byte[>..]&, v i32) { out.push(((v >> 8) & 255) as! byte); o
 fn dc_put_u32_be(out byte[>..]&, v u32) { out.push(((v >> 24) & 255) as! byte); out.push(((v >> 16) & 255) as! byte); out.push(((v >> 8) & 255) as! byte); out.push((v & 255) as! byte); }
 fn dc_put_u64_be(out byte[>..]&, v u64) { dc_put_u32_be(out, (v >> 32) as! u32); dc_put_u32_be(out, (v & 0xFFFFFFFF) as! u32); }
 fn dc_u16_be(b const byte[:], off int) i32 { ((b[off] as i32) << 8) | (b[off + 1] as i32) }
+thread_fn dc_usb_rx_worker() {
+	var buf byte[16384];
+	loop {
+		let st = qget<UsbRxStart>();
+		if st.fd < 0 { break; }
+		loop {
+			let n = c_read(st.fd, ffi::ptr(buf[..]), buf.len as uint);
+			if n <= 0 { qput(UsbRxChunk { gen: st.gen, ptr: 0, len: -1 }); break; }
+			let p = c_malloc(n as uint);
+			if p != 0 {
+				ffi::write(p, buf[..n]);
+				qput(UsbRxChunk { gen: st.gen, ptr: p, len: n as i32 });
+			}
+		}
+	}
+}
 fn dc_io_read(io CarIo&, out byte[:], wait_ms i32) int {
 	if !io.alive || io.fd < 0 { return -1; }
+	if io.kind == 1 {
+		let dl = clock() + (max(1, wait_ms) as real) * 0.001;
+		loop {
+			let ch, ok = qpoll<UsbRxChunk>();
+			if ok {
+				if ch.gen != io.gen { if ch.ptr != 0 { c_free(ch.ptr); } continue; }
+				if ch.len < 0 { io.alive = false; return -1; }
+				if ch.ptr != 0 && ch.len > 0 {
+					let take = min(out.len, ch.len as int);
+					ffi::read(ch.ptr, out[..take]);
+					c_free(ch.ptr);
+					return take;
+				}
+			}
+			if clock() >= dl { return 0; }
+			sleep_ms(4);
+		}
+	}
 	let ev = net::wait_one(io.fd as int, 1, wait_ms as int);
 	if ev < 0 { return if ev == net::INTR { 0 } else { -1 }; }
 	if ev == 0 { return 0; }
 	if (ev & 24) != 0 && (ev & 1) == 0 { io.alive = false; return -1; }
-	let n = if io.kind == 1 { c_read(io.fd, ffi::ptr(out), out.len as uint) } else { net::recv_into(io.fd as int, out) };
+	let n = net::recv_into(io.fd as int, out);
 	if n == 0 { io.alive = false; return -1; }
-	if n < 0 { return if io.kind == 2 && n == net::AGAIN { 0 } else { io.alive = false; -1 }; }
+	if n < 0 { return if n == net::AGAIN { 0 } else { io.alive = false; -1 }; }
 	n
 }
 fn dc_io_write_all(io CarIo&, data const byte[:]) bool {
@@ -615,16 +652,22 @@ fn dc_negotiate_and_tls(e uint, io CarIo&, ssl CarSsl&, rx byte[>..]&) bool {
 	var msg_pl byte[>..] = [];
 	var comp byte[>..] = [];
 	var seeds byte[>..][>..] = [];
-	var sent_ver = false;
+	let probes i32[5] = [1, 4, 5, 6, 7];
+	var probe_idx = 0;
+	var last_probe = clock();
 	var ver_ok = false;
 	var t0 = clock();
 	var rb byte[16384];
 	while io.alive && clock() - t0 < 12.0 && !ver_ok {
-		if !sent_ver {
+		let el = clock() - t0;
+		if el >= 1.2 && clock() - last_probe >= 1.1 && probe_idx < 10 {
+			last_probe = clock();
+			let ctl = probe_idx >= 5;
+			let mn = probes[probe_idx % 5];
+			probe_idx += 1;
 			var vb byte[>..] = [];
-			dc_put_u16_be(vb, 1); dc_put_u16_be(vb, 1);
-			if !dc_io_write_all(io, dc_aap_msg_plain(0, 3, 1, vb[..])[..]) { return false; }
-			sent_ver = true;
+			dc_put_u16_be(vb, 1); dc_put_u16_be(vb, mn);
+			if !dc_io_write_all(io, dc_aap_msg_plain(0, if ctl { 7 } else { 3 }, 1, vb[..])[..]) { return false; }
 		}
 		var ch i32 = 0; var fl i32 = 0; var tlen u32 = 0;
 		while dc_rx_pop_aap(rx, ch, fl, tlen, msg_pl) {
@@ -650,7 +693,7 @@ fn dc_negotiate_and_tls(e uint, io CarIo&, ssl CarSsl&, rx byte[>..]&) bool {
 			}
 		}
 		if !ver_ok {
-			let n = dc_io_read(io, rb[..], 150);
+			let n = dc_io_read(io, rb[..], 100);
 			if n > 0 { rx.append(rb[..n]); }
 		}
 	}
@@ -701,10 +744,12 @@ fn dc_enc_free(enc CarEnc&) {
 	if enc.codec != 0 { let _ = mc_stop(enc.codec); let _ = mc_del(enc.codec); enc.codec = 0; }
 	enc.cfg.clear();
 }
-fn dc_enc_open(w i32, h i32, fps i32) CarEnc {
+fn dc_enc_open(w i32, h i32, wm i32, hm i32, fps i32) CarEnc {
 	let ew = max(320, (w / 2) * 2);
 	let eh = max(240, (h / 2) * 2);
-	var enc = CarEnc { codec: 0, w: ew, h: eh, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
+	let cwm = clamp((wm / 2) * 2, 0, max(0, ew - 240));
+	let chm = clamp((hm / 2) * 2, 0, max(0, eh - 160));
+	var enc = CarEnc { codec: 0, w: ew, h: eh, wm: cwm, hm: chm, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
 	enc.yuv.resize((ew * eh * 3) / 2, 0);
 	let fmts i32[2] = [21, 19];
 	for cf in fmts {
@@ -718,7 +763,7 @@ fn dc_enc_open(w i32, h i32, fps i32) CarEnc {
 		mf_str(f, ffi::ptr(km[..]), ffi::ptr(mime[..]));
 		mf_i32(f, ffi::ptr(kw[..]), ew);
 		mf_i32(f, ffi::ptr(kh[..]), eh);
-		mf_i32(f, ffi::ptr(kb[..]), max(1500000, ew * eh * 3));
+		mf_i32(f, ffi::ptr(kb[..]), max(2400000, ew * eh * 2));
 		mf_i32(f, ffi::ptr(kf[..]), clamp(fps, 10, 30));
 		mf_i32(f, ffi::ptr(ki[..]), 1);
 		mf_i32(f, ffi::ptr(kc[..]), cf);
@@ -740,24 +785,37 @@ fn dc_enc_req_key(enc CarEnc&) {
 	let _ = mc_set_par(enc.codec, p);
 	let _ = mf_del(p);
 }
-fn dc_rgba_to_yuv420(src const byte[:], sw i32, sh i32, fmt i32, dst byte[:], dw i32, dh i32, nv12 bool) {
+fn dc_rgba_to_yuv420(src const byte[:], sw i32, sh i32, fmt i32, dst byte[:], dw i32, dh i32, wm i32, hm i32, nv12 bool) {
 	let ysz = (dw * dh) as int;
 	let uv_off = ysz;
 	let v_off = ysz + ysz / 4;
 	let bgra = fmt == 2;
-	var dy = 0;
-	while dy < (dh as int) {
-		let sy = (dy * (sh as int)) / (dh as int);
-		var dx = 0;
-		while dx < (dw as int) {
-			let sx = (dx * (sw as int)) / (dw as int);
-			let sp = (sy * (sw as int) + sx) * 4;
+	let px0 = max(0, ((wm / 2) / 2) * 2) as int;
+	let py0 = max(0, ((hm / 2) / 2) * 2) as int;
+	let vw = max(2, (dw as int) - px0 * 2);
+	let vh = max(2, (dh as int) - py0 * 2);
+	if px0 > 0 || py0 > 0 {
+		for i in ysz { dst[i] = 16; }
+		for i in ysz..(dst.len) { dst[i] = 128; }
+	}
+	var vy = 0;
+	while vy < vh {
+		let dy = py0 + vy;
+		let sy = (vy * (sh as int)) / vh;
+		let srow = sy * (sw as int);
+		let drow = dy * (dw as int);
+		let even_y = (dy & 1) == 0;
+		var vx = 0;
+		while vx < vw {
+			let dx = px0 + vx;
+			let sx = (vx * (sw as int)) / vw;
+			let sp = (srow + sx) * 4;
 			let r = src[if bgra { sp + 2 } else { sp }] as i32;
 			let g = src[sp + 1] as i32;
 			let b = src[if bgra { sp } else { sp + 2 }] as i32;
 			let yv = clamp(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16, 16, 235);
-			dst[dy * (dw as int) + dx] = yv as! byte;
-			if (dy & 1) == 0 && (dx & 1) == 0 {
+			dst[drow + dx] = yv as! byte;
+			if even_y && (dx & 1) == 0 {
 				let uv = clamp(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128, 16, 240);
 				let vv = clamp(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128, 16, 240);
 				let row = dy >> 1; let col = dx >> 1;
@@ -769,10 +827,50 @@ fn dc_rgba_to_yuv420(src const byte[:], sw i32, sh i32, fmt i32, dst byte[:], dw
 					dst[uv_off + o] = uv as! byte; dst[v_off + o] = vv as! byte;
 				}
 			}
-			dx += 1;
+			vx += 1;
 		}
-		dy += 1;
+		vy += 1;
 	}
+}
+fn dc_parse_vspecs(vsp const byte[:], out CarVSpec[12]&, cnt i32&) {
+	cnt = 0;
+	var p = 0;
+	while p < vsp.len && cnt < 12 {
+		var se = p;
+		while se < vsp.len && vsp[se] != ';' { se += 1; }
+		let ent = vsp[p..se]; p = se + 1;
+		var cs int[7]; var cc = 0;
+		for c, idx in ent { if c == ',' && cc < 7 { cs[cc] = idx; cc += 1; } }
+		if cc >= 5 {
+			let a0, _ = parse_int(ent[..cs[0]]);
+			let a1, _ = parse_int(ent[cs[0] + 1..cs[1]]);
+			let a2, _ = parse_int(ent[cs[1] + 1..cs[2]]);
+			let a3, _ = parse_int(ent[cs[2] + 1..cs[3]]);
+			let a4, _ = parse_int(ent[cs[3] + 1..cs[4]]);
+			let a5, _ = parse_int(ent[cs[4] + 1..]);
+			if a0 >= 320 && a1 >= 240 {
+				out[cnt as int] = CarVSpec { w: a0 as i32, h: a1 as i32, fps: clamp(a2 as i32, 10, 30), dpi: clamp(a3 as i32, 120, 480), wm: max(0, a4 as i32), hm: max(0, a5 as i32) };
+				cnt += 1;
+			}
+		}
+	}
+}
+fn dc_pick_vspec(specs CarVSpec[12], cnt i32, mc const i32[:]) i32 {
+	if cnt <= 0 { return 0; }
+	var best i32 = -1;
+	var best_area i64 = -1;
+	let has_list = mc[2] > 0;
+	let n = if has_list { mc[2] } else { cnt };
+	for i in n {
+		let idx = if has_list { mc[3 + (i as int)] } else { i as i32 };
+		if idx < 0 || idx >= cnt { continue; }
+		let s = specs[idx as int];
+		if max(s.w, s.h) <= 1920 && min(s.w, s.h) <= 1080 {
+			let area = (max(1, s.w - s.wm) as i64) * (max(1, s.h - s.hm) as i64);
+			if area > best_area { best_area = area; best = idx; }
+		}
+	}
+	if best >= 0 { best } else if has_list && mc[3] >= 0 && mc[3] < cnt { mc[3] } else { 0 }
 }
 fn dc_tx_enc(e uint, io CarIo&, ssl CarSsl&, ch i32, control bool, msg_id i32, body const byte[:]) bool {
 	var plain byte[>..] = [];
@@ -861,10 +959,12 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 	let _ = dc_tx_enc(e, io, ssl, 0, false, 5, dc_sd_req_body()[..]);
 	dc_emit_state(7, 0, 0, str("TLSv1.2 live (", via, ") - awaiting car discovery")[..]);
 	var av_ch i32 = -1; var in_ch i32 = -1; var sens_ch i32 = -1; var bt_ch i32 = -1;
-	var vw i32 = 800; var vh i32 = 480; var tw i32 = 0; var th i32 = 0;
+	var vspecs CarVSpec[12]; var vspec_cnt i32 = 0;
+	var tw i32 = 0; var th i32 = 0;
+	var vis_w i32 = 800; var vis_h i32 = 480;
 	var vlive = false; var unacked i32 = 0; var max_unacked i32 = 4;
 	var fps_cnt i32 = 0; var fps_t = clock(); var last_ping = clock(); var last_ack = clock();
-	var enc = CarEnc { codec: 0, w: 800, h: 480, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
+	var enc = CarEnc { codec: 0, w: 800, h: 480, wm: 0, hm: 0, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
 	var reasm Reassembler;
 	var pl byte[>..] = []; var dec byte[>..] = []; var comp byte[>..] = [];
 	var rb byte[32768];
@@ -882,7 +982,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 				if unacked >= max(2, max_unacked) && clock() - last_ack > 0.4 { unacked = 0; }
 				if unacked < max(2, max_unacked) {
 					var sbuf byte[>..] = []; sbuf.resize(fr.len as int, 0); ffi::read(fr.ptr, sbuf[..]);
-					dc_rgba_to_yuv420(sbuf[..], fr.w, fr.h, fr.fmt, enc.yuv[..], enc.w, enc.h, enc.color_fmt == 21);
+					dc_rgba_to_yuv420(sbuf[..], fr.w, fr.h, fr.fmt, enc.yuv[..], enc.w, enc.h, enc.wm, enc.hm, enc.color_fmt == 21);
 					var sz_a uint[1] = [0];
 					let iidx = mc_deq_in(enc.codec, 15000);
 					if iidx >= 0 {
@@ -931,13 +1031,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 						let vsp = row[cols[3] + 1..cols[4]];
 						if kind == "av" && av_ch < 0 {
 							av_ch = cid;
-							var f0 = find(vsp, ",");
-							if f0 > 0 {
-								let ww, _ = parse_int(vsp[..f0]);
-								let rest = vsp[f0 + 1..];
-								let f1 = find(rest, ",");
-								if f1 > 0 { let hh, _ = parse_int(rest[..f1]); if ww >= 320 && hh >= 240 { vw = min(1280, ww as i32); vh = min(720, hh as i32); } }
-							}
+							dc_parse_vspecs(vsp, vspecs, vspec_cnt);
 							let _ = dc_tx_enc(e, io, ssl, av_ch, true, 7, dc_ch_open_body(av_ch)[..]);
 						} else if kind == "input" && in_ch < 0 {
 							in_ch = cid;
@@ -977,16 +1071,19 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 					var mc i32[18] = [0; 18];
 					aapx_parse_media_config(body, mc);
 					max_unacked = max(2, mc[1]);
-					let cidx = if mc[2] > 0 { mc[3] } else { 0 };
+					let cidx = dc_pick_vspec(vspecs, vspec_cnt, mc[..]);
 					if !vlive {
-						enc = dc_enc_open(vw, vh, 15);
+						let sp = if vspec_cnt > 0 && cidx >= 0 && cidx < vspec_cnt { vspecs[cidx as int] } else { CarVSpec { w: 800, h: 480, fps: 15, dpi: 160, wm: 0, hm: 0 } };
+						enc = dc_enc_open(sp.w, sp.h, sp.wm, sp.hm, 15);
+						vis_w = max(320, enc.w - enc.wm);
+						vis_h = max(240, enc.h - enc.hm);
 						vlive = true;
 						var sb byte[>..] = []; aapx_pb_u32(sb, 1, 0); aapx_pb_u32(sb, 2, cidx as u32);
 						let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8001, sb[..]);
 						var vf byte[>..] = []; aapx_pb_u32(vf, 2, 1); aapx_pb_u32(vf, 3, 0);
 						let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8007, vf[..]);
-						qput(CarEv { kind: 8, a: enc.w, b: enc.h, c: 15, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
-						dc_emit_state(9, 1, 0, str("LIVE ", via, " ", enc.w, "x", enc.h, if enc.codec != 0 { " H.264" } else { " (no encoder)" })[..]);
+						qput(CarEv { kind: 8, a: vis_w, b: vis_h, c: 15, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
+						dc_emit_state(9, 1, 0, str("LIVE ", via, " ", vis_w, "x", vis_h, " (", enc.w, "x", enc.h, ")")[..]);
 					}
 				} else if mid == 0x8004 {
 					let cnt = max(1, aapx_parse_varint_field(body, 2, 1));
@@ -1019,8 +1116,8 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 				var tr i32[36] = [0; 36];
 				if aapx_parse_touch_report(body, tr) != 0 {
 					let ai = if tr[1] >= 0 && tr[1] < tr[2] { tr[1] as int } else { 0 };
-					let dw = max(1.0, (if tw > 0 { tw } else { vw }) as f32);
-					let dh = max(1.0, (if th > 0 { th } else { vh }) as f32);
+					let dw = max(1.0, (if tw > 0 { tw } else { vis_w }) as f32);
+					let dh = max(1.0, (if th > 0 { th } else { vis_h }) as f32);
 					let nx = clamp((tr[3 + ai * 3] as f32) / dw, 0.0, 1.0);
 					let ny = clamp((tr[4 + ai * 3] as f32) / dh, 0.0, 1.0);
 					let ta i32 = if tr[0] == 0 { 0 } else if tr[0] == 2 { 1 } else if tr[0] == 1 { 2 } else { 3 };
@@ -1135,6 +1232,90 @@ fn dc_waa_read_exact(e uint, is_obj uint, n i32, out byte[>..]&) bool {
 	out.append(chunk[..]);
 	true
 }
+fn dc_join_car_wifi(e uint, act uint, pkg const byte[:], ssid const byte[:], key const byte[:], bssid const byte[:], sec i32) bool {
+	if e == 0 || act == 0 || ssid.len == 0 { return false; }
+	let c_ver = android_hw::jcls(e, "android/os/Build$VERSION");
+	if dc_j_sfield_i32(e, c_ver, "SDK_INT", "I") < 29 { return false; }
+	let c_wsb = android_hw::jcls(e, "android/net/wifi/WifiNetworkSpecifier$Builder");
+	let m_wsb_i = android_hw::jmid(e, c_wsb, "<init>", "()V", 33);
+	let wsb = if android_hw::jgood(e, m_wsb_i) { android_hw::jcall_obj(e, 30, c_wsb, m_wsb_i, 0, 0, 0, 0) } else { 0 };
+	if !android_hw::jgood(e, wsb) { return false; }
+	let m_ss = android_hw::jmid(e, c_wsb, "setSsid", "(Ljava/lang/String;)Landroid/net/wifi/WifiNetworkSpecifier$Builder;", 33);
+	let jss = android_hw::jstr(e, ssid);
+	if android_hw::jgood(e, m_ss) && android_hw::jgood(e, jss) { let _ = android_hw::jcall_obj(e, 36, wsb, m_ss, jss, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+	if key.len > 0 {
+		let kn = if sec == 8 || sec == 9 { "setWpa3Passphrase" } else { "setWpa2Passphrase" };
+		let m_kp = android_hw::jmid(e, c_wsb, kn, "(Ljava/lang/String;)Landroid/net/wifi/WifiNetworkSpecifier$Builder;", 33);
+		let jk = android_hw::jstr(e, key);
+		if android_hw::jgood(e, m_kp) && android_hw::jgood(e, jk) { let _ = android_hw::jcall_obj(e, 36, wsb, m_kp, jk, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+	}
+	if bssid.len >= 11 {
+		let c_mac = android_hw::jcls(e, "android/net/MacAddress");
+		let m_fm = android_hw::jmid(e, c_mac, "fromString", "(Ljava/lang/String;)Landroid/net/MacAddress;", 113);
+		let jm = android_hw::jstr(e, bssid);
+		let mac = if android_hw::jgood(e, m_fm) && android_hw::jgood(e, jm) { android_hw::jcall_obj(e, 116, c_mac, m_fm, jm, 0, 0, 0) } else { 0 };
+		let m_sb = android_hw::jmid(e, c_wsb, "setBssid", "(Landroid/net/MacAddress;)Landroid/net/wifi/WifiNetworkSpecifier$Builder;", 33);
+		if android_hw::jgood(e, mac) && android_hw::jgood(e, m_sb) { let _ = android_hw::jcall_obj(e, 36, wsb, m_sb, mac, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+	}
+	let m_wb = android_hw::jmid(e, c_wsb, "build", "()Landroid/net/wifi/WifiNetworkSpecifier;", 33);
+	let spec = if android_hw::jgood(e, m_wb) { android_hw::jcall_obj(e, 36, wsb, m_wb, 0, 0, 0, 0) } else { 0 };
+	if !android_hw::jgood(e, spec) { return false; }
+	let c_nrb = android_hw::jcls(e, "android/net/NetworkRequest$Builder");
+	let m_nrb_i = android_hw::jmid(e, c_nrb, "<init>", "()V", 33);
+	let nrb = if android_hw::jgood(e, m_nrb_i) { android_hw::jcall_obj(e, 30, c_nrb, m_nrb_i, 0, 0, 0, 0) } else { 0 };
+	if !android_hw::jgood(e, nrb) { return false; }
+	let m_at = android_hw::jmid(e, c_nrb, "addTransportType", "(I)Landroid/net/NetworkRequest$Builder;", 33);
+	let m_rc = android_hw::jmid(e, c_nrb, "removeCapability", "(I)Landroid/net/NetworkRequest$Builder;", 33);
+	let m_ns = android_hw::jmid(e, c_nrb, "setNetworkSpecifier", "(Landroid/net/NetworkSpecifier;)Landroid/net/NetworkRequest$Builder;", 33);
+	let m_nb = android_hw::jmid(e, c_nrb, "build", "()Landroid/net/NetworkRequest;", 33);
+	if android_hw::jgood(e, m_at) { let _ = android_hw::jcall_obj(e, 36, nrb, m_at, 1, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+	if android_hw::jgood(e, m_rc) { let _ = android_hw::jcall_obj(e, 36, nrb, m_rc, 12, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+	if android_hw::jgood(e, m_ns) { let _ = android_hw::jcall_obj(e, 36, nrb, m_ns, spec, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+	let req = if android_hw::jgood(e, m_nb) { android_hw::jcall_obj(e, 36, nrb, m_nb, 0, 0, 0, 0) } else { 0 };
+	let ac = android_hw::jobj_cls(e, act);
+	let m_svc = android_hw::jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+	let s_con = android_hw::jstr(e, "connectivity");
+	let cm = if android_hw::jgood(e, m_svc) && android_hw::jgood(e, s_con) { android_hw::jcall_obj(e, 36, act, m_svc, s_con, 0, 0, 0) } else { 0 };
+	let c_int = android_hw::jcls(e, "android/content/Intent");
+	let m_ic = android_hw::jmid(e, c_int, "<init>", "(Ljava/lang/String;)V", 33);
+	let s_act = android_hw::jstr(e, "com.amni.drive.WAA_NET");
+	let intent = if android_hw::jgood(e, m_ic) && android_hw::jgood(e, s_act) { android_hw::jcall_obj(e, 30, c_int, m_ic, s_act, 0, 0, 0) } else { 0 };
+	if android_hw::jgood(e, intent) && pkg.len > 0 {
+		let m_sp = android_hw::jmid(e, c_int, "setPackage", "(Ljava/lang/String;)Landroid/content/Intent;", 33);
+		let sp = android_hw::jstr(e, pkg);
+		if android_hw::jgood(e, m_sp) && android_hw::jgood(e, sp) { let _ = android_hw::jcall_obj(e, 36, intent, m_sp, sp, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+	}
+	let c_pi = android_hw::jcls(e, "android/app/PendingIntent");
+	let m_pi = android_hw::jmid(e, c_pi, "getBroadcast", "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;", 113);
+	let pi = if android_hw::jgood(e, m_pi) && android_hw::jgood(e, intent) { android_hw::jcall_obj(e, 116, c_pi, m_pi, act, 709, intent, 0x02000000) } else { 0 };
+	if android_hw::jgood(e, cm) && android_hw::jgood(e, req) && android_hw::jgood(e, pi) {
+		let c_cm = android_hw::jobj_cls(e, cm);
+		let m_rn = android_hw::jmid(e, c_cm, "requestNetwork", "(Landroid/net/NetworkRequest;Landroid/app/PendingIntent;)V", 33);
+		if android_hw::jgood(e, m_rn) {
+			android_hw::jcall_void(e, 63, cm, m_rn, req, pi, 0, 0);
+			return android_hw::jgood(e, 1);
+		}
+	}
+	false
+}
+fn dc_local_wifi_ipv4(e uint, act uint, out byte[>..]&) {
+	out.clear();
+	let ac = android_hw::jobj_cls(e, act);
+	let m_svc = android_hw::jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+	let s_w = android_hw::jstr(e, "wifi");
+	let wm = if android_hw::jgood(e, m_svc) && android_hw::jgood(e, s_w) { android_hw::jcall_obj(e, 36, act, m_svc, s_w, 0, 0, 0) } else { 0 };
+	if !android_hw::jgood(e, wm) { return; }
+	let cwm = android_hw::jobj_cls(e, wm);
+	let m_ci = android_hw::jmid(e, cwm, "getConnectionInfo", "()Landroid/net/wifi/WifiInfo;", 33);
+	let wi = if android_hw::jgood(e, m_ci) { android_hw::jcall_obj(e, 36, wm, m_ci, 0, 0, 0, 0) } else { 0 };
+	if !android_hw::jgood(e, wi) { return; }
+	let cwi = android_hw::jobj_cls(e, wi);
+	let m_ip = android_hw::jmid(e, cwi, "getIpAddress", "()I", 33);
+	let ip = if android_hw::jgood(e, m_ip) { android_hw::jcall_i32(e, 51, wi, m_ip, 0, 0) } else { 0 };
+	if ip != 0 {
+		out.append(str(ip & 255, ".", (ip >> 8) & 255, ".", (ip >> 16) & 255, ".", (ip >> 24) & 255)[..]);
+	}
+}
 thread_fn dc_bt_worker() {
 	let cfg = qget<CarBtCfg>();
 	let e = dc_attach_env(cfg.vm);
@@ -1199,6 +1380,24 @@ thread_fn dc_bt_worker() {
 										let vp = aapx_waa_parse_wifi_ver(pld[..]);
 										let vr = aapx_waa_encode_wifi_ver(vp >> 16, vp & 0xFFFF, 0);
 										let _ = dc_waa_write(e, outp, 5, vr[..]);
+									} else if mid == 3 {
+										let wi = aapx_waa_parse_wifi_info(pld[..]);
+										var ts int[4]; var tc = 0;
+										for ch, idx in wi { if ch == '\t' && tc < 4 { ts[tc] = idx; tc += 1; } }
+										if tc >= 4 {
+											let ssid = wi[..ts[0]]; let key = wi[ts[0] + 1..ts[1]]; let bssid = wi[ts[1] + 1..ts[2]];
+											let sv, _ = parse_int(wi[ts[2] + 1..ts[3]]);
+											dc_emit_state(4, 0, 0, str("Joining car Wi-Fi: ", ssid)[..]);
+											let jok = dc_join_car_wifi(e, cfg.act_ref, cfg.pkg[..], ssid, key, bssid, sv as i32);
+											if jok { sleep_ms(1800); }
+											var cs byte[>..] = []; aapx_pb_u32(cs, 1, if jok { 0 } else { 1 });
+											let _ = dc_waa_write(e, outp, 6, cs[..]);
+											var lip byte[>..] = []; dc_local_wifi_ipv4(e, cfg.act_ref, lip);
+											if lip.len > 0 {
+												let sr = aapx_waa_encode_wifi_start(lip[..], AA_TCP_PORT, 0, 0);
+												let _ = dc_waa_write(e, outp, 1, sr[..]);
+											}
+										}
 									} else if mid == 1 || mid == 7 {
 										let st = aapx_waa_parse_wifi_start(pld[..]);
 										let tab = find(st[..], "\t");
@@ -1206,7 +1405,8 @@ thread_fn dc_bt_worker() {
 											let p_v, _ = parse_int(st[tab + 1..]);
 											let wp = clamp(p_v as i32, 1, 65535);
 											if mid == 1 {
-												let sr = aapx_waa_encode_wifi_start(st[..tab], wp, 0, 1);
+												var lip byte[>..] = []; dc_local_wifi_ipv4(e, cfg.act_ref, lip);
+												let sr = aapx_waa_encode_wifi_start(if lip.len > 0 { lip[..] } else { st[..tab] }, wp, 0, 1);
 												let _ = dc_waa_write(e, outp, 7, sr[..]);
 											}
 											var be = CarBtEv { port: wp, host: [] };
@@ -1246,11 +1446,14 @@ thread_fn dc_worker() {
 		ffi::read(cfg.p12_ptr, p12[..]);
 		c_free(cfg.p12_ptr);
 	}
+	var cp0 byte[>..] = []; var kp0 byte[>..] = []; var csrc0 i32 = 0; var cok0 = false;
+	if !dc_cert_load_pem(cfg.pref[..], cp0, kp0, csrc0, cok0) { dc_download_cert(cfg.pref[..]); }
 	dc_refresh_cert_status(cfg.pref[..]);
 	let listen_fd = net::listen_raw(0, AA_TCP_PORT, 8);
 	var last_usb = -10.0;
 	var asked_usb = false;
 	var last_st i32 = -1;
+	var usb_gen i32 = 0;
 	loop {
 		let cmd, cok = qpoll<CarCmd>();
 		if cok {
@@ -1260,7 +1463,7 @@ thread_fn dc_worker() {
 				dc_emit_state(5, 0, 0, str("Connecting TCP ", cmd.host[..], ":", cmd.port, "...")[..]);
 				let cfd = dc_connect_host_port(cmd.host[..], cmd.port);
 				if cfd >= 0 {
-					var io = CarIo { kind: 2, fd: cfd, alive: true };
+					var io = CarIo { kind: 2, fd: cfd, gen: 0, alive: true };
 					dc_run_session(e, io, cfg.pref[..], p12[..], "TCP");
 					dc_io_close(io);
 				} else {
@@ -1274,7 +1477,7 @@ thread_fn dc_worker() {
 		if bok && bev.host.len > 0 {
 			let cfd = dc_connect_host_port(bev.host[..], bev.port);
 			if cfd >= 0 {
-				var io = CarIo { kind: 2, fd: cfd, alive: true };
+				var io = CarIo { kind: 2, fd: cfd, gen: 0, alive: true };
 				dc_run_session(e, io, cfg.pref[..], p12[..], "Wireless");
 				dc_io_close(io);
 			}
@@ -1287,7 +1490,7 @@ thread_fn dc_worker() {
 				let cfd = net::accept(listen_fd);
 				if cfd >= 0 {
 					let _ = net::nodelay(cfd, true);
-					var io = CarIo { kind: 2, fd: cfd as i32, alive: true };
+					var io = CarIo { kind: 2, fd: cfd as i32, gen: 0, alive: true };
 					dc_run_session(e, io, cfg.pref[..], p12[..], "TCP:5277");
 					dc_io_close(io);
 				}
@@ -1299,7 +1502,9 @@ thread_fn dc_worker() {
 			let ufd = dc_usb_open(e, cfg.act_ref, cfg.pkg[..], !asked_usb, ust);
 			if ufd >= 0 {
 				asked_usb = false;
-				var io = CarIo { kind: 1, fd: ufd, alive: true };
+				usb_gen += 1;
+				qput(UsbRxStart { fd: ufd, gen: usb_gen });
+				var io = CarIo { kind: 1, fd: ufd, gen: usb_gen, alive: true };
 				dc_run_session(e, io, cfg.pref[..], p12[..], "USB AOA");
 				dc_io_close(io);
 			} else if ust != last_st {
@@ -1343,13 +1548,16 @@ fn dc_init(pref_dir const byte[:], pkg const byte[:]) {
 	let p12 = embed_file("assets/amni_aa_host.p12");
 	let p12_p = if p12.len > 0 { c_malloc(p12.len as uint) } else { 0 };
 	if p12_p != 0 { ffi::write(p12_p, p12); }
+	let _ = thread_spawn(dc_usb_rx_worker);
 	let _ = thread_spawn(dc_worker);
 	var cfg = CarWorkerCfg { vm: DC_VM, act_ref: DC_ACT_REF, pref: [], pkg: [], p12_ptr: p12_p, p12_len: p12.len as i32 };
 	cfg.pref.append(pref_dir[..min(pref_dir.len, 127)]);
 	cfg.pkg.append(DC_PKG[..min(DC_PKG.len, 127)]);
 	qput(cfg);
 	let _ = thread_spawn(dc_bt_worker);
-	qput(CarBtCfg { vm: DC_VM, act_ref: bt_ref });
+	var bcfg = CarBtCfg { vm: DC_VM, act_ref: bt_ref, pkg: [] };
+	bcfg.pkg.append(DC_PKG[..min(DC_PKG.len, 127)]);
+	qput(bcfg);
 }
 fn dc_req_bt_perm() {
 	if !android_hw::hw_is_android() || DC_BT_PERM_ASKED { return; }

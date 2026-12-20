@@ -802,17 +802,36 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 				let sy f32 = p.safe_rect.y * dp + oy;
 				let sw f32 = p.safe_rect.w * dp;
 				let sh f32 = p.safe_rect.h * dp;
-				let gap f32 = min(8.0 * s, sw * 0.04);
-				let bh f32 = min(max(sh * 0.27, 34.0 * s), 48.0 * s);
+				let gap f32 = min(7.0 * s, sw * 0.035);
+				let bh f32 = min(max(sh * 0.21, 32.0 * s), 46.0 * s);
 				let by f32 = max(sy + sh - bh - 4.0 * dp, sy);
-				if sw >= 175.0 * s {
-					let bw f32 = max((sw - gap * 3.0) * 0.5, 48.0 * s);
+				let ty f32 = max(by - bh - gap, sy);
+				let play_lbl const byte[:] = if UI.playing != 0 { "PAUSE" } else { "PLAY" };
+				if ty > sy + 18.0 * s {
+					add_hit(sx, sy, sw, max(ty - sy, 1.0), 85, 0);
+					if sw >= 175.0 * s {
+						let sw3 f32 = (sw - gap * 4.0) * 0.28;
+						let mw3 f32 = sw - gap * 4.0 - sw3 * 2.0;
+						draw_pill_btn(c, sx + gap, ty, sw3, bh, "<<", false, pal, 23, 0);
+						draw_pill_btn(c, sx + gap * 2.0 + sw3, ty, mw3, bh, play_lbl, true, pal, 24, 0);
+						draw_pill_btn(c, sx + gap * 3.0 + sw3 + mw3, ty, sw3, bh, ">>", false, pal, 25, 0);
+						let bw f32 = max((sw - gap * 3.0) * 0.5, 48.0 * s);
+						draw_pill_btn(c, sx + gap, by, bw, bh, "OPEN APP", false, pal, 85, 0);
+						draw_pill_btn(c, sx + gap * 2.0 + bw, by, bw, bh, "SWITCH", false, pal, 52, 1);
+					} else {
+						draw_pill_btn(c, sx + gap, ty, max(sw - gap * 2.0, 24.0 * s), bh, play_lbl, true, pal, 24, 0);
+						draw_pill_btn(c, sx + gap, by, max(sw - gap * 2.0, 24.0 * s), bh, "OPEN APP", false, pal, 85, 0);
+					}
+				} else if sw >= 175.0 * s {
+					let sw3 f32 = (sw - gap * 4.0) * 0.28;
+					let mw3 f32 = sw - gap * 4.0 - sw3 * 2.0;
 					add_hit(sx, sy, sw, max(by - sy, 1.0), 85, 0);
-					draw_pill_btn(c, sx + gap, by, bw, bh, "OPEN APP", true, pal, 85, 0);
-					draw_pill_btn(c, sx + gap * 2.0 + bw, by, bw, bh, "SWITCH APP", false, pal, 52, 1);
+					draw_pill_btn(c, sx + gap, by, sw3, bh, "<<", false, pal, 23, 0);
+					draw_pill_btn(c, sx + gap * 2.0 + sw3, by, mw3, bh, play_lbl, true, pal, 24, 0);
+					draw_pill_btn(c, sx + gap * 3.0 + sw3 + mw3, by, sw3, bh, ">>", false, pal, 25, 0);
 				} else {
 					add_hit(sx, sy, sw, max(by - sy, 1.0), 52, 1);
-					draw_pill_btn(c, sx + gap, by, max(sw - gap * 2.0, 24.0 * s), bh, "OPEN APP", true, pal, 85, 0);
+					draw_pill_btn(c, sx + gap, by, max(sw - gap * 2.0, 24.0 * s), bh, play_lbl, true, pal, 24, 0);
 				}
 			}
 		} else if p.kind == 6 {

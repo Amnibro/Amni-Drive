@@ -11,6 +11,7 @@ extern "libSDL3.so.0?" {
 	fn sdl_req_perm(perm uint, cb uint, ud uint) bool = "SDL_RequestAndroidPermission";
 	fn sdl_toast(msg uint, dur i32, grav i32, xo i32, yo i32) bool = "SDL_ShowAndroidToast";
 	fn sdl_open_url(url uint) bool = "SDL_OpenURL";
+	fn sdl_set_hint(name uint, val uint) bool = "SDL_SetHint";
 }
 extern "libandroid.so?" {
 	fn as_looper(opts i32) uint = "ALooper_prepare";
@@ -42,6 +43,7 @@ var HW_LAST_FIX = HwFix { lat: 42.6526, lon: -73.7562, speed: 0.0, bearing: 0.0,
 var HW_PKG byte[>..] = [];
 var HW_EV_BUF byte[3328];
 var HW_PERM_ASKED = false;
+var HW_WL_REF uint = 0;
 fn rdptr(a uint) uint { var b uint[1] = [0]; ffi::read(a, bytes_of(b)); b[0] }
 fn japi(e uint, idx int) uint { rdptr(rdptr(e) + (idx * 8) as uint) }
 fn jgood(e uint, v uint) bool {
@@ -405,10 +407,60 @@ fn hw_media_key(kc i32) bool {
 	c_call<uint>(japi(e, 20), e, 0 as uint);
 	ok
 }
+fn hw_is_music_active() bool {
+	if !HW_ANDROID { return false; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 16 as i32) < 0 { return false; }
+	var on = false;
+	let ac = jobj_cls(e, act);
+	let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+	let s_aud = jstr(e, "audio");
+	let am = if jgood(e, m_svc) && jgood(e, s_aud) { jcall_obj(e, 36, act, m_svc, s_aud, 0, 0, 0) } else { 0 };
+	if jgood(e, am) {
+		let c_am = jobj_cls(e, am);
+		let m_act = jmid(e, c_am, "isMusicActive", "()Z", 33);
+		if jgood(e, m_act) { on = jcall_bool(e, 39, am, m_act, 0, 0); let _ = jgood(e, 1); }
+	}
+	c_call<uint>(japi(e, 20), e, 0 as uint);
+	on
+}
+fn hw_set_wakelock(on bool) {
+	if !HW_ANDROID { return; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return; }
+	if on && HW_WL_REF == 0 {
+		let ac = jobj_cls(e, act);
+		let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+		let s_pw = jstr(e, "power");
+		let pm = if jgood(e, m_svc) && jgood(e, s_pw) { jcall_obj(e, 36, act, m_svc, s_pw, 0, 0, 0) } else { 0 };
+		if jgood(e, pm) {
+			let c_pm = jobj_cls(e, pm);
+			let m_nw = jmid(e, c_pm, "newWakeLock", "(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;", 33);
+			let tag = jstr(e, "AmniDrive:Car");
+			let wl = if jgood(e, m_nw) && jgood(e, tag) { jcall_obj(e, 36, pm, m_nw, 1, tag, 0, 0) } else { 0 };
+			if jgood(e, wl) {
+				let c_wl = jobj_cls(e, wl);
+				let m_aq = jmid(e, c_wl, "acquire", "()V", 33);
+				if jgood(e, m_aq) { jcall_void(e, 63, wl, m_aq, 0, 0, 0, 0); if jgood(e, 1) { HW_WL_REF = c_call<uint>(japi(e, 21), e, wl); } }
+			}
+		}
+	} else if !on && HW_WL_REF != 0 {
+		let c_wl = jobj_cls(e, HW_WL_REF);
+		let m_rel = jmid(e, c_wl, "release", "()V", 33);
+		if jgood(e, m_rel) { jcall_void(e, 63, HW_WL_REF, m_rel, 0, 0, 0, 0); let _ = jgood(e, 1); }
+		c_call(japi(e, 22), e, HW_WL_REF);
+		HW_WL_REF = 0;
+	}
+	c_call<uint>(japi(e, 20), e, 0 as uint);
+}
 fn hw_init(pkg const byte[:]) {
 	if HW_INITED { return; }
 	HW_INITED = true;
 	HW_PKG.clear(); HW_PKG.append(pkg);
 	HW_ANDROID = hw_is_android();
-	if HW_ANDROID { hw_init_sensors(); hw_request_loc_perm(); hw_set_poll_ms(1000); }
+	if HW_ANDROID {
+		let hk = str("SDL_ANDROID_BLOCK_ON_PAUSE\0"); let hv = str("0\0");
+		let _ = sdl_set_hint(ffi::ptr(hk[..]), ffi::ptr(hv[..]));
+		hw_init_sensors(); hw_request_loc_perm(); hw_set_poll_ms(1000);
+	}
 }

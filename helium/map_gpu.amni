@@ -719,6 +719,19 @@ fn mg_blit_rgba(target gfx::Texture, tex gfx::Texture&, tw i32&, th i32&, w i32,
 		gfx::end_pass();
 	}
 }
+fn mg_blit_tex(target gfx::Texture, src gfx::Texture, vx i32, vy i32, vw i32, vh i32) {
+	if !MG_READY || vw <= 0 || vh <= 0 { return; }
+	let empty = gfx::Texture { 0 };
+	if gfx::begin_pass(gfx::PassDesc { color: [target, empty, empty, empty], clear_color: false, clear_depth: false, .. }) {
+		gfx::viewport(vx as f32, vy as f32, vw as f32, vh as f32);
+		gfx::scissor(vx as int, vy as int, vw as int, vh as int);
+		gfx::bind(MG_PIPE_BLIT);
+		gfx::bind_texture(gfx::FRAGMENT as int, 0, src, MG_SAMP);
+		gfx::bind_vertex_buffer(MG_BUF_BLIT);
+		gfx::draw(6);
+		gfx::end_pass();
+	}
+}
 fn mg_draw_hud(target gfx::Texture, w i32, h i32, px const byte[:], dirty bool, vx i32, vy i32, vw i32, vh i32) {
 	mg_blit_rgba(target, MG_HUD_TEX, MG_HUD_W, MG_HUD_H, w, h, px, dirty, vx, vy, vw, vh, true);
 }

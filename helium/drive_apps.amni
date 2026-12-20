@@ -37,6 +37,8 @@ var DA_TOKEN byte[>..] = [];
 var DA_CACHE byte[>..] = [];
 var DA_SLOT_W i32[4] = [0, 0, 0, 0];
 var DA_SLOT_H i32[4] = [0, 0, 0, 0];
+var DA_REQ_W i32[4] = [0, 0, 0, 0];
+var DA_REQ_H i32[4] = [0, 0, 0, 0];
 var DA_SLOT_SEQ i32[4] = [0, 0, 0, 0];
 var DA_SLOT_DISP i32[4] = [-1, -1, -1, -1];
 var DA_SLOT_PKG byte[..127][4];
@@ -271,6 +273,7 @@ fn da_u32_le(b const byte[:], o int) u32 {
 fn da_connect(tok const byte[:]) int {
 	let fd = net::connect_raw(0x7F000001, 37717);
 	if fd < 0 { return -1; }
+	if net::wait_one(fd, 4, 300) <= 0 || net::connected(fd) != 0 { let _ = net::close(fd); return -1; }
 	let _ = net::blocking(fd, true);
 	let _ = net::nodelay(fd, true);
 	if !da_send_all(fd, str("AUTH ", tok, "\n")[..]) { let _ = net::close(fd); return -1; }
@@ -406,12 +409,12 @@ fn da_init(cache_dir const byte[:]) {
 fn da_open_ex(slot i32, pkg const byte[:], w i32, h i32, secure i32, force i32) {
 	if !DA_READY || pkg.len == 0 || w < 80 || h < 80 { return; }
 	let si = clamp(slot, 0, 2) as int;
-	let sw = clamp(if w > 640 { (w * 2) / 3 } else { w }, 240, 840);
-	let sh = clamp(if h > 960 { (h * 2) / 3 } else { h }, 240, 1080);
+	let sw = (clamp(if w > 640 { (w * 2) / 3 } else { w }, 240, 840) / 8) * 8;
+	let sh = (clamp(if h > 960 { (h * 2) / 3 } else { h }, 240, 1080) / 8) * 8;
 	let dpi = phone_tile_dpi(sw, sh);
-	if force == 0 && DA_SLOT_PKG[si][..] == pkg && abs(DA_SLOT_W[si] - sw) < 24 && abs(DA_SLOT_H[si] - sh) < 24 && DA_SLOT_DISP[si] > 0 { return; }
+	if force == 0 && DA_SLOT_PKG[si][..] == pkg && abs(DA_REQ_W[si] - sw) < 24 && abs(DA_REQ_H[si] - sh) < 24 && DA_SLOT_DISP[si] > 0 { return; }
 	DA_SLOT_PKG[si].clear(); DA_SLOT_PKG[si].append(pkg[..min(pkg.len, 127)]);
-	DA_SLOT_W[si] = sw; DA_SLOT_H[si] = sh;
+	DA_REQ_W[si] = sw; DA_REQ_H[si] = sh;
 	var c = AngelCmd { kind: 1, slot: slot, w: sw, h: sh, dpi: dpi, secure: secure, act: force, x: 0.0, y: 0.0, pkg: [], text: [] };
 	c.pkg.append(pkg[..min(pkg.len, 127)]);
 	qput(c);
@@ -511,7 +514,8 @@ fn da_pump() bool {
 			let si = clamp(ev.slot, 0, 2) as int;
 			let p = str(DA_CACHE[..], "/frame_", si, ".rgba");
 			let ok_r = if si == 0 { DA_FRAME_0.clear(); read_file(p[..], DA_FRAME_0) } else if si == 1 { DA_FRAME_1.clear(); read_file(p[..], DA_FRAME_1) } else { DA_FRAME_2.clear(); read_file(p[..], DA_FRAME_2) };
-			if ok_r { DA_SLOT_W[si] = ev.w; DA_SLOT_H[si] = ev.h; DA_SLOT_SEQ[si] = ev.seq; DA_SLOT_DIRTY[si] = true; chg = true; }
+			let fl = if si == 0 { DA_FRAME_0.len } else if si == 1 { DA_FRAME_1.len } else { DA_FRAME_2.len };
+			if ok_r && ev.w > 0 && ev.h > 0 && fl == (ev.w as int) * (ev.h as int) * 4 { DA_SLOT_W[si] = ev.w; DA_SLOT_H[si] = ev.h; DA_SLOT_SEQ[si] = ev.seq; DA_SLOT_DIRTY[si] = true; chg = true; }
 		}
 	}
 	chg
