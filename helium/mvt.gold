@@ -1,0 +1,7 @@
+into mvt.amni
+namespace mvt
+lang he
+use std, os, math, net.http_client, codec.deflate
+
+Pure Helium OpenFreeMap vector tile fetcher, disk cache, and full MVT v2 protobuf decoder.
+Resolves OpenFreeMap TileJSON on a background worker thread (`thread_spawn`, `qput`, `qpoll`), fetches gzip-compressed `.pbf` tiles via `net::http_client_get`, decompresses with `codec::gzip_decompress`, caches atomically on disk, and decodes water, parks/woodlands, 3D buildings with `render_height`, classified multi-lane roads, and ranked place/street labels into normalized tile coordinates with an LRU tile cache of up to 37 decoded tiles.

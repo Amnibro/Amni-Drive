@@ -1,0 +1,442 @@
+import std;
+import os;
+import math;
+import ffi;
+import net.sock;
+import crypto.rand;
+import drive_logic;
+import nav_engine;
+namespace drive_apps;
+extern "libSDL3.so.0?" {
+	fn sdl_jni() uint = "SDL_GetAndroidJNIEnv";
+	fn sdl_act() uint = "SDL_GetAndroidActivity";
+	fn sdl_ext_dir() uint = "SDL_GetAndroidExternalStoragePath";
+	fn sdl_int_dir() uint = "SDL_GetAndroidInternalStoragePath";
+}
+struct AppInfo { label byte[..63], pkg byte[..127], cat byte[..31], is_media i32, is_nav i32, is_drm i32 }
+struct AngelCmd {
+	kind i32,
+	slot i32,
+	w i32,
+	h i32,
+	dpi i32,
+	secure i32,
+	act i32,
+	x f32,
+	y f32,
+	pkg byte[..127],
+	text byte[..127]
+}
+struct AngelEv { kind i32, slot i32, w i32, h i32, seq i32, ready i32, disp_id i32 }
+var APPS AppInfo[>..] = [];
+var APPS_CSV byte[>..] = [];
+var DA_INITED = false;
+var DA_READY = false;
+var DA_TOKEN byte[>..] = [];
+var DA_CACHE byte[>..] = [];
+var DA_SLOT_W i32[4] = [0, 0, 0, 0];
+var DA_SLOT_H i32[4] = [0, 0, 0, 0];
+var DA_SLOT_SEQ i32[4] = [0, 0, 0, 0];
+var DA_SLOT_DISP i32[4] = [-1, -1, -1, -1];
+var DA_SLOT_PKG byte[..127][4];
+var DA_SLOT_DIRTY bool[4] = [false, false, false, false];
+var DA_FRAME_0 byte[>..] = [];
+var DA_FRAME_1 byte[>..] = [];
+var DA_FRAME_2 byte[>..] = [];
+fn rdptr(a uint) uint { var b uint[1] = [0]; ffi::read(a, bytes_of(b)); b[0] }
+fn japi(e uint, idx int) uint { rdptr(rdptr(e) + (idx * 8) as uint) }
+fn jgood(e uint, v uint) bool {
+	if c_call<u8>(japi(e, 228), e) != 0 { c_call(japi(e, 17), e); return false; }
+	v != 0
+}
+fn jcls(e uint, name const byte[:]) uint { let z = str(name, "\0"); c_call<uint>(japi(e, 6), e, ffi::ptr(z[..])) }
+fn jstr(e uint, s const byte[:]) uint { let z = str(s, "\0"); c_call<uint>(japi(e, 167), e, ffi::ptr(z[..])) }
+fn jmid(e uint, c uint, name const byte[:], sig const byte[:], slot int) uint {
+	let n = str(name, "\0"); let d = str(sig, "\0");
+	c_call<uint>(japi(e, slot), e, c, ffi::ptr(n[..]), ffi::ptr(d[..]))
+}
+fn jfid(e uint, c uint, name const byte[:], sig const byte[:]) uint {
+	let n = str(name, "\0"); let d = str(sig, "\0");
+	c_call<uint>(japi(e, 94), e, c, ffi::ptr(n[..]), ffi::ptr(d[..]))
+}
+fn jobj_cls(e uint, o uint) uint { c_call<uint>(japi(e, 31), e, o) }
+fn jget_obj(e uint, o uint, fid uint) uint { c_call<uint>(japi(e, 95), e, o, fid) }
+fn jcall_o(e uint, slot int, o uint, m uint, a uint, b uint) uint {
+	let args uint[2] = [a, b];
+	c_call<uint>(japi(e, slot), e, o, m, ffi::ptr(bytes_of(args)))
+}
+fn jcall_i(e uint, slot int, o uint, m uint, a uint, b uint) i32 {
+	let args uint[2] = [a, b];
+	c_call<i32>(japi(e, slot), e, o, m, ffi::ptr(bytes_of(args)))
+}
+fn jstr_bytes(e uint, js uint, out byte[>..]&) {
+	out.clear();
+	if js == 0 { return; }
+	let p = c_call<uint>(japi(e, 169), e, js, 0 as uint);
+	if p != 0 {
+		let s = ffi::cstr(p);
+		out.append(s[..]);
+		c_call(japi(e, 170), e, js, p);
+	}
+}
+fn slot_name(si i32) const byte[:] {
+	if si == 0 { "media" } else if si == 1 { "tile" } else if si == 2 { "nav" } else { "extra" }
+}
+fn da_is_nav_pkg(pkg const byte[:]) bool {
+	pkg == "com.google.android.apps.maps" || pkg == "com.waze" || pkg == "com.amniscient.map" || pkg == "net.osmand.plus" || pkg == "app.organicmaps"
+}
+fn da_is_media_pkg(pkg const byte[:]) bool {
+	pkg == "com.spotify.music" || pkg == "com.google.android.apps.youtube.music" || pkg == "com.google.android.youtube" || pkg == "com.apple.android.music" || pkg == "com.audible.application" || pkg == "com.pandora.android" || pkg == "com.soundcloud.android" || pkg == "com.aspiro.tidal" || pkg == "com.amazon.mp3" || pkg == "au.com.shiftyjelly.pocketcasts" || pkg == "com.netflix.mediaclient" || pkg == "com.disney.disneyplus" || pkg == "com.amazon.avod.thirdpartyclient" || pkg == "com.wbd.stream" || pkg == "com.hulu.plus" || pkg == "tv.twitch.android.app" || pkg == "com.plexapp.android"
+}
+fn da_priority(pkg const byte[:]) i32 {
+	if pkg == "com.spotify.music" { 100 }
+	else if pkg == "com.google.android.apps.youtube.music" { 95 }
+	else if pkg == "com.netflix.mediaclient" { 90 }
+	else if pkg == "com.google.android.apps.maps" { 88 }
+	else if pkg == "com.google.android.youtube" { 85 }
+	else if pkg == "com.waze" { 82 }
+	else if pkg == "com.disney.disneyplus" || pkg == "com.wbd.stream" || pkg == "com.amazon.avod.thirdpartyclient" || pkg == "com.hulu.plus" { 80 }
+	else if da_is_media_pkg(pkg) { 70 }
+	else if da_is_nav_pkg(pkg) { 65 }
+	else { 10 }
+}
+fn da_rebuild_csv() {
+	APPS_CSV.clear();
+	for a in APPS {
+		APPS_CSV.append(str(a.label[..], "\t", a.cat[..], "\t", if a.is_media != 0 || a.is_nav != 0 { 1 } else { 0 }, "\n")[..]);
+	}
+}
+fn da_scan_apps() {
+	APPS.clear();
+	let e = sdl_jni(); let act = sdl_act();
+	if e != 0 && act != 0 && c_call<i32>(japi(e, 19), e, 64 as i32) >= 0 {
+		let ac = jobj_cls(e, act);
+		let m_pm = jmid(e, ac, "getPackageManager", "()Landroid/content/pm/PackageManager;", 33);
+		let pm = if jgood(e, m_pm) { jcall_o(e, 36, act, m_pm, 0, 0) } else { 0 };
+		if jgood(e, pm) {
+			let c_int = jcls(e, "android/content/Intent");
+			let m_ic = jmid(e, c_int, "<init>", "(Ljava/lang/String;)V", 33);
+			let s_main = jstr(e, "android.intent.action.MAIN");
+			let intent = if jgood(e, m_ic) && jgood(e, s_main) { jcall_o(e, 30, c_int, m_ic, s_main, 0) } else { 0 };
+			let m_cat = jmid(e, c_int, "addCategory", "(Ljava/lang/String;)Landroid/content/Intent;", 33);
+			let s_lch = jstr(e, "android.intent.category.LAUNCHER");
+			if jgood(e, intent) && jgood(e, m_cat) && jgood(e, s_lch) {
+				let _ = jcall_o(e, 36, intent, m_cat, s_lch, 0);
+				let c_pm = jobj_cls(e, pm);
+				let m_q = jmid(e, c_pm, "queryIntentActivities", "(Landroid/content/Intent;I)Ljava/util/List;", 33);
+				let lst = if jgood(e, m_q) { jcall_o(e, 36, pm, m_q, intent, 0) } else { 0 };
+				if jgood(e, lst) {
+					let c_lst = jobj_cls(e, lst);
+					let m_sz = jmid(e, c_lst, "size", "()I", 33);
+					let m_gt = jmid(e, c_lst, "get", "(I)Ljava/lang/Object;", 33);
+					let n = if jgood(e, m_sz) { min(200, jcall_i(e, 51, lst, m_sz, 0, 0) as int) } else { 0 };
+					let c_ri = jcls(e, "android/content/pm/ResolveInfo");
+					let f_ai = jfid(e, c_ri, "activityInfo", "Landroid/content/pm/ActivityInfo;");
+					let m_ll = jmid(e, c_ri, "loadLabel", "(Landroid/content/pm/PackageManager;)Ljava/lang/CharSequence;", 33);
+					let c_ai = jcls(e, "android/content/pm/ActivityInfo");
+					let f_pn = jfid(e, c_ai, "packageName", "Ljava/lang/String;");
+					let c_cs = jcls(e, "java/lang/CharSequence");
+					let m_ts = jmid(e, c_cs, "toString", "()Ljava/lang/String;", 33);
+					var pbuf byte[>..] = []; var lbuf byte[>..] = [];
+					for i in n {
+						if c_call<i32>(japi(e, 19), e, 16 as i32) < 0 { break; }
+						let ri = jcall_o(e, 36, lst, m_gt, i as uint, 0);
+						if jgood(e, ri) {
+							let ai = jget_obj(e, ri, f_ai);
+							let pn = if jgood(e, ai) { jget_obj(e, ai, f_pn) } else { 0 };
+							let cs = if jgood(e, m_ll) { jcall_o(e, 36, ri, m_ll, pm, 0) } else { 0 };
+							let ls = if jgood(e, cs) && jgood(e, m_ts) { jcall_o(e, 36, cs, m_ts, 0, 0) } else { 0 };
+							jstr_bytes(e, pn, pbuf);
+							jstr_bytes(e, ls, lbuf);
+							if pbuf.len > 0 && pbuf[..] != "com.amni.drive" && pbuf[..] != "com.amni.drive.drm" {
+								var dup = false;
+								for ex in APPS { if ex.pkg[..] == pbuf[..] { dup = true; break; } }
+								if !dup {
+									let drm = is_drm_streaming_pkg(pbuf[..]);
+									let nav i32 = if da_is_nav_pkg(pbuf[..]) { 1 } else { 0 };
+									let med i32 = if da_is_media_pkg(pbuf[..]) || drm != 0 { 1 } else { 0 };
+									let cat = if nav != 0 { "Navigation" } else if drm != 0 { "DRM Streaming" } else if med != 0 { "Music & Media" } else { "Installed app" };
+									var info = AppInfo { label: [], pkg: [], cat: [], is_media: med, is_nav: nav, is_drm: drm };
+									let lbl = if lbuf.len > 0 { lbuf[..] } else { pbuf[..] };
+									info.label.append(lbl[..min(lbl.len, 63)]);
+									info.pkg.append(pbuf[..min(pbuf.len, 127)]);
+									info.cat.append(cat);
+									APPS.push(info);
+								}
+							}
+						}
+						c_call<uint>(japi(e, 20), e, 0 as uint);
+					}
+				}
+			}
+		}
+		c_call<uint>(japi(e, 20), e, 0 as uint);
+	}
+	for i in APPS.len {
+		var best = i;
+		var bp = da_priority(APPS[i].pkg[..]);
+		for j in i + 1..APPS.len {
+			let jp = da_priority(APPS[j].pkg[..]);
+			if jp > bp { bp = jp; best = j; }
+		}
+		if best != i { let tmp = APPS[i]; APPS[i] = APPS[best]; APPS[best] = tmp; }
+	}
+	da_rebuild_csv();
+}
+fn da_find_pkg(pkg const byte[:]) i32 {
+	for a, i in APPS { if a.pkg[..] == pkg { return i as i32; } }
+	-1
+}
+fn da_default_media_pkg() const byte[:] {
+	for pref in ["com.spotify.music", "com.google.android.apps.youtube.music", "com.apple.android.music", "com.google.android.youtube"] {
+		if da_find_pkg(pref) >= 0 { return pref; }
+	}
+	for a in APPS { if a.is_media != 0 { return a.pkg[..]; } }
+	""
+}
+fn da_send_all(fd int, data const byte[:]) bool {
+	var sent = 0;
+	while sent < data.len {
+		let n = net::send(fd, data[sent..]);
+		if n <= 0 { return false; }
+		sent += n;
+	}
+	true
+}
+fn da_recv_exact(fd int, out byte[:]) bool {
+	var got = 0;
+	while got < out.len {
+		let n = net::recv_into(fd, out[got..]);
+		if n <= 0 { return false; }
+		got += n;
+	}
+	true
+}
+fn da_read_line(fd int, out byte[>..]&) bool {
+	out.clear();
+	var ch byte[1] = [0];
+	while out.len < 256 {
+		let n = net::recv_into(fd, ch[..]);
+		if n <= 0 { return false; }
+		if ch[0] == '\n' { return true; }
+		if ch[0] != '\r' { out.push(ch[0]); }
+	}
+	true
+}
+fn da_u32_le(b const byte[:], o int) u32 {
+	(b[o] as u32) | ((b[o + 1] as u32) << 8) | ((b[o + 2] as u32) << 16) | ((b[o + 3] as u32) << 24)
+}
+fn da_connect(tok const byte[:]) int {
+	let fd = net::connect_raw(0x7F000001, 37717);
+	if fd < 0 { return -1; }
+	let _ = net::blocking(fd, true);
+	let _ = net::nodelay(fd, true);
+	if !da_send_all(fd, str("AUTH ", tok, "\n")[..]) { let _ = net::close(fd); return -1; }
+	var ln byte[>..] = [];
+	if !da_read_line(fd, ln) || find(ln[..], "OK") != 0 { let _ = net::close(fd); return -1; }
+	fd
+}
+thread_fn da_worker() {
+	var tok byte[>..] = [];
+	var cdir byte[>..] = [];
+	let init_cmd = qget<AngelCmd>();
+	tok.append(init_cmd.pkg[..]);
+	cdir.append(init_cmd.text[..]);
+	var fd = -1;
+	var open_slots bool[4] = [false, false, false, false];
+	var seq i32 = 1;
+	var ln byte[>..] = [];
+	var hdr byte[12];
+	var fbuf byte[>..] = [];
+	var last_probe = -10.0;
+	loop {
+		let now = clock();
+		if fd < 0 && now - last_probe > 1.5 {
+			last_probe = now;
+			fd = da_connect(tok[..]);
+			qput(AngelEv { kind: 1, slot: 0, w: 0, h: 0, seq: 0, ready: if fd >= 0 { 1 } else { 0 }, disp_id: -1 });
+		}
+		for _ in 12 {
+			let cmd, ok = qpoll<AngelCmd>();
+			if !ok { break; }
+			if cmd.kind < 0 { if fd >= 0 { let _ = net::close(fd); } return; }
+			if fd < 0 { continue; }
+			let sn = slot_name(cmd.slot);
+			if cmd.kind == 1 {
+				let s = str("OPEN ", sn, " ", cmd.pkg[..], " ", cmd.w, " ", cmd.h, " ", cmd.dpi, " ", cmd.secure, "\n");
+				if da_send_all(fd, s[..]) && da_read_line(fd, ln) && find(ln[..], "OK ") == 0 {
+					let did, _ = parse_int(ln[3..]);
+					open_slots[cmd.slot as int] = true;
+					qput(AngelEv { kind: 2, slot: cmd.slot, w: cmd.w, h: cmd.h, seq: 0, ready: 1, disp_id: did as i32 });
+				} else { let _ = net::close(fd); fd = -1; qput(AngelEv { kind: 1, slot: 0, w: 0, h: 0, seq: 0, ready: 0, disp_id: -1 }); }
+			} else if cmd.kind == 2 {
+				let s = str("TOUCH ", sn, " ", cmd.act, " ", cmd.x, " ", cmd.y, "\n");
+				if !da_send_all(fd, s[..]) || !da_read_line(fd, ln) { let _ = net::close(fd); fd = -1; }
+			} else if cmd.kind == 3 {
+				let s = str("KEY ", sn, " ", cmd.act, "\n");
+				if !da_send_all(fd, s[..]) || !da_read_line(fd, ln) { let _ = net::close(fd); fd = -1; }
+			} else if cmd.kind == 4 {
+				let s = str("TEXT ", sn, " ", cmd.text[..], "\n");
+				if !da_send_all(fd, s[..]) || !da_read_line(fd, ln) { let _ = net::close(fd); fd = -1; }
+			} else if cmd.kind == 5 {
+				open_slots[cmd.slot as int] = false;
+				let _ = da_send_all(fd, str("CLOSE ", sn, "\n")[..]);
+				let _ = da_read_line(fd, ln);
+			} else if cmd.kind == 7 {
+				let s = str("URI ", sn, " ", cmd.pkg[..], " ", cmd.text[..], "\n");
+				if !da_send_all(fd, s[..]) || !da_read_line(fd, ln) { let _ = net::close(fd); fd = -1; }
+			}
+		}
+		if fd >= 0 {
+			var any_frame = false;
+			for si in 3 {
+				if !open_slots[si] { continue; }
+				let s = str("FRAME ", slot_name(si as i32), "\n");
+				if !da_send_all(fd, s[..]) || !da_recv_exact(fd, hdr[..]) { let _ = net::close(fd); fd = -1; break; }
+				let fw = da_u32_le(hdr[..], 0) as i32;
+				let fh = da_u32_le(hdr[..], 4) as i32;
+				let flen = da_u32_le(hdr[..], 8) as int;
+				if flen > 0 && flen <= 10000000 {
+					fbuf.resize(flen, 0);
+					if !da_recv_exact(fd, fbuf[..]) { let _ = net::close(fd); fd = -1; break; }
+					let p = str(cdir[..], "/frame_", si, ".rgba");
+					if write_file_atomic(p[..], fbuf[..]) {
+						seq += 1; any_frame = true;
+						qput(AngelEv { kind: 3, slot: si as i32, w: fw, h: fh, seq: seq, ready: 1, disp_id: 0 });
+					}
+				}
+			}
+			sleep_ms(if any_frame { 8 } else { 22 });
+		} else { sleep_ms(120); }
+	}
+}
+fn da_hex(b const byte[:]) byte[>..] {
+	var o byte[>..] = [];
+	let hx = "0123456789abcdef";
+	for c in b { let v = c as int; o.push(hx[(v >> 4) & 15]); o.push(hx[v & 15]); }
+	o
+}
+fn da_init(cache_dir const byte[:]) {
+	if DA_INITED { return; }
+	DA_INITED = true;
+	DA_CACHE.clear(); DA_CACHE.append(cache_dir);
+	make_dir(cache_dir);
+	let rnd = crypto::random_bytes(32);
+	DA_TOKEN = da_hex(rnd[..]);
+	let extp = sdl_ext_dir();
+	if extp != 0 {
+		let ed = ffi::cstr(extp);
+		make_dir(ed[..]);
+		let _ = write_file_atomic(str(ed[..], "/angel.tok")[..], str(DA_TOKEN[..], "\n")[..]);
+	}
+	da_scan_apps();
+	let _ = thread_spawn(da_worker);
+	var ic = AngelCmd { kind: 0, slot: 0, w: 0, h: 0, dpi: 0, secure: 0, act: 0, x: 0.0, y: 0.0, pkg: [], text: [] };
+	ic.pkg.append(DA_TOKEN[..min(DA_TOKEN.len, 127)]);
+	ic.text.append(DA_CACHE[..min(DA_CACHE.len, 127)]);
+	qput(ic);
+}
+fn da_open(slot i32, pkg const byte[:], w i32, h i32, secure i32) {
+	if !DA_READY || pkg.len == 0 || w < 80 || h < 80 { return; }
+	let si = clamp(slot, 0, 2) as int;
+	let sw = clamp(if w > 640 { (w * 2) / 3 } else { w }, 240, 840);
+	let sh = clamp(if h > 960 { (h * 2) / 3 } else { h }, 240, 1080);
+	let dpi = phone_tile_dpi(sw, sh);
+	if DA_SLOT_PKG[si][..] == pkg && abs(DA_SLOT_W[si] - sw) < 24 && abs(DA_SLOT_H[si] - sh) < 24 && DA_SLOT_DISP[si] > 0 { return; }
+	DA_SLOT_PKG[si].clear(); DA_SLOT_PKG[si].append(pkg[..min(pkg.len, 127)]);
+	DA_SLOT_W[si] = sw; DA_SLOT_H[si] = sh;
+	var c = AngelCmd { kind: 1, slot: slot, w: sw, h: sh, dpi: dpi, secure: secure, act: 0, x: 0.0, y: 0.0, pkg: [], text: [] };
+	c.pkg.append(pkg[..min(pkg.len, 127)]);
+	qput(c);
+}
+fn da_touch(slot i32, act i32, norm_x f32, norm_y f32) {
+	let si = clamp(slot, 0, 2) as int;
+	if !DA_READY || DA_SLOT_W[si] <= 0 || DA_SLOT_H[si] <= 0 { return; }
+	let x = clamp(norm_x, 0.0, 1.0) * (DA_SLOT_W[si] as f32);
+	let y = clamp(norm_y, 0.0, 1.0) * (DA_SLOT_H[si] as f32);
+	qput(AngelCmd { kind: 2, slot: slot, w: 0, h: 0, dpi: 0, secure: 0, act: act, x: x, y: y, pkg: [], text: [] });
+}
+fn da_key(slot i32, kc i32) {
+	if !DA_READY { return; }
+	qput(AngelCmd { kind: 3, slot: slot, w: 0, h: 0, dpi: 0, secure: 0, act: kc, x: 0.0, y: 0.0, pkg: [], text: [] });
+}
+fn da_text(slot i32, txt const byte[:]) {
+	if !DA_READY || txt.len == 0 { return; }
+	var c = AngelCmd { kind: 4, slot: slot, w: 0, h: 0, dpi: 0, secure: 0, act: 0, x: 0.0, y: 0.0, pkg: [], text: [] };
+	c.text.append(txt[..min(txt.len, 127)]);
+	qput(c);
+}
+fn da_close(slot i32) {
+	let si = clamp(slot, 0, 2) as int;
+	DA_SLOT_PKG[si].clear(); DA_SLOT_DISP[si] = -1;
+	if DA_READY { qput(AngelCmd { kind: 5, slot: slot, w: 0, h: 0, dpi: 0, secure: 0, act: 0, x: 0.0, y: 0.0, pkg: [], text: [] }); }
+}
+fn da_uri(slot i32, pkg const byte[:], uri const byte[:]) {
+	if !DA_READY || pkg.len == 0 || uri.len == 0 { return; }
+	var c = AngelCmd { kind: 7, slot: slot, w: 0, h: 0, dpi: 0, secure: 0, act: 0, x: 0.0, y: 0.0, pkg: [], text: [] };
+	c.pkg.append(pkg[..min(pkg.len, 127)]);
+	c.text.append(uri[..min(uri.len, 127)]);
+	qput(c);
+}
+fn da_stream_pkg(idx i32) const byte[:] {
+	match idx {
+		0 => "com.google.android.youtube",
+		1 => "com.netflix.mediaclient",
+		2 => "com.disney.disneyplus",
+		3 => "com.amazon.avod.thirdpartyclient",
+		4 => "com.wbd.stream",
+		5 => "com.hulu.plus",
+		6 => "com.apple.atve.androidtv.appletv",
+		7 => "com.peacocktv.peacockandroid",
+		8 => "com.cbs.app",
+		9 => "com.crunchyroll.crunchyroid",
+		10 => "tv.twitch.android.app",
+		11 => "com.plexapp.android",
+		12 => "com.tubitv",
+		13 => "tv.pluto.android",
+		14 => "com.amni.weather",
+		15 => "com.amniscient.chat",
+		_ => "com.android.chrome"
+	}
+}
+fn da_stream_url(idx i32) const byte[:] {
+	match idx {
+		0 => "https://m.youtube.com",
+		1 => "https://www.netflix.com",
+		2 => "https://www.disneyplus.com",
+		3 => "https://www.primevideo.com",
+		4 => "https://play.max.com",
+		5 => "https://www.hulu.com",
+		6 => "https://tv.apple.com",
+		7 => "https://www.peacocktv.com",
+		8 => "https://www.paramountplus.com",
+		9 => "https://www.crunchyroll.com",
+		10 => "https://m.twitch.tv",
+		11 => "https://app.plex.tv",
+		12 => "https://tubitv.com",
+		13 => "https://pluto.tv",
+		14 => "https://amni-scient.com/amni-weather.html",
+		15 => "https://amni-scient.com",
+		_ => "https://www.google.com"
+	}
+}
+fn da_pump() bool {
+	var chg = false;
+	for _ in 12 {
+		let ev, ok = qpoll<AngelEv>();
+		if !ok { break; }
+		if ev.kind == 1 {
+			let nr = ev.ready != 0;
+			if nr != DA_READY { DA_READY = nr; chg = true; }
+		} else if ev.kind == 2 {
+			let si = clamp(ev.slot, 0, 2) as int;
+			DA_SLOT_DISP[si] = ev.disp_id; chg = true;
+		} else if ev.kind == 3 {
+			let si = clamp(ev.slot, 0, 2) as int;
+			let p = str(DA_CACHE[..], "/frame_", si, ".rgba");
+			let ok_r = if si == 0 { DA_FRAME_0.clear(); read_file(p[..], DA_FRAME_0) } else if si == 1 { DA_FRAME_1.clear(); read_file(p[..], DA_FRAME_1) } else { DA_FRAME_2.clear(); read_file(p[..], DA_FRAME_2) };
+			if ok_r { DA_SLOT_W[si] = ev.w; DA_SLOT_H[si] = ev.h; DA_SLOT_SEQ[si] = ev.seq; DA_SLOT_DIRTY[si] = true; chg = true; }
+		}
+	}
+	chg
+}

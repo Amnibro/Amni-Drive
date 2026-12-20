@@ -23,3 +23,5 @@ CLAUDE.md
 .kotlin/
 *.hprof
 docs/captures/
+build_pure/
+release/

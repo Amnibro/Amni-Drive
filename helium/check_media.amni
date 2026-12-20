@@ -37,11 +37,13 @@ fn main() {
 	let mg_park = momentum_fix_gate(42.7500, -73.7500, 0.0, 0.0, 0.0, 0.0, 0, 42.75005, -73.7500, 0.2, 10.0, 2.0, 0.12, 1, 0.0, 0);
 	let mg_spike = momentum_fix_gate(42.7500, -73.7500, 0.0, 0.0, 0.0, 0.0, 0, 42.7508, -73.7500, 0.5, 10.0, 1.0, 0.08, 1, 0.0, 0);
 	let mg_rec = momentum_fix_gate(42.7500, -73.7500, 0.0, 0.0, 0.0, 0.0, 0, 42.7508, -73.7500, 12.0, 10.0, 1.0, 0.2, 1, 0.0, 2);
-	let mg_hwy = momentum_fix_gate(42.7500, -73.7500, 28.0, 0.0, 0.0, 0.0, 0, 42.75063, -73.7500, 28.4, 5.0, 2.5, 0.15, 1, 1800.0, 0);
+	let mg_hwy = momentum_fix_gate(42.7500, -73.7500, 28.0, 0.0, 42.75063, -73.7500, 1, 42.75063, -73.7500, 28.4, 5.0, 2.5, 0.15, 1, 1800.0, 0);
+	let mg_free = momentum_fix_gate(42.7500, -73.7500, 28.0, 0.0, 0.0, 0.0, 0, 42.75038, -73.7500, 28.2, 5.0, 1.5, 0.15, 1, 0.0, 0);
 	verify(mg_park.accept == 0 && mg_park.poll_ms == 5000, "parked drift held with 5s battery poll");
 	verify(mg_spike.accept == -1 && mg_spike.poll_ms == 1000, "multipath spike rejected and rechecked fast");
 	verify(mg_rec.accept == 1 && abs(mg_rec.lat - 42.7508) < 0.00001, "two consecutive fixes recover tunnel exit");
-	verify(mg_hwy.accept == 1 && mg_hwy.poll_ms == 2500, "steady highway cruise drops to 2.5s poll");
+	verify(mg_hwy.accept == 1 && mg_hwy.poll_ms == 2500, "routed highway cruise drops to 2.5s poll");
+	verify(mg_free.accept == 1 && mg_free.poll_ms == 1500, "free-drive highway caps at 1.5s poll");
 	let mg_idle = momentum_fix_gate(42.7500, -73.7500, 0.0, 0.0, 0.0, 0.0, 0, 42.7512, -73.7500, 0.0, 10.0, 25.0, 0.10, 1, 0.0, 0);
 	verify(mg_idle.accept == -1 && mg_idle.poll_ms == 1000, "long-idle parked multipath jump rejected");
 	verify(is_drm_streaming_pkg("com.google.android.googlequicksearchbox") == 0, "google quicksearchbox is not hbo drm");

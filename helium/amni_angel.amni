@@ -1,0 +1,572 @@
+import std;
+import os;
+import math;
+import ffi;
+import net.sock;
+extern "libc.so" {
+	fn dlopen(path uint, flags i32) uint = "dlopen";
+	fn dlsym(h uint, sym uint) uint = "dlsym";
+	fn c_exit(code i32) = "_exit";
+	fn c_spawn(pid uint, path uint, fa uint, attr uint, argv uint, envp uint) i32 = "posix_spawn";
+	fn c_wait(pid i32, st uint, opt i32) i32 = "waitpid";
+	fn c_poll(fds uint, nfds uint, timeout i32) i32 = "poll";
+}
+struct PollFd { fd i32, ev i16, rev i16 }
+extern "libmediandk.so" {
+	fn ir_new(w i32, h i32, fmt i32, max_imgs i32, out_r uint) i32 = "AImageReader_new";
+	fn ir_win(r uint, out_w uint) i32 = "AImageReader_getWindow";
+	fn ir_acq(r uint, out_img uint) i32 = "AImageReader_acquireLatestImage";
+	fn ir_del(r uint) = "AImageReader_delete";
+	fn img_plane(img uint, plane i32, out_p uint, out_len uint) i32 = "AImage_getPlaneData";
+	fn img_stride(img uint, plane i32, out_st uint) i32 = "AImage_getPlaneRowStride";
+	fn img_del(img uint) = "AImage_delete";
+}
+extern "libandroid.so" {
+	fn win_to_surf(env uint, win uint) uint = "ANativeWindow_toSurface";
+}
+struct JvmOpt { opt uint, extra uint }
+struct JvmArgs { ver i32, n i32, opts uint, ign u8, p0 u8, p1 u8, p2 u8, p3 u8, p4 u8, p5 u8, p6 u8 }
+struct Slot {
+	active bool = false,
+	name byte[..31] = [],
+	pkg byte[..127] = [],
+	w i32 = 0,
+	h i32 = 0,
+	dpi i32 = 0,
+	secure i32 = 0,
+	disp_id i32 = -1,
+	ir uint = 0,
+	vd_ref uint = 0,
+	down_ms i64 = 0
+}
+var ENV uint = 0;
+var CTX uint = 0;
+var DM uint = 0;
+var IM uint = 0;
+var SLOTS Slot[4];
+var FRAME_BUF byte[>..] = [];
+fn rdptr(a uint) uint { var b uint[1] = [0]; ffi::read(a, bytes_of(b)); b[0] }
+fn japi(idx int) uint { rdptr(rdptr(ENV) + (idx * 8) as uint) }
+fn jgood(v uint) bool {
+	if c_call<u8>(japi(228), ENV) != 0 { c_call(japi(17), ENV); return false; }
+	v != 0
+}
+fn uptime_ms() i64 {
+	var r i64 = (clock_ns() / 1000000) as i64;
+	if ENV != 0 && c_call<i32>(japi(19), ENV, 8 as i32) >= 0 {
+		let c_sc = jcls("android/os/SystemClock");
+		let m_ut = if jgood(c_sc) { jmid(c_sc, "uptimeMillis", "()J", 113) } else { 0 };
+		if jgood(m_ut) {
+			var args uint[1] = [0];
+			let v = c_call<i64>(japi(134), ENV, c_sc, m_ut, ffi::ptr(bytes_of(args)));
+			if jgood(1) && v > 0 { r = v; }
+		}
+		c_call<uint>(japi(20), ENV, 0 as uint);
+	}
+	r
+}
+fn jcls(name const byte[:]) uint { let z = str(name, "\0"); c_call<uint>(japi(6), ENV, ffi::ptr(z[..])) }
+fn jstr(s const byte[:]) uint { let z = str(s, "\0"); c_call<uint>(japi(167), ENV, ffi::ptr(z[..])) }
+fn jmid(c uint, name const byte[:], sig const byte[:], slot int) uint {
+	let n = str(name, "\0"); let d = str(sig, "\0");
+	c_call<uint>(japi(slot), ENV, c, ffi::ptr(n[..]), ffi::ptr(d[..]))
+}
+fn jfid(c uint, name const byte[:], sig const byte[:]) uint {
+	let n = str(name, "\0"); let d = str(sig, "\0");
+	c_call<uint>(japi(94), ENV, c, ffi::ptr(n[..]), ffi::ptr(d[..]))
+}
+fn jset_o(o uint, fid uint, v uint) { if fid != 0 { c_call(japi(104), ENV, o, fid, v); } }
+fn jobj_cls(o uint) uint { c_call<uint>(japi(31), ENV, o) }
+fn jgref(o uint) uint { c_call<uint>(japi(21), ENV, o) }
+fn jdref(o uint) { if o != 0 { c_call(japi(22), ENV, o); } }
+fn jcall_o(slot int, o uint, m uint, a uint, b uint, c uint, d uint) uint {
+	let args uint[4] = [a, b, c, d];
+	c_call<uint>(japi(slot), ENV, o, m, ffi::ptr(bytes_of(args)))
+}
+fn jcall_i12(slot int, o uint, m uint, a0 uint, a1 uint, a2 uint, a3 uint, a4 uint, a5 uint, a6 uint, a7 uint, a8 uint, a9 uint, a10 uint, a11 uint) i32 {
+	let args uint[12] = [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11];
+	c_call<i32>(japi(slot), ENV, o, m, ffi::ptr(bytes_of(args)))
+}
+fn jcall_o8(slot int, o uint, m uint, a0 uint, a1 uint, a2 uint, a3 uint, a4 uint, a5 uint, a6 uint, a7 uint) uint {
+	let args uint[8] = [a0, a1, a2, a3, a4, a5, a6, a7];
+	c_call<uint>(japi(slot), ENV, o, m, ffi::ptr(bytes_of(args)))
+}
+fn jcall_i(slot int, o uint, m uint, a uint, b uint) i32 {
+	let args uint[2] = [a, b];
+	c_call<i32>(japi(slot), ENV, o, m, ffi::ptr(bytes_of(args)))
+}
+fn jcall_b(slot int, o uint, m uint, a uint, b uint) bool {
+	let args uint[2] = [a, b];
+	c_call<u8>(japi(slot), ENV, o, m, ffi::ptr(bytes_of(args))) != 0
+}
+fn jcall_v(slot int, o uint, m uint, a uint, b uint) {
+	let args uint[2] = [a, b];
+	c_call(japi(slot), ENV, o, m, ffi::ptr(bytes_of(args)));
+}
+fn f32_u64(v f32) uint { var a f32[1] = [v]; var u u32[1] = [0]; ffi::read(ffi::ptr(bytes_of(a)), bytes_of(u)); u[0] as uint }
+fn boot_android() bool {
+	var bcp byte[>..] = [];
+	env("BOOTCLASSPATH", bcp);
+	let rt_p = str("libandroid_runtime.so\0");
+	let h_rt = dlopen(ffi::ptr(rt_p[..]), 2);
+	if h_rt == 0 { return false; }
+	let s_ic = str("JniInvocationCreate\0");
+	let s_ii = str("JniInvocationInit\0");
+	let s_vm = str("JNI_CreateJavaVM\0");
+	let s_reg = str("_ZN7android14AndroidRuntime8startRegEP7_JNIEnv\0");
+	let fn_ic = dlsym(h_rt, ffi::ptr(s_ic[..]));
+	let fn_ii = dlsym(h_rt, ffi::ptr(s_ii[..]));
+	let fn_vm = dlsym(h_rt, ffi::ptr(s_vm[..]));
+	let fn_reg = dlsym(h_rt, ffi::ptr(s_reg[..]));
+	if fn_ic == 0 || fn_ii == 0 || fn_vm == 0 || fn_reg == 0 { return false; }
+	let inv = c_call<uint>(fn_ic);
+	if c_call<u8>(fn_ii, inv, 0 as uint) == 0 { return false; }
+	let o0 = str("-Xbootclasspath:", bcp[..], "\0");
+	let o1 = str("-Xverify:none\0");
+	var opts JvmOpt[2] = [JvmOpt { opt: ffi::ptr(o0[..]), extra: 0 }, JvmOpt { opt: ffi::ptr(o1[..]), extra: 0 }];
+	var args = JvmArgs { ver: 0x00010006, n: 2, opts: ffi::ptr(bytes_of(opts)), ign: 1, p0: 0, p1: 0, p2: 0, p3: 0, p4: 0, p5: 0, p6: 0 };
+	var vm uint[1] = [0]; var je uint[1] = [0];
+	if c_call<i32>(fn_vm, ffi::ptr(bytes_of(vm)), ffi::ptr(bytes_of(je)), ffi::ptr(bytes_of(args))) != 0 || je[0] == 0 { return false; }
+	ENV = je[0];
+	let s_mvm = str("_ZN7android14AndroidRuntime7mJavaVME\0");
+	let p_mvm = dlsym(h_rt, ffi::ptr(s_mvm[..]));
+	if p_mvm != 0 { ffi::write(p_mvm, bytes_of(vm)); }
+	if c_call<i32>(fn_reg, ENV) < 0 { return false; }
+	let s_jct = str("_ZN7android14AndroidRuntime19javaCreateThreadEtcEPFiPvES1_PKcimPS1_\0");
+	let fn_jct = dlsym(h_rt, ffi::ptr(s_jct[..]));
+	let p_ut = str("libutils.so\0");
+	let h_ut = dlopen(ffi::ptr(p_ut[..]), 2);
+	if fn_jct != 0 && h_ut != 0 {
+		let s_sct = str("androidSetCreateThreadFunc\0");
+		let fn_sct = dlsym(h_ut, ffi::ptr(s_sct[..]));
+		if fn_sct != 0 { c_call(fn_sct, fn_jct); }
+	}
+	start_binder_pool();
+	if c_call<i32>(japi(19), ENV, 48 as i32) < 0 { return false; }
+	let c_lp = jcls("android/os/Looper");
+	let m_pm = jmid(c_lp, "prepareMainLooper", "()V", 113);
+	if jgood(m_pm) { jcall_v(143, c_lp, m_pm, 0, 0); jgood(1); }
+	let c_at = jcls("android/app/ActivityThread");
+	let m_sm = jmid(c_at, "systemMain", "()Landroid/app/ActivityThread;", 113);
+	let at = if jgood(m_sm) { jcall_o(116, c_at, m_sm, 0, 0, 0, 0) } else { 0 };
+	if jgood(at) {
+		let m_sc = jmid(c_at, "getSystemContext", "()Landroid/app/ContextImpl;", 33);
+		let sys = if jgood(m_sc) { jcall_o(36, at, m_sc, 0, 0, 0, 0) } else { 0 };
+		if jgood(sys) {
+			let c_ctx = jobj_cls(sys);
+			let m_cpc = jmid(c_ctx, "createPackageContext", "(Ljava/lang/String;I)Landroid/content/Context;", 33);
+			let s_sh = jstr("com.android.shell");
+			let sh_ctx = if jgood(m_cpc) && jgood(s_sh) { jcall_o(36, sys, m_cpc, s_sh, 0, 0, 0) } else { 0 };
+			let ctx = if jgood(sh_ctx) { sh_ctx } else { sys };
+			let c_u = jobj_cls(ctx);
+			let m_gs = jmid(c_u, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+			let sd = jstr("display");
+			let dm = if jgood(m_gs) && jgood(sd) { jcall_o(36, ctx, m_gs, sd, 0, 0, 0) } else { 0 };
+			if jgood(dm) { DM = jgref(dm); }
+			let si = jstr("input");
+			let im = if jgood(m_gs) && jgood(si) { jcall_o(36, ctx, m_gs, si, 0, 0, 0) } else { 0 };
+			if jgood(im) { IM = jgref(im); }
+			let f_bp = jfid(c_u, "mBasePackageName", "Ljava/lang/String;");
+			if jgood(f_bp) && jgood(s_sh) { jset_o(ctx, f_bp, s_sh); }
+			let f_op = jfid(c_u, "mOpPackageName", "Ljava/lang/String;");
+			if jgood(f_op) && jgood(s_sh) { jset_o(ctx, f_op, s_sh); }
+			CTX = jgref(ctx);
+		}
+	}
+	if IM == 0 {
+		let c_img = jcls("android/hardware/input/InputManagerGlobal");
+		let m_gi = if jgood(c_img) { jmid(c_img, "getInstance", "()Landroid/hardware/input/InputManagerGlobal;", 113) } else { 0 };
+		let im = if jgood(m_gi) { jcall_o(116, c_img, m_gi, 0, 0, 0, 0) } else { 0 };
+		if jgood(im) { IM = jgref(im); }
+	}
+	c_call<uint>(japi(20), ENV, 0 as uint);
+	DM != 0
+}
+fn slot_idx(name const byte[:]) int {
+	if name == "media" { 0 } else if name == "tile" { 1 } else if name == "nav" { 2 } else { 3 }
+}
+fn close_slot(si int) {
+	if !SLOTS[si].active { return; }
+	if SLOTS[si].vd_ref != 0 {
+		if c_call<i32>(japi(19), ENV, 16 as i32) >= 0 {
+			let c_vd = jobj_cls(SLOTS[si].vd_ref);
+			let m_rel = jmid(c_vd, "release", "()V", 33);
+			if jgood(m_rel) { jcall_v(63, SLOTS[si].vd_ref, m_rel, 0, 0); jgood(1); }
+			c_call<uint>(japi(20), ENV, 0 as uint);
+		}
+		jdref(SLOTS[si].vd_ref);
+		SLOTS[si].vd_ref = 0;
+	}
+	if SLOTS[si].ir != 0 { ir_del(SLOTS[si].ir); SLOTS[si].ir = 0; }
+	SLOTS[si].active = false;
+	SLOTS[si].disp_id = -1;
+	SLOTS[si].pkg.clear();
+}
+fn create_vd_for(si int, w i32, h i32, dpi i32, secure i32) i32 {
+	close_slot(si);
+	var ir uint[1] = [0];
+	let r_ir = ir_new(w, h, 1, 3, ffi::ptr(bytes_of(ir)));
+	if r_ir != 0 || ir[0] == 0 { return -1; }
+	var win uint[1] = [0];
+	let r_w = ir_win(ir[0], ffi::ptr(bytes_of(win)));
+	if r_w != 0 || win[0] == 0 { ir_del(ir[0]); return -1; }
+	if c_call<i32>(japi(19), ENV, 48 as i32) < 0 { ir_del(ir[0]); return -1; }
+	let surf = win_to_surf(ENV, win[0]);
+	var disp_id i32 = -1;
+	var vd_g uint = 0;
+	if jgood(surf) {
+		let c_bld = jcls("android/hardware/display/VirtualDisplayConfig$Builder");
+		let m_bc = jmid(c_bld, "<init>", "(Ljava/lang/String;III)V", 33);
+		let m_ss = jmid(c_bld, "setSurface", "(Landroid/view/Surface;)Landroid/hardware/display/VirtualDisplayConfig$Builder;", 33);
+		let m_sf = jmid(c_bld, "setFlags", "(I)Landroid/hardware/display/VirtualDisplayConfig$Builder;", 33);
+		let m_bd = jmid(c_bld, "build", "()Landroid/hardware/display/VirtualDisplayConfig;", 33);
+		let c_dm = jobj_cls(DM);
+		let m_cvd = jmid(c_dm, "createVirtualDisplay", "(Landroid/hardware/display/VirtualDisplayConfig;)Landroid/hardware/display/VirtualDisplay;", 33);
+		let tiers i32[6] = [64971, 32203, 15819, 459, 331, 11];
+		let sec_bit i32 = if secure != 0 { 4 } else { 0 };
+		if jgood(m_bc) && jgood(m_ss) && jgood(m_sf) && jgood(m_bd) && jgood(m_cvd) {
+			for fl in tiers {
+				let nm = jstr(str("AmniDrive-", SLOTS[si].name[..])[..]);
+				let bld = jcall_o(30, c_bld, m_bc, nm, w as uint, h as uint, dpi as uint);
+				if !jgood(bld) { continue; }
+				let _ = jcall_o(36, bld, m_ss, surf, 0, 0, 0);
+				if !jgood(1) { continue; }
+				let _ = jcall_o(36, bld, m_sf, (fl | sec_bit) as uint, 0, 0, 0);
+				if !jgood(1) { continue; }
+				let cfg = jcall_o(36, bld, m_bd, 0, 0, 0, 0);
+				if !jgood(cfg) { continue; }
+				let vd = jcall_o(36, DM, m_cvd, cfg, 0, 0, 0);
+				if jgood(vd) {
+					let c_vd = jobj_cls(vd);
+					let m_gd = jmid(c_vd, "getDisplay", "()Landroid/view/Display;", 33);
+					let dsp = if jgood(m_gd) { jcall_o(36, vd, m_gd, 0, 0, 0, 0) } else { 0 };
+					if jgood(dsp) {
+						let c_d = jobj_cls(dsp);
+						let m_id = jmid(c_d, "getDisplayId", "()I", 33);
+						if jgood(m_id) {
+							disp_id = jcall_i(51, dsp, m_id, 0, 0);
+							if disp_id > 0 { vd_g = jgref(vd); break; }
+						}
+					}
+				}
+			}
+		}
+	}
+	c_call<uint>(japi(20), ENV, 0 as uint);
+	if disp_id <= 0 || vd_g == 0 { ir_del(ir[0]); return -1; }
+	SLOTS[si].active = true;
+	SLOTS[si].w = w; SLOTS[si].h = h; SLOTS[si].dpi = dpi; SLOTS[si].secure = secure;
+	SLOTS[si].disp_id = disp_id; SLOTS[si].ir = ir[0]; SLOTS[si].vd_ref = vd_g;
+	disp_id
+}
+fn run_cmd_start(disp_id i32, comp const byte[:], pkg const byte[:], uri const byte[:]) {
+	let bin = str("/system/bin/cmd\0");
+	let a1 = str("activity\0");
+	let a2 = str("start-activity\0");
+	let a3 = str("--display\0");
+	let a4 = str(disp_id, "\0");
+	let a5 = str("--windowingMode\0");
+	let a6 = str("1\0");
+	let a7 = str("-f\0");
+	let a8 = str("0x10200000\0");
+	var envp uint[1] = [0];
+	var pid i32[1] = [0];
+	if uri.len > 0 {
+		let f1 = str("-a\0"); let f2 = str("android.intent.action.VIEW\0");
+		let f3 = str("-d\0"); let f4 = str(uri, "\0"); let f5 = str(pkg, "\0");
+		var argv uint[15] = [ffi::ptr(bin[..]), ffi::ptr(a1[..]), ffi::ptr(a2[..]), ffi::ptr(a3[..]), ffi::ptr(a4[..]), ffi::ptr(a5[..]), ffi::ptr(a6[..]), ffi::ptr(a7[..]), ffi::ptr(a8[..]), ffi::ptr(f1[..]), ffi::ptr(f2[..]), ffi::ptr(f3[..]), ffi::ptr(f4[..]), ffi::ptr(f5[..]), 0];
+		if c_spawn(ffi::ptr(bytes_of(pid)), ffi::ptr(bin[..]), 0, 0, ffi::ptr(bytes_of(argv)), ffi::ptr(bytes_of(envp))) == 0 && pid[0] > 0 {
+			var st i32[1] = [0]; let _ = c_wait(pid[0], ffi::ptr(bytes_of(st)), 0);
+		}
+		return;
+	}
+	let fn_k = str("-n\0"); let fn_v = str(comp, "\0");
+	var argv uint[12] = [ffi::ptr(bin[..]), ffi::ptr(a1[..]), ffi::ptr(a2[..]), ffi::ptr(a3[..]), ffi::ptr(a4[..]), ffi::ptr(a5[..]), ffi::ptr(a6[..]), ffi::ptr(a7[..]), ffi::ptr(a8[..]), ffi::ptr(fn_k[..]), ffi::ptr(fn_v[..]), 0];
+	if c_spawn(ffi::ptr(bytes_of(pid)), ffi::ptr(bin[..]), 0, 0, ffi::ptr(bytes_of(argv)), ffi::ptr(bytes_of(envp))) == 0 && pid[0] > 0 {
+		var st i32[1] = [0]; let _ = c_wait(pid[0], ffi::ptr(bytes_of(st)), 0);
+	}
+}
+fn jstr_to_buf(js uint, out byte[>..]&) {
+	out.clear();
+	if js == 0 { return; }
+	let p = c_call<uint>(japi(169), ENV, js, 0 as uint);
+	if p != 0 { let s = ffi::cstr(p); out.append(s[..]); c_call(japi(170), ENV, js, p); }
+}
+fn launch_on_display(disp_id i32, pkg const byte[:], uri const byte[:]) {
+	if disp_id <= 0 || pkg.len == 0 || CTX == 0 { return; }
+	if uri.len > 0 { run_cmd_start(disp_id, "", pkg, uri); return; }
+	var comp byte[>..] = [];
+	if c_call<i32>(japi(19), ENV, 24 as i32) >= 0 {
+		let c_ctx = jobj_cls(CTX);
+		let m_pm = jmid(c_ctx, "getPackageManager", "()Landroid/content/pm/PackageManager;", 33);
+		let pm = if jgood(m_pm) { jcall_o(36, CTX, m_pm, 0, 0, 0, 0) } else { 0 };
+		if jgood(pm) {
+			let c_pm = jobj_cls(pm);
+			let m_li = jmid(c_pm, "getLaunchIntentForPackage", "(Ljava/lang/String;)Landroid/content/Intent;", 33);
+			let sp = jstr(pkg);
+			let intent = if jgood(m_li) && jgood(sp) { jcall_o(36, pm, m_li, sp, 0, 0, 0) } else { 0 };
+			if jgood(intent) {
+				let c_int = jobj_cls(intent);
+				let m_gc = jmid(c_int, "getComponent", "()Landroid/content/ComponentName;", 33);
+				let cn = if jgood(m_gc) { jcall_o(36, intent, m_gc, 0, 0, 0, 0) } else { 0 };
+				if jgood(cn) {
+					let c_cn = jobj_cls(cn);
+					let m_fl = jmid(c_cn, "flattenToShortString", "()Ljava/lang/String;", 33);
+					let fs = if jgood(m_fl) { jcall_o(36, cn, m_fl, 0, 0, 0, 0) } else { 0 };
+					if jgood(fs) { jstr_to_buf(fs, comp); }
+				}
+			}
+		}
+		c_call<uint>(japi(20), ENV, 0 as uint);
+	}
+	if comp.len > 0 { run_cmd_start(disp_id, comp[..], pkg, ""); }
+}
+fn inject_key(si int, kc i32) {
+	if !SLOTS[si].active || SLOTS[si].disp_id <= 0 || IM == 0 { return; }
+	let now_ms = uptime_ms();
+	if c_call<i32>(japi(19), ENV, 24 as i32) < 0 { return; }
+	let c_ke = jcls("android/view/KeyEvent");
+	let m_kc = jmid(c_ke, "<init>", "(JJIIII)V", 33);
+	let m_sd = jmid(c_ke, "setDisplayId", "(I)V", 33);
+	let c_im = jobj_cls(IM);
+	let m_in = jmid(c_im, "injectInputEvent", "(Landroid/view/InputEvent;I)Z", 33);
+	if jgood(m_kc) && jgood(m_in) {
+		for act in [0, 1] {
+			let ev = jcall_o8(30, c_ke, m_kc, now_ms as uint, now_ms as uint, act as uint, kc as uint, 0, 0, 0, 0);
+			if jgood(ev) {
+				if jgood(m_sd) { jcall_v(63, ev, m_sd, SLOTS[si].disp_id as uint, 0); jgood(1); }
+				let _ = jcall_b(39, IM, m_in, ev, 0); jgood(1);
+			}
+		}
+	}
+	c_call<uint>(japi(20), ENV, 0 as uint);
+}
+fn inject_touch(si int, act i32, x f32, y f32) {
+	if !SLOTS[si].active || SLOTS[si].disp_id <= 0 { return; }
+	let now_ms = uptime_ms();
+	if act == 0 { SLOTS[si].down_ms = now_ms; }
+	let down_ms = if SLOTS[si].down_ms > 0 { SLOTS[si].down_ms } else { now_ms };
+	if IM != 0 && c_call<i32>(japi(19), ENV, 24 as i32) >= 0 {
+		let c_me = jcls("android/view/MotionEvent");
+		let m_ob = jmid(c_me, "obtain", "(JJIFFI)Landroid/view/MotionEvent;", 113);
+		let ev = if jgood(m_ob) { jcall_o8(116, c_me, m_ob, down_ms as uint, now_ms as uint, act as uint, f32_u64(x), f32_u64(y), 0, 0, 0) } else { 0 };
+		if jgood(ev) {
+			let m_ss = jmid(c_me, "setSource", "(I)V", 33);
+			if jgood(m_ss) { jcall_v(63, ev, m_ss, 4098, 0); jgood(1); }
+			let m_sd = jmid(c_me, "setDisplayId", "(I)V", 33);
+			if jgood(m_sd) { jcall_v(63, ev, m_sd, SLOTS[si].disp_id as uint, 0); jgood(1); }
+			let c_im = jobj_cls(IM);
+			let m_in = jmid(c_im, "injectInputEvent", "(Landroid/view/InputEvent;I)Z", 33);
+			if jgood(m_in) { let _ = jcall_b(39, IM, m_in, ev, 0); jgood(1); }
+			let m_rc = jmid(c_me, "recycle", "()V", 33);
+			if jgood(m_rc) { jcall_v(63, ev, m_rc, 0, 0); jgood(1); }
+		}
+		c_call<uint>(japi(20), ENV, 0 as uint);
+	}
+}
+fn grab_frame(si int, out byte[>..]&) bool {
+	out.clear();
+	if !SLOTS[si].active || SLOTS[si].ir == 0 { return false; }
+	var img uint[1] = [0];
+	if ir_acq(SLOTS[si].ir, ffi::ptr(bytes_of(img))) != 0 || img[0] == 0 { return false; }
+	var ptr uint[1] = [0]; var plen i32[1] = [0]; var stride i32[1] = [0];
+	let r1 = img_plane(img[0], 0, ffi::ptr(bytes_of(ptr)), ffi::ptr(bytes_of(plen)));
+	let r2 = img_stride(img[0], 0, ffi::ptr(bytes_of(stride)));
+	if r1 == 0 && r2 == 0 && ptr[0] != 0 && SLOTS[si].w > 0 && SLOTS[si].h > 0 {
+		let row_b = (SLOTS[si].w as int) * 4;
+		let st = max(row_b, stride[0] as int);
+		let tot = row_b * (SLOTS[si].h as int);
+		out.resize(tot, 0);
+		if st == row_b {
+			ffi::read(ptr[0], out[..tot]);
+		} else {
+			for r in SLOTS[si].h as int {
+				ffi::read(ptr[0] + (r * st) as uint, out[r * row_b..(r + 1) * row_b]);
+			}
+		}
+	}
+	img_del(img[0]);
+	out.len > 0
+}
+fn check_token(got const byte[:]) bool {
+	if got.len < 16 { return false; }
+	for path in ["/sdcard/Android/data/com.amni.drive/files/angel.tok", "/sdcard/Android/data/com.amni.drive.drm/files/angel.tok"] {
+		var tok byte[>..] = [];
+		if read_file(path, tok) {
+			var e = tok.len;
+			while e > 0 && (tok[e - 1] == '\n' || tok[e - 1] == '\r' || tok[e - 1] == ' ') { e -= 1; }
+			if e == got.len {
+				var diff = 0;
+				for i in e { diff |= (tok[i] as int) ^ (got[i] as int); }
+				if diff == 0 { return true; }
+			}
+		}
+	}
+	false
+}
+fn put_u32_le(dst byte[>..]&, v u32) {
+	dst.push((v & 255) as! byte); dst.push(((v >> 8) & 255) as! byte);
+	dst.push(((v >> 16) & 255) as! byte); dst.push(((v >> 24) & 255) as! byte);
+}
+fn send_all(fd int, data const byte[:]) bool {
+	var sent = 0;
+	while sent < data.len {
+		let n = net::send(fd, data[sent..]);
+		if n <= 0 { return false; }
+		sent += n;
+	}
+	true
+}
+fn read_line(fd int, out byte[>..]&) bool {
+	out.clear();
+	var ch byte[1] = [0];
+	while out.len < 512 {
+		let n = net::recv_into(fd, ch[..]);
+		if n <= 0 { return false; }
+		if ch[0] == '\n' { return true; }
+		if ch[0] != '\r' { out.push(ch[0]); }
+	}
+	true
+}
+fn tok_at(s const byte[:], idx int) const byte[:] {
+	var i = 0; var k = 0;
+	while i < s.len {
+		while i < s.len && s[i] == ' ' { i += 1; }
+		let a = i;
+		while i < s.len && s[i] != ' ' { i += 1; }
+		if k == idx { return s[a..i]; }
+		k += 1;
+	}
+	""
+}
+fn handle_client(srv int, fd int) int {
+	var authed = false;
+	var line byte[>..] = [];
+	var hdr byte[>..] = [];
+	var pfds PollFd[2];
+	var next_fd = -1;
+	loop {
+		pfds[0] = PollFd { fd: srv as i32, ev: 1, rev: 0 };
+		pfds[1] = PollFd { fd: fd as i32, ev: 1, rev: 0 };
+		let pr = c_poll(ffi::ptr(bytes_of(pfds)), 2, 5000);
+		if pr <= 0 { continue; }
+		if (pfds[0].rev & 1) != 0 {
+			let nfd = net::accept(srv);
+			if nfd >= 0 { next_fd = nfd; break; }
+		}
+		if (pfds[1].rev & 1) == 0 {
+			if (pfds[1].rev & 24) != 0 { break; }
+			continue;
+		}
+		if !read_line(fd, line) { break; }
+		let cmd = tok_at(line[..], 0);
+		if cmd == "AUTH" {
+			authed = check_token(tok_at(line[..], 1));
+			let _ = send_all(fd, if authed { "OK 21\n" } else { "ERR AUTH\n" });
+		} else if cmd == "HELLO" {
+			let _ = send_all(fd, "OK 21\n");
+		} else if !authed {
+			let _ = send_all(fd, "ERR AUTH\n");
+		} else if cmd == "OPEN" {
+			let sn = tok_at(line[..], 1); let pkg = tok_at(line[..], 2);
+			let wi, _ = parse_int(tok_at(line[..], 3)); let hi, _ = parse_int(tok_at(line[..], 4));
+			let di, _ = parse_int(tok_at(line[..], 5)); let se, _ = parse_int(tok_at(line[..], 6));
+			let si = slot_idx(sn);
+			let rw = clamp(wi as i32, 160, 1280); let rh = clamp(hi as i32, 160, 1600); let rd = clamp(di as i32, 72, 420);
+			SLOTS[si].name.clear(); SLOTS[si].name.append(sn[..min(sn.len, 31)]);
+			if !SLOTS[si].active || SLOTS[si].w != rw || SLOTS[si].h != rh || SLOTS[si].dpi != rd || SLOTS[si].secure != (se as i32) {
+				let _ = create_vd_for(si, rw, rh, rd, se as i32);
+			}
+			if SLOTS[si].disp_id > 0 {
+				if SLOTS[si].pkg[..] != pkg {
+					SLOTS[si].pkg.clear(); SLOTS[si].pkg.append(pkg[..min(pkg.len, 127)]);
+					launch_on_display(SLOTS[si].disp_id, pkg, "");
+				}
+				let _ = send_all(fd, str("OK ", SLOTS[si].disp_id, "\n")[..]);
+			} else { let _ = send_all(fd, "ERR VD\n"); }
+		} else if cmd == "URI" {
+			let si = slot_idx(tok_at(line[..], 1));
+			let pkg = tok_at(line[..], 2); let uri = tok_at(line[..], 3);
+			if SLOTS[si].disp_id > 0 { launch_on_display(SLOTS[si].disp_id, pkg, uri); let _ = send_all(fd, "OK\n"); }
+			else { let _ = send_all(fd, "ERR SLOT\n"); }
+		} else if cmd == "FRAME" {
+			let si = slot_idx(tok_at(line[..], 1));
+			hdr.clear();
+			if grab_frame(si, FRAME_BUF) {
+				put_u32_le(hdr, SLOTS[si].w as u32); put_u32_le(hdr, SLOTS[si].h as u32); put_u32_le(hdr, FRAME_BUF.len as u32);
+				if !send_all(fd, hdr[..]) || !send_all(fd, FRAME_BUF[..]) { break; }
+			} else {
+				put_u32_le(hdr, 0); put_u32_le(hdr, 0); put_u32_le(hdr, 0);
+				if !send_all(fd, hdr[..]) { break; }
+			}
+		} else if cmd == "TOUCH" {
+			let si = slot_idx(tok_at(line[..], 1));
+			let ai, _ = parse_int(tok_at(line[..], 2));
+			let xf, _ = parse_flt(tok_at(line[..], 3)); let yf, _ = parse_flt(tok_at(line[..], 4));
+			inject_touch(si, ai as i32, xf as! f32, yf as! f32);
+			let _ = send_all(fd, "OK\n");
+		} else if cmd == "KEY" {
+			let si = slot_idx(tok_at(line[..], 1));
+			let kc, _ = parse_int(tok_at(line[..], 2));
+			inject_key(si, kc as i32);
+			let _ = send_all(fd, "OK\n");
+		} else if cmd == "TEXT" {
+			let si = slot_idx(tok_at(line[..], 1));
+			let txt = tok_at(line[..], 2);
+			for ch in txt {
+				let c = ch as int;
+				let kc = if c >= 97 && c <= 122 { 29 + (c - 97) } else if c >= 65 && c <= 90 { 29 + (c - 65) } else if c >= 48 && c <= 57 { 7 + (c - 48) } else if c == 32 { 62 } else { 0 };
+				if kc > 0 { inject_key(si, kc as i32); }
+			}
+			let _ = send_all(fd, "OK\n");
+		} else if cmd == "CLOSE" {
+			close_slot(slot_idx(tok_at(line[..], 1)));
+			let _ = send_all(fd, "OK\n");
+		} else if cmd == "QUIT" {
+			let _ = send_all(fd, "OK\n"); break;
+		} else { let _ = send_all(fd, "ERR CMD\n"); }
+	}
+	let _ = net::close(fd);
+	next_fd
+}
+fn start_binder_pool() {
+	let p_bn = str("libbinder_ndk.so\0");
+	let h_bn = dlopen(ffi::ptr(p_bn[..]), 2);
+	if h_bn != 0 {
+		let s1 = str("ABinderProcess_setThreadPoolMaxThreadCount\0");
+		let s2 = str("ABinderProcess_startThreadPool\0");
+		let f1 = dlsym(h_bn, ffi::ptr(s1[..]));
+		let f2 = dlsym(h_bn, ffi::ptr(s2[..]));
+		if f1 != 0 { let _ = c_call<u8>(f1, 4 as u32); }
+		if f2 != 0 { c_call(f2); return; }
+	}
+	let p_b = str("libbinder.so\0");
+	let h_b = dlopen(ffi::ptr(p_b[..]), 2);
+	if h_b != 0 {
+		let s1 = str("_ZN7android12ProcessState4selfEv\0");
+		let s2 = str("_ZN7android12ProcessState15startThreadPoolEv\0");
+		let f1 = dlsym(h_b, ffi::ptr(s1[..]));
+		let f2 = dlsym(h_b, ffi::ptr(s2[..]));
+		if f1 != 0 && f2 != 0 {
+			var sp uint[1] = [0];
+			c_call(f1, ffi::ptr(bytes_of(sp)));
+			if sp[0] != 0 { c_call(f2, sp[0]); }
+		}
+	}
+}
+fn main() {
+	if !boot_android() { print("amni_angel boot failed\n"); c_exit(1); }
+	let srv = net::listen_raw(0x7F000001, 37717, 16);
+	if srv < 0 { print("amni_angel bind failed\n"); c_exit(2); }
+	let _ = net::blocking(srv, true);
+	print("amni_angel v21 pure-helium listening on 127.0.0.1:37717\n");
+	var cur = -1;
+	loop {
+		if cur < 0 { cur = net::accept(srv); }
+		if cur >= 0 {
+			let _ = net::blocking(cur, true);
+			let _ = net::nodelay(cur, true);
+			cur = handle_client(srv, cur);
+		}
+	}
+}

@@ -1,0 +1,8 @@
+into android_hw.amni
+namespace android_hw
+lang he
+use os, math, ffi
+
+Pure Helium Android NDK hardware sensor and LocationManager integration with desktop fallback and zero Java files.
+Binds `ASensorManager` from `libandroid.so` for `TYPE_LINEAR_ACCELERATION` (10) with 200ms FIFO batching and `TYPE_ROTATION_VECTOR` (11, fallback 20) quaternion-to-true-north compass with World Magnetic Model declination and sleep/wake power control (`hw_set_compass`).
+Binds Android `LocationManager` (`fused`, `gps`, `network`) and `PackageManager` launch intents directly via `SDL_GetAndroidJNIEnv` + `SDL_GetAndroidActivity` JNI vtable calls, dynamically tuning `requestLocationUpdates` cadence via `hw_set_poll_ms` (`1000..7000 ms`) to match `momentum_fix_gate`.

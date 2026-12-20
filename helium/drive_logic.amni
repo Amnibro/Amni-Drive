@@ -643,7 +643,7 @@ fn momentum_fix_gate(cur_lat real, cur_lon real, cur_spd real, cur_brg real, exp
 	let dt = clamp(dt_s, 0.25, 30.0);
 	let acc = if raw_acc > 0.0 { clamp(raw_acc, 3.0, 200.0) } else { 12.0 };
 	let v_cur = max(0.0, cur_spd);
-	let active_imu = has_imu != 0 && imu_mps2 >= 0.70;
+	let active_imu = has_imu != 0 && imu_mps2 >= 0.55;
 	let hard_imu = has_imu != 0 && imu_mps2 >= 1.85;
 	let rad = 3.141592653589793 / 180.0;
 	let m_lat = 111320.0;
@@ -682,6 +682,7 @@ fn momentum_fix_gate(cur_lat real, cur_lon real, cur_spd real, cur_brg real, exp
 	let out_spd = clamp(v_cur + (v_raw - v_cur) * sv_k, 0.0, 75.0);
 	let near_turn = to_turn_m > 0.0 && to_turn_m < 420.0;
 	let steady = !active_imu && abs(v_raw - v_cur) <= 2.2 && acc <= 18.0 && !near_turn;
-	let next_poll i32 = if out_spd < 0.80 && !active_imu { parked_poll } else if out_spd >= 15.0 && steady { 2500 } else { 1000 };
+	let hwy_poll i32 = if has_exp != 0 { 2500 } else { 1500 };
+	let next_poll i32 = if out_spd < 0.80 && !active_imu { parked_poll } else if out_spd >= 15.0 && steady { hwy_poll } else { 1000 };
 	MomentumOut { lat: out_lat, lon: out_lon, speed: out_spd, accept: 1, poll_ms: next_poll }
 }

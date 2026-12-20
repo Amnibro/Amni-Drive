@@ -1,0 +1,7 @@
+use std
+into sky_globe.amni
+lang amni
+Real astronomical sky dome, curved horizon car projection, and wide-radius tangential spherical horizon engine for Amni-Map 3D Globe mode.
+Computes 1-second cached J2000 solar, lunar (with phase angle), 4 bright naked-eye planets (Venus, Mars, Jupiter, Saturn), 72 brightest stars, and 27 constellation segments in horizontal alt/az coordinates using precomputed observer sin/cos latitude and single-pass star projection for observer (lat, lon) and Unix UTC milliseconds.
+Computes perspective-matched horizon elevation from camera pitch (0.14 to 0.27), smooth pitch blend (`globe_blend` fading from 50 deg down to 25 deg), curved Earth limb sagitta (R = 2.75 screen widths), and exact forward-warp car projection (`globe_project_point`, anchor 0.87) that clips car overlays behind the curved limb and rejects far-offscreen points.
+Provides `compute_sky_state`, `compute_sky_frame`, `collect_sky_bodies`, `collect_constellations`, `sun_altitude_deg`, `globe_blend`, `globe_project_point`, `globe_horizon_y`, `globe_curve_drop`, and `limb_y_at`, plus a self-test `main`.

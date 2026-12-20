@@ -1,0 +1,7 @@
+into map_gpu.amni
+namespace map_gpu
+lang he
+use std, math, gfx, gfx.sdf_font, ttf, map_styles, sky_globe, lane_notch, tile_fx, mvt
+
+Pure Helium 4x MSAA Vulkan 3D vector-tile and globe map renderer (`gfx.he` + embedded GLSL shaders + `gfx.sdf_font`).
+Renders an astronomical Rayleigh/Mie sky dome and smooth curved planetary horizon (`sky_globe`), all 13 cartographic themes (`map_styles`), animated specular water, parks and woodlands with multi-tiered 3D procedural trees, ear-clipped sun-lit extruded 3D buildings with facade window grids, multi-lane US roads with double-yellow centerlines and dashed dividers, glowing right-hand lane active navigation ribbons, sculpted 3D Vulkan vehicle models for all 11 rides with contact shadows and night headlight cones, collision-culled SDF street/city labels, and a viewport-aware RGBA texture compositor (`mg_blit_rgba`, `mg_draw_hud`) reusable directly inside Amni-Drive.

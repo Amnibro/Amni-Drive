@@ -1,0 +1,103 @@
+struct MapStyle {
+	dark bool,
+	free bool,
+	contours bool,
+	icons f32,
+	light_int f32,
+	light_az f32,
+	light_pol f32,
+	route u32,
+	bg u32,
+	land u32,
+	park u32,
+	water u32,
+	bld u32,
+	bld_top u32,
+	casing u32,
+	path u32,
+	minor u32,
+	major u32,
+	motor u32,
+	rail u32,
+	line u32,
+	label u32,
+	halo u32,
+	glow u32,
+	glow_major u32,
+	trees u32,
+	hill_light u32,
+	hill_shadow u32,
+	contour_color u32,
+	light_color u32,
+}
+fn style_count() i32 {
+	13
+}
+fn style_at(idx i32) MapStyle {
+	match clamp(idx, 0, 12) {
+		0 => MapStyle { dark: true, free: true, contours: false, icons: 0.85, route: 0xFF24F5B2, bg: 0xFF070B12, land: 0xFF0C121E, park: 0xFF0D2523, water: 0xFF071B34, bld: 0xFF162033, bld_top: 0xFF3E567D, casing: 0xFF05080F, path: 0xFF1D283A, minor: 0xFF2D3D57, major: 0xFFFFBA4D, motor: 0xFF2AE8FF, rail: 0xFF223047, line: 0xFF2E4362, label: 0xFFF4F8FF, halo: 0xFF060A11, glow: 0xFF00C2FF, glow_major: 0xFFFF9F1C, trees: 0xFF11473C, hill_light: 0xFF253D5E, hill_shadow: 0xFF03050A, contour_color: 0xFFA9825C, light_color: 0xFFD8EEFF, light_int: 0.65, light_az: 215.0, light_pol: 28.0 },
+		1 => MapStyle { dark: true, free: true, contours: true, icons: 0.80, route: 0xFF4EE1FF, bg: 0xFF1A1424, land: 0xFF231B30, park: 0xFF1D302D, water: 0xFF11324B, bld: 0xFF432F4A, bld_top: 0xFFE5946B, casing: 0xFF140F1D, path: 0xFF403552, minor: 0xFF5D4D77, major: 0xFFF78E69, motor: 0xFFFFD46E, rail: 0xFF4A3C63, line: 0xFFA67363, label: 0xFFFFF5EC, halo: 0xFF171120, glow: 0xFFFF8C42, glow_major: 0xFFE56B55, trees: 0xFF2A5243, hill_light: 0xFFF0A67E, hill_shadow: 0xFF0D0815, contour_color: 0xFFD29370, light_color: 0xFFFFC9A3, light_int: 0.74, light_az: 250.0, light_pol: 40.0 },
+		2 => MapStyle { dark: true, free: false, contours: false, icons: 0.82, route: 0xFFFFD93D, bg: 0xFF08091E, land: 0xFF0E102B, park: 0xFF0D2532, water: 0xFF081E47, bld: 0xFF1C1747, bld_top: 0xFF7B4FE0, casing: 0xFF060717, path: 0xFF2A235B, minor: 0xFF40347E, major: 0xFF08F2FF, motor: 0xFFFF45AA, rail: 0xFF423A7D, line: 0xFF9466FA, label: 0xFFF9F5FF, halo: 0xFF08091E, glow: 0xFFFF2E97, glow_major: 0xFF00D4FF, trees: 0xFF124A54, hill_light: 0xFF44348B, hill_shadow: 0xFF040412, contour_color: 0xFFA9825C, light_color: 0xFFE6D1FF, light_int: 0.68, light_az: 195.0, light_pol: 32.0 },
+		3 => MapStyle { dark: false, free: false, contours: true, icons: 0.75, route: 0xFF1D5BFF, bg: 0xFFF3EFE6, land: 0xFFEDE8DB, park: 0xFFC5E1B8, water: 0xFF6CB5DF, bld: 0xFFD2C7B3, bld_top: 0xFFFAF6EE, casing: 0xFF968C7B, path: 0xFFA79880, minor: 0xFFFFFFFF, major: 0xFFF7BC59, motor: 0xFFE3722B, rail: 0xFF888277, line: 0xFF8A7560, label: 0xFF1C2126, halo: 0xFFF6F3EB, glow: 0x00000000, glow_major: 0x00000000, trees: 0xFF2D7B4C, hill_light: 0xFFFFFFFF, hill_shadow: 0xFF5D5246, contour_color: 0xFF9E744C, light_color: 0xFFFFF8EC, light_int: 0.70, light_az: 315.0, light_pol: 36.0 },
+		4 => MapStyle { dark: false, free: false, contours: false, icons: 0.55, route: 0xFFE0483B, bg: 0xFFEDE9E2, land: 0xFFE7E2DA, park: 0xFFCEDBC9, water: 0xFF6FA6D2, bld: 0xFFD4CDC0, bld_top: 0xFFFDFBF7, casing: 0xFFA9A194, path: 0xFFBEB7AB, minor: 0xFFFFFFFF, major: 0xFFEDD6A6, motor: 0xFFD98B4C, rail: 0xFF9F998E, line: 0xFF8C857A, label: 0xFF1D2126, halo: 0xFFF5F2EC, glow: 0x00000000, glow_major: 0x00000000, trees: 0xFF6C9272, hill_light: 0xFFFFFDF9, hill_shadow: 0xFF80786C, contour_color: 0xFFA9825C, light_color: 0xFFFFFBF4, light_int: 0.74, light_az: 145.0, light_pol: 44.0 },
+		5 => MapStyle { dark: true, free: false, contours: false, icons: 0.70, route: 0xFFFFE59E, bg: 0xFF0A0C10, land: 0xFF10131A, park: 0xFF12221C, water: 0xFF0A1828, bld: 0xFF1D222D, bld_top: 0xFF473E2D, casing: 0xFF07090D, path: 0xFF242A36, minor: 0xFF343B48, major: 0xFF96753A, motor: 0xFFD9AA52, rail: 0xFF282E3A, line: 0xFF6B542B, label: 0xFFF5F0E4, halo: 0xFF090B0F, glow: 0xFFD9AA52, glow_major: 0xFF8C6B32, trees: 0xFF1B3A2C, hill_light: 0xFF3A3324, hill_shadow: 0xFF050608, contour_color: 0xFFA9825C, light_color: 0xFFFFEBC2, light_int: 0.62, light_az: 210.0, light_pol: 30.0 },
+		6 => MapStyle { dark: true, free: false, contours: false, icons: 0.80, route: 0xFFFFE54F, bg: 0xFF0B081A, land: 0xFF110C26, park: 0xFF0E202B, water: 0xFF071A3C, bld: 0xFF201842, bld_top: 0xFF54399E, casing: 0xFF0E0724, path: 0xFF32255B, minor: 0xFF473482, major: 0xFFC25EFF, motor: 0xFF2EEBFF, rail: 0xFF534291, line: 0xFFFF45C0, label: 0xFFF6EEFF, halo: 0xFF0B081A, glow: 0xFF28E7FF, glow_major: 0xFFB852FF, trees: 0xFF13454C, hill_light: 0xFF3C2872, hill_shadow: 0xFF05030D, contour_color: 0xFFA9825C, light_color: 0xFFE6D4FF, light_int: 0.64, light_az: 200.0, light_pol: 30.0 },
+		7 => MapStyle { dark: true, free: false, contours: false, icons: 0.55, route: 0xFFFFBC4A, bg: 0xFF0B355C, land: 0xFF0F406E, park: 0xFF114D74, water: 0xFF082848, bld: 0xFF1C5E96, bld_top: 0xFF5EA0D8, casing: 0xFF0A2E50, path: 0xFF6093C2, minor: 0xFFA4CCF0, major: 0xFFE4F1FC, motor: 0xFFFFFFFF, rail: 0xFF82B0D9, line: 0xFFBDD9F4, label: 0xFFF4F9FF, halo: 0xFF0B355C, glow: 0xFF5EB5FF, glow_major: 0x00000000, trees: 0xFF155B82, hill_light: 0xFF3478B0, hill_shadow: 0xFF06213B, contour_color: 0xFF7CB4E0, light_color: 0xFFD9EEFF, light_int: 0.62, light_az: 215.0, light_pol: 32.0 },
+		8 => MapStyle { dark: false, free: false, contours: false, icons: 0.45, route: 0xFF1D4ED8, bg: 0xFFF5F3EC, land: 0xFFF0EDE4, park: 0xFFDFDFD2, water: 0xFFBAC8D1, bld: 0xFFD7D2C6, bld_top: 0xFFF2EFE8, casing: 0xFF948F84, path: 0xFFADA89E, minor: 0xFFFFFFFF, major: 0xFFEAE2CF, motor: 0xFFCEBEA2, rail: 0xFF9E9A90, line: 0xFF757067, label: 0xFF1C1B18, halo: 0xFFF6F4ED, glow: 0x00000000, glow_major: 0x00000000, trees: 0xFF7A8C74, hill_light: 0xFFFFFFFF, hill_shadow: 0xFF8C877C, contour_color: 0xFF9B9284, light_color: 0xFFFFFDF7, light_int: 0.62, light_az: 225.0, light_pol: 36.0 },
+		9 => MapStyle { dark: true, free: false, contours: false, icons: 1.0, route: 0xFF00E5FF, bg: 0xFF000000, land: 0xFF05070B, park: 0xFF082410, water: 0xFF00326E, bld: 0xFF222630, bld_top: 0xFF4B5364, casing: 0xFF000000, path: 0xFF949AA6, minor: 0xFFD4D9E2, major: 0xFFFFFFFF, motor: 0xFFFFD814, rail: 0xFFA2A8B4, line: 0xFFFFFFFF, label: 0xFFFFFFFF, halo: 0xFF000000, glow: 0xFFFFD814, glow_major: 0x00000000, trees: 0xFF0E4A1E, hill_light: 0xFF333844, hill_shadow: 0xFF000000, contour_color: 0xFFA9825C, light_color: 0xFFFFFFFF, light_int: 0.65, light_az: 205.0, light_pol: 28.0 },
+		10 => MapStyle { dark: false, free: true, contours: false, icons: 0.35, route: 0xFF1A73E8, bg: 0xFFEFEAE1, land: 0xFFE9E4DA, park: 0xFFB8E0B4, water: 0xFF57ADE8, bld: 0xFFCCC2B1, bld_top: 0xFFFCF9F2, casing: 0xFFA79E90, path: 0xFFC0B8AB, minor: 0xFFFFFFFF, major: 0xFFF8D06B, motor: 0xFFEA8B38, rail: 0xFFB0B8B5, line: 0xFFC0C6C2, label: 0xFF1A2430, halo: 0xFFFAF8F3, glow: 0x00000000, glow_major: 0x00000000, trees: 0xFF3B8554, hill_light: 0xFFFFFFFF, hill_shadow: 0xFF756B5E, contour_color: 0xFFAA957B, light_color: 0xFFFFF6E6, light_int: 0.68, light_az: 225.0, light_pol: 36.0 },
+		11 => MapStyle { dark: true, free: true, contours: false, icons: 0.35, route: 0xFF2BF2B5, bg: 0xFF0A1120, land: 0xFF10192B, park: 0xFF0E2D29, water: 0xFF071C3B, bld: 0xFF1A2740, bld_top: 0xFF496592, casing: 0xFF060A13, path: 0xFF212E45, minor: 0xFF2F425E, major: 0xFFD99A43, motor: 0xFF42BAFF, rail: 0xFF25344D, line: 0xFF2D3E5B, label: 0xFFF0F5FC, halo: 0xFF080E1A, glow: 0xFF289EFF, glow_major: 0xFFC4802E, trees: 0xFF144B3C, hill_light: 0xFF2B4366, hill_shadow: 0xFF03060E, contour_color: 0xFF7D6B55, light_color: 0xFFD4E6FF, light_int: 0.64, light_az: 215.0, light_pol: 30.0 },
+		_ => MapStyle { dark: false, free: true, contours: true, icons: 0.25, route: 0xFF9E2B25, bg: 0xFFEADBC0, land: 0xFFE5D4B7, park: 0xFFCBCA9F, water: 0xFF9CBBC2, bld: 0xFFD0BC9A, bld_top: 0xFFEDE0C8, casing: 0xFF7A6247, path: 0xFF9B7D5B, minor: 0xFFF7EFE0, major: 0xFFD89D4E, motor: 0xFFC05832, rail: 0xFF6B5742, line: 0xFF8C7355, label: 0xFF302012, halo: 0xFFF6ECD5, glow: 0x00000000, glow_major: 0x00000000, trees: 0xFF6D8556, hill_light: 0xFFFAF1DD, hill_shadow: 0xFF947E60, contour_color: 0xFFA0825B, light_color: 0xFFFFF4DC, light_int: 0.58, light_az: 315.0, light_pol: 38.0 },
+	}
+}
+fn style_color(idx i32, slot i32) u32 {
+	let s = style_at(idx);
+	match slot {
+		0 => s.route,
+		1 => s.bg,
+		2 => s.land,
+		3 => s.park,
+		4 => s.water,
+		5 => s.bld,
+		6 => s.bld_top,
+		7 => s.casing,
+		8 => s.path,
+		9 => s.minor,
+		10 => s.major,
+		11 => s.motor,
+		12 => s.rail,
+		13 => s.line,
+		14 => s.label,
+		15 => s.halo,
+		16 => s.glow,
+		17 => s.glow_major,
+		18 => s.trees,
+		19 => s.hill_light,
+		20 => s.hill_shadow,
+		21 => s.contour_color,
+		22 => s.light_color,
+		_ => 0,
+	}
+}
+fn style_flag(idx i32, slot i32) i32 {
+	let s = style_at(idx);
+	let on = match slot {
+		0 => s.dark,
+		1 => s.free,
+		2 => s.contours,
+		_ => false,
+	};
+	if on { 1 } else { 0 }
+}
+fn style_metric(idx i32, slot i32) f32 {
+	let s = style_at(idx);
+	match slot {
+		0 => s.icons,
+		1 => s.light_int,
+		2 => s.light_az,
+		3 => s.light_pol,
+		_ => 0.0,
+	}
+}
+fn main() {
+}

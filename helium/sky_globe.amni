@@ -1,0 +1,495 @@
+import math;
+struct EqPt { ra real, dec real, ecl_lon real }
+struct HorPt { alt real, az real }
+struct StarSpec { ra f32, dec f32, mag f32, col u32 }
+struct EdgeSpec { a i32, b i32 }
+struct SkyState { sun_alt f32, sun_az f32, moon_alt f32, moon_az f32, moon_phase f32, sky_zenith u32, sky_mid u32, sky_haze u32, star_alpha f32, horizon_y f32, curve_drop f32 }
+struct SkyBody { kind i32, nx f32, ny f32, mag f32, radius f32, alpha f32, col u32 }
+struct SkySeg { x1 f32, y1 f32, x2 f32, y2 f32, alpha f32 }
+struct GlobeProj { x f32, y f32, visible i32 }
+var SKY_CACHE_SEC i64 = -999999999;
+var SKY_CACHE_SUN_RA real = 0.0;
+var SKY_CACHE_SUN_DEC real = 0.0;
+var SKY_CACHE_SUN_LON real = 0.0;
+var SKY_CACHE_MOON_RA real = 0.0;
+var SKY_CACHE_MOON_DEC real = 0.0;
+var SKY_CACHE_MOON_LON real = 0.0;
+var SKY_CACHE_P_RA real[4] = [0.0, 0.0, 0.0, 0.0];
+var SKY_CACHE_P_DEC real[4] = [0.0, 0.0, 0.0, 0.0];
+fn sky_deg2rad(d real) real { d * PI / 180.0 }
+fn sky_rad2deg(r real) real { r * 180.0 / PI }
+fn wrap360(d real) real { d - floor(d / 360.0) * 360.0 }
+fn wrap180(d real) real { wrap360(d + 180.0) - 180.0 }
+fn safe_asin(x real) real {
+	let c = clamp(x, -1.0, 1.0);
+	atan2(c, sqrt(max(0.0, 1.0 - c * c)))
+}
+fn sky_mix_u32(a u32, b u32, t f32) u32 {
+	let k = clamp(t, 0.0, 1.0);
+	let ar = ((a >> 16) & 255) as f32;
+	let ag = ((a >> 8) & 255) as f32;
+	let ab = (a & 255) as f32;
+	let br = ((b >> 16) & 255) as f32;
+	let bg = ((b >> 8) & 255) as f32;
+	let bb = (b & 255) as f32;
+	let r = (clamp(ar + (br - ar) * k + 0.5, 0.0, 255.0) as int) as u32;
+	let g = (clamp(ag + (bg - ag) * k + 0.5, 0.0, 255.0) as int) as u32;
+	let bl = (clamp(ab + (bb - ab) * k + 0.5, 0.0, 255.0) as int) as u32;
+	let op u32 = 0xFF000000;
+	op | (r << 16) | (g << 8) | bl
+}
+fn days_j2000(unix_ms i64) real {
+	(unix_ms as real) / 86400000.0 - 10957.5
+}
+fn lst_deg(d real, lon real) real {
+	wrap360(280.46061837 + 360.98564736629 * d + lon)
+}
+fn eq_to_hor_sc(ra_deg real, dec_deg real, sin_la real, cos_la real, lst real) HorPt {
+	let ha = sky_deg2rad(lst - ra_deg);
+	let de = sky_deg2rad(dec_deg);
+	let s_de = sin(de);
+	let c_de = cos(de);
+	let c_ha = cos(ha);
+	let sin_alt = sin_la * s_de + cos_la * c_de * c_ha;
+	let alt = sky_rad2deg(safe_asin(sin_alt));
+	let ay = -sin(ha) * c_de;
+	let ax = s_de * cos_la - c_de * sin_la * c_ha;
+	HorPt { alt: alt, az: wrap360(sky_rad2deg(atan2(ay, ax))) }
+}
+fn eq_to_hor(ra_deg real, dec_deg real, lat real, lst real) HorPt {
+	let la = sky_deg2rad(lat);
+	eq_to_hor_sc(ra_deg, dec_deg, sin(la), cos(la), lst)
+}
+fn sun_eq(d real) EqPt {
+	let g = sky_deg2rad(wrap360(357.529 + 0.98560028 * d));
+	let q = wrap360(280.459 + 0.98564736 * d);
+	let lon = wrap360(q + 1.915 * sin(g) + 0.020 * sin(2.0 * g));
+	let lr = sky_deg2rad(lon);
+	let er = sky_deg2rad(23.439 - 0.00000036 * d);
+	let ra = wrap360(sky_rad2deg(atan2(cos(er) * sin(lr), cos(lr))));
+	let dec = sky_rad2deg(safe_asin(sin(er) * sin(lr)));
+	EqPt { ra: ra, dec: dec, ecl_lon: lon }
+}
+fn moon_eq(d real) EqPt {
+	let l0 = wrap360(218.316 + 13.176396 * d);
+	let m = sky_deg2rad(wrap360(134.963 + 13.064993 * d));
+	let f = sky_deg2rad(wrap360(93.272 + 13.229350 * d));
+	let lon = wrap360(l0 + 6.289 * sin(m));
+	let lat = 5.128 * sin(f);
+	let lr = sky_deg2rad(lon);
+	let br = sky_deg2rad(lat);
+	let er = sky_deg2rad(23.439 - 0.00000036 * d);
+	let x = cos(br) * cos(lr);
+	let y = cos(er) * cos(br) * sin(lr) - sin(er) * sin(br);
+	let z = sin(er) * cos(br) * sin(lr) + cos(er) * sin(br);
+	let ra = wrap360(sky_rad2deg(atan2(y, x)));
+	let dec = sky_rad2deg(safe_asin(z));
+	EqPt { ra: ra, dec: dec, ecl_lon: lon }
+}
+fn planet_helio(n_deg real, i_deg real, w_deg real, a real, e real, m_deg real) EqPt {
+	let mr = sky_deg2rad(wrap360(m_deg));
+	let e0 = mr + e * sin(mr) * (1.0 + e * cos(mr));
+	let e1 = e0 - (e0 - e * sin(e0) - mr) / (1.0 - e * cos(e0));
+	let xv = a * (cos(e1) - e);
+	let yv = a * sqrt(max(0.0, 1.0 - e * e)) * sin(e1);
+	let v = atan2(yv, xv);
+	let r = sqrt(xv * xv + yv * yv);
+	let nr = sky_deg2rad(n_deg);
+	let ir = sky_deg2rad(i_deg);
+	let vw = v + sky_deg2rad(w_deg);
+	let xh = r * (cos(nr) * cos(vw) - sin(nr) * sin(vw) * cos(ir));
+	let yh = r * (sin(nr) * cos(vw) + cos(nr) * sin(vw) * cos(ir));
+	let zh = r * (sin(vw) * sin(ir));
+	EqPt { ra: xh, dec: yh, ecl_lon: zh }
+}
+fn planet_eq(idx i32, d real) EqPt {
+	let em = wrap360(357.5291 + 0.98560028 * d);
+	let er = sky_deg2rad(em);
+	let ee = 0.016709;
+	let e_anom = er + ee * sin(er) * (1.0 + ee * cos(er));
+	let exv = cos(e_anom) - ee;
+	let eyv = sqrt(1.0 - ee * ee) * sin(e_anom);
+	let ev = atan2(eyv, exv) + sky_deg2rad(102.9372);
+	let erad = sqrt(exv * exv + eyv * eyv);
+	let ex = erad * cos(ev);
+	let ey = erad * sin(ev);
+	let h = match idx {
+		0 => planet_helio(76.6799, 3.3947, 54.884, 0.72333, 0.006773, 50.115 + 1.6021302244 * d),
+		1 => planet_helio(49.5574, 1.8497, 286.5016, 1.523688, 0.093405, 19.387 + 0.5240207766 * d),
+		2 => planet_helio(100.4542, 1.3030, 273.8777, 5.20256, 0.048498, 20.020 + 0.0830853001 * d),
+		_ => planet_helio(113.6634, 2.4886, 339.3939, 9.55475, 0.055546, 317.020 + 0.0334442282 * d),
+	};
+	let dx = h.ra - ex;
+	let dy = h.dec - ey;
+	let dz = h.ecl_lon;
+	let ob = sky_deg2rad(23.439 - 0.00000036 * d);
+	let xeq = dx;
+	let yeq = dy * cos(ob) - dz * sin(ob);
+	let zeq = dy * sin(ob) + dz * cos(ob);
+	let dist = max(0.0001, sqrt(xeq * xeq + yeq * yeq + zeq * zeq));
+	EqPt { ra: wrap360(sky_rad2deg(atan2(yeq, xeq))), dec: sky_rad2deg(safe_asin(zeq / dist)), ecl_lon: 0.0 }
+}
+fn planet_mag(idx i32) f32 {
+	match idx { 0 => -4.0, 1 => 0.4, 2 => -2.2, _ => 0.5 }
+}
+fn planet_col(idx i32) u32 {
+	match idx { 0 => 0xFFFFF5E2, 1 => 0xFFFFB28A, 2 => 0xFFFFEED2, _ => 0xFFF5DFAA }
+}
+fn star_count() i32 { 72 }
+fn star_at(idx i32) StarSpec {
+	match idx {
+		0 => StarSpec { ra: 101.287, dec: -16.716, mag: -1.46, col: 0xFFDCEBFF },
+		1 => StarSpec { ra: 95.988, dec: -52.696, mag: -0.74, col: 0xFFF4F7FF },
+		2 => StarSpec { ra: 219.902, dec: -60.834, mag: -0.27, col: 0xFFFFF2D6 },
+		3 => StarSpec { ra: 213.915, dec: 19.182, mag: -0.05, col: 0xFFFFD8A8 },
+		4 => StarSpec { ra: 279.235, dec: 38.784, mag: 0.03, col: 0xFFE3EEFF },
+		5 => StarSpec { ra: 79.172, dec: 45.998, mag: 0.08, col: 0xFFFFF2CF },
+		6 => StarSpec { ra: 78.634, dec: -8.202, mag: 0.13, col: 0xFFD4E6FF },
+		7 => StarSpec { ra: 114.825, dec: 5.225, mag: 0.34, col: 0xFFFFF7E8 },
+		8 => StarSpec { ra: 24.429, dec: -57.237, mag: 0.46, col: 0xFFD2E5FF },
+		9 => StarSpec { ra: 88.793, dec: 7.407, mag: 0.50, col: 0xFFFFBC8A },
+		10 => StarSpec { ra: 210.956, dec: -60.373, mag: 0.61, col: 0xFFD0E4FF },
+		11 => StarSpec { ra: 297.696, dec: 8.868, mag: 0.76, col: 0xFFEBF2FF },
+		12 => StarSpec { ra: 186.650, dec: -63.099, mag: 0.76, col: 0xFFD0E4FF },
+		13 => StarSpec { ra: 68.980, dec: 16.509, mag: 0.86, col: 0xFFFFCC96 },
+		14 => StarSpec { ra: 247.352, dec: -26.432, mag: 0.96, col: 0xFFFFB484 },
+		15 => StarSpec { ra: 201.298, dec: -11.161, mag: 0.97, col: 0xFFD0E5FF },
+		16 => StarSpec { ra: 116.329, dec: 28.026, mag: 1.14, col: 0xFFFFDFB5 },
+		17 => StarSpec { ra: 344.413, dec: -29.622, mag: 1.16, col: 0xFFE6F0FF },
+		18 => StarSpec { ra: 310.358, dec: 45.280, mag: 1.25, col: 0xFFEAF2FF },
+		19 => StarSpec { ra: 191.930, dec: -59.689, mag: 1.25, col: 0xFFD2E6FF },
+		20 => StarSpec { ra: 152.093, dec: 11.967, mag: 1.35, col: 0xFFD8EAFF },
+		21 => StarSpec { ra: 104.656, dec: -28.972, mag: 1.50, col: 0xFFD4E6FF },
+		22 => StarSpec { ra: 113.650, dec: 31.888, mag: 1.58, col: 0xFFE6F0FF },
+		23 => StarSpec { ra: 263.402, dec: -37.104, mag: 1.62, col: 0xFFD6E8FF },
+		24 => StarSpec { ra: 81.283, dec: 6.350, mag: 1.64, col: 0xFFD6E8FF },
+		25 => StarSpec { ra: 81.573, dec: 28.607, mag: 1.65, col: 0xFFD8EAFF },
+		26 => StarSpec { ra: 138.300, dec: -69.717, mag: 1.67, col: 0xFFE4EEFF },
+		27 => StarSpec { ra: 84.053, dec: -1.202, mag: 1.69, col: 0xFFD4E6FF },
+		28 => StarSpec { ra: 332.058, dec: -46.961, mag: 1.74, col: 0xFFD8EAFF },
+		29 => StarSpec { ra: 85.190, dec: -1.943, mag: 1.77, col: 0xFFD4E6FF },
+		30 => StarSpec { ra: 193.507, dec: 55.960, mag: 1.77, col: 0xFFE8F1FF },
+		31 => StarSpec { ra: 165.932, dec: 61.751, mag: 1.79, col: 0xFFFFE0B5 },
+		32 => StarSpec { ra: 51.081, dec: 49.861, mag: 1.79, col: 0xFFFFF5DF },
+		33 => StarSpec { ra: 107.098, dec: -26.393, mag: 1.83, col: 0xFFFFF3DA },
+		34 => StarSpec { ra: 264.330, dec: -42.998, mag: 1.86, col: 0xFFFFF1D6 },
+		35 => StarSpec { ra: 276.043, dec: -34.385, mag: 1.85, col: 0xFFD8EAFF },
+		36 => StarSpec { ra: 125.629, dec: -59.510, mag: 1.86, col: 0xFFFFD9A8 },
+		37 => StarSpec { ra: 206.885, dec: 49.313, mag: 1.86, col: 0xFFD8EAFF },
+		38 => StarSpec { ra: 89.882, dec: 44.947, mag: 1.90, col: 0xFFE8F1FF },
+		39 => StarSpec { ra: 252.166, dec: -69.028, mag: 1.91, col: 0xFFFFD5A0 },
+		40 => StarSpec { ra: 99.428, dec: 16.399, mag: 1.93, col: 0xFFE6F0FF },
+		41 => StarSpec { ra: 306.412, dec: -56.735, mag: 1.94, col: 0xFFD6E8FF },
+		42 => StarSpec { ra: 131.176, dec: -54.709, mag: 1.95, col: 0xFFE6F0FF },
+		43 => StarSpec { ra: 95.675, dec: -17.956, mag: 1.98, col: 0xFFD4E6FF },
+		44 => StarSpec { ra: 141.897, dec: -8.659, mag: 1.99, col: 0xFFFFCFA0 },
+		45 => StarSpec { ra: 37.954, dec: 89.264, mag: 1.98, col: 0xFFFFF6E0 },
+		46 => StarSpec { ra: 31.793, dec: 23.462, mag: 2.00, col: 0xFFFFD7A8 },
+		47 => StarSpec { ra: 154.993, dec: 19.841, mag: 2.01, col: 0xFFFFDCB0 },
+		48 => StarSpec { ra: 10.897, dec: -17.987, mag: 2.04, col: 0xFFFFDFB4 },
+		49 => StarSpec { ra: 200.981, dec: 54.925, mag: 2.23, col: 0xFFE6F0FF },
+		50 => StarSpec { ra: 283.816, dec: -26.297, mag: 2.05, col: 0xFFD6E8FF },
+		51 => StarSpec { ra: 211.671, dec: -36.370, mag: 2.06, col: 0xFFFFDDB2 },
+		52 => StarSpec { ra: 17.433, dec: 35.621, mag: 2.07, col: 0xFFFFC592 },
+		53 => StarSpec { ra: 2.097, dec: 29.091, mag: 2.07, col: 0xFFDCEBFF },
+		54 => StarSpec { ra: 222.676, dec: 74.156, mag: 2.07, col: 0xFFFFCFA0 },
+		55 => StarSpec { ra: 86.939, dec: -9.670, mag: 2.07, col: 0xFFD4E6FF },
+		56 => StarSpec { ra: 177.265, dec: 14.572, mag: 2.14, col: 0xFFEAF2FF },
+		57 => StarSpec { ra: 47.042, dec: 40.956, mag: 2.12, col: 0xFFDCEBFF },
+		58 => StarSpec { ra: 178.458, dec: 53.695, mag: 2.44, col: 0xFFE8F1FF },
+		59 => StarSpec { ra: 183.856, dec: 57.033, mag: 3.31, col: 0xFFE8F1FF },
+		60 => StarSpec { ra: 165.460, dec: 56.382, mag: 2.37, col: 0xFFE8F1FF },
+		61 => StarSpec { ra: 10.127, dec: 56.537, mag: 2.24, col: 0xFFFFDDB0 },
+		62 => StarSpec { ra: 2.295, dec: 59.150, mag: 2.28, col: 0xFFFFF4DF },
+		63 => StarSpec { ra: 14.177, dec: 60.717, mag: 2.15, col: 0xFFD6E8FF },
+		64 => StarSpec { ra: 21.454, dec: 60.235, mag: 2.68, col: 0xFFE8F1FF },
+		65 => StarSpec { ra: 28.599, dec: 63.670, mag: 3.35, col: 0xFFD8EAFF },
+		66 => StarSpec { ra: 83.002, dec: -0.299, mag: 2.23, col: 0xFFD4E6FF },
+		67 => StarSpec { ra: 56.871, dec: 24.105, mag: 2.87, col: 0xFFD8EAFF },
+		68 => StarSpec { ra: 305.557, dec: 40.257, mag: 2.23, col: 0xFFFFF4DF },
+		69 => StarSpec { ra: 292.680, dec: 27.960, mag: 3.05, col: 0xFFFFDCAC },
+		70 => StarSpec { ra: 311.553, dec: 33.970, mag: 2.48, col: 0xFFFFDFB4 },
+		_ => StarSpec { ra: 296.244, dec: 45.131, mag: 2.87, col: 0xFFDCEBFF },
+	}
+}
+fn edge_count() i32 { 27 }
+fn edge_at(idx i32) EdgeSpec {
+	match idx {
+		0 => EdgeSpec { a: 31, b: 60 },
+		1 => EdgeSpec { a: 60, b: 58 },
+		2 => EdgeSpec { a: 58, b: 59 },
+		3 => EdgeSpec { a: 59, b: 31 },
+		4 => EdgeSpec { a: 59, b: 30 },
+		5 => EdgeSpec { a: 30, b: 49 },
+		6 => EdgeSpec { a: 49, b: 37 },
+		7 => EdgeSpec { a: 9, b: 24 },
+		8 => EdgeSpec { a: 9, b: 29 },
+		9 => EdgeSpec { a: 24, b: 66 },
+		10 => EdgeSpec { a: 66, b: 27 },
+		11 => EdgeSpec { a: 27, b: 29 },
+		12 => EdgeSpec { a: 66, b: 6 },
+		13 => EdgeSpec { a: 29, b: 55 },
+		14 => EdgeSpec { a: 6, b: 55 },
+		15 => EdgeSpec { a: 62, b: 61 },
+		16 => EdgeSpec { a: 61, b: 63 },
+		17 => EdgeSpec { a: 63, b: 64 },
+		18 => EdgeSpec { a: 64, b: 65 },
+		19 => EdgeSpec { a: 18, b: 68 },
+		20 => EdgeSpec { a: 68, b: 69 },
+		21 => EdgeSpec { a: 70, b: 68 },
+		22 => EdgeSpec { a: 68, b: 71 },
+		23 => EdgeSpec { a: 4, b: 18 },
+		24 => EdgeSpec { a: 18, b: 11 },
+		25 => EdgeSpec { a: 11, b: 4 },
+		_ => EdgeSpec { a: 12, b: 19 },
+	}
+}
+fn globe_horizon_y(pitch_deg f32) f32 {
+	let dip = sky_deg2rad(clamp(90.0 - (pitch_deg as real), 7.0, 45.0));
+	let t = sin(dip) / max(0.05, cos(dip));
+	clamp((0.55 - 1.15 * t) as! f32, 0.14, 0.27)
+}
+fn globe_curve_drop(pitch_deg f32, aspect f32) f32 {
+	let r_w = 2.75;
+	let sag_w = r_w - sqrt(r_w * r_w - 0.25);
+	let p = clamp(((pitch_deg as real) - 45.0) / 35.0, 0.45, 1.0);
+	clamp((sag_w * clamp(aspect as real, 0.38, 2.4) * p) as! f32, 0.018, 0.085)
+}
+fn limb_y_at(horizon_y f32, curve_drop f32, nx f32) f32 {
+	let dx = nx - 0.5;
+	horizon_y + curve_drop * dx * dx * 4.0
+}
+fn globe_blend(pitch_deg f32) f32 {
+	clamp((pitch_deg - 25.0) / 25.0, 0.0, 1.0)
+}
+fn globe_project_point(rx f32, ry f32, w f32, h f32, eff_hor_y f32, eff_drop f32, pad_norm f32) GlobeProj {
+	if w <= 1.0 || h <= 1.0 { return GlobeProj { x: 0.0, y: 0.0, visible: 0 }; }
+	let nx = rx / w;
+	let ny = ry / h;
+	if nx < -0.18 || nx > 1.18 || ny < eff_hor_y - 0.004 || ny > 1.25 { return GlobeProj { x: 0.0, y: 0.0, visible: 0 }; }
+	var ux = nx;
+	var uy = ny;
+	for _ in 2 {
+		let dx = ux - 0.5;
+		let edge2 = dx * dx * 4.0;
+		let limb = eff_hor_y + eff_drop * edge2;
+		let upper = clamp((0.87 - uy) / max(0.87 - limb, 0.05), 0.0, 1.0);
+		let drop = eff_drop * edge2 * (0.08 + 0.92 * upper * upper);
+		let pinch = 1.0 + 0.10 * upper * upper * edge2;
+		ux = 0.5 + (nx - 0.5) / pinch;
+		uy = ny + drop;
+	}
+	let fdx = ux - 0.5;
+	let final_limb = eff_hor_y + eff_drop * fdx * fdx * 4.0;
+	if uy < final_limb + pad_norm { return GlobeProj { x: 0.0, y: 0.0, visible: 0 }; }
+	GlobeProj { x: ux * w, y: uy * h, visible: 1 }
+}
+fn ensure_ephem(unix_ms i64) real {
+	let sec = unix_ms / 1000;
+	let d = days_j2000(unix_ms);
+	if sec != SKY_CACHE_SEC {
+		let s = sun_eq(d);
+		let m = moon_eq(d);
+		SKY_CACHE_SUN_RA = s.ra;
+		SKY_CACHE_SUN_DEC = s.dec;
+		SKY_CACHE_SUN_LON = s.ecl_lon;
+		SKY_CACHE_MOON_RA = m.ra;
+		SKY_CACHE_MOON_DEC = m.dec;
+		SKY_CACHE_MOON_LON = m.ecl_lon;
+		for pi in 4 {
+			let pe = planet_eq(pi as i32, d);
+			SKY_CACHE_P_RA[pi] = pe.ra;
+			SKY_CACHE_P_DEC[pi] = pe.dec;
+		}
+		SKY_CACHE_SEC = sec;
+	}
+	d
+}
+fn sun_altitude_deg(lat real, lon real, unix_ms i64) real {
+	let d = ensure_ephem(unix_ms);
+	let lst = lst_deg(d, lon);
+	let la = sky_deg2rad(lat);
+	eq_to_hor_sc(SKY_CACHE_SUN_RA, SKY_CACHE_SUN_DEC, sin(la), cos(la), lst).alt
+}
+fn compute_sky_state_sc(sin_la real, cos_la real, lst real, pitch_deg f32, aspect f32, dark_map i32) SkyState {
+	let s_hor = eq_to_hor_sc(SKY_CACHE_SUN_RA, SKY_CACHE_SUN_DEC, sin_la, cos_la, lst);
+	let m_hor = eq_to_hor_sc(SKY_CACHE_MOON_RA, SKY_CACHE_MOON_DEC, sin_la, cos_la, lst);
+	let m_phase = wrap360(SKY_CACHE_MOON_LON - SKY_CACHE_SUN_LON) as! f32;
+	let sa = s_hor.alt as! f32;
+	var z_col u32 = 0xFF040812;
+	var m_col u32 = 0xFF0B1427;
+	var h_col u32 = 0xFF1E2D47;
+	var st_a f32 = 0.88;
+	if sa >= 12.0 {
+		z_col = 0xFF1F4E84;
+		m_col = 0xFF5C94C5;
+		h_col = 0xFFC4DDF0;
+		st_a = 0.0;
+	} else if sa >= 0.0 {
+		let t = clamp(sa / 12.0, 0.0, 1.0);
+		z_col = sky_mix_u32(0xFF1E325C, 0xFF1F4E84, t);
+		m_col = sky_mix_u32(0xFF8C6476, 0xFF5C94C5, t);
+		h_col = sky_mix_u32(0xFFE5A472, 0xFFC4DDF0, t);
+		st_a = (1.0 - t) * 0.14;
+	} else if sa >= -11.0 {
+		let t = clamp((sa + 11.0) / 11.0, 0.0, 1.0);
+		z_col = sky_mix_u32(0xFF040812, 0xFF1E325C, t);
+		m_col = sky_mix_u32(0xFF0B1427, 0xFF8C6476, t);
+		h_col = sky_mix_u32(0xFF1E2D47, 0xFFE5A472, t);
+		st_a = 0.88 - t * 0.74;
+	}
+	if dark_map != 0 && sa > -4.0 {
+		z_col = sky_mix_u32(z_col, 0xFF070E1D, 0.58);
+		m_col = sky_mix_u32(m_col, 0xFF13223D, 0.52);
+		h_col = sky_mix_u32(h_col, 0xFF283B59, 0.48);
+		st_a = max(st_a, 0.35);
+	}
+	SkyState { sun_alt: sa, sun_az: s_hor.az as! f32, moon_alt: m_hor.alt as! f32, moon_az: m_hor.az as! f32, moon_phase: m_phase, sky_zenith: z_col, sky_mid: m_col, sky_haze: h_col, star_alpha: st_a, horizon_y: globe_horizon_y(pitch_deg), curve_drop: globe_curve_drop(pitch_deg, aspect) }
+}
+fn compute_sky_state(lat real, lon real, unix_ms i64, pitch_deg f32, aspect f32, dark_map i32) SkyState {
+	let d = ensure_ephem(unix_ms);
+	let lst = lst_deg(d, lon);
+	let la = sky_deg2rad(lat);
+	compute_sky_state_sc(sin(la), cos(la), lst, pitch_deg, aspect, dark_map)
+}
+fn project_hor(alt real, az real, bearing f32, fov_h f32, horizon_y f32, curve_drop f32) SkyBody {
+	let daz = wrap180(az - (bearing as real));
+	let half_fov = (fov_h as real) * 0.58;
+	if abs(daz) > half_fov || alt < -2.0 || alt > 54.0 {
+		return SkyBody { kind: -1, nx: -1.0, ny: -1.0, mag: 9.0, radius: 0.0, alpha: 0.0, col: 0 };
+	}
+	let nx = (0.5 + daz / (fov_h as real)) as! f32;
+	let limb = limb_y_at(horizon_y, curve_drop, nx);
+	let alt_frac = clamp((alt as! f32) / 48.0, -0.05, 1.0);
+	let ny = limb - alt_frac * limb * 0.94;
+	let horiz_fade = clamp(((alt as! f32) + 1.0) / 8.0, 0.0, 1.0);
+	SkyBody { kind: 0, nx: nx, ny: ny, mag: 0.0, radius: 1.0, alpha: horiz_fade, col: 0xFFFFFFFF }
+}
+struct SkyFrame { st SkyState, blend f32, eff_hor f32, eff_drop f32, car GlobeProj, bodies SkyBody[>..], segs SkySeg[>..] }
+fn fill_sky_objects(st SkyState, sin_la real, cos_la real, lst real, bearing_deg f32, fov_deg f32, dark_map i32, bodies SkyBody[>..]&, segs SkySeg[>..]&, want_segs bool) {
+	let fov = clamp(fov_deg, 48.0, 112.0);
+	let sp = project_hor(st.sun_alt as real, st.sun_az as real, bearing_deg, fov, st.horizon_y, st.curve_drop);
+	if sp.kind >= 0 && st.sun_alt > -2.0 {
+		let sun_col u32 = if st.sun_alt < 8.0 { 0xFFFFB56B } else { 0xFFFFF5D8 };
+		bodies.push(SkyBody { kind: 1, nx: sp.nx, ny: sp.ny, mag: -26.7, radius: 14.0, alpha: clamp(sp.alpha * 0.85, 0.0, 0.85), col: sun_col });
+	}
+	let mp = project_hor(st.moon_alt as real, st.moon_az as real, bearing_deg, fov, st.horizon_y, st.curve_drop);
+	if mp.kind >= 0 && st.moon_alt > -1.0 {
+		let day_damp f32 = if st.sun_alt > 10.0 && dark_map == 0 { 0.34 } else { 0.78 };
+		bodies.push(SkyBody { kind: 2, nx: mp.nx, ny: mp.ny, mag: st.moon_phase, radius: 7.5, alpha: clamp(mp.alpha * day_damp, 0.0, 0.82), col: 0xFFF2F0E6 });
+	}
+	let p_vis = max(st.star_alpha, if st.sun_alt < 4.0 { 0.32 } else { 0.0 });
+	if p_vis > 0.04 {
+		for pi in 4 {
+			let ph = eq_to_hor_sc(SKY_CACHE_P_RA[pi], SKY_CACHE_P_DEC[pi], sin_la, cos_la, lst);
+			let pp = project_hor(ph.alt, ph.az, bearing_deg, fov, st.horizon_y, st.curve_drop);
+			if pp.kind >= 0 && ph.alt > 0.5 {
+				let pm = planet_mag(pi as i32);
+				let rad = clamp(2.8 - pm * 0.28, 1.8, 3.8);
+				let al = clamp(pp.alpha * p_vis * 0.85, 0.0, 0.85);
+				bodies.push(SkyBody { kind: 3, nx: pp.nx, ny: pp.ny, mag: pm, radius: rad, alpha: al, col: planet_col(pi as i32) });
+			}
+		}
+	}
+	if st.star_alpha > 0.03 {
+		let sc = star_count();
+		var px_ok i32[72];
+		var px_nx f32[72];
+		var px_ny f32[72];
+		var px_al f32[72];
+		var px_alt f32[72];
+		for si in sc {
+			let star = star_at(si as i32);
+			let sh = eq_to_hor_sc(star.ra as real, star.dec as real, sin_la, cos_la, lst);
+			let pp = project_hor(sh.alt, sh.az, bearing_deg, fov, st.horizon_y, st.curve_drop);
+			if si < 72 {
+				px_ok[si] = if pp.kind >= 0 { 1 } else { 0 };
+				px_nx[si] = pp.nx;
+				px_ny[si] = pp.ny;
+				px_al[si] = pp.alpha;
+				px_alt[si] = sh.alt as! f32;
+			}
+			if pp.kind >= 0 && sh.alt > 0.5 {
+				let br = clamp((3.4 - star.mag) / 4.8, 0.18, 1.0);
+				let rad = clamp(0.95 + br * 1.72, 0.9, 2.7);
+				let al = clamp(pp.alpha * st.star_alpha * (0.28 + br * 0.58), 0.0, 0.88);
+				bodies.push(SkyBody { kind: 0, nx: pp.nx, ny: pp.ny, mag: star.mag, radius: rad, alpha: al, col: star.col });
+			}
+		}
+		if want_segs && st.star_alpha >= 0.18 {
+			for ei in edge_count() {
+				let ed = edge_at(ei as i32);
+				let ia = ed.a as int;
+				let ib = ed.b as int;
+				if ia >= 0 && ia < 72 && ib >= 0 && ib < 72 && px_ok[ia] != 0 && px_ok[ib] != 0 && px_alt[ia] > 1.5 && px_alt[ib] > 1.5 && abs(px_nx[ia] - px_nx[ib]) < 0.55 {
+					let al = clamp(min(px_al[ia], px_al[ib]) * st.star_alpha * 0.18, 0.0, 0.18);
+					if al > 0.02 { segs.push(SkySeg { x1: px_nx[ia], y1: px_ny[ia], x2: px_nx[ib], y2: px_ny[ib], alpha: al }); }
+				}
+			}
+		}
+	}
+}
+fn compute_sky_frame(lat real, lon real, unix_ms i64, bearing_deg f32, pitch_deg f32, fov_deg f32, w f32, h f32, dark_map i32, raw_x f32, raw_y f32, has_car i32, pad_norm f32, want_stars i32) SkyFrame {
+	var fr = SkyFrame { st: SkyState { sun_alt: 0.0, sun_az: 0.0, moon_alt: 0.0, moon_az: 0.0, moon_phase: 0.0, sky_zenith: 0, sky_mid: 0, sky_haze: 0, star_alpha: 0.0, horizon_y: 0.0, curve_drop: 0.0 }, blend: 0.0, eff_hor: 0.0, eff_drop: 0.0, car: GlobeProj { x: 0.0, y: 0.0, visible: 0 }, bodies: [], segs: [] };
+	let blend = globe_blend(pitch_deg);
+	if blend <= 0.02 || w <= 1.0 || h <= 1.0 {
+		if has_car != 0 { fr.car = GlobeProj { x: raw_x, y: raw_y, visible: 1 }; }
+		return fr;
+	}
+	let eff_pitch = clamp(pitch_deg, 25.0, 84.0);
+	let aspect = w / h;
+	let d = ensure_ephem(unix_ms);
+	let lst = lst_deg(d, lon);
+	let la = sky_deg2rad(lat);
+	let sin_la = sin(la);
+	let cos_la = cos(la);
+	fr.st = compute_sky_state_sc(sin_la, cos_la, lst, eff_pitch, aspect, dark_map);
+	fr.blend = blend;
+	fr.eff_hor = fr.st.horizon_y * blend;
+	fr.eff_drop = fr.st.curve_drop * blend;
+	if has_car != 0 { fr.car = globe_project_point(raw_x, raw_y, w, h, fr.eff_hor, fr.eff_drop, pad_norm); }
+	if want_stars != 0 { fill_sky_objects(fr.st, sin_la, cos_la, lst, bearing_deg, fov_deg, dark_map, fr.bodies, fr.segs, true); }
+	fr
+}
+fn collect_sky_bodies(lat real, lon real, unix_ms i64, bearing_deg f32, pitch_deg f32, fov_deg f32, aspect f32, dark_map i32) SkyBody[>..] {
+	var bodies SkyBody[>..] = [];
+	var segs SkySeg[>..] = [];
+	let d = ensure_ephem(unix_ms);
+	let lst = lst_deg(d, lon);
+	let la = sky_deg2rad(lat);
+	let sin_la = sin(la);
+	let cos_la = cos(la);
+	let st = compute_sky_state_sc(sin_la, cos_la, lst, pitch_deg, aspect, dark_map);
+	fill_sky_objects(st, sin_la, cos_la, lst, bearing_deg, fov_deg, dark_map, bodies, segs, false);
+	bodies
+}
+fn collect_constellations(lat real, lon real, unix_ms i64, bearing_deg f32, pitch_deg f32, fov_deg f32, aspect f32, dark_map i32) SkySeg[>..] {
+	var bodies SkyBody[>..] = [];
+	var segs SkySeg[>..] = [];
+	let d = ensure_ephem(unix_ms);
+	let lst = lst_deg(d, lon);
+	let la = sky_deg2rad(lat);
+	let sin_la = sin(la);
+	let cos_la = cos(la);
+	let st = compute_sky_state_sc(sin_la, cos_la, lst, pitch_deg, aspect, dark_map);
+	if st.star_alpha >= 0.18 { fill_sky_objects(st, sin_la, cos_la, lst, bearing_deg, fov_deg, dark_map, bodies, segs, true); }
+	segs
+}
+fn main() {
+	let midnight_utc i64 = 1735707600000;
+	let st_night = compute_sky_state(42.6526, -73.7562, midnight_utc, 77.5, 0.55, 1);
+	let noon_utc i64 = 1735750800000;
+	let st_day = compute_sky_state(42.6526, -73.7562, noon_utc, 77.5, 0.55, 0);
+	let wide_drop = globe_curve_drop(77.5, 1.8);
+	let fr_n = compute_sky_frame(42.6526, -73.7562, midnight_utc, 0.0, 77.5, 82.0, 1080.0, 2520.0, 1, 540.0, 1800.0, 1, 0.025, 1);
+	let fr_sky = globe_project_point(540.0, 500.0, 1080.0, 2520.0, 0.42, 0.04, 0.025);
+	let fr_edge = globe_project_point(100.0, 1270.0, 1080.0, 2520.0, 0.42, 0.04, 0.025);
+	let fr_far = globe_project_point(9500.0, 1270.0, 1080.0, 2520.0, 0.42, 0.04, 0.025);
+	let bodies_s = collect_sky_bodies(42.6526, -73.7562, noon_utc, 180.0, 77.5, 82.0, 0.55, 0);
+	let sun_n = sun_altitude_deg(42.6526, -73.7562, midnight_utc);
+	if st_night.sun_alt > -20.0 || st_day.sun_alt < 15.0 || sun_n > -20.0 || fr_n.bodies.len < 4 || bodies_s.len < 1 || fr_n.segs.len < 1 || fr_n.car.visible != 1 || fr_sky.visible != 0 || fr_edge.visible != 1 || fr_edge.y <= 1270.0 || fr_far.visible != 0 || globe_blend(0.0) != 0.0 || globe_blend(77.5) != 1.0 || wide_drop <= st_night.curve_drop {
+		print("sky_globe FAILED\n");
+		exit(1);
+	}
+	print("sky_globe gold+helium ok\n");
+}

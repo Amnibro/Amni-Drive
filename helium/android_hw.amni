@@ -1,0 +1,336 @@
+import os;
+import math;
+import ffi;
+namespace android_hw;
+extern "libSDL3.so.0?" {
+	fn sdl_plat() uint = "SDL_GetPlatform";
+	fn sdl_jni() uint = "SDL_GetAndroidJNIEnv";
+	fn sdl_act() uint = "SDL_GetAndroidActivity";
+	fn sdl_int_dir() uint = "SDL_GetAndroidInternalStoragePath";
+	fn sdl_ext_dir() uint = "SDL_GetAndroidExternalStoragePath";
+	fn sdl_req_perm(perm uint, cb uint, ud uint) bool = "SDL_RequestAndroidPermission";
+	fn sdl_toast(msg uint, dur i32, grav i32, xo i32, yo i32) bool = "SDL_ShowAndroidToast";
+	fn sdl_open_url(url uint) bool = "SDL_OpenURL";
+}
+extern "libandroid.so?" {
+	fn as_looper(opts i32) uint = "ALooper_prepare";
+	fn as_mgr() uint = "ASensorManager_getInstance";
+	fn as_def(mgr uint, kind i32) uint = "ASensorManager_getDefaultSensor";
+	fn as_mkq(mgr uint, looper uint, id i32, cb uint, ud uint) uint = "ASensorManager_createEventQueue";
+	fn as_reg(q uint, s uint, us i32, batch_us i32) i32 = "ASensorEventQueue_registerSensor";
+	fn as_en(q uint, s uint) i32 = "ASensorEventQueue_enableSensor";
+	fn as_dis(q uint, s uint) i32 = "ASensorEventQueue_disableSensor";
+	fn as_rate(q uint, s uint, us i32) i32 = "ASensorEventQueue_setEventRate";
+	fn as_get(q uint, buf uint, cnt uint) int = "ASensorEventQueue_getEvents";
+}
+struct HwFix { lat real, lon real, speed real, bearing f32, acc real, time_ms i64, has_speed i32, has_bearing i32, valid i32 }
+struct HwSensors { imu_mps2 real, imu_peak real, compass_deg f32, has_imu i32, has_compass i32, compass_on i32 }
+var HW_INITED = false;
+var HW_ANDROID = false;
+var HW_Q uint = 0;
+var HW_S_LIN uint = 0;
+var HW_S_ROT uint = 0;
+var HW_COMP_ON = false;
+var HW_IMU_EMA real = 0.0;
+var HW_IMU_PEAK real = 0.0;
+var HW_HAS_IMU = false;
+var HW_COMP_DEG f32 = 0.0;
+var HW_HAS_COMP = false;
+var HW_LAST_POLL_MS i32 = 0;
+var HW_LAST_LOC_CHECK real = -10.0;
+var HW_LAST_FIX = HwFix { lat: 42.6526, lon: -73.7562, speed: 0.0, bearing: 0.0, acc: 5.0, time_ms: 0, has_speed: 0, has_bearing: 0, valid: 0 };
+var HW_PKG byte[>..] = [];
+var HW_EV_BUF byte[3328];
+var HW_PERM_ASKED = false;
+fn rdptr(a uint) uint { var b uint[1] = [0]; ffi::read(a, bytes_of(b)); b[0] }
+fn japi(e uint, idx int) uint { rdptr(rdptr(e) + (idx * 8) as uint) }
+fn jgood(e uint, v uint) bool {
+	if c_call<u8>(japi(e, 228), e) != 0 { c_call(japi(e, 17), e); return false; }
+	v != 0
+}
+fn jcls(e uint, name const byte[:]) uint { let z = str(name, "\0"); c_call<uint>(japi(e, 6), e, ffi::ptr(z[..])) }
+fn jstr(e uint, s const byte[:]) uint { let z = str(s, "\0"); c_call<uint>(japi(e, 167), e, ffi::ptr(z[..])) }
+fn jmid(e uint, c uint, name const byte[:], sig const byte[:], slot int) uint {
+	let n = str(name, "\0"); let d = str(sig, "\0");
+	c_call<uint>(japi(e, slot), e, c, ffi::ptr(n[..]), ffi::ptr(d[..]))
+}
+fn jobj_cls(e uint, o uint) uint { c_call<uint>(japi(e, 31), e, o) }
+fn jcall_obj(e uint, slot int, o uint, m uint, a uint, b uint, c uint, d uint) uint {
+	let args uint[4] = [a, b, c, d];
+	c_call<uint>(japi(e, slot), e, o, m, ffi::ptr(bytes_of(args)))
+}
+fn jcall_bool(e uint, slot int, o uint, m uint, a uint, b uint) bool {
+	let args uint[2] = [a, b];
+	c_call<u8>(japi(e, slot), e, o, m, ffi::ptr(bytes_of(args))) != 0
+}
+fn jcall_i32(e uint, slot int, o uint, m uint, a uint, b uint) i32 {
+	let args uint[2] = [a, b];
+	c_call<i32>(japi(e, slot), e, o, m, ffi::ptr(bytes_of(args)))
+}
+fn jcall_i64(e uint, slot int, o uint, m uint) i64 {
+	let args uint[1] = [0];
+	c_call<i64>(japi(e, slot), e, o, m, ffi::ptr(bytes_of(args)))
+}
+fn jcall_f32(e uint, slot int, o uint, m uint) f32 {
+	let args uint[1] = [0];
+	c_call<f32>(japi(e, slot), e, o, m, ffi::ptr(bytes_of(args)))
+}
+fn jcall_f64(e uint, slot int, o uint, m uint) real {
+	let args uint[1] = [0];
+	c_call<real>(japi(e, slot), e, o, m, ffi::ptr(bytes_of(args)))
+}
+fn jcall_void(e uint, slot int, o uint, m uint, a uint, b uint, c uint, d uint) {
+	let args uint[4] = [a, b, c, d];
+	c_call(japi(e, slot), e, o, m, ffi::ptr(bytes_of(args)));
+}
+fn f32_bits_le(b const byte[:], off int) f32 {
+	let u u32 = (b[off] as u32) | ((b[off + 1] as u32) << 8) | ((b[off + 2] as u32) << 16) | ((b[off + 3] as u32) << 24);
+	var arr u32[1] = [u]; var out f32[1] = [0.0];
+	ffi::read(ffi::ptr(bytes_of(arr)), bytes_of(out));
+	out[0]
+}
+fn i32_le(b const byte[:], off int) i32 {
+	((b[off] as u32) | ((b[off + 1] as u32) << 8) | ((b[off + 2] as u32) << 16) | ((b[off + 3] as u32) << 24)) as! i32
+}
+fn f32_to_u64(v f32) uint {
+	var a f32[1] = [v]; var u u32[1] = [0];
+	ffi::read(ffi::ptr(bytes_of(a)), bytes_of(u));
+	u[0] as uint
+}
+fn hw_is_android() bool {
+	let p = sdl_plat();
+	if p == 0 { return false; }
+	ffi::cstr(p)[..] == "Android"
+}
+fn hw_storage_dir() byte[>..] {
+	if !HW_ANDROID { return []; }
+	let p = sdl_int_dir();
+	if p == 0 { [] } else { ffi::cstr(p) }
+}
+fn hw_ext_storage_dir() byte[>..] {
+	if !HW_ANDROID { return []; }
+	let p = sdl_ext_dir();
+	if p == 0 { [] } else { ffi::cstr(p) }
+}
+fn hw_open_url(url const byte[:]) bool {
+	let z = str(url, "\0");
+	sdl_open_url(ffi::ptr(z[..]))
+}
+fn hw_toast(msg const byte[:]) {
+	if !HW_ANDROID { return; }
+	let z = str(msg, "\0");
+	sdl_toast(ffi::ptr(z[..]), 0, -1, 0, 0);
+}
+fn hw_declination_deg(lat real, lon real) real {
+	let dlon = (lon + 72.7) * PI / 180.0;
+	let rlat = lat * PI / 180.0;
+	let mag = atan2(-sin(dlon) * 0.195, cos(rlat) * 0.98 - sin(rlat) * cos(dlon) * 0.195) * 180.0 / PI;
+	clamp(mag, -25.0, 25.0)
+}
+fn hw_init_sensors() {
+	if !HW_ANDROID { return; }
+	let lp = as_looper(1);
+	let mgr = as_mgr();
+	if lp == 0 || mgr == 0 { return; }
+	HW_Q = as_mkq(mgr, lp, 1, 0, 0);
+	if HW_Q == 0 { return; }
+	HW_S_LIN = as_def(mgr, 10);
+	HW_S_ROT = as_def(mgr, 11);
+	if HW_S_ROT == 0 { HW_S_ROT = as_def(mgr, 20); }
+	if HW_S_LIN != 0 {
+		if as_reg(HW_Q, HW_S_LIN, 50000, 200000) < 0 { as_en(HW_Q, HW_S_LIN); as_rate(HW_Q, HW_S_LIN, 50000); }
+	}
+	if HW_S_ROT != 0 {
+		if as_reg(HW_Q, HW_S_ROT, 50000, 100000) < 0 { as_en(HW_Q, HW_S_ROT); as_rate(HW_Q, HW_S_ROT, 50000); }
+		HW_COMP_ON = true;
+	}
+}
+fn hw_set_compass(on bool) {
+	if !HW_ANDROID || HW_Q == 0 || HW_S_ROT == 0 || on == HW_COMP_ON { return; }
+	if on {
+		if as_reg(HW_Q, HW_S_ROT, 50000, 100000) < 0 { as_en(HW_Q, HW_S_ROT); as_rate(HW_Q, HW_S_ROT, 50000); }
+		HW_COMP_ON = true;
+	} else {
+		as_dis(HW_Q, HW_S_ROT);
+		HW_COMP_ON = false;
+	}
+}
+fn hw_poll_sensors(dt real) HwSensors {
+	let decay = exp(-clamp(dt, 0.001, 0.25) * 1.9);
+	HW_IMU_PEAK = HW_IMU_PEAK * decay;
+	if HW_ANDROID && HW_Q != 0 {
+		let n = as_get(HW_Q, ffi::ptr(HW_EV_BUF[..]), 32);
+		for i in max(0, n) {
+			let off = i * 104;
+			let kind = i32_le(HW_EV_BUF[..], off + 8);
+			if kind == 10 {
+				let ax = f32_bits_le(HW_EV_BUF[..], off + 24) as real;
+				let ay = f32_bits_le(HW_EV_BUF[..], off + 28) as real;
+				let az = f32_bits_le(HW_EV_BUF[..], off + 32) as real;
+				let mag = sqrt(ax * ax + ay * ay + az * az);
+				HW_IMU_EMA = if HW_HAS_IMU { HW_IMU_EMA * 0.72 + mag * 0.28 } else { mag };
+				HW_IMU_PEAK = max(HW_IMU_PEAK, mag);
+				HW_HAS_IMU = true;
+			} else if kind == 11 || kind == 20 {
+				let qx = f32_bits_le(HW_EV_BUF[..], off + 24) as real;
+				let qy = f32_bits_le(HW_EV_BUF[..], off + 28) as real;
+				let qz = f32_bits_le(HW_EV_BUF[..], off + 32) as real;
+				let rw = f32_bits_le(HW_EV_BUF[..], off + 36) as real;
+				let qw = if abs(rw) > 0.0001 { rw } else { sqrt(max(0.0, 1.0 - qx * qx - qy * qy - qz * qz)) };
+				let uy = 2.0 * (qy * qz + qw * qx);
+				let ey = if abs(uy) > 0.71 { -2.0 * (qx * qz + qw * qy) } else { 2.0 * (qx * qy - qw * qz) };
+				let ny = if abs(uy) > 0.71 { -2.0 * (qy * qz - qw * qx) } else { 1.0 - 2.0 * (qx * qx + qz * qz) };
+				let decl = if HW_LAST_FIX.valid != 0 { hw_declination_deg(HW_LAST_FIX.lat, HW_LAST_FIX.lon) } else { -13.1 };
+				var deg = atan2(ey, ny) * 180.0 / PI + decl;
+				deg = deg - floor(deg / 360.0) * 360.0;
+				HW_COMP_DEG = deg as! f32;
+				HW_HAS_COMP = true;
+			}
+		}
+	}
+	HwSensors { imu_mps2: HW_IMU_EMA, imu_peak: HW_IMU_PEAK, compass_deg: HW_COMP_DEG, has_imu: if HW_HAS_IMU { 1 } else { 0 }, has_compass: if HW_HAS_COMP { 1 } else { 0 }, compass_on: if HW_COMP_ON { 1 } else { 0 } }
+}
+fn hw_has_loc_perm() bool {
+	if !HW_ANDROID { return true; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 16 as i32) < 0 { return false; }
+	let c = jobj_cls(e, act);
+	let m = jmid(e, c, "checkSelfPermission", "(Ljava/lang/String;)I", 33);
+	let p = jstr(e, "android.permission.ACCESS_FINE_LOCATION");
+	let ok = jgood(e, m) && jgood(e, p) && jcall_i32(e, 51, act, m, p, 0) == 0;
+	c_call<uint>(japi(e, 20), e, 0 as uint);
+	ok
+}
+fn hw_request_loc_perm() {
+	if !HW_ANDROID || HW_PERM_ASKED || hw_has_loc_perm() { return; }
+	HW_PERM_ASKED = true;
+	let p = str("android.permission.ACCESS_FINE_LOCATION\0");
+	sdl_req_perm(ffi::ptr(p[..]), 0, 0);
+}
+fn hw_set_poll_ms(ms i32) {
+	let clamped = clamp(ms, 1000, 7000);
+	if !HW_ANDROID || clamped == HW_LAST_POLL_MS || !hw_has_loc_perm() { return; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 32 as i32) < 0 { return; }
+	let ac = jobj_cls(e, act);
+	let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+	let s_loc = jstr(e, "location");
+	let lm = if jgood(e, m_svc) && jgood(e, s_loc) { jcall_obj(e, 36, act, m_svc, s_loc, 0, 0, 0) } else { 0 };
+	if jgood(e, lm) {
+		let c_int = jcls(e, "android/content/Intent");
+		let m_ic = jmid(e, c_int, "<init>", "(Ljava/lang/String;)V", 33);
+		let s_act = jstr(e, "com.amniscient.LOC_TICK");
+		let intent = if jgood(e, m_ic) && jgood(e, s_act) { jcall_obj(e, 30, c_int, m_ic, s_act, 0, 0, 0) } else { 0 };
+		if jgood(e, intent) && HW_PKG.len > 0 {
+			let m_pkg = jmid(e, c_int, "setPackage", "(Ljava/lang/String;)Landroid/content/Intent;", 33);
+			let sp = jstr(e, HW_PKG[..]);
+			if jgood(e, m_pkg) && jgood(e, sp) { jcall_obj(e, 36, intent, m_pkg, sp, 0, 0, 0); jgood(e, 1); }
+		}
+		let c_pi = jcls(e, "android/app/PendingIntent");
+		let m_pi = jmid(e, c_pi, "getBroadcast", "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;", 113);
+		let pi = if jgood(e, m_pi) && jgood(e, intent) { jcall_obj(e, 116, c_pi, m_pi, act, 77, intent, 0x0A000000) } else { 0 };
+		if jgood(e, pi) {
+			let c_lm = jobj_cls(e, lm);
+			let m_rm = jmid(e, c_lm, "removeUpdates", "(Landroid/app/PendingIntent;)V", 33);
+			if jgood(e, m_rm) { jcall_void(e, 63, lm, m_rm, pi, 0, 0, 0); jgood(e, 1); }
+			let m_req = jmid(e, c_lm, "requestLocationUpdates", "(Ljava/lang/String;JFLandroid/app/PendingIntent;)V", 33);
+			let dist_bits = f32_to_u64(if clamped >= 4000 { 7.0 } else { 0.0 });
+			if jgood(e, m_req) {
+				for prov in ["fused", "gps", "network"] {
+					let sp = jstr(e, prov);
+					if jgood(e, sp) { jcall_void(e, 63, lm, m_req, sp, clamped as uint, dist_bits, pi); jgood(e, 1); }
+				}
+				HW_LAST_POLL_MS = clamped;
+			}
+		}
+	}
+	c_call<uint>(japi(e, 20), e, 0 as uint);
+}
+fn hw_poll_location(now_s real) HwFix {
+	if !HW_ANDROID { return HW_LAST_FIX; }
+	let cadence = clamp((if HW_LAST_POLL_MS > 0 { HW_LAST_POLL_MS } else { 1000 }) as real * 0.0005, 0.25, 1.5);
+	if now_s - HW_LAST_LOC_CHECK < cadence { return HW_LAST_FIX; }
+	HW_LAST_LOC_CHECK = now_s;
+	if !hw_has_loc_perm() { return HW_LAST_FIX; }
+	if HW_LAST_POLL_MS == 0 { hw_set_poll_ms(1000); }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 32 as i32) < 0 { return HW_LAST_FIX; }
+	let ac = jobj_cls(e, act);
+	let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+	let s_loc = jstr(e, "location");
+	let lm = if jgood(e, m_svc) && jgood(e, s_loc) { jcall_obj(e, 36, act, m_svc, s_loc, 0, 0, 0) } else { 0 };
+	if jgood(e, lm) {
+		let c_lm = jobj_cls(e, lm);
+		let m_last = jmid(e, c_lm, "getLastKnownLocation", "(Ljava/lang/String;)Landroid/location/Location;", 33);
+		let c_loc = jcls(e, "android/location/Location");
+		let m_lat = jmid(e, c_loc, "getLatitude", "()D", 33);
+		let m_lon = jmid(e, c_loc, "getLongitude", "()D", 33);
+		let m_spd = jmid(e, c_loc, "getSpeed", "()F", 33);
+		let m_hsp = jmid(e, c_loc, "hasSpeed", "()Z", 33);
+		let m_brg = jmid(e, c_loc, "getBearing", "()F", 33);
+		let m_hbr = jmid(e, c_loc, "hasBearing", "()Z", 33);
+		let m_acc = jmid(e, c_loc, "getAccuracy", "()F", 33);
+		let m_tm = jmid(e, c_loc, "getTime", "()J", 33);
+		var best = HW_LAST_FIX;
+		var best_score real = -1e18;
+		if jgood(e, m_last) && jgood(e, m_lat) && jgood(e, m_lon) {
+			for prov in ["fused", "gps", "network"] {
+				let sp = jstr(e, prov);
+				let loc = if jgood(e, sp) { jcall_obj(e, 36, lm, m_last, sp, 0, 0, 0) } else { 0 };
+				if jgood(e, loc) {
+					let tm = jcall_i64(e, 54, loc, m_tm);
+					let ac_m = max(1.0, jcall_f32(e, 57, loc, m_acc) as real);
+					let sc = (tm as real) - ac_m * 150.0;
+					if sc > best_score && tm >= HW_LAST_FIX.time_ms {
+						best_score = sc;
+						best = HwFix {
+							lat: jcall_f64(e, 60, loc, m_lat),
+							lon: jcall_f64(e, 60, loc, m_lon),
+							speed: max(0.0, jcall_f32(e, 57, loc, m_spd) as real),
+							bearing: jcall_f32(e, 57, loc, m_brg),
+							acc: ac_m,
+							time_ms: tm,
+							has_speed: if jcall_bool(e, 39, loc, m_hsp, 0, 0) { 1 } else { 0 },
+							has_bearing: if jcall_bool(e, 39, loc, m_hbr, 0, 0) { 1 } else { 0 },
+							valid: 1
+						};
+					}
+				}
+			}
+		}
+		HW_LAST_FIX = best;
+	}
+	c_call<uint>(japi(e, 20), e, 0 as uint);
+	HW_LAST_FIX
+}
+fn hw_launch_pkg(pkg const byte[:]) bool {
+	if !HW_ANDROID || pkg.len == 0 { return false; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return false; }
+	var ok = false;
+	let ac = jobj_cls(e, act);
+	let m_pm = jmid(e, ac, "getPackageManager", "()Landroid/content/pm/PackageManager;", 33);
+	let pm = if jgood(e, m_pm) { jcall_obj(e, 36, act, m_pm, 0, 0, 0, 0) } else { 0 };
+	if jgood(e, pm) {
+		let c_pm = jobj_cls(e, pm);
+		let m_li = jmid(e, c_pm, "getLaunchIntentForPackage", "(Ljava/lang/String;)Landroid/content/Intent;", 33);
+		let sp = jstr(e, pkg);
+		let intent = if jgood(e, m_li) && jgood(e, sp) { jcall_obj(e, 36, pm, m_li, sp, 0, 0, 0) } else { 0 };
+		if jgood(e, intent) {
+			let c_int = jobj_cls(e, intent);
+			let m_af = jmid(e, c_int, "addFlags", "(I)Landroid/content/Intent;", 33);
+			if jgood(e, m_af) { jcall_obj(e, 36, intent, m_af, 0x10000000, 0, 0, 0); jgood(e, 1); }
+			let m_st = jmid(e, ac, "startActivity", "(Landroid/content/Intent;)V", 33);
+			if jgood(e, m_st) { jcall_void(e, 63, act, m_st, intent, 0, 0, 0); ok = jgood(e, 1); }
+		}
+	}
+	c_call<uint>(japi(e, 20), e, 0 as uint);
+	ok
+}
+fn hw_init(pkg const byte[:]) {
+	if HW_INITED { return; }
+	HW_INITED = true;
+	HW_PKG.clear(); HW_PKG.append(pkg);
+	HW_ANDROID = hw_is_android();
+	if HW_ANDROID { hw_init_sensors(); hw_request_loc_perm(); hw_set_poll_ms(1000); }
+}
