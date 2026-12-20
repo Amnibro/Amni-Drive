@@ -6,6 +6,7 @@ import net.sock;
 import crypto.rand;
 import drive_logic;
 import nav_engine;
+import drive_adb;
 namespace drive_apps;
 extern "libSDL3.so.0?" {
 	fn sdl_jni() uint = "SDL_GetAndroidJNIEnv";
@@ -35,6 +36,9 @@ var DA_READY = false;
 var DA_NEEDS_SCAN = false;
 var DA_TOKEN byte[>..] = [];
 var DA_CACHE byte[>..] = [];
+var DA_EXT byte[>..] = [];
+var DA_VM uint = 0;
+var DA_ACT_REF uint = 0;
 var DA_SLOT_W i32[4] = [0, 0, 0, 0];
 var DA_SLOT_H i32[4] = [0, 0, 0, 0];
 var DA_REQ_W i32[4] = [0, 0, 0, 0];
@@ -299,11 +303,18 @@ thread_fn da_worker() {
 	var hdr byte[12];
 	var fbuf byte[>..] = [];
 	var last_probe = -10.0;
+	var last_spawn = -10.0;
 	loop {
 		let now = clock();
 		if fd < 0 && now - last_probe > 0.5 {
 			last_probe = now;
 			fd = da_connect(tok[..]);
+			if fd < 0 && DA_VM != 0 && now - last_spawn > 3.5 {
+				last_spawn = now;
+				if drive_adb::dadb_try_spawn(DA_VM, DA_ACT_REF, cdir[..], DA_EXT[..], tok[..]) {
+					fd = da_connect(tok[..]);
+				}
+			}
 			qput(AngelEv { kind: 1, slot: 0, w: 0, h: 0, seq: 0, ready: if fd >= 0 { 1 } else { 0 }, disp_id: -1 });
 		}
 		var pending_mv bool[4] = [false, false, false, false];
@@ -391,13 +402,33 @@ fn da_init(cache_dir const byte[:]) {
 	DA_INITED = true;
 	DA_CACHE.clear(); DA_CACHE.append(cache_dir);
 	make_dir(cache_dir);
-	let rnd = crypto::random_bytes(32);
-	DA_TOKEN = da_hex(rnd[..]);
 	let extp = sdl_ext_dir();
 	if extp != 0 {
 		let ed = ffi::cstr(extp);
 		make_dir(ed[..]);
-		let _ = write_file_atomic(str(ed[..], "/angel.tok")[..], str(DA_TOKEN[..], "\n")[..]);
+		DA_EXT.clear(); DA_EXT.append(ed[..]);
+	}
+	var loaded_tok byte[>..] = [];
+	if DA_EXT.len > 0 && read_file(str(DA_EXT[..], "/angel.tok")[..], loaded_tok) {
+		let t = trim(loaded_tok[..]);
+		if t.len == 64 { DA_TOKEN.clear(); DA_TOKEN.append(t); }
+	}
+	if DA_TOKEN.len != 64 && read_file(str(cache_dir, "/angel.tok")[..], loaded_tok) {
+		let t = trim(loaded_tok[..]);
+		if t.len == 64 { DA_TOKEN.clear(); DA_TOKEN.append(t); }
+	}
+	if DA_TOKEN.len != 64 {
+		let rnd = crypto::random_bytes(32);
+		DA_TOKEN = da_hex(rnd[..]);
+	}
+	let _ = write_file_atomic(str(cache_dir, "/angel.tok")[..], str(DA_TOKEN[..], "\n")[..]);
+	if DA_EXT.len > 0 { let _ = write_file_atomic(str(DA_EXT[..], "/angel.tok")[..], str(DA_TOKEN[..], "\n")[..]); }
+	let e = sdl_jni(); let act = sdl_act();
+	if e != 0 && act != 0 {
+		var vm_a uint[1] = [0];
+		let _ = c_call<i32>(japi(e, 219), e, ffi::ptr(bytes_of(vm_a)));
+		DA_VM = vm_a[0];
+		DA_ACT_REF = c_call<uint>(japi(e, 21), e, act);
 	}
 	if !da_load_cache() { DA_NEEDS_SCAN = true; }
 	let _ = thread_spawn(da_worker);

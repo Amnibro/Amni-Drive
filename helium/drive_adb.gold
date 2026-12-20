@@ -1,0 +1,6 @@
+into drive_adb.amni
+namespace drive_adb
+lang he
+use std, os, math, ffi, base64, net.sock, android_hw
+
+Pure Helium loopback ADB protocol client and RSA-2048 authenticator for silent, zero-prompt on-phone `libamni_angel.so` auto-respawn over `127.0.0.1:5555` whenever USB mode switches restart `adbd`.

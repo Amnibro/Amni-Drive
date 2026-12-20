@@ -317,7 +317,7 @@ fn ds_rebuild_settings() {
 		r.append("B\tReset cert\tRevert to self-signed fallback\tCLEAR\n");
 		r.append("B\tRecenter GPS\tSnap 3D camera back to car\tCENTER\n");
 	} else {
-		r.append("H\tAMNI-DRIVE 4.1.2\n");
+		r.append("H\tAMNI-DRIVE 4.1.3\n");
 		r.append("I\tArchitecture\t100% Pure Helium (0 Java, 0 C, 0 Gradle)\t1\n");
 		r.append(str("I\tApp engine\t", if drive_apps::DA_READY { "amni_angel v22 active" } else { "Native launch ready" }, "\t", if drive_apps::DA_READY { 1 } else { 0 }, "\n")[..]);
 		r.append("B\tOpen Amni-Scient\tUpdates & downloads\tOPEN\n");

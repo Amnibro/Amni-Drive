@@ -1,7 +1,7 @@
 into drive_apps.amni
 namespace drive_apps
 lang he
-use std, os, math, ffi, net.sock, crypto.rand, drive_logic
+use std, os, math, ffi, net.sock, crypto.rand, drive_logic, nav_engine, drive_adb
 
-Pure Helium real installed-app scanner (`PackageManager.queryIntentActivities` via direct `JNIEnv` vtable calls) and background `amni_angel` v21 client for Amni-Drive with zero Java files.
+Pure Helium real installed-app scanner (`PackageManager.queryIntentActivities` via direct `JNIEnv` vtable calls) and background `amni_angel` v22 client with persistent token reuse and automatic `drive_adb` loopback self-respawn whenever USB mode resets stop `amni_angel`.
 Discovers all real installed apps on Android (prioritizing Spotify, YouTube Music, Netflix, Google Maps, Waze, Disney+, Max, Prime Video), writes a fresh 256-bit shared authentication token to `<externalFilesDir>/angel.tok`, streams live RGBA frames from `amni_angel` over loopback TCP `127.0.0.1:37717`, and forwards real touch, back-key, and text events to active `media`, `tile`, and `nav` VirtualDisplays.
