@@ -1,0 +1,138 @@
+import std;
+import os;
+import crypto.hash;
+fn put_u16(b byte[>..]&, v u32) { b.push((v & 255) as! byte); b.push(((v >> 8) & 255) as! byte); }
+fn put_u32(b byte[>..]&, v u32) { b.push((v & 255) as! byte); b.push(((v >> 8) & 255) as! byte); b.push(((v >> 16) & 255) as! byte); b.push(((v >> 24) & 255) as! byte); }
+fn set_u32(b byte[>..]&, off int, v u32) { b[off] = (v & 255) as! byte; b[off + 1] = ((v >> 8) & 255) as! byte; b[off + 2] = ((v >> 16) & 255) as! byte; b[off + 3] = ((v >> 24) & 255) as! byte; }
+fn put_uleb(b byte[>..]&, v u32) {
+	var x = v;
+	loop {
+		var c = (x & 127) as! byte;
+		x = x >> 7;
+		if x != 0 { c = c | 128; }
+		b.push(c);
+		if x == 0 { break; }
+	}
+}
+fn align4(b byte[>..]&) { while (b.len & 3) != 0 { b.push(0); } }
+fn adler32(b const byte[:]) u32 {
+	var s1 u32 = 1; var s2 u32 = 0;
+	for c in b { s1 = (s1 + (c as u32)) % 65521; s2 = (s2 + s1) % 65521; }
+	(s2 << 16) | s1
+}
+fn put_code(b byte[>..]&, regs u32, ins u32, outs u32, code const u16[:]) u32 {
+	align4(b);
+	let off = b.len as u32;
+	put_u16(b, regs); put_u16(b, ins); put_u16(b, outs); put_u16(b, 0);
+	put_u32(b, 0);
+	put_u32(b, code.len as u32);
+	for w in code { put_u16(b, w as u32); }
+	off
+}
+fn put_tlist(b byte[>..]&, ts const u16[:]) u32 {
+	align4(b);
+	let off = b.len as u32;
+	put_u32(b, ts.len as u32);
+	for t in ts { put_u16(b, t as u32); }
+	off
+}
+fn main() {
+	let av = args();
+	let out_path = if av.len > 1 { av[1][..] } else { "classes2.dex" };
+	let strs const byte[:][13] = [
+		"<init>",
+		"I",
+		"ILII",
+		"ILL",
+		"LL",
+		"Landroid/app/Service;",
+		"Landroid/content/Intent;",
+		"Landroid/os/IBinder;",
+		"Lcom/amni/drive/CarService;",
+		"V",
+		"onBind",
+		"onStartCommand",
+		"onSvc"
+	];
+	let types u32[6] = [1, 5, 6, 7, 8, 9];
+	let p_shorty u32[4] = [3, 2, 4, 9];
+	let p_ret u32[4] = [0, 0, 3, 5];
+	let m_cls u32[5] = [1, 4, 4, 4, 4];
+	let m_proto u32[5] = [3, 3, 2, 1, 0];
+	let m_name u32[5] = [0, 0, 10, 11, 12];
+	let n_str = 13;
+	let n_typ = 6;
+	let n_pro = 4;
+	let n_mth = 5;
+	let n_cls = 1;
+	var dex byte[>..] = [];
+	dex.resize(112, 0);
+	let hdr_magic = "dex\n035\0";
+	for i in 8 { dex[i] = hdr_magic[i]; }
+	let str_ids_off = dex.len as u32;
+	for _ in n_str { put_u32(dex, 0); }
+	let typ_ids_off = dex.len as u32;
+	for i in n_typ { put_u32(dex, types[i]); }
+	let pro_ids_off = dex.len as u32;
+	for i in n_pro { put_u32(dex, p_shorty[i]); put_u32(dex, p_ret[i]); put_u32(dex, 0); }
+	let mth_ids_off = dex.len as u32;
+	for i in n_mth { put_u16(dex, m_cls[i]); put_u16(dex, m_proto[i]); put_u32(dex, m_name[i]); }
+	let cls_defs_off = dex.len as u32;
+	put_u32(dex, 4); put_u32(dex, 1); put_u32(dex, 1); put_u32(dex, 0);
+	put_u32(dex, 0xFFFFFFFF); put_u32(dex, 0); put_u32(dex, 0); put_u32(dex, 0);
+	let data_off = dex.len as u32;
+	let tl_off0 = put_tlist(dex, [1 as u16, 2 as u16][..]);
+	let tl_off1 = put_tlist(dex, [2 as u16, 0 as u16, 0 as u16][..]);
+	let tl_off2 = put_tlist(dex, [2 as u16][..]);
+	set_u32(dex, (pro_ids_off as int) + 0 * 12 + 8, tl_off0);
+	set_u32(dex, (pro_ids_off as int) + 1 * 12 + 8, tl_off1);
+	set_u32(dex, (pro_ids_off as int) + 2 * 12 + 8, tl_off2);
+	let sdata_off = dex.len as u32;
+	for i in n_str {
+		let so = dex.len as u32;
+		set_u32(dex, (str_ids_off as int) + i * 4, so);
+		put_uleb(dex, strs[i].len as u32);
+		dex.append(strs[i]);
+		dex.push(0);
+	}
+	let c_init = put_code(dex, 1, 1, 1, [0x1070 as u16, 0x0000 as u16, 0x0000 as u16, 0x000e as u16][..]);
+	let c_bind = put_code(dex, 3, 2, 0, [0x0012 as u16, 0x0011 as u16][..]);
+	let c_start = put_code(dex, 5, 4, 2, [0x2071 as u16, 0x0004 as u16, 0x0021 as u16, 0x000a as u16, 0x000f as u16][..]);
+	let cdata_off = dex.len as u32;
+	put_uleb(dex, 0); put_uleb(dex, 0); put_uleb(dex, 2); put_uleb(dex, 2);
+	put_uleb(dex, 1); put_uleb(dex, 0x10001); put_uleb(dex, c_init);
+	put_uleb(dex, 3); put_uleb(dex, 0x00109); put_uleb(dex, 0);
+	put_uleb(dex, 2); put_uleb(dex, 0x00001); put_uleb(dex, c_bind);
+	put_uleb(dex, 1); put_uleb(dex, 0x00001); put_uleb(dex, c_start);
+	set_u32(dex, (cls_defs_off as int) + 24, cdata_off);
+	align4(dex);
+	let map_off = dex.len as u32;
+	put_u32(dex, 11);
+	put_u16(dex, 0x0000); put_u16(dex, 0); put_u32(dex, 1); put_u32(dex, 0);
+	put_u16(dex, 0x0001); put_u16(dex, 0); put_u32(dex, n_str as u32); put_u32(dex, str_ids_off);
+	put_u16(dex, 0x0002); put_u16(dex, 0); put_u32(dex, n_typ as u32); put_u32(dex, typ_ids_off);
+	put_u16(dex, 0x0003); put_u16(dex, 0); put_u32(dex, n_pro as u32); put_u32(dex, pro_ids_off);
+	put_u16(dex, 0x0005); put_u16(dex, 0); put_u32(dex, n_mth as u32); put_u32(dex, mth_ids_off);
+	put_u16(dex, 0x0006); put_u16(dex, 0); put_u32(dex, n_cls as u32); put_u32(dex, cls_defs_off);
+	put_u16(dex, 0x1001); put_u16(dex, 0); put_u32(dex, 3); put_u32(dex, tl_off0);
+	put_u16(dex, 0x2002); put_u16(dex, 0); put_u32(dex, n_str as u32); put_u32(dex, sdata_off);
+	put_u16(dex, 0x2001); put_u16(dex, 0); put_u32(dex, 3); put_u32(dex, c_init);
+	put_u16(dex, 0x2000); put_u16(dex, 0); put_u32(dex, 1); put_u32(dex, cdata_off);
+	put_u16(dex, 0x1000); put_u16(dex, 0); put_u32(dex, 1); put_u32(dex, map_off);
+	let fsz = dex.len as u32;
+	set_u32(dex, 32, fsz);
+	set_u32(dex, 36, 112);
+	set_u32(dex, 40, 0x12345678);
+	set_u32(dex, 52, map_off);
+	set_u32(dex, 56, n_str as u32); set_u32(dex, 60, str_ids_off);
+	set_u32(dex, 64, n_typ as u32); set_u32(dex, 68, typ_ids_off);
+	set_u32(dex, 72, n_pro as u32); set_u32(dex, 76, pro_ids_off);
+	set_u32(dex, 88, n_mth as u32); set_u32(dex, 92, mth_ids_off);
+	set_u32(dex, 96, n_cls as u32); set_u32(dex, 100, cls_defs_off);
+	set_u32(dex, 104, fsz - data_off); set_u32(dex, 108, data_off);
+	let sha = crypto::sha1(dex[32..]);
+	for i in 20 { dex[12 + i] = sha[i]; }
+	let csum = adler32(dex[12..]);
+	set_u32(dex, 8, csum);
+	if !write_file_atomic(out_path, dex[..]) { print("dex write failed\n"); exit(1); }
+}

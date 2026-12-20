@@ -198,6 +198,7 @@ fn main() {
 	while net::tls_state(t) == net::TLS_HANDSHAKE && clock() - t1 < 12.0 {
 		if !pump_relay(t, fd, side_fd, rx, true) { break; }
 	}
+	if net::tls_state(t) != net::TLS_OPEN { var hx byte[>..] = []; for c in t.pin { let hs = "0123456789abcdef"; hx.push(hs[((c as int) >> 4) & 15]); hx.push(hs[(c as int) & 15]); } print("TLS FAIL st=", t.st, " alert=", t.alert, " err=", t.err[..], " certs=", t.certs.len, " pin=", hx[..], "\n"); }
 	assert(net::tls_state(t) == net::TLS_OPEN);
 	print("PASS: Real TLSv1.2 handshake complete\n");
 	var got_auth = false;
@@ -207,15 +208,18 @@ fn main() {
 	var got_sps = false;
 	var got_idr = false;
 	var video_bytes = 0;
+	var vframes = 0;
+	var want_frames = 1;
 	var h264_out byte[>..] = [];
 	var out_h264 byte[>..] = [];
 	if av.len >= 4 { out_h264.append(av[3][..]); }
+	if av.len >= 5 { let wf, ok = parse_int(av[4][..]); if ok && wf > 1 { want_frames = wf; } }
 	var app byte[>..] = [];
 	var reasm Reassembler;
 	var comp byte[>..] = [];
 	var touched = false;
 	let t2 = clock();
-	while clock() - t2 < 18.0 && !(got_sps && got_idr && touched) {
+	while clock() - t2 < 30.0 && !(got_sps && vframes >= want_frames && touched) {
 		let ev = net::wait_one(fd, 1, 50);
 		if (ev & 1) != 0 {
 			let n = net::recv_into(fd, tmp[..]);
@@ -254,6 +258,7 @@ fn main() {
 				} else if ch == 1 && mid == 0 {
 					if body.len > 8 && has_annexb(body[8..]) {
 						got_idr = true;
+						vframes += 1;
 						video_bytes += body.len - 8;
 						h264_out.append(body[8..]);
 						var ack byte[>..] = []; aapx_pb_u32(ack, 1, 0); aapx_pb_u32(ack, 2, 1);
@@ -262,15 +267,17 @@ fn main() {
 							touched = true;
 							let _ = tx_aap_tls(t, fd, side_fd, 2, false, 0x8001, make_touch_msg()[..]);
 							print("PASS: H.264 MEDIA_DATA Annex-B ", body.len - 8, " B + touch tx\n");
+						} else if (vframes % 5) == 0 {
+							print("FRAME #", vframes, " bytes=", body.len - 8, " t=", clock() - t2, "\n");
 						}
 					}
 				}
 			}
 		}
 	}
-	assert(got_auth && got_sd && got_setup && got_start && got_sps && got_idr);
+	assert(got_auth && got_sd && got_setup && got_start && got_sps && got_idr && vframes >= want_frames);
 	if out_h264.len > 0 && h264_out.len > 0 { let _ = write_file_atomic(out_h264[..], h264_out[..]); }
-	print("ALL PASS: video_bytes=", video_bytes, "\n");
+	print("ALL PASS: frames=", vframes, " video_bytes=", video_bytes, "\n");
 	let _ = net::close(side_fd);
 	net::tls_close(t);
 	let _ = net::close(fd);

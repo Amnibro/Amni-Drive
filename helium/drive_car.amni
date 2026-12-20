@@ -16,6 +16,8 @@ extern "libc.so?" {
 	fn c_close(fd i32) i32 = "close";
 	fn c_malloc(n uint) uint = "malloc";
 	fn c_free(p uint) = "free";
+	fn c_dlopen(p uint, fl i32) uint = "dlopen";
+	fn c_dlsym(h uint, s uint) uint = "dlsym";
 }
 extern "libmediandk.so?" {
 	fn mc_enc(mime uint) uint = "AMediaCodec_createEncoderByType";
@@ -55,7 +57,8 @@ struct CarVSpec { w i32, h i32, fps i32, dpi i32, wm i32, hm i32 }
 struct UsbRxStart { fd i32, gen i32 }
 struct UsbRxChunk { gen i32, ptr uint, len i32 }
 struct CarSsl { eng uint, app_in uint, app_out uint, net_in uint, net_out uint, app_in_p uint, app_out_p uint, net_in_p uint, net_out_p uint, cap i32, carry byte[>..] }
-struct CarEnc { codec uint, w i32, h i32, wm i32, hm i32, color_fmt i32, yuv byte[>..], cfg byte[>..], pts_us u64 }
+struct CarEnc { codec uint, w i32, h i32, wm i32, hm i32, stride i32, vstride i32, color_fmt i32, yuv byte[>..], cfg byte[>..], pts_us u64 }
+struct JniMeth { name uint, sig uint, fp uint }
 struct CarWorkerCfg { vm uint, act_ref uint, pref byte[..127], pkg byte[..127], p12_ptr uint, p12_len i32 }
 struct CarBtCfg { vm uint, act_ref uint, pkg byte[..127] }
 var DC_INITED = false;
@@ -65,6 +68,9 @@ var DC_VIDEO_W i32 = 800;
 var DC_VIDEO_H i32 = 480;
 var DC_VIDEO_FPS i32 = 15;
 var DC_FPS_LIVE i32 = 0;
+var DC_DONE_SEQ i32 = 0;
+var DC_SVC_REG = false;
+var DC_SVC_ON = false;
 var DC_STATUS byte[>..] = [];
 var DC_CERT_SRC i32 = 0;
 var DC_CERT_OK = false;
@@ -749,9 +755,14 @@ fn dc_enc_open(w i32, h i32, wm i32, hm i32, fps i32) CarEnc {
 	let eh = max(240, (h / 2) * 2);
 	let cwm = clamp((wm / 2) * 2, 0, max(0, ew - 240));
 	let chm = clamp((hm / 2) * 2, 0, max(0, eh - 160));
-	var enc = CarEnc { codec: 0, w: ew, h: eh, wm: cwm, hm: chm, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
-	enc.yuv.resize((ew * eh * 3) / 2, 0);
+	var enc = CarEnc { codec: 0, w: ew, h: eh, wm: cwm, hm: chm, stride: ew, vstride: eh, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
 	let fmts i32[2] = [21, 19];
+	let libm = str("libmediandk.so\0");
+	let hm_dl = c_dlopen(ffi::ptr(libm[..]), 2);
+	let s_gif = str("AMediaCodec_getInputFormat\0");
+	let s_gi32 = str("AMediaFormat_getInt32\0");
+	let fn_gif = if hm_dl != 0 { c_dlsym(hm_dl, ffi::ptr(s_gif[..])) } else { 0 };
+	let fn_gi32 = if hm_dl != 0 { c_dlsym(hm_dl, ffi::ptr(s_gi32[..])) } else { 0 };
 	for cf in fmts {
 		let mime = str("video/avc\0");
 		let c = mc_enc(ffi::ptr(mime[..]));
@@ -770,7 +781,22 @@ fn dc_enc_open(w i32, h i32, wm i32, hm i32, fps i32) CarEnc {
 		let r1 = mc_cfg(c, f, 0, 0, 1 as u32);
 		let _ = mf_del(f);
 		if r1 == 0 && mc_start(c) == 0 {
-			enc.codec = c; enc.color_fmt = cf; return enc;
+			var st = ew; var vst = eh;
+			if fn_gif != 0 && fn_gi32 != 0 {
+				let inf = c_call<uint>(fn_gif, c);
+				if inf != 0 {
+					var v i32[1] = [0];
+					let ks = str("stride\0"); let kv = str("slice-height\0");
+					if c_call<u8>(fn_gi32, inf, ffi::ptr(ks[..]), ffi::ptr(bytes_of(v))) != 0 && v[0] >= ew && v[0] <= ew * 2 { st = v[0]; }
+					if c_call<u8>(fn_gi32, inf, ffi::ptr(kv[..]), ffi::ptr(bytes_of(v))) != 0 && v[0] >= eh && v[0] <= eh * 2 { vst = v[0]; }
+					let _ = mf_del(inf);
+				}
+			}
+			enc.codec = c; enc.color_fmt = cf; enc.stride = st; enc.vstride = vst;
+			let ysz = (st as int) * (vst as int);
+			enc.yuv.resize(ysz + ysz / 2, 128);
+			for i in ysz { enc.yuv[i] = 16; }
+			return enc;
 		}
 		let _ = mc_del(c);
 	}
@@ -785,47 +811,78 @@ fn dc_enc_req_key(enc CarEnc&) {
 	let _ = mc_set_par(enc.codec, p);
 	let _ = mf_del(p);
 }
-fn dc_rgba_to_yuv420(src const byte[:], sw i32, sh i32, fmt i32, dst byte[:], dw i32, dh i32, wm i32, hm i32, nv12 bool) {
-	let ysz = (dw * dh) as int;
+fn dc_rgba_to_yuv420(src const byte[:], sw i32, sh i32, fmt i32, dst byte[:], dw i32, dh i32, st i32, vst i32, wm i32, hm i32, nv12 bool) {
+	let stri = max(dw, st) as int;
+	let vstri = max(dh, vst) as int;
+	let ysz = stri * vstri;
 	let uv_off = ysz;
 	let v_off = ysz + ysz / 4;
 	let bgra = fmt == 2;
+	let ro = if bgra { 2 } else { 0 };
+	let bo = if bgra { 0 } else { 2 };
 	let px0 = max(0, ((wm / 2) / 2) * 2) as int;
 	let py0 = max(0, ((hm / 2) / 2) * 2) as int;
 	let vw = max(2, (dw as int) - px0 * 2);
 	let vh = max(2, (dh as int) - py0 * 2);
-	if px0 > 0 || py0 > 0 {
-		for i in ysz { dst[i] = 16; }
-		for i in ysz..(dst.len) { dst[i] = 128; }
+	let swi = sw as int; let shi = sh as int;
+	if swi == vw && shi == vh {
+		var vy = 0;
+		while vy + 1 < vh {
+			let dy0 = py0 + vy;
+			let srow0 = vy * swi * 4;
+			let srow1 = (vy + 1) * swi * 4;
+			let drow0 = dy0 * stri + px0;
+			let drow1 = (dy0 + 1) * stri + px0;
+			let uvrow = uv_off + (dy0 >> 1) * (if nv12 { stri } else { stri >> 1 }) + (if nv12 { px0 } else { px0 >> 1 });
+			let vrow = v_off + (dy0 >> 1) * (stri >> 1) + (px0 >> 1);
+			var vx = 0;
+			while vx + 1 < vw {
+				let p00 = srow0 + vx * 4; let p01 = p00 + 4;
+				let p10 = srow1 + vx * 4; let p11 = p10 + 4;
+				let r0 = src[p00 + ro] as i32; let g0 = src[p00 + 1] as i32; let b0 = src[p00 + bo] as i32;
+				let r1 = src[p01 + ro] as i32; let g1 = src[p01 + 1] as i32; let b1 = src[p01 + bo] as i32;
+				let r2 = src[p10 + ro] as i32; let g2 = src[p10 + 1] as i32; let b2 = src[p10 + bo] as i32;
+				let r3 = src[p11 + ro] as i32; let g3 = src[p11 + 1] as i32; let b3 = src[p11 + bo] as i32;
+				dst[drow0 + vx] = (((66 * r0 + 129 * g0 + 25 * b0 + 128) >> 8) + 16) as! byte;
+				dst[drow0 + vx + 1] = (((66 * r1 + 129 * g1 + 25 * b1 + 128) >> 8) + 16) as! byte;
+				dst[drow1 + vx] = (((66 * r2 + 129 * g2 + 25 * b2 + 128) >> 8) + 16) as! byte;
+				dst[drow1 + vx + 1] = (((66 * r3 + 129 * g3 + 25 * b3 + 128) >> 8) + 16) as! byte;
+				let rm = (r0 + r1 + r2 + r3) >> 2;
+				let gm = (g0 + g1 + g2 + g3) >> 2;
+				let bm = (b0 + b1 + b2 + b3) >> 2;
+				let uv = (((-38 * rm - 74 * gm + 112 * bm + 128) >> 8) + 128) as! byte;
+				let vv = (((112 * rm - 94 * gm - 18 * bm + 128) >> 8) + 128) as! byte;
+				if nv12 { dst[uvrow + vx] = uv; dst[uvrow + vx + 1] = vv; }
+				else { let h = vx >> 1; dst[uvrow + h] = uv; dst[vrow + h] = vv; }
+				vx += 2;
+			}
+			vy += 2;
+		}
+		return;
 	}
+	var sx_lut int[>..] = [];
+	sx_lut.resize(vw, 0);
+	for vx in vw { sx_lut[vx] = ((vx * swi) / vw) * 4; }
 	var vy = 0;
 	while vy < vh {
 		let dy = py0 + vy;
-		let sy = (vy * (sh as int)) / vh;
-		let srow = sy * (sw as int);
-		let drow = dy * (dw as int);
+		let srow = ((vy * shi) / vh) * swi * 4;
+		let drow = dy * stri + px0;
 		let even_y = (dy & 1) == 0;
+		let uvrow = uv_off + (dy >> 1) * (if nv12 { stri } else { stri >> 1 }) + (if nv12 { px0 } else { px0 >> 1 });
+		let vrow = v_off + (dy >> 1) * (stri >> 1) + (px0 >> 1);
 		var vx = 0;
 		while vx < vw {
-			let dx = px0 + vx;
-			let sx = (vx * (sw as int)) / vw;
-			let sp = (srow + sx) * 4;
-			let r = src[if bgra { sp + 2 } else { sp }] as i32;
+			let sp = srow + sx_lut[vx];
+			let r = src[sp + ro] as i32;
 			let g = src[sp + 1] as i32;
-			let b = src[if bgra { sp } else { sp + 2 }] as i32;
-			let yv = clamp(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16, 16, 235);
-			dst[drow + dx] = yv as! byte;
-			if even_y && (dx & 1) == 0 {
-				let uv = clamp(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128, 16, 240);
-				let vv = clamp(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128, 16, 240);
-				let row = dy >> 1; let col = dx >> 1;
-				if nv12 {
-					let o = uv_off + row * (dw as int) + col * 2;
-					dst[o] = uv as! byte; dst[o + 1] = vv as! byte;
-				} else {
-					let o = row * ((dw as int) >> 1) + col;
-					dst[uv_off + o] = uv as! byte; dst[v_off + o] = vv as! byte;
-				}
+			let b = src[sp + bo] as i32;
+			dst[drow + vx] = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16) as! byte;
+			if even_y && (vx & 1) == 0 {
+				let uv = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128) as! byte;
+				let vv = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128) as! byte;
+				if nv12 { dst[uvrow + vx] = uv; dst[uvrow + vx + 1] = vv; }
+				else { let h = vx >> 1; dst[uvrow + h] = uv; dst[vrow + h] = vv; }
 			}
 			vx += 1;
 		}
@@ -963,10 +1020,10 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 	var tw i32 = 0; var th i32 = 0;
 	var vis_w i32 = 800; var vis_h i32 = 480;
 	var vlive = false; var unacked i32 = 0; var max_unacked i32 = 4;
-	var fps_cnt i32 = 0; var fps_t = clock(); var last_ping = clock(); var last_ack = clock();
-	var enc = CarEnc { codec: 0, w: 800, h: 480, wm: 0, hm: 0, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
+	var fps_cnt i32 = 0; var fps_t = clock(); var last_ping = clock(); var last_rx = clock(); var last_ack = clock();
+	var enc = CarEnc { codec: 0, w: 800, h: 480, wm: 0, hm: 0, stride: 800, vstride: 480, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
 	var reasm Reassembler;
-	var pl byte[>..] = []; var dec byte[>..] = []; var comp byte[>..] = [];
+	var pl byte[>..] = []; var dec byte[>..] = []; var comp byte[>..] = []; var sbuf byte[>..] = [];
 	var rb byte[32768];
 	while io.alive {
 		let cmd, cok = qpoll<CarCmd>();
@@ -976,13 +1033,21 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 			else if cmd.kind == 5 { dc_clear_cert(pref); }
 			else if cmd.kind == 7 { dc_refresh_cert_status(pref); }
 		}
-		let fr, fok = qpoll<CarFrame>();
-		if fok {
-			if vlive && enc.codec != 0 && fr.ptr != 0 && fr.len >= (fr.w as int) * (fr.h as int) * 4 {
+		var latest = CarFrame { ptr: 0, w: 0, h: 0, len: 0, fmt: 0, seq: 0 };
+		var has_fr = false;
+		loop {
+			let fr, fok = qpoll<CarFrame>();
+			if !fok { break; }
+			if has_fr && latest.ptr != 0 { c_free(latest.ptr); }
+			latest = fr; has_fr = true;
+		}
+		if has_fr {
+			if vlive && enc.codec != 0 && latest.ptr != 0 && latest.len >= (latest.w as int) * (latest.h as int) * 4 {
 				if unacked >= max(2, max_unacked) && clock() - last_ack > 0.4 { unacked = 0; }
 				if unacked < max(2, max_unacked) {
-					var sbuf byte[>..] = []; sbuf.resize(fr.len as int, 0); ffi::read(fr.ptr, sbuf[..]);
-					dc_rgba_to_yuv420(sbuf[..], fr.w, fr.h, fr.fmt, enc.yuv[..], enc.w, enc.h, enc.wm, enc.hm, enc.color_fmt == 21);
+					if sbuf.len != (latest.len as int) { sbuf.resize(latest.len as int, 0); }
+					ffi::read(latest.ptr, sbuf[..]);
+					dc_rgba_to_yuv420(sbuf[..], latest.w, latest.h, latest.fmt, enc.yuv[..], enc.w, enc.h, enc.stride, enc.vstride, enc.wm, enc.hm, enc.color_fmt == 21);
 					var sz_a uint[1] = [0];
 					let iidx = mc_deq_in(enc.codec, 15000);
 					if iidx >= 0 {
@@ -998,10 +1063,11 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 					dc_enc_drain(e, io, ssl, av_ch, enc, vlive, unacked, 8000);
 				}
 			}
-			if fr.ptr != 0 { c_free(fr.ptr); }
+			if latest.ptr != 0 { c_free(latest.ptr); }
+			qput(CarEv { kind: 9, a: latest.seq, b: 0, c: 0, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
 		}
-		let n = dc_io_read(io, rb[..], 16);
-		if n > 0 { rx.append(rb[..n]); }
+		let n = dc_io_read(io, rb[..], 12);
+		if n > 0 { rx.append(rb[..n]); last_rx = clock(); }
 		var ch i32 = 0; var fl i32 = 0; var tlen u32 = 0;
 		while dc_rx_pop_aap(rx, ch, fl, tlen, pl) {
 			if (fl & 8) != 0 {
@@ -1125,7 +1191,12 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 				}
 			}
 		}
-		if clock() - last_ping > 4.0 { last_ping = clock(); let _ = dc_tx_enc(e, io, ssl, 0, false, 11, ""); }
+		if clock() - last_rx > 12.0 && clock() - last_ping > 12.0 {
+			last_ping = clock();
+			var pb byte[>..] = [];
+			aapx_pb_u32(pb, 1, ((time_ns() / 1000000) & 0x7FFFFFFF) as! u32);
+			let _ = dc_tx_enc(e, io, ssl, 0, false, 11, pb[..]);
+		}
 		if clock() - fps_t >= 1.0 {
 			fps_t = clock();
 			if vlive { dc_emit_state(9, 1, fps_cnt, str("LIVE ", via, " ", enc.w, "x", enc.h, " ", fps_cnt, "fps")[..]); }
@@ -1521,6 +1592,140 @@ thread_fn dc_worker() {
 	if e != 0 && cfg.act_ref != 0 { dc_j_dgref(e, cfg.act_ref); }
 	dc_detach_env(cfg.vm);
 }
+fn dc_car_svc_on_start(e uint, cls uint, svc uint, intent uint) i32 {
+	if e == 0 || svc == 0 || c_call<i32>(android_hw::japi(e, 19), e, 48 as i32) < 0 { return 2; }
+	var stop_req = false;
+	if intent != 0 {
+		let ci = android_hw::jobj_cls(e, intent);
+		let m_ga = android_hw::jmid(e, ci, "getAction", "()Ljava/lang/String;", 33);
+		let ja = if android_hw::jgood(e, m_ga) { android_hw::jcall_obj(e, 36, intent, m_ga, 0, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, ja) {
+			var act_s byte[>..] = [];
+			dc_j_str_get(e, ja, act_s);
+			stop_req = act_s[..] == "STOP";
+		}
+	}
+	let cs = android_hw::jobj_cls(e, svc);
+	if stop_req {
+		let m_sf = android_hw::jmid(e, cs, "stopForeground", "(I)V", 33);
+		if android_hw::jgood(e, m_sf) { android_hw::jcall_void(e, 63, svc, m_sf, 1, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		let m_ss = android_hw::jmid(e, cs, "stopSelf", "()V", 33);
+		if android_hw::jgood(e, m_ss) { android_hw::jcall_void(e, 63, svc, m_ss, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+		return 2;
+	}
+	let c_ver = android_hw::jcls(e, "android/os/Build$VERSION");
+	let sdk = dc_j_sfield_i32(e, c_ver, "SDK_INT", "I");
+	let ch_id = android_hw::jstr(e, "amni_car");
+	if sdk >= 26 {
+		let m_svc = android_hw::jmid(e, cs, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+		let s_nm = android_hw::jstr(e, "notification");
+		let nm = if android_hw::jgood(e, m_svc) && android_hw::jgood(e, s_nm) { android_hw::jcall_obj(e, 36, svc, m_svc, s_nm, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, nm) {
+			let c_nc = android_hw::jcls(e, "android/app/NotificationChannel");
+			let m_nc = android_hw::jmid(e, c_nc, "<init>", "(Ljava/lang/String;Ljava/lang/CharSequence;I)V", 33);
+			let ch_nm = android_hw::jstr(e, "Amni-Drive Car");
+			let ch = if android_hw::jgood(e, m_nc) && android_hw::jgood(e, ch_id) && android_hw::jgood(e, ch_nm) { android_hw::jcall_obj(e, 30, c_nc, m_nc, ch_id, ch_nm, 2, 0) } else { 0 };
+			let c_nm = android_hw::jobj_cls(e, nm);
+			let m_cn = android_hw::jmid(e, c_nm, "createNotificationChannel", "(Landroid/app/NotificationChannel;)V", 33);
+			if android_hw::jgood(e, ch) && android_hw::jgood(e, m_cn) { android_hw::jcall_void(e, 63, nm, m_cn, ch, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		}
+	}
+	let c_nb = android_hw::jcls(e, "android/app/Notification$Builder");
+	let nb = if sdk >= 26 {
+		let m_nb2 = android_hw::jmid(e, c_nb, "<init>", "(Landroid/content/Context;Ljava/lang/String;)V", 33);
+		if android_hw::jgood(e, m_nb2) && android_hw::jgood(e, ch_id) { android_hw::jcall_obj(e, 30, c_nb, m_nb2, svc, ch_id, 0, 0) } else { 0 }
+	} else {
+		let m_nb1 = android_hw::jmid(e, c_nb, "<init>", "(Landroid/content/Context;)V", 33);
+		if android_hw::jgood(e, m_nb1) { android_hw::jcall_obj(e, 30, c_nb, m_nb1, svc, 0, 0, 0) } else { 0 }
+	};
+	if android_hw::jgood(e, nb) {
+		let m_t = android_hw::jmid(e, c_nb, "setContentTitle", "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;", 33);
+		let m_x = android_hw::jmid(e, c_nb, "setContentText", "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;", 33);
+		let m_i = android_hw::jmid(e, c_nb, "setSmallIcon", "(I)Landroid/app/Notification$Builder;", 33);
+		let m_o = android_hw::jmid(e, c_nb, "setOngoing", "(Z)Landroid/app/Notification$Builder;", 33);
+		let m_b = android_hw::jmid(e, c_nb, "build", "()Landroid/app/Notification;", 33);
+		let st = android_hw::jstr(e, "Amni-Drive");
+		let sx = android_hw::jstr(e, "Connected to car display");
+		if android_hw::jgood(e, m_t) && android_hw::jgood(e, st) { let _ = android_hw::jcall_obj(e, 36, nb, m_t, st, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		if android_hw::jgood(e, m_x) && android_hw::jgood(e, sx) { let _ = android_hw::jcall_obj(e, 36, nb, m_x, sx, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		if android_hw::jgood(e, m_i) { let _ = android_hw::jcall_obj(e, 36, nb, m_i, 17301583, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		if android_hw::jgood(e, m_o) { let _ = android_hw::jcall_obj(e, 36, nb, m_o, 1, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		let notif = if android_hw::jgood(e, m_b) { android_hw::jcall_obj(e, 36, nb, m_b, 0, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, notif) {
+			var ok_fg = false;
+			if sdk >= 29 {
+				let m_fg3 = android_hw::jmid(e, cs, "startForeground", "(ILandroid/app/Notification;I)V", 33);
+				if android_hw::jgood(e, m_fg3) {
+					if sdk >= 34 {
+						android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 24, 0);
+						ok_fg = android_hw::jgood(e, 1);
+					}
+					if !ok_fg {
+						android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 16, 0);
+						ok_fg = android_hw::jgood(e, 1);
+					}
+				}
+			}
+			if !ok_fg {
+				let m_fg2 = android_hw::jmid(e, cs, "startForeground", "(ILandroid/app/Notification;)V", 33);
+				if android_hw::jgood(e, m_fg2) { android_hw::jcall_void(e, 63, svc, m_fg2, 7733, notif, 0, 0); let _ = android_hw::jgood(e, 1); }
+			}
+		}
+	}
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+	2
+}
+fn dc_register_service(e uint, act uint) {
+	if DC_SVC_REG || e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 16 as i32) < 0 { return; }
+	let ac = android_hw::jobj_cls(e, act);
+	let m_cl = android_hw::jmid(e, ac, "getClassLoader", "()Ljava/lang/ClassLoader;", 33);
+	let cl = if android_hw::jgood(e, m_cl) { android_hw::jcall_obj(e, 36, act, m_cl, 0, 0, 0, 0) } else { 0 };
+	if android_hw::jgood(e, cl) {
+		let c_cl = android_hw::jobj_cls(e, cl);
+		let m_lc = android_hw::jmid(e, c_cl, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", 33);
+		let sn = android_hw::jstr(e, "com.amni.drive.CarService");
+		let sc = if android_hw::jgood(e, m_lc) && android_hw::jgood(e, sn) { android_hw::jcall_obj(e, 36, cl, m_lc, sn, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, sc) {
+			let mn = str("onSvc\0");
+			let ms = str("(Landroid/app/Service;Landroid/content/Intent;)I\0");
+			var jm = JniMeth { name: ffi::ptr(mn[..]), sig: ffi::ptr(ms[..]), fp: c_callback(dc_car_svc_on_start) };
+			if c_call<i32>(android_hw::japi(e, 215), e, sc, ffi::ptr(bytes_of(jm)), 1 as i32) == 0 && android_hw::jgood(e, 1) { DC_SVC_REG = true; }
+		}
+	}
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+}
+fn dc_set_fgs(on bool) {
+	if !android_hw::hw_is_android() || !DC_SVC_REG || on == DC_SVC_ON { return; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 24 as i32) < 0 { return; }
+	let c_int = android_hw::jcls(e, "android/content/Intent");
+	let m_ic = android_hw::jmid(e, c_int, "<init>", "()V", 33);
+	let intent = if android_hw::jgood(e, m_ic) { android_hw::jcall_obj(e, 30, c_int, m_ic, 0, 0, 0, 0) } else { 0 };
+	if android_hw::jgood(e, intent) {
+		let m_scn = android_hw::jmid(e, c_int, "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", 33);
+		let sp = android_hw::jstr(e, if DC_PKG.len > 0 { DC_PKG[..] } else { "com.amni.drive" });
+		let sc = android_hw::jstr(e, "com.amni.drive.CarService");
+		if android_hw::jgood(e, m_scn) && android_hw::jgood(e, sp) && android_hw::jgood(e, sc) {
+			let _ = android_hw::jcall_obj(e, 36, intent, m_scn, sp, sc, 0, 0); let _ = android_hw::jgood(e, 1);
+			let ac = android_hw::jobj_cls(e, act);
+			if on {
+				let c_ver = android_hw::jcls(e, "android/os/Build$VERSION");
+				let sdk = dc_j_sfield_i32(e, c_ver, "SDK_INT", "I");
+				let m_sf = if sdk >= 26 { android_hw::jmid(e, ac, "startForegroundService", "(Landroid/content/Intent;)Landroid/content/ComponentName;", 33) } else { android_hw::jmid(e, ac, "startService", "(Landroid/content/Intent;)Landroid/content/ComponentName;", 33) };
+				if android_hw::jgood(e, m_sf) {
+					let r = android_hw::jcall_obj(e, 36, act, m_sf, intent, 0, 0, 0);
+					if android_hw::jgood(e, r) { DC_SVC_ON = true; }
+				}
+			} else {
+				let m_st = android_hw::jmid(e, ac, "stopService", "(Landroid/content/Intent;)Z", 33);
+				if android_hw::jgood(e, m_st) { let _ = android_hw::jcall_bool(e, 39, act, m_st, intent, 0); let _ = android_hw::jgood(e, 1); }
+				DC_SVC_ON = false;
+			}
+		}
+	}
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+}
 fn dc_init(pref_dir const byte[:], pkg const byte[:]) {
 	if DC_INITED { return; }
 	DC_INITED = true;
@@ -1531,6 +1736,7 @@ fn dc_init(pref_dir const byte[:], pkg const byte[:]) {
 	if !android_hw::hw_is_android() { return; }
 	let e = sdl_jni(); let act = sdl_act();
 	if e == 0 || act == 0 { return; }
+	dc_register_service(e, act);
 	var real_pkg byte[>..] = [];
 	if c_call<i32>(android_hw::japi(e, 19), e, 8 as i32) >= 0 {
 		let ac = android_hw::jobj_cls(e, act);
@@ -1607,6 +1813,8 @@ fn dc_poll(out CarEv&) bool {
 		DC_CERT_INFO.clear(); DC_CERT_INFO.append(ev.text[..]);
 	} else if ev.kind == 8 {
 		DC_VIDEO_W = ev.a; DC_VIDEO_H = ev.b; DC_VIDEO_FPS = ev.c;
+	} else if ev.kind == 9 {
+		DC_DONE_SEQ = ev.a;
 	}
 	out = ev;
 	true

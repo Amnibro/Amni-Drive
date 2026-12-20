@@ -399,7 +399,7 @@ fn mg_rebuild_world(cam MapCam) {
 			let y_cas = 0.11 + br_y + (4 - rd.cls) as f32 * 0.018;
 			let y_sur = y_cas + 0.035;
 			let y_mrk = y_sur + 0.035;
-			let hw f32 = if rd.cls == 0 { 9.5 } else if rd.cls == 1 { 7.0 } else if rd.cls == 2 { 5.5 } else if rd.cls == 3 { 4.2 } else { 1.5 };
+			let hw f32 = if rd.cls == 0 { 8.0 } else if rd.cls == 1 { 6.0 } else if rd.cls == 2 { 4.6 } else if rd.cls == 3 { 3.5 } else { 1.4 };
 			let asph_base = if st.dark {
 				if rd.cls == 0 { mg_mix_col(0xFF1A2538, st.motor, 0.22) } else if rd.cls == 1 { mg_mix_col(0xFF1A2334, st.major, 0.16) } else if rd.cls == 2 { 0xFF1E293B } else if rd.cls == 3 { 0xFF1A2332 } else { st.path }
 			} else {
@@ -624,7 +624,7 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	let car_rad = (car_hdg as real) * PI / 180.0;
 	let car_x = mg_geo_x(car_lon) + (cos(car_rad) * lane_off_m) as! f32;
 	let car_z = mg_geo_z(car_lat) - (sin(car_rad) * lane_off_m) as! f32;
-	let car_sc = clamp((cam_dist / 85.0) as! f32, 1.05, 3.8);
+	let car_sc = clamp((cam_dist / 58.0) as! f32, 1.55, 4.2);
 	mg_add_vehicle(MG_DYN_VERTS, MG_ALPHA_VERTS, car_x, car_z, car_hdg, cam.ride_idx, st.route, st.dark, car_sc);
 	let dyn_n = min(MG_DYN_VERTS.len, MG_MAX_DYN - 1000);
 	let alp_off = dyn_n;

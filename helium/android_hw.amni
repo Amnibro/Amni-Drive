@@ -453,14 +453,24 @@ fn hw_set_wakelock(on bool) {
 	}
 	c_call<uint>(japi(e, 20), e, 0 as uint);
 }
+fn hw_set_hint(k const byte[:], v const byte[:]) {
+	let hk = str(k, "\0"); let hv = str(v, "\0");
+	let _ = sdl_set_hint(ffi::ptr(hk[..]), ffi::ptr(hv[..]));
+}
+fn hw_pre_open() {
+	if !hw_is_android() { return; }
+	hw_set_hint("SDL_ANDROID_BLOCK_ON_PAUSE", "0");
+	hw_set_hint("SDL_ANDROID_BLOCK_ON_PAUSE_PAUSEAUDIO", "0");
+	hw_set_hint("SDL_ANDROID_TRAP_BACK_BUTTON", "1");
+	hw_set_hint("SDL_ANDROID_ALLOW_RECREATE_ACTIVITY", "1");
+}
 fn hw_init(pkg const byte[:]) {
 	if HW_INITED { return; }
 	HW_INITED = true;
 	HW_PKG.clear(); HW_PKG.append(pkg);
 	HW_ANDROID = hw_is_android();
 	if HW_ANDROID {
-		let hk = str("SDL_ANDROID_BLOCK_ON_PAUSE\0"); let hv = str("0\0");
-		let _ = sdl_set_hint(ffi::ptr(hk[..]), ffi::ptr(hv[..]));
+		hw_pre_open();
 		hw_init_sensors(); hw_request_loc_perm(); hw_set_poll_ms(1000);
 	}
 }

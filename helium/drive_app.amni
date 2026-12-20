@@ -317,7 +317,7 @@ fn ds_rebuild_settings() {
 		r.append("B\tReset cert\tRevert to self-signed fallback\tCLEAR\n");
 		r.append("B\tRecenter GPS\tSnap 3D camera back to car\tCENTER\n");
 	} else {
-		r.append("H\tAMNI-DRIVE 4.1.1\n");
+		r.append("H\tAMNI-DRIVE 4.1.2\n");
 		r.append("I\tArchitecture\t100% Pure Helium (0 Java, 0 C, 0 Gradle)\t1\n");
 		r.append(str("I\tApp engine\t", if drive_apps::DA_READY { "amni_angel v22 active" } else { "Native launch ready" }, "\t", if drive_apps::DA_READY { 1 } else { 0 }, "\n")[..]);
 		r.append("B\tOpen Amni-Scient\tUpdates & downloads\tOPEN\n");
@@ -885,12 +885,14 @@ fn ds_step_motion(dt real, now_s real) {
 		let np i32 = if android_hw::hw_is_music_active() { 1 } else { 0 };
 		if np != DS_PLAYING { DS_PLAYING = np; ds_sync_media_labels(); UI.dirty = true; }
 	}
-	if drive_car::DC_VIDEO_LIVE != DS_CAR_WL_ON {
-		DS_CAR_WL_ON = drive_car::DC_VIDEO_LIVE;
+	let car_busy = drive_car::DC_VIDEO_LIVE || drive_car::DC_STATE >= 4;
+	if car_busy != DS_CAR_WL_ON {
+		DS_CAR_WL_ON = car_busy;
 		android_hw::hw_set_wakelock(DS_CAR_WL_ON);
+		drive_car::dc_set_fgs(DS_CAR_WL_ON);
 		UI.dirty = true; DS.hud_dirty = true;
 	}
-	ui_set_telemetry(mph, 72, 1, 0, DS_PLAYING, 0, 0);
+	ui_set_telemetry(mph, 72, 1, DS_PLAYING, 1, 0, 0);
 	ui_set_live(-1, floor(DS.car_hdg as real + 0.5) as i32, if DS.fix_time_ms > 0 || DS.demo_on != 0 { 2 } else { 0 });
 	if now_s - DS.hud_last_s > 0.45 {
 		ds_update_words();
@@ -919,7 +921,7 @@ fn main() {
 		ai += 1;
 	}
 	if headless { assert(gfx::open_headless(w, h)); }
-	else { assert(gfx::open("Amni-Drive", w, h, gfx::WINDOW_RESIZABLE as int)); }
+	else { android_hw::hw_pre_open(); assert(gfx::open("Amni-Drive", w, h, gfx::WINDOW_RESIZABLE as int)); }
 	let fbytes = embed_file("assets/AtkinsonHyperlegible-Bold.ttf");
 	let _ = load_font_bytes(fbytes);
 	map_gpu::mg_init(fbytes);
@@ -1001,8 +1003,9 @@ fn main() {
 		let sz = gfx::screen_size();
 		let psw = sz.x; let psh = sz.y;
 		let car_on = drive_car::DC_VIDEO_LIVE && drive_car::DC_VIDEO_W >= 320 && drive_car::DC_VIDEO_H >= 240;
-		let sw = if car_on { if drive_car::DC_VIDEO_W > 1280 { 1280 as i32 } else { (drive_car::DC_VIDEO_W / 2) * 2 } } else { psw };
-		let sh = if car_on { if drive_car::DC_VIDEO_W > 1280 { max(240, ((drive_car::DC_VIDEO_H * 1280) / drive_car::DC_VIDEO_W / 2) * 2) } else { (drive_car::DC_VIDEO_H / 2) * 2 } } else { psh };
+		let in_bg = gfx::in_background();
+		let sw = if car_on { clamp((drive_car::DC_VIDEO_W / 2) * 2, 320, 1920) } else { psw };
+		let sh = if car_on { clamp((drive_car::DC_VIDEO_H / 2) * 2, 240, 1080) } else { psh };
 		let safe = gfx::safe_area();
 		if car_on { ui_set_insets(0, 0); } else { ui_set_insets(safe.y, max(0, psh - safe.y - safe.w)); }
 		let dt = clamp(gfx::delta_time(), 0.001, 0.1);
@@ -1017,7 +1020,11 @@ fn main() {
 			pinch_d = d;
 		} else { pinch_d = 0.0; }
 		for e in gfx::events() {
-			if e.kind == gfx::EVENT_MOUSE_WHEEL && ui_get_pref(4) == 0 {
+			if e.kind == gfx::EVENT_KEY && e.down && e.scancode == 270 {
+				if DS.kbd_open { DS.kbd_open = false; UI.dirty = true; }
+				else if ui_get_pref(4) == 5 && drive_apps::DA_READY { drive_apps::da_key(1, 4); }
+				else if ui_get_pref(4) != 0 { dispatch_hit(10, 0); }
+			} else if e.kind == gfx::EVENT_MOUSE_WHEEL && ui_get_pref(4) == 0 {
 				DS.cam_zoom = clamp(DS.cam_zoom + (e.y as real) * 0.45, 11.0, 19.0); DS.hud_dirty = true;
 			} else if fs.len < 2 && e.kind == gfx::EVENT_MOUSE_BUTTON && e.button == gfx::MOUSE_LEFT {
 				let ex = if car_on && DS_CAR_PW > 0 { clamp((e.x - (DS_CAR_PX as f32)) / (DS_CAR_PW as f32), 0.0, 1.0) * (sw as f32) } else { e.x };
@@ -1034,6 +1041,7 @@ fn main() {
 		let _ = ui_tick(dt as! f32);
 		ds_handle_actions();
 		ds_step_motion(dt, now_s);
+		if in_bg && !car_on { continue; }
 		let ui_dirty = UI.dirty || DS.ui_w != sw || DS.ui_h != sh;
 		if ui_dirty && sw >= 64 && sh >= 64 {
 			DS.ui_w = sw; DS.ui_h = sh;
@@ -1113,14 +1121,17 @@ fn main() {
 			}
 		}
 		if car_on && DS_CAR_RTW == sw && DS_CAR_RTH == sh {
-			if gfx::begin_pass(gfx::PassDesc { color: [scr_tex, empty, empty, empty], clear_color: true, color_value: float4 { 0.02, 0.03, 0.05, 1.0 }, .. }) { gfx::end_pass(); }
-			let scale = min((psw as real) / (sw as real), (psh as real) / (sh as real));
-			DS_CAR_PW = max(1, floor((sw as real) * scale + 0.5) as i32);
-			DS_CAR_PH = max(1, floor((sh as real) * scale + 0.5) as i32);
-			DS_CAR_PX = max(0, (psw - DS_CAR_PW) / 2);
-			DS_CAR_PY = max(0, (psh - DS_CAR_PH) / 2);
-			map_gpu::mg_blit_tex(scr_tex, DS_CAR_RT, DS_CAR_PX, DS_CAR_PY, DS_CAR_PW, DS_CAR_PH);
-			if now_s - DS_CAR_CAP_LAST >= 0.07 {
+			if !in_bg {
+				if gfx::begin_pass(gfx::PassDesc { color: [scr_tex, empty, empty, empty], clear_color: true, color_value: float4 { 0.02, 0.03, 0.05, 1.0 }, .. }) { gfx::end_pass(); }
+				let scale = min((psw as real) / (sw as real), (psh as real) / (sh as real));
+				DS_CAR_PW = max(1, floor((sw as real) * scale + 0.5) as i32);
+				DS_CAR_PH = max(1, floor((sh as real) * scale + 0.5) as i32);
+				DS_CAR_PX = max(0, (psw - DS_CAR_PW) / 2);
+				DS_CAR_PY = max(0, (psh - DS_CAR_PH) / 2);
+				map_gpu::mg_blit_tex(scr_tex, DS_CAR_RT, DS_CAR_PX, DS_CAR_PY, DS_CAR_PW, DS_CAR_PH);
+			}
+			let inflight = DS_CAR_CAP_SEQ - drive_car::DC_DONE_SEQ;
+			if now_s - DS_CAR_CAP_LAST >= 0.067 && (inflight < 2 || now_s - DS_CAR_CAP_LAST >= 0.35) {
 				DS_CAR_CAP_LAST = now_s;
 				let need = (sw as int) * (sh as int) * 4;
 				if DS_CAR_CAP_BUF.len != need { DS_CAR_CAP_BUF.resize(need, 0); }
