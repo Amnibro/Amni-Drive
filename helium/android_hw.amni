@@ -327,6 +327,84 @@ fn hw_launch_pkg(pkg const byte[:]) bool {
 	c_call<uint>(japi(e, 20), e, 0 as uint);
 	ok
 }
+fn hw_pause_location() {
+	if !HW_ANDROID || HW_LAST_POLL_MS == 0 || !hw_has_loc_perm() { return; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 32 as i32) < 0 { return; }
+	let ac = jobj_cls(e, act);
+	let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+	let s_loc = jstr(e, "location");
+	let lm = if jgood(e, m_svc) && jgood(e, s_loc) { jcall_obj(e, 36, act, m_svc, s_loc, 0, 0, 0) } else { 0 };
+	if jgood(e, lm) {
+		let c_int = jcls(e, "android/content/Intent");
+		let m_ic = jmid(e, c_int, "<init>", "(Ljava/lang/String;)V", 33);
+		let s_act = jstr(e, "com.amniscient.LOC_TICK");
+		let intent = if jgood(e, m_ic) && jgood(e, s_act) { jcall_obj(e, 30, c_int, m_ic, s_act, 0, 0, 0) } else { 0 };
+		if jgood(e, intent) && HW_PKG.len > 0 {
+			let m_pkg = jmid(e, c_int, "setPackage", "(Ljava/lang/String;)Landroid/content/Intent;", 33);
+			let sp = jstr(e, HW_PKG[..]);
+			if jgood(e, m_pkg) && jgood(e, sp) { jcall_obj(e, 36, intent, m_pkg, sp, 0, 0, 0); jgood(e, 1); }
+		}
+		let c_pi = jcls(e, "android/app/PendingIntent");
+		let m_pi = jmid(e, c_pi, "getBroadcast", "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;", 113);
+		let pi = if jgood(e, m_pi) && jgood(e, intent) { jcall_obj(e, 116, c_pi, m_pi, act, 77, intent, 0x0A000000) } else { 0 };
+		if jgood(e, pi) {
+			let c_lm = jobj_cls(e, lm);
+			let m_rm = jmid(e, c_lm, "removeUpdates", "(Landroid/app/PendingIntent;)V", 33);
+			if jgood(e, m_rm) { jcall_void(e, 63, lm, m_rm, pi, 0, 0, 0); jgood(e, 1); }
+		}
+	}
+	HW_LAST_POLL_MS = 0;
+	c_call<uint>(japi(e, 20), e, 0 as uint);
+}
+fn hw_dial(num const byte[:]) bool {
+	if !HW_ANDROID { return false; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return false; }
+	var ok = false;
+	let c_uri = jcls(e, "android/net/Uri");
+	let m_up = jmid(e, c_uri, "parse", "(Ljava/lang/String;)Landroid/net/Uri;", 113);
+	let su = jstr(e, str("tel:", num)[..]);
+	let uri = if jgood(e, m_up) && jgood(e, su) { jcall_obj(e, 116, c_uri, m_up, su, 0, 0, 0) } else { 0 };
+	let c_int = jcls(e, "android/content/Intent");
+	let m_ic = jmid(e, c_int, "<init>", "(Ljava/lang/String;Landroid/net/Uri;)V", 33);
+	let s_act = jstr(e, "android.intent.action.DIAL");
+	let intent = if jgood(e, m_ic) && jgood(e, s_act) && jgood(e, uri) { jcall_obj(e, 30, c_int, m_ic, s_act, uri, 0, 0) } else { 0 };
+	if jgood(e, intent) {
+		let c_i = jobj_cls(e, intent);
+		let m_af = jmid(e, c_i, "addFlags", "(I)Landroid/content/Intent;", 33);
+		if jgood(e, m_af) { jcall_obj(e, 36, intent, m_af, 0x10000000, 0, 0, 0); jgood(e, 1); }
+		let ac = jobj_cls(e, act);
+		let m_st = jmid(e, ac, "startActivity", "(Landroid/content/Intent;)V", 33);
+		if jgood(e, m_st) { jcall_void(e, 63, act, m_st, intent, 0, 0, 0); ok = jgood(e, 1); }
+	}
+	c_call<uint>(japi(e, 20), e, 0 as uint);
+	ok
+}
+fn hw_media_key(kc i32) bool {
+	if !HW_ANDROID || kc <= 0 { return false; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return false; }
+	var ok = false;
+	let ac = jobj_cls(e, act);
+	let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+	let s_aud = jstr(e, "audio");
+	let am = if jgood(e, m_svc) && jgood(e, s_aud) { jcall_obj(e, 36, act, m_svc, s_aud, 0, 0, 0) } else { 0 };
+	if jgood(e, am) {
+		let c_am = jobj_cls(e, am);
+		let m_dk = jmid(e, c_am, "dispatchMediaKeyEvent", "(Landroid/view/KeyEvent;)V", 33);
+		let c_ke = jcls(e, "android/view/KeyEvent");
+		let m_kc = jmid(e, c_ke, "<init>", "(II)V", 33);
+		if jgood(e, m_dk) && jgood(e, m_kc) {
+			for a in [0, 1] {
+				let ev = jcall_obj(e, 30, c_ke, m_kc, a as uint, kc as uint, 0, 0);
+				if jgood(e, ev) { jcall_void(e, 63, am, m_dk, ev, 0, 0, 0); ok = jgood(e, 1); }
+			}
+		}
+	}
+	c_call<uint>(japi(e, 20), e, 0 as uint);
+	ok
+}
 fn hw_init(pkg const byte[:]) {
 	if HW_INITED { return; }
 	HW_INITED = true;

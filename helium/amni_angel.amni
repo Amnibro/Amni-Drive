@@ -10,6 +10,9 @@ extern "libc.so" {
 	fn c_spawn(pid uint, path uint, fa uint, attr uint, argv uint, envp uint) i32 = "posix_spawn";
 	fn c_wait(pid i32, st uint, opt i32) i32 = "waitpid";
 	fn c_poll(fds uint, nfds uint, timeout i32) i32 = "poll";
+	fn c_setsid() i32 = "setsid";
+	fn c_sig(sig i32, handler uint) uint = "signal";
+	fn c_getpid() i32 = "getpid";
 }
 struct PollFd { fd i32, ev i16, rev i16 }
 extern "libmediandk.so" {
@@ -37,7 +40,8 @@ struct Slot {
 	disp_id i32 = -1,
 	ir uint = 0,
 	vd_ref uint = 0,
-	down_ms i64 = 0
+	down_ms i64 = 0,
+	empty_frames i32 = 0
 }
 var ENV uint = 0;
 var CTX uint = 0;
@@ -201,6 +205,7 @@ fn close_slot(si int) {
 	SLOTS[si].active = false;
 	SLOTS[si].disp_id = -1;
 	SLOTS[si].pkg.clear();
+	SLOTS[si].empty_frames = 0;
 }
 fn create_vd_for(si int, w i32, h i32, dpi i32, secure i32) i32 {
 	close_slot(si);
@@ -341,6 +346,22 @@ fn inject_key(si int, kc i32) {
 	}
 	c_call<uint>(japi(20), ENV, 0 as uint);
 }
+fn inject_global_key(kc i32) {
+	if IM == 0 || kc <= 0 { return; }
+	let now_ms = uptime_ms();
+	if c_call<i32>(japi(19), ENV, 24 as i32) < 0 { return; }
+	let c_ke = jcls("android/view/KeyEvent");
+	let m_kc = jmid(c_ke, "<init>", "(JJIIII)V", 33);
+	let c_im = jobj_cls(IM);
+	let m_in = jmid(c_im, "injectInputEvent", "(Landroid/view/InputEvent;I)Z", 33);
+	if jgood(m_kc) && jgood(m_in) {
+		for act in [0, 1] {
+			let ev = jcall_o8(30, c_ke, m_kc, now_ms as uint, now_ms as uint, act as uint, kc as uint, 0, 0, 0, 0);
+			if jgood(ev) { let _ = jcall_b(39, IM, m_in, ev, 0); jgood(1); }
+		}
+	}
+	c_call<uint>(japi(20), ENV, 0 as uint);
+}
 fn inject_touch(si int, act i32, x f32, y f32) {
 	if !SLOTS[si].active || SLOTS[si].disp_id <= 0 { return; }
 	let now_ms = uptime_ms();
@@ -462,15 +483,16 @@ fn handle_client(srv int, fd int) int {
 		let cmd = tok_at(line[..], 0);
 		if cmd == "AUTH" {
 			authed = check_token(tok_at(line[..], 1));
-			let _ = send_all(fd, if authed { "OK 21\n" } else { "ERR AUTH\n" });
+			let _ = send_all(fd, if authed { "OK 22\n" } else { "ERR AUTH\n" });
 		} else if cmd == "HELLO" {
-			let _ = send_all(fd, "OK 21\n");
+			let _ = send_all(fd, "OK 22\n");
 		} else if !authed {
 			let _ = send_all(fd, "ERR AUTH\n");
 		} else if cmd == "OPEN" {
 			let sn = tok_at(line[..], 1); let pkg = tok_at(line[..], 2);
 			let wi, _ = parse_int(tok_at(line[..], 3)); let hi, _ = parse_int(tok_at(line[..], 4));
 			let di, _ = parse_int(tok_at(line[..], 5)); let se, _ = parse_int(tok_at(line[..], 6));
+			let fo, _ = parse_int(tok_at(line[..], 7));
 			let si = slot_idx(sn);
 			let rw = clamp(wi as i32, 160, 1280); let rh = clamp(hi as i32, 160, 1600); let rd = clamp(di as i32, 72, 420);
 			SLOTS[si].name.clear(); SLOTS[si].name.append(sn[..min(sn.len, 31)]);
@@ -478,8 +500,9 @@ fn handle_client(srv int, fd int) int {
 				let _ = create_vd_for(si, rw, rh, rd, se as i32);
 			}
 			if SLOTS[si].disp_id > 0 {
-				if SLOTS[si].pkg[..] != pkg {
+				if SLOTS[si].pkg[..] != pkg || fo != 0 || SLOTS[si].empty_frames >= 45 {
 					SLOTS[si].pkg.clear(); SLOTS[si].pkg.append(pkg[..min(pkg.len, 127)]);
+					SLOTS[si].empty_frames = 0;
 					launch_on_display(SLOTS[si].disp_id, pkg, "");
 				}
 				let _ = send_all(fd, str("OK ", SLOTS[si].disp_id, "\n")[..]);
@@ -493,9 +516,11 @@ fn handle_client(srv int, fd int) int {
 			let si = slot_idx(tok_at(line[..], 1));
 			hdr.clear();
 			if grab_frame(si, FRAME_BUF) {
+				SLOTS[si].empty_frames = 0;
 				put_u32_le(hdr, SLOTS[si].w as u32); put_u32_le(hdr, SLOTS[si].h as u32); put_u32_le(hdr, FRAME_BUF.len as u32);
 				if !send_all(fd, hdr[..]) || !send_all(fd, FRAME_BUF[..]) { break; }
 			} else {
+				SLOTS[si].empty_frames += 1;
 				put_u32_le(hdr, 0); put_u32_le(hdr, 0); put_u32_le(hdr, 0);
 				if !send_all(fd, hdr[..]) { break; }
 			}
@@ -509,6 +534,10 @@ fn handle_client(srv int, fd int) int {
 			let si = slot_idx(tok_at(line[..], 1));
 			let kc, _ = parse_int(tok_at(line[..], 2));
 			inject_key(si, kc as i32);
+			let _ = send_all(fd, "OK\n");
+		} else if cmd == "MEDIAKEY" {
+			let kc, _ = parse_int(tok_at(line[..], 1));
+			inject_global_key(kc as i32);
 			let _ = send_all(fd, "OK\n");
 		} else if cmd == "TEXT" {
 			let si = slot_idx(tok_at(line[..], 1));
@@ -555,11 +584,15 @@ fn start_binder_pool() {
 	}
 }
 fn main() {
+	let _ = c_sig(1, 1);
+	let _ = c_sig(13, 1);
+	let _ = c_setsid();
+	let _ = write_file_atomic("/data/local/tmp/amni_angel.pid", str(c_getpid(), "\n")[..]);
 	if !boot_android() { print("amni_angel boot failed\n"); c_exit(1); }
 	let srv = net::listen_raw(0x7F000001, 37717, 16);
 	if srv < 0 { print("amni_angel bind failed\n"); c_exit(2); }
 	let _ = net::blocking(srv, true);
-	print("amni_angel v21 pure-helium listening on 127.0.0.1:37717\n");
+	print("amni_angel v22 pure-helium listening on 127.0.0.1:37717\n");
 	var cur = -1;
 	loop {
 		if cur < 0 { cur = net::accept(srv); }

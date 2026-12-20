@@ -1,0 +1,9 @@
+Build `drive_hud`, a pure-Helium premultiplied-alpha translucent glass HUD overlay composited directly over Amni-Drive's 3D Vulkan map pane.
+Renders:
+- Idle / driving top bar: frosted glass destination search bar ("Search places or ///words") and one-tap 3D / Google Maps engine pill.
+- Active navigation turn-by-turn banner: vivid emerald header with maneuver distance, instruction, remaining time/miles, and END route button.
+- Search hit dropdown list over the map pane with direct tap-to-route selection and close button.
+- Right-edge floating map controls: 2D/3D/Globe mode cycle, Zoom +, Zoom -, Recenter (highlighted when panned), and Map Theme cycle.
+- Bottom-left telemetry pill: live MPH speed badge and ///word.word.word 3-word location.
+- Compact floating "3D" switch pill when live Google Maps occupies the map pane.
+Exposes hit-testing via `dh_hit(lx, ly)` returning action codes for `drive_app.amni`.

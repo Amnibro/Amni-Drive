@@ -1,0 +1,176 @@
+import std;
+import math;
+import ttf;
+import cockpit_render;
+import map_net;
+namespace drive_hud;
+struct DhHit { x f32, y f32, w f32, h f32, id i32 }
+var DH_HITS DhHit[>..] = [];
+var DH_CANVAS Canvas;
+fn dh_px(c Canvas&, x i32, y i32, col u32, cov f32) {
+	if x < 0 || y < 0 || x >= c.w || y >= c.h || cov <= 0.0 { return; }
+	let sa f32 = (((col >> 24) & 255) as f32 / 255.0) * clamp(cov, 0.0, 1.0);
+	if sa <= 0.001 { return; }
+	let i int = ((y as int) * (c.w as int) + (x as int)) * 4;
+	let inv f32 = 1.0 - sa;
+	let sr f32 = ((col >> 16) & 255) as f32;
+	let sg f32 = ((col >> 8) & 255) as f32;
+	let sb f32 = (col & 255) as f32;
+	c.px[i] = clamp(floor(sr * sa + (c.px[i] as f32) * inv + 0.5) as int, 0, 255) as byte;
+	c.px[i + 1] = clamp(floor(sg * sa + (c.px[i + 1] as f32) * inv + 0.5) as int, 0, 255) as byte;
+	c.px[i + 2] = clamp(floor(sb * sa + (c.px[i + 2] as f32) * inv + 0.5) as int, 0, 255) as byte;
+	c.px[i + 3] = clamp(floor(sa * 255.0 + (c.px[i + 3] as f32) * inv + 0.5) as int, 0, 255) as byte;
+}
+fn dh_rrect(c Canvas&, x f32, y f32, w f32, h f32, rad f32, fill u32, stroke u32, sw f32) {
+	if w <= 1.0 || h <= 1.0 { return; }
+	let r f32 = min(rad, min(w, h) * 0.5);
+	let x0 = max(floor(x - 2.0) as i32, 0);
+	let y0 = max(floor(y - 2.0) as i32, 0);
+	let x1 = min(floor(x + w + 3.0) as i32, c.w);
+	let y1 = min(floor(y + h + 3.0) as i32, c.h);
+	let cx = x + w * 0.5; let cy = y + h * 0.5;
+	let bx = w * 0.5 - r; let by = h * 0.5 - r;
+	for py in y0..y1 {
+		let dy = abs((py as f32 + 0.5) - cy) - by;
+		let qy = max(dy, 0.0);
+		for px in x0..x1 {
+			let dx = abs((px as f32 + 0.5) - cx) - bx;
+			let qx = max(dx, 0.0);
+			let d = sqrt((qx * qx + qy * qy) as real) as f32 + min(max(dx, dy), 0.0) - r;
+			if d < 0.5 {
+				let cov = clamp(0.5 - d, 0.0, 1.0);
+				dh_px(c, px, py, fill, cov);
+				if sw > 0.0 && ((stroke >> 24) & 255) != 0 && d >= -sw - 0.5 {
+					dh_px(c, px, py, stroke, cov * clamp(d + sw + 0.5, 0.0, 1.0));
+				}
+			}
+		}
+	}
+}
+fn dh_text(c Canvas&, txt const byte[:], x f32, y f32, px_h f32, col u32, center_x bool, max_w f32) {
+	if txt.len == 0 || !FONT_READY { return; }
+	let tw = measure_ttf(txt, px_h);
+	let eff_h = if max_w > 4.0 && tw > max_w { px_h * max_w / tw } else { px_h };
+	let sc = ttf::scale_for(FONT_INFO, eff_h);
+	let vm = ttf::vmetrics(FONT_INFO);
+	let base_y f32 = floor(y + ((vm.x + vm.y) as f32) * sc * 0.5 + 0.5) as f32;
+	var pen_x f32 = if center_x { x - measure_ttf(txt, eff_h) * 0.5 } else { x };
+	var prev_g = 0;
+	for ch in txt {
+		let g = ttf::glyph_index(FONT_INFO, ch as int);
+		if prev_g > 0 { pen_x += (ttf::kern(FONT_INFO, prev_g, g) as f32) * sc; }
+		let hm = ttf::hmetrics(FONT_INFO, g);
+		let b = ttf::bbox(FONT_INFO, g, sc, sc, 0.0, 0.0);
+		let gw = b.x1 - b.x0; let gh = b.y1 - b.y0;
+		if gw > 0 && gh > 0 {
+			var gb byte[>..] = [];
+			gb.resize(gw * gh, 0);
+			ttf::glyph_bitmap(FONT_INFO, gb, 0, gw, gh, gw, sc, sc, g);
+			let lx i32 = (floor(pen_x + 0.5) as i32) + (b.x0 as i32);
+			let ty i32 = (floor(base_y) as i32) + (b.y0 as i32);
+			for gy in 0..gh {
+				for gx in 0..gw {
+					let al = gb[gy * gw + gx];
+					if al != 0 { dh_px(c, lx + (gx as i32), ty + (gy as i32), col, (al as f32) / 255.0); }
+				}
+			}
+		}
+		pen_x += (hm.x as f32) * sc;
+		prev_g = g;
+	}
+}
+fn dh_push(x f32, y f32, w f32, h f32, id i32) {
+	DH_HITS.push(DhHit { x: x, y: y, w: w, h: h, id: id });
+}
+fn dh_btn(c Canvas&, x f32, y f32, w f32, h f32, rad f32, fill u32, stroke u32, txt const byte[:], px_h f32, tcol u32, id i32) {
+	dh_rrect(c, x, y, w, h, rad, fill, stroke, 1.5);
+	dh_text(c, txt, x + w * 0.5, y + h * 0.5, px_h, tcol, true, w - 12.0);
+	dh_push(x, y, w, h, id);
+}
+fn dh_hit(lx f32, ly f32) i32 {
+	var i = DH_HITS.len - 1;
+	while i >= 0 {
+		let h = DH_HITS[i];
+		if lx >= h.x && lx < h.x + h.w && ly >= h.y && ly < h.y + h.h { return h.id; }
+		i -= 1;
+	}
+	0
+}
+fn dh_render(w i32, h i32, dark bool, nav_engine i32, view_mode i32, follow bool, mph i32, words const byte[:], search_q const byte[:], loading bool, nav_active bool, turn_dist const byte[:], turn_instr const byte[:], eta_txt const byte[:], hits const map_net::SearchHit[:]) Canvas {
+	DH_HITS.clear();
+	var c = new_canvas(max(1, w), max(1, h), 0x00000000);
+	if w < 120 || h < 120 { return c; }
+	let s f32 = clamp((min(w, h) as f32) / 540.0, 0.72, 1.48);
+	let mg f32 = 14.0 * s;
+	let bg u32 = if dark { 0xD80B1320 } else { 0xE6F4F7FC };
+	let bg2 u32 = if dark { 0xEA121E32 } else { 0xF2FFFFFF };
+	let brd u32 = if dark { 0x529CC2FF } else { 0x40182438 };
+	let fg u32 = if dark { 0xFFF4F8FF } else { 0xFF0E1726 };
+	let muted u32 = if dark { 0xFF9EB4D2 } else { 0xFF4B5C74 };
+	let acc u32 = 0xE80A7E5A;
+	let acc_hi u32 = 0xEE1877F2;
+	let wf f32 = w as f32; let hf f32 = h as f32;
+	if nav_engine == 2 {
+		let bw f32 = 96.0 * s; let bh f32 = 42.0 * s;
+		dh_btn(c, wf - bw - mg, hf - bh - mg, bw, bh, 21.0 * s, bg2, brd, "AMNI 3D", 14.0 * s, fg, 2);
+		return c;
+	}
+	let eng_w f32 = 96.0 * s; let top_h f32 = 48.0 * s;
+	if nav_active {
+		let ban_h f32 = 82.0 * s;
+		let ban_w f32 = wf - mg * 2.0;
+		dh_rrect(c, mg, mg, ban_w, ban_h, 18.0 * s, acc, 0x66FFFFFF, 1.5);
+		let end_w f32 = 72.0 * s; let end_h f32 = 38.0 * s;
+		dh_btn(c, mg + ban_w - end_w - 10.0 * s, mg + (ban_h - end_h) * 0.5, end_w, end_h, 14.0 * s, 0xCC1B2638, 0x55FFFFFF, "END", 14.0 * s, 0xFFFFFFFF, 9);
+		let tw f32 = max(80.0, ban_w - end_w - 34.0 * s);
+		dh_text(c, if turn_dist.len > 0 { turn_dist } else { "NAV" }, mg + 16.0 * s, mg + 24.0 * s, 21.0 * s, 0xFFFFFFFF, false, tw * 0.42);
+		dh_text(c, eta_txt, mg + 16.0 * s + tw * 0.44, mg + 24.0 * s, 14.0 * s, 0xFFE2FFF4, false, tw * 0.56);
+		dh_text(c, if turn_instr.len > 0 { turn_instr } else { "Follow route" }, mg + 16.0 * s, mg + 58.0 * s, 18.0 * s, 0xFFFFFFFF, false, tw);
+	} else {
+		let srch_w f32 = max(120.0, wf - mg * 2.0 - eng_w - 10.0 * s);
+		dh_rrect(c, mg, mg, srch_w, top_h, 24.0 * s, bg, brd, 1.5);
+		let lbl = if loading { "Searching..." } else if search_q.len > 0 { search_q } else { "Search places or ///words" };
+		dh_text(c, lbl, mg + 18.0 * s, mg + top_h * 0.5, 16.0 * s, if search_q.len > 0 { fg } else { muted }, false, srch_w - 32.0 * s);
+		dh_push(mg, mg, srch_w, top_h, 1);
+		dh_btn(c, mg + srch_w + 10.0 * s, mg, eng_w, top_h, 24.0 * s, if nav_engine == 1 { acc_hi } else { bg2 }, brd, if nav_engine == 1 { "OPENING" } else { "GMAPS" }, 13.5 * s, if nav_engine == 1 { 0xFFFFFFFF } else { fg }, 2);
+	}
+	if hits.len > 0 {
+		let top_y f32 = mg + (if nav_active { 90.0 * s } else { top_h + 8.0 * s });
+		let row_h f32 = 54.0 * s;
+		let cnt = min(hits.len, 5);
+		let card_w f32 = min(wf - mg * 2.0, 520.0 * s);
+		let card_h f32 = (cnt as f32) * row_h + 40.0 * s;
+		dh_rrect(c, mg, top_y, card_w, card_h, 16.0 * s, bg2, brd, 1.5);
+		dh_text(c, "Tap destination to route", mg + 16.0 * s, top_y + 20.0 * s, 13.0 * s, muted, false, card_w - 86.0 * s);
+		dh_btn(c, mg + card_w - 64.0 * s, top_y + 6.0 * s, 56.0 * s, 28.0 * s, 12.0 * s, bg, brd, "CLOSE", 11.5 * s, fg, 19);
+		for i in cnt {
+			let ry f32 = top_y + 38.0 * s + (i as f32) * row_h;
+			dh_rrect(c, mg + 8.0 * s, ry + 2.0 * s, card_w - 16.0 * s, row_h - 6.0 * s, 12.0 * s, bg, brd, 1.0);
+			dh_text(c, hits[i].name[..], mg + 18.0 * s, ry + 19.0 * s, 15.5 * s, fg, false, card_w - 36.0 * s);
+			dh_text(c, hits[i].detail[..], mg + 18.0 * s, ry + 39.0 * s, 12.0 * s, muted, false, card_w - 36.0 * s);
+			dh_push(mg + 8.0 * s, ry + 2.0 * s, card_w - 16.0 * s, row_h - 6.0 * s, 10 + (i as i32));
+		}
+	}
+	let btn_sz f32 = 46.0 * s; let gap f32 = 8.0 * s;
+	let rx f32 = wf - btn_sz - mg;
+	var ry f32 = mg + (if nav_active { 96.0 * s } else { top_h + 14.0 * s });
+	let vm_lbl = if view_mode == 2 { "GLB" } else if view_mode == 1 { "3D" } else { "2D" };
+	if ry + btn_sz * 4.0 + gap * 3.0 < hf - mg {
+		dh_btn(c, rx, ry, btn_sz, btn_sz, 14.0 * s, bg, brd, vm_lbl, 13.5 * s, fg, 3); ry += btn_sz + gap;
+		dh_btn(c, rx, ry, btn_sz, btn_sz, 14.0 * s, bg, brd, "+", 22.0 * s, fg, 4); ry += btn_sz + gap;
+		dh_btn(c, rx, ry, btn_sz, btn_sz, 14.0 * s, bg, brd, "-", 22.0 * s, fg, 5); ry += btn_sz + gap;
+		dh_btn(c, rx, ry, btn_sz, btn_sz, 14.0 * s, if follow { bg } else { acc_hi }, brd, "GPS", 12.5 * s, if follow { fg } else { 0xFFFFFFFF }, 7); ry += btn_sz + gap;
+		if ry + btn_sz < hf - mg { dh_btn(c, rx, ry, btn_sz, btn_sz, 14.0 * s, bg, brd, "THM", 12.0 * s, fg, 8); }
+	}
+	let bot_h f32 = 42.0 * s;
+	let by f32 = hf - bot_h - mg;
+	let spd_w f32 = 84.0 * s;
+	dh_rrect(c, mg, by, spd_w, bot_h, 16.0 * s, bg2, brd, 1.5);
+	dh_text(c, str(mph, " MPH")[..], mg + spd_w * 0.5, by + bot_h * 0.5, 15.0 * s, fg, true, spd_w - 10.0 * s);
+	if words.len > 0 {
+		let w_txt = str("///", words);
+		let ww f32 = clamp(measure_ttf(w_txt[..], 13.5 * s) + 26.0 * s, 110.0 * s, max(120.0 * s, rx - mg * 2.0 - spd_w - 12.0 * s));
+		dh_btn(c, mg + spd_w + 8.0 * s, by, ww, bot_h, 16.0 * s, bg, brd, w_txt[..], 13.5 * s, fg, 20);
+	}
+	c
+}

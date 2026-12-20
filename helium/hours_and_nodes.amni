@@ -1,0 +1,732 @@
+import math;
+struct OhSpanN { start i32, end i32, plus i32 }
+struct OhRuleN { month_mask i32, has_months i32, date_m i32, date_a i32, date_b i32, day_mask i32, has_days i32, ph i32, add i32, sp_off i32, sp_cnt i32 }
+struct OhParsed { rules OhRuleN[>..], spans OhSpanN[>..], ok i32 }
+struct NodePt { lat real, lon real }
+fn oh_lower(c byte) byte {
+	if c >= 'A' && c <= 'Z' { (c + 32) as byte } else { c }
+}
+fn oh_is_space(c byte) bool {
+	c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+fn oh_is_digit(c byte) bool {
+	c >= '0' && c <= '9'
+}
+fn oh_is_alpha(c byte) bool {
+	c >= 'a' && c <= 'z'
+}
+fn oh_day_idx(s const byte[:]) i32 {
+	if s.len != 2 { return -1; }
+	let a = s[0];
+	let b = s[1];
+	if a == 'm' && b == 'o' { return 0; }
+	if a == 't' && b == 'u' { return 1; }
+	if a == 'w' && b == 'e' { return 2; }
+	if a == 't' && b == 'h' { return 3; }
+	if a == 'f' && b == 'r' { return 4; }
+	if a == 's' && b == 'a' { return 5; }
+	if a == 's' && b == 'u' { return 6; }
+	if a == 'p' && b == 'h' { return 7; }
+	-1
+}
+fn oh_mon_idx(s const byte[:]) i32 {
+	if s.len != 3 { return -1; }
+	let a = s[0];
+	let b = s[1];
+	let c = s[2];
+	if a == 'j' && b == 'a' && c == 'n' { return 0; }
+	if a == 'f' && b == 'e' && c == 'b' { return 1; }
+	if a == 'm' && b == 'a' && c == 'r' { return 2; }
+	if a == 'a' && b == 'p' && c == 'r' { return 3; }
+	if a == 'm' && b == 'a' && c == 'y' { return 4; }
+	if a == 'j' && b == 'u' && c == 'n' { return 5; }
+	if a == 'j' && b == 'u' && c == 'l' { return 6; }
+	if a == 'a' && b == 'u' && c == 'g' { return 7; }
+	if a == 's' && b == 'e' && c == 'p' { return 8; }
+	if a == 'o' && b == 'c' && c == 't' { return 9; }
+	if a == 'n' && b == 'o' && c == 'v' { return 10; }
+	if a == 'd' && b == 'e' && c == 'c' { return 11; }
+	-1
+}
+fn oh_norm(raw const byte[:], out byte[>..]&) {
+	out.clear();
+	var tmp byte[>..] = [];
+	var i = 0;
+	while i < raw.len {
+		if i + 2 < raw.len && raw[i] == 0xE2 && raw[i + 1] == 0x80 && (raw[i + 2] == 0x93 || raw[i + 2] == 0x94) {
+			tmp.push('-');
+			i += 3;
+		} else {
+			tmp.push(oh_lower(raw[i]));
+			i++;
+		}
+	}
+	var step1 byte[>..] = [];
+	i = 0;
+	while i < tmp.len {
+		if tmp[i] == '-' || tmp[i] == ',' {
+			while step1.len > 0 && oh_is_space(step1[step1.len - 1]) { step1.pop(); }
+			step1.push(tmp[i]);
+			i++;
+			while i < tmp.len && oh_is_space(tmp[i]) { i++; }
+		} else if tmp[i] == ':' && step1.len > 0 && oh_is_alpha(step1[step1.len - 1]) && i + 1 < tmp.len && oh_is_space(tmp[i + 1]) {
+			step1.push(' ');
+			i += 2;
+		} else {
+			step1.push(tmp[i]);
+			i++;
+		}
+	}
+	var a = 0;
+	while a < step1.len && oh_is_space(step1[a]) { a++; }
+	var b = step1.len;
+	while b > a && oh_is_space(step1[b - 1]) { b--; }
+	var k = a;
+	while k < b { out.push(step1[k]); k++; }
+}
+fn oh_parse_uint(s const byte[:], lo int, hi int) i32 {
+	if hi <= lo || hi - lo > 2 { return -1; }
+	var v i32 = 0;
+	var i = lo;
+	while i < hi {
+		if !oh_is_digit(s[i]) { return -1; }
+		v = v * 10 + ((s[i] - '0') as i32);
+		i++;
+	}
+	v
+}
+fn oh_parse_items(tok const byte[:], is_months bool, out_mask i32&, out_ph i32&) bool {
+	out_mask = 0;
+	out_ph = 0;
+	let lim = if is_months { 12 } else { 7 };
+	var p0 = 0;
+	var i = 0;
+	while i <= tok.len {
+		if i == tok.len || tok[i] == ',' {
+			let seg = tok[p0..i];
+			if seg.len == 0 { return false; }
+			var dash = -1;
+			for k in seg.len { if seg[k] == '-' { if dash >= 0 { return false; } dash = k; } }
+			if dash < 0 {
+				let idx = if is_months { oh_mon_idx(seg) } else { oh_day_idx(seg) };
+				if idx < 0 { return false; }
+				if !is_months && idx == 7 { out_ph = 1; } else { out_mask = out_mask | (1 << idx); }
+			} else {
+				let ia = if is_months { oh_mon_idx(seg[..dash]) } else { oh_day_idx(seg[..dash]) };
+				let ib = if is_months { oh_mon_idx(seg[(dash + 1)..]) } else { oh_day_idx(seg[(dash + 1)..]) };
+				if ia < 0 || ib < 0 || ia >= lim || ib >= lim { return false; }
+				if ia <= ib {
+					var d = ia;
+					while d <= ib { out_mask = out_mask | (1 << d); d++; }
+				} else {
+					var d = ia;
+					while d < lim { out_mask = out_mask | (1 << d); d++; }
+					d = 0;
+					while d <= ib { out_mask = out_mask | (1 << d); d++; }
+				}
+			}
+			p0 = i + 1;
+		}
+		i++;
+	}
+	true
+}
+fn oh_parse_daynum(tok const byte[:], out_a i32&, out_b i32&) bool {
+	var dash = -1;
+	for k in tok.len { if tok[k] == '-' { if dash >= 0 { return false; } dash = k; } }
+	if dash < 0 {
+		let a = oh_parse_uint(tok, 0, tok.len);
+		if a < 1 || a > 31 { return false; }
+		out_a = a;
+		out_b = a;
+		return true;
+	}
+	let a = oh_parse_uint(tok, 0, dash);
+	let b = oh_parse_uint(tok, dash + 1, tok.len);
+	if a < 1 || a > 31 || b < 1 || b > 31 { return false; }
+	out_a = a;
+	out_b = b;
+	true
+}
+fn oh_parse_span(p const byte[:], out OhSpanN&) bool {
+	var c1 = -1;
+	for k in p.len { if p[k] == ':' { c1 = k; break; } }
+	if c1 <= 0 || c1 + 3 > p.len { return false; }
+	let h1 = oh_parse_uint(p, 0, c1);
+	let m1 = oh_parse_uint(p, c1 + 1, c1 + 3);
+	if h1 < 0 || m1 < 0 || m1 > 59 { return false; }
+	let start = h1 * 60 + m1;
+	if start > 1440 { return false; }
+	let rest_i = c1 + 3;
+	if rest_i + 1 == p.len && p[rest_i] == '+' {
+		out = OhSpanN { start: start, end: 1440, plus: 1 };
+		return true;
+	}
+	if rest_i >= p.len || p[rest_i] != '-' { return false; }
+	var c2 = -1;
+	var k = rest_i + 1;
+	while k < p.len { if p[k] == ':' { c2 = k; break; } k++; }
+	if c2 <= rest_i + 1 || c2 + 3 != p.len { return false; }
+	let h2 = oh_parse_uint(p, rest_i + 1, c2);
+	let m2 = oh_parse_uint(p, c2 + 1, p.len);
+	if h2 < 0 || m2 < 0 || m2 > 59 { return false; }
+	var end = h2 * 60 + m2;
+	if end <= start { end += 1440; }
+	if end > 2880 { return false; }
+	out = OhSpanN { start: start, end: end, plus: 0 };
+	true
+}
+fn oh_eq(s const byte[:], lit const byte[:]) bool {
+	if s.len != lit.len { return false; }
+	for i in s.len { if s[i] != lit[i] { return false; } }
+	true
+}
+fn oh_ends_with(s const byte[:], suf const byte[:]) bool {
+	if s.len < suf.len { return false; }
+	let off = s.len - suf.len;
+	for i in suf.len { if s[off + i] != suf[i] { return false; } }
+	true
+}
+fn oh_contains(s const byte[:], sub const byte[:]) bool {
+	if sub.len == 0 || s.len < sub.len { return false; }
+	var i = 0;
+	while i + sub.len <= s.len {
+		var ok = true;
+		for j in sub.len { if s[i + j] != sub[j] { ok = false; break; } }
+		if ok { return true; }
+		i++;
+	}
+	false
+}
+fn oh_has_body(s const byte[:]) bool {
+	oh_contains(s, ":") || oh_ends_with(s, "off") || oh_ends_with(s, "closed") || oh_contains(s, "24/7")
+}
+fn oh_starts_selector(p const byte[:]) bool {
+	if p.len >= 2 && oh_day_idx(p[..2]) >= 0 {
+		return p.len == 2 || p[2] == '-' || p[2] == ',' || p[2] == ' ';
+	}
+	if p.len >= 3 && oh_mon_idx(p[..3]) >= 0 {
+		return p.len == 3 || p[3] == '-' || p[3] == ',' || p[3] == ' ';
+	}
+	false
+}
+fn oh_parse_rule(text const byte[:], add i32, out_rules OhRuleN[>..]&, out_spans OhSpanN[>..]&) bool {
+	var tok_a int[>..] = [];
+	var tok_b int[>..] = [];
+	var i = 0;
+	while i < text.len {
+		while i < text.len && oh_is_space(text[i]) { i++; }
+		if i >= text.len { break; }
+		let s0 = i;
+		while i < text.len && !oh_is_space(text[i]) { i++; }
+		tok_a.push(s0);
+		tok_b.push(i);
+	}
+	var ti = 0;
+	var mon_mask i32 = 0;
+	var has_mon i32 = 0;
+	var dummy_ph i32 = 0;
+	if ti < tok_a.len && oh_parse_items(text[tok_a[ti]..tok_b[ti]], true, mon_mask, dummy_ph) && dummy_ph == 0 {
+		has_mon = 1;
+		ti++;
+	}
+	var date_m i32 = -1;
+	var date_a i32 = 0;
+	var date_b i32 = 0;
+	if has_mon != 0 {
+		var mon_cnt = 0;
+		var single_m i32 = -1;
+		for m in 12 { if ((mon_mask >> m) & 1) != 0 { mon_cnt++; single_m = m as i32; } }
+		if mon_cnt == 1 && ti < tok_a.len && oh_parse_daynum(text[tok_a[ti]..tok_b[ti]], date_a, date_b) {
+			date_m = single_m;
+			has_mon = 0;
+			mon_mask = 0;
+			ti++;
+		}
+	}
+	var day_mask i32 = 0;
+	var has_days i32 = 0;
+	var ph i32 = 0;
+	if ti < tok_a.len && oh_parse_items(text[tok_a[ti]..tok_b[ti]], false, day_mask, ph) {
+		has_days = if day_mask != 0 || ph == 0 { 1 } else { 0 };
+		if day_mask == 0 && ph != 0 { has_days = 1; }
+		ti++;
+	}
+	var body byte[>..] = [];
+	while ti < tok_a.len {
+		var k = tok_a[ti];
+		while k < tok_b[ti] { body.push(text[k]); k++; }
+		ti++;
+	}
+	let sp_off = out_spans.len as i32;
+	if oh_eq(body, "off") || oh_eq(body, "closed") {
+	} else if body.len == 0 || oh_eq(body, "open") || oh_eq(body, "24/7") {
+		out_spans.push(OhSpanN { start: 0, end: 1440, plus: 0 });
+	} else {
+		var p0 = 0;
+		var k = 0;
+		while k <= body.len {
+			if k == body.len || body[k] == ',' {
+				var sp = OhSpanN { start: 0, end: 0, plus: 0 };
+				if !oh_parse_span(body[p0..k], sp) { return false; }
+				out_spans.push(sp);
+				p0 = k + 1;
+			}
+			k++;
+		}
+	}
+	let sp_cnt = (out_spans.len as i32) - sp_off;
+	out_rules.push(OhRuleN { month_mask: mon_mask, has_months: has_mon, date_m: date_m, date_a: date_a, date_b: date_b, day_mask: day_mask, has_days: has_days, ph: ph, add: add, sp_off: sp_off, sp_cnt: sp_cnt });
+	true
+}
+fn oh_parse(raw const byte[:]) OhParsed {
+	var out = OhParsed { rules: [], spans: [], ok: 0 };
+	var norm byte[>..] = [];
+	oh_norm(raw, norm);
+	if norm.len == 0 { return out; }
+	var s0 = 0;
+	var i = 0;
+	while i <= norm.len {
+		if i == norm.len || norm[i] == ';' {
+			var a = s0;
+			var b = i;
+			while a < b && oh_is_space(norm[a]) { a++; }
+			while b > a && oh_is_space(norm[b - 1]) { b--; }
+			if b > a {
+				var parts_a int[>..] = [];
+				var parts_b int[>..] = [];
+				var p0 = a;
+				var j = a;
+				while j <= b {
+					if j == b || norm[j] == ',' {
+						if parts_a.len == 0 {
+							parts_a.push(p0);
+							parts_b.push(j);
+						} else {
+							let prev_s = norm[parts_a[parts_a.len - 1]..parts_b[parts_b.len - 1]];
+							let cur_s = norm[p0..j];
+							if oh_starts_selector(cur_s) && oh_has_body(prev_s) {
+								parts_a.push(p0);
+								parts_b.push(j);
+							} else {
+								parts_b[parts_b.len - 1] = j;
+							}
+						}
+						p0 = j + 1;
+					}
+					j++;
+				}
+				for pi in parts_a.len {
+					if !oh_parse_rule(norm[parts_a[pi]..parts_b[pi]], if pi > 0 { 1 } else { 0 }, out.rules, out.spans) {
+						return OhParsed { rules: [], spans: [], ok: 0 };
+					}
+				}
+			}
+			s0 = i + 1;
+		}
+		i++;
+	}
+	if out.rules.len > 0 { out.ok = 1; }
+	out
+}
+fn oh_validate(raw const byte[:]) i32 {
+	oh_parse(raw).ok
+}
+fn oh_is_leap(y i32) bool {
+	(y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
+}
+fn oh_days_in_month(y i32, m i32) i32 {
+	if m == 2 { return if oh_is_leap(y) { 29 } else { 28 }; }
+	if m == 4 || m == 6 || m == 9 || m == 11 { return 30; }
+	31
+}
+fn oh_ymd_to_jdn(y i32, m i32, d i32) i32 {
+	let a = (14 - m) / 12;
+	let yy = y + 4800 - a;
+	let mm = m + 12 * a - 3;
+	d + (153 * mm + 2) / 5 + 365 * yy + yy / 4 - yy / 100 + yy / 400 - 32045
+}
+fn oh_jdn_to_ymd(jdn i32, out_y i32&, out_m i32&, out_d i32&, out_dow i32&) {
+	let a = jdn + 32044;
+	let b = (4 * a + 3) / 146097;
+	let c = a - (146097 * b) / 4;
+	let d = (4 * c + 3) / 1461;
+	let e = c - (1461 * d) / 4;
+	let m = (5 * e + 2) / 153;
+	out_d = e - (153 * m + 2) / 5 + 1;
+	out_m = m + 3 - 12 * (m / 10);
+	out_y = 100 * b + d - 4800 + m / 10;
+	out_dow = jdn % 7;
+}
+fn oh_nth_dow(y i32, m i32, want_dow i32, n i32) i32 {
+	if n > 0 {
+		let d1_dow = oh_ymd_to_jdn(y, m, 1) % 7;
+		let delta = (want_dow - d1_dow + 7) % 7;
+		1 + delta + (n - 1) * 7
+	} else {
+		let dim = oh_days_in_month(y, m);
+		let dl_dow = oh_ymd_to_jdn(y, m, dim) % 7;
+		let delta = (dl_dow - want_dow + 7) % 7;
+		dim - delta
+	}
+}
+fn oh_is_us_holiday(y i32, m i32, d i32) i32 {
+	if (m == 1 && d == 1) || (m == 7 && d == 4) || (m == 11 && d == 11) || (m == 12 && d == 25) { return 1; }
+	if m == 1 && d == oh_nth_dow(y, 1, 0, 3) { return 1; }
+	if m == 2 && d == oh_nth_dow(y, 2, 0, 3) { return 1; }
+	if m == 5 && d == oh_nth_dow(y, 5, 0, -1) { return 1; }
+	if m == 9 && d == oh_nth_dow(y, 9, 0, 1) { return 1; }
+	if m == 10 && d == oh_nth_dow(y, 10, 0, 2) { return 1; }
+	if m == 11 && d == oh_nth_dow(y, 11, 3, 4) { return 1; }
+	0
+}
+fn oh_us_holiday_mask(y i32, m i32, d i32) i32 {
+	let base_jdn = oh_ymd_to_jdn(y, m, d);
+	var mask i32 = 0;
+	var o i32 = -1;
+	while o <= 8 {
+		var yy i32 = 0;
+		var mm i32 = 0;
+		var dd i32 = 0;
+		var dw i32 = 0;
+		oh_jdn_to_ymd(base_jdn + o, yy, mm, dd, dw);
+		if oh_is_us_holiday(yy, mm, dd) != 0 { mask = mask | (1 << (o + 1)); }
+		o++;
+	}
+	mask
+}
+fn oh_rule_hits(r OhRuleN, m0 i32, day i32, dow i32, ph_mode bool) bool {
+	if r.has_months != 0 && ((r.month_mask >> m0) & 1) == 0 { return false; }
+	if r.date_m >= 0 && (m0 != r.date_m || day < r.date_a || day > r.date_b) { return false; }
+	if ph_mode { return r.ph != 0; }
+	r.has_days == 0 || ((r.day_mask >> dow) & 1) != 0
+}
+fn oh_append_num(out byte[>..]&, v i32, pad2 bool) {
+	if pad2 && v < 10 { out.push('0'); }
+	if v >= 10 { out.push(('0' + (v / 10)) as byte); }
+	out.push(('0' + (v % 10)) as byte);
+}
+fn oh_clock(minutes i32, out byte[>..]&) {
+	var m = minutes % 1440;
+	if m < 0 { m += 1440; }
+	var h = (m / 60) % 12;
+	if h == 0 { h = 12; }
+	oh_append_num(out, h, false);
+	let mn = m % 60;
+	if mn != 0 {
+		out.push(':');
+		oh_append_num(out, mn, true);
+	}
+	if m < 720 { out.append(" AM"); } else { out.append(" PM"); }
+}
+fn oh_dow_short(dow i32, out byte[>..]&) {
+	let d = ((dow % 7) + 7) % 7;
+	if d == 0 { out.append("Mon"); }
+	else if d == 1 { out.append("Tue"); }
+	else if d == 2 { out.append("Wed"); }
+	else if d == 3 { out.append("Thu"); }
+	else if d == 4 { out.append("Fri"); }
+	else if d == 5 { out.append("Sat"); }
+	else { out.append("Sun"); }
+}
+fn oh_eval_state(raw const byte[:], year i32, month i32, day i32, hour i32, minute i32, holiday_mask i32, out_text byte[>..]&) i32 {
+	out_text.clear();
+	let h = oh_parse(raw);
+	if h.ok == 0 {
+		out_text.append("Hours unknown");
+		return -1;
+	}
+	let base_jdn = oh_ymd_to_jdn(year, month, day);
+	let at = hour * 60 + minute;
+	var raw_runs OhSpanN[>..] = [];
+	var o i32 = -1;
+	while o <= 8 {
+		var yy i32 = 0;
+		var mm i32 = 0;
+		var dd i32 = 0;
+		var dw i32 = 0;
+		oh_jdn_to_ymd(base_jdn + o, yy, mm, dd, dw);
+		let is_ph = ((holiday_mask >> (o + 1)) & 1) != 0;
+		var ph_any = false;
+		if is_ph {
+			for ri in h.rules.len { if oh_rule_hits(h.rules[ri], mm - 1, dd, dw, true) { ph_any = true; break; } }
+		}
+		var day_sp OhSpanN[>..] = [];
+		for ri in h.rules.len {
+			let r = h.rules[ri];
+			if !oh_rule_hits(r, mm - 1, dd, dw, ph_any) { continue; }
+			if r.add == 0 || r.sp_cnt == 0 { day_sp.clear(); }
+			for k in r.sp_cnt as int { day_sp.push(h.spans[(r.sp_off as int) + k]); }
+		}
+		for k in day_sp.len {
+			let sp = day_sp[k];
+			raw_runs.push(OhSpanN { start: sp.start + o * 1440, end: sp.end + o * 1440, plus: sp.plus });
+		}
+		o++;
+	}
+	for i in raw_runs.len {
+		var j = i;
+		while j > 0 && raw_runs[j].start < raw_runs[j - 1].start {
+			let t = raw_runs[j]; raw_runs[j] = raw_runs[j - 1]; raw_runs[j - 1] = t;
+			j--;
+		}
+	}
+	var runs OhSpanN[>..] = [];
+	for i in raw_runs.len {
+		let s = raw_runs[i];
+		if runs.len > 0 && s.start <= runs[runs.len - 1].end {
+			let l = runs[runs.len - 1];
+			let ne = if s.end > l.end { s.end } else { l.end };
+			let np = if s.end >= l.end { s.plus } else { l.plus };
+			runs[runs.len - 1] = OhSpanN { start: l.start, end: ne, plus: np };
+		} else {
+			runs.push(s);
+		}
+	}
+	var cur_i = -1;
+	var nxt_i = -1;
+	for i in runs.len {
+		if cur_i < 0 && at >= runs[i].start && at < runs[i].end { cur_i = i; }
+		if nxt_i < 0 && runs[i].start > at { nxt_i = i; }
+	}
+	if cur_i >= 0 {
+		let cur = runs[cur_i];
+		if cur.plus != 0 {
+			out_text.append("Open now");
+		} else if cur.end - at >= 1440 {
+			out_text.append("Open 24 hours");
+		} else {
+			out_text.append("Open now \xC2\xB7 Closes ");
+			oh_clock(cur.end, out_text);
+		}
+		return 1;
+	}
+	if nxt_i < 0 || runs[nxt_i].start / 1440 > 7 {
+		out_text.append("Closed");
+		return 0;
+	}
+	let nxt = runs[nxt_i];
+	let off_d = nxt.start / 1440;
+	out_text.append("Closed \xC2\xB7 Opens ");
+	if off_d == 1 {
+		out_text.append("tomorrow ");
+	} else if off_d > 1 {
+		let today_dow = base_jdn % 7;
+		oh_dow_short(today_dow + off_d, out_text);
+		out_text.push(' ');
+	}
+	oh_clock(nxt.start, out_text);
+	0
+}
+fn hilbert_xy_to_d(x_in u32, y_in u32) uint {
+	var x = x_in;
+	var y = y_in;
+	var d uint = 0;
+	var s u32 = 1 << 23;
+	while s > 0 {
+		let rx u32 = if (x & s) != 0 { 1 } else { 0 };
+		let ry u32 = if (y & s) != 0 { 1 } else { 0 };
+		let quad = ((3 * rx) ^ ry) as uint;
+		d = (d << 2) | quad;
+		if ry == 0 {
+			if rx == 1 {
+				let mask u32 = (1 << 24) - 1;
+				x = mask - x;
+				y = mask - y;
+			}
+			let t = x; x = y; y = t;
+		}
+		s = s >> 1;
+	}
+	d
+}
+fn hilbert_d_to_xy(d_in uint, out_x u32&, out_y u32&) {
+	var d = d_in;
+	var x u32 = 0;
+	var y u32 = 0;
+	var s u32 = 1;
+	while s < (1 << 24) {
+		let rx u32 = ((d >> 1) & 1) as u32;
+		let ry u32 = ((d ^ (rx as uint)) & 1) as u32;
+		if ry == 0 {
+			if rx == 1 {
+				x = s - 1 - x;
+				y = s - 1 - y;
+			}
+			let t = x; x = y; y = t;
+		}
+		x += s * rx;
+		y += s * ry;
+		d = d >> 2;
+		s = s << 1;
+	}
+	out_x = x;
+	out_y = y;
+}
+fn globe_node_encode(lat real, lon real) uint {
+	let scale = 16777215.0;
+	let nx = clamp((lon + 180.0) / 360.0, 0.0, 1.0);
+	let ny = clamp((lat + 90.0) / 180.0, 0.0, 1.0);
+	let gx = (floor(nx * scale + 0.5) as int) as u32;
+	let gy = (floor(ny * scale + 0.5) as int) as u32;
+	hilbert_xy_to_d(gx, gy)
+}
+fn globe_node_decode(node_id uint) NodePt {
+	var gx u32 = 0;
+	var gy u32 = 0;
+	hilbert_d_to_xy(node_id, gx, gy);
+	let scale = 16777215.0;
+	NodePt { lat: ((gy as real) / scale) * 180.0 - 90.0, lon: ((gx as real) / scale) * 360.0 - 180.0 }
+}
+var g_wbuf byte[>..] = [];
+var g_woff i32[>..] = [];
+var g_wlen i32[>..] = [];
+fn globe_load_words(raw const byte[:]) i32 {
+	g_wbuf.clear();
+	g_woff.clear();
+	g_wlen.clear();
+	var i = 0;
+	while i < raw.len && g_woff.len < 32768 {
+		var e = i;
+		while e < raw.len && raw[e] != '\n' && raw[e] != '\r' { e++; }
+		if e > i {
+			g_woff.push(g_wbuf.len as i32);
+			g_wlen.push((e - i) as i32);
+			g_wbuf.append(raw[i..e]);
+		}
+		i = e + 1;
+		while i < raw.len && (raw[i] == '\n' || raw[i] == '\r') { i++; }
+	}
+	g_woff.len as i32
+}
+fn globe_word_find(w const byte[:]) i32 {
+	let n = g_woff.len;
+	if n != 32768 || w.len < 2 { return -1; }
+	var lo = 0;
+	var hi = n - 1;
+	while lo <= hi {
+		let m = (lo + hi) >> 1;
+		let off = g_woff[m] as int;
+		let ln = g_wlen[m] as int;
+		let cm = min(ln, w.len);
+		var d i32 = 0;
+		for k in cm {
+			let a = g_wbuf[off + k];
+			let b = w[k];
+			if a < b { d = -1; break; }
+			if a > b { d = 1; break; }
+		}
+		if d == 0 {
+			if ln < w.len { d = -1; } else if ln > w.len { d = 1; } else { return m as i32; }
+		}
+		if d < 0 { lo = m + 1; } else { hi = m - 1; }
+	}
+	-1
+}
+fn globe_words_encode(lat real, lon real, out byte[>..]&) i32 {
+	out.clear();
+	if g_woff.len != 32768 { return 0; }
+	let mask uint = 35184372088831;
+	let mul uint = 1487370827581;
+	let add uint = 1251001078051;
+	let id45 = globe_node_encode(lat, lon) >> 3;
+	let code = (id45 * mul + add) & mask;
+	let i0 = ((code >> 30) & 32767) as int;
+	let i1 = ((code >> 15) & 32767) as int;
+	let i2 = (code & 32767) as int;
+	let o0 = g_woff[i0] as int;
+	let o1 = g_woff[i1] as int;
+	let o2 = g_woff[i2] as int;
+	out.append(g_wbuf[o0..o0 + (g_wlen[i0] as int)]);
+	out.push('.');
+	out.append(g_wbuf[o1..o1 + (g_wlen[i1] as int)]);
+	out.push('.');
+	out.append(g_wbuf[o2..o2 + (g_wlen[i2] as int)]);
+	1
+}
+fn globe_words_decode(raw const byte[:], out_pt NodePt&) i32 {
+	if g_woff.len != 32768 || raw.len < 7 { return 0; }
+	var a = 0;
+	var b = raw.len;
+	while a < b && oh_is_space(raw[a]) { a++; }
+	while b > a && oh_is_space(raw[b - 1]) { b--; }
+	var has_slash = false;
+	if a + 3 <= b && raw[a] == '/' && raw[a + 1] == '/' && raw[a + 2] == '/' {
+		has_slash = true;
+		a += 3;
+		while a < b && oh_is_space(raw[a]) { a++; }
+	}
+	var w0 byte[>..] = [];
+	var w1 byte[>..] = [];
+	var w2 byte[>..] = [];
+	var part = 0;
+	var sep_dots = 0;
+	var i = a;
+	while i < b {
+		let c = oh_lower(raw[i]);
+		if c == '.' || (has_slash && (c == ' ' || c == '-')) {
+			if c == '.' { sep_dots++; }
+			part++;
+			if part > 2 { return 0; }
+			while i + 1 < b && has_slash && (raw[i + 1] == ' ' || raw[i + 1] == '-') { i++; }
+		} else if c >= 'a' && c <= 'z' {
+			if part == 0 { w0.push(c); }
+			else if part == 1 { w1.push(c); }
+			else { w2.push(c); }
+		} else {
+			return 0;
+		}
+		i++;
+	}
+	if part != 2 || (!has_slash && sep_dots != 2) { return 0; }
+	let idx0 = globe_word_find(w0);
+	let idx1 = globe_word_find(w1);
+	let idx2 = globe_word_find(w2);
+	if idx0 < 0 || idx1 < 0 || idx2 < 0 { return 0; }
+	let mask uint = 35184372088831;
+	let inv uint = 26584953608213;
+	let add uint = 1251001078051;
+	let code = ((idx0 as uint) << 30) | ((idx1 as uint) << 15) | (idx2 as uint);
+	let id45 = (((code - add) & mask) * inv) & mask;
+	out_pt = globe_node_decode((id45 << 3) | 4);
+	1
+}
+fn globe_shard_z12(lat real, lon real) i32 {
+	((globe_node_encode(lat, lon) >> 24) & 0xFFFFFF) as i32
+}
+fn globe_shard_neighbors(lat real, lon real, span_deg real, out_shards i32[>..]&) {
+	out_shards.clear();
+	let cl = max(0.2, cos(lat * PI / 180.0));
+	let dlon = span_deg / cl;
+	var dy = -1;
+	while dy <= 1 {
+		var dx = -1;
+		while dx <= 1 {
+			let la = clamp(lat + (dy as real) * span_deg, -89.9, 89.9);
+			let lo = clamp(lon + (dx as real) * dlon, -179.9, 179.9);
+			let s = globe_shard_z12(la, lo);
+			var dup = false;
+			for k in out_shards.len { if out_shards[k] == s { dup = true; break; } }
+			if !dup { out_shards.push(s); }
+			dx++;
+		}
+		dy++;
+	}
+}
+fn main() {
+	var t byte[>..] = [];
+	let st1 = oh_eval_state("24/7", 2026, 9, 28, 10, 0, oh_us_holiday_mask(2026, 9, 28), t);
+	let st2 = oh_eval_state("Mo-Fr 08:00-21:00", 2026, 9, 28, 10, 0, oh_us_holiday_mask(2026, 9, 28), t);
+	let st3 = oh_eval_state("Mo-Fr 08:00-17:00; PH off", 2026, 11, 26, 10, 0, oh_us_holiday_mask(2026, 11, 26), t);
+	let st4 = oh_eval_state("Fr 22:00-02:00", 2026, 10, 3, 1, 0, 0, t);
+	let bad = oh_validate("sunrise-sunset");
+	let nid = globe_node_encode(42.7320, -73.6810);
+	let dec = globe_node_decode(nid);
+	var nbrs i32[>..] = [];
+	globe_shard_neighbors(42.7320, -73.6810, 0.04, nbrs);
+	if st1 != 1 || st2 != 1 || st3 != 0 || st4 != 1 || bad != 0 || abs(dec.lat - 42.7320) > 0.0001 || abs(dec.lon + 73.6810) > 0.0001 || nbrs.len == 0 {
+		print("hours_and_nodes FAILED\n");
+		exit(1);
+	}
+	print("hours_and_nodes gold+helium ok z12=", globe_shard_z12(42.7320, -73.6810), " nbrs=", nbrs.len, "\n");
+}

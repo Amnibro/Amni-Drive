@@ -1,0 +1,482 @@
+struct NumScan { ok bool, val real, next int }
+struct CoordHit { ok bool, lat real, lon real }
+fn is_alnum(c u8) bool {
+	(c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+fn to_lower(c u8) u8 {
+	if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+}
+fn normalize_key(raw const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	var i = 0;
+	while i < raw.len {
+		let c = raw[i];
+		if c == 0xC3 && i + 1 < raw.len && raw[i + 1] == 0xA9 {
+			out.push('e');
+			i += 2;
+			continue;
+		}
+		if is_alnum(c) { out.push(to_lower(c)); }
+		i++;
+	}
+	out
+}
+fn bytes_eq(a const byte[:], b const byte[:]) bool {
+	a == b
+}
+fn bytes_starts_with(s const byte[:], prefix const byte[:]) bool {
+	if prefix.len > s.len { return false; }
+	s[..prefix.len] == prefix
+}
+fn bytes_contains(hay const byte[:], needle const byte[:]) bool {
+	if needle.len == 0 { return true; }
+	if needle.len > hay.len { return false; }
+	for i in hay.len - needle.len + 1 {
+		if hay[i..i + needle.len] == needle { return true; }
+	}
+	false
+}
+fn intent_exact(q const byte[:]) i32 {
+	if q == "gas" || q == "gasstation" || q == "fuel" || q == "petrol" || q == "gasoline" || q == "fillingstation" || q == "servicestation" { return 0; }
+	if q == "coffee" || q == "coffeeshop" || q == "cafe" || q == "espresso" || q == "tea" || q == "boba" { return 1; }
+	if q == "fastfood" || q == "burger" || q == "burgers" || q == "fries" || q == "quickbite" || q == "takeout" { return 2; }
+	if q == "drivethru" || q == "drivethrough" || q == "drivein" { return 3; }
+	if q == "food" || q == "restaurant" || q == "eat" || q == "breakfast" || q == "lunch" || q == "dinner" || q == "diner" || q == "eatery" { return 4; }
+	if q == "ev" || q == "evcharging" || q == "evcharger" || q == "evstation" || q == "evchargingstation" || q == "chargingstation" || q == "charger" || q == "charging" || q == "supercharger" { return 5; }
+	if q == "parking" || q == "parkinglot" || q == "parkinggarage" || q == "carpark" { return 7 - 1; }
+	if q == "grocery" || q == "groceries" || q == "grocerystore" || q == "supermarket" || q == "conveniencestore" || q == "foodstore" || q == "deli" || q == "market" || q == "bodega" || q == "liquor" || q == "liquorstore" { return 7; }
+	if q == "pharmacy" || q == "drugstore" || q == "chemist" || q == "rx" || q == "medicine" { return 8; }
+	if q == "hotel" || q == "motel" || q == "lodging" || q == "inn" || q == "stay" || q == "resort" { return 9; }
+	if q == "bank" || q == "atm" || q == "creditunion" || q == "cashmachine" { return 10; }
+	if q == "hospital" || q == "clinic" || q == "urgentcare" || q == "emergencyroom" || q == "doctor" || q == "dentist" || q == "vet" || q == "veterinarian" { return 11; }
+	if q == "hardware" || q == "hardwarestore" || q == "lumber" || q == "homeimprovement" || q == "diy" { return 12; }
+	if q == "mechanic" || q == "autorepair" || q == "carrepair" || q == "carwash" || q == "autoparts" || q == "tireshop" || q == "oilchange" || q == "bodyshop" { return 13; }
+	if q == "bakery" || q == "donuts" || q == "doughnuts" || q == "pastry" || q == "bagels" || q == "donut" || q == "bagel" { return 14; }
+	if q == "mall" || q == "shopping" || q == "shoppingcenter" || q == "shoppingmall" || q == "departmentstore" || q == "retail" || q == "thrift" || q == "bookstore" { return 15; }
+	return -1;
+}
+fn classify_intent(query_key const byte[:]) i32 {
+	let found = intent_exact(query_key);
+	if found >= 0 { return found; }
+	if query_key.len >= 3 && query_key[query_key.len - 1] == 's' {
+		return intent_exact(query_key[..query_key.len - 1]);
+	}
+	return -1;
+}
+fn fuzzy_match(query const byte[:], candidate const byte[:]) bool {
+	let key = normalize_key(candidate);
+	var tok byte[>..] = [];
+	var i = 0;
+	while i <= query.len {
+		var c u8 = 0;
+		var step = 1;
+		if i < query.len {
+			c = query[i];
+			if c == 0xC3 && i + 1 < query.len && query[i + 1] == 0xA9 {
+				c = 'e';
+				step = 2;
+			}
+		}
+		if is_alnum(c) {
+			tok.push(to_lower(c));
+		} else if tok.len > 0 {
+			var n = tok.len;
+			if n >= 4 && tok[n - 1] == 's' { n -= 1; }
+			if !bytes_contains(key, tok[..n]) { return false; }
+			tok.clear();
+		}
+		i += step;
+	}
+	true
+}
+fn detail_matches_query(query const byte[:], name const byte[:], detail const byte[:]) bool {
+	let parts = words(query);
+	if parts.len < 2 { return false; }
+	let nk = normalize_key(name);
+	let dk = normalize_key(detail);
+	if dk.len == 0 { return false; }
+	for w in parts {
+		let t = normalize_key(w);
+		if t.len >= 3 && !bytes_eq(t, nk) && bytes_contains(dk, t) { return true; }
+	}
+	false
+}
+fn place_weight(query const byte[:], name const byte[:], detail const byte[:], is_wide i32, is_poi i32) real {
+	let qk = normalize_key(query);
+	let nk = normalize_key(name);
+	if qk.len == 0 { return 1.0; }
+	var base = 250.0;
+	if bytes_eq(nk, qk) {
+		base = if is_wide != 0 { 0.05 } else { 1.0 };
+	} else if bytes_starts_with(nk, qk) {
+		base = if is_poi != 0 && is_wide == 0 { 1.75 } else { 3.0 };
+	} else {
+		let dk = normalize_key(detail);
+		var all_name = true;
+		var all_found = true;
+		let parts = words(query);
+		for w in parts {
+			let t = normalize_key(w);
+			if !bytes_contains(nk, t) { all_name = false; }
+			if !bytes_contains(nk, t) && !bytes_contains(dk, t) { all_found = false; }
+		}
+		if all_name { base = if is_poi != 0 && is_wide == 0 { 1.75 } else { 3.5 }; }
+		else if all_found { base = 4.0; }
+	}
+	if is_poi != 0 && is_wide == 0 { base * 0.72 } else { base }
+}
+fn place_rank_score(query const byte[:], name const byte[:], detail const byte[:], is_wide i32, is_poi i32, dist_m real) real {
+	let w = place_weight(query, name, detail, is_wide, is_poi);
+	if dist_m < 0.0 { return w * 10000.0; }
+	let d = if dist_m < 250.0 { 250.0 } else { dist_m };
+	let qualified = detail_matches_query(query, name, detail);
+	var eff = d;
+	if !qualified {
+		if is_wide != 0 && d > 350000.0 {
+			let over = d - 350000.0;
+			eff = d + (over * over) / 200000.0;
+		} else if is_wide == 0 && d > 45000.0 {
+			let over = d - 45000.0;
+			eff = d + (over * over) / 25000.0;
+		}
+	}
+	w * eff
+}
+fn should_auto_pick(auto_go i32, count i32, top_dist_m real, second_dist_m real, top_weight real) i32 {
+	if count <= 0 || top_weight > 4.5 { return 0; }
+	let near_ok = top_dist_m >= 0.0 && top_dist_m <= 40000.0;
+	if auto_go != 0 {
+		let clear_winner = count == 1 || top_dist_m <= 12000.0 || (second_dist_m > top_dist_m * 2.5 && top_weight <= 1.5);
+		return if near_ok && clear_winner { 2 } else { 0 };
+	}
+	if count == 1 && near_ok { 1 } else { 0 }
+}
+fn parse_num_at(s const byte[:], pos int) NumScan {
+	let n = s.len;
+	var i = pos;
+	if i < 0 || i >= n { return NumScan { ok: false, val: 0.0, next: pos }; }
+	var sign = 1.0;
+	if s[i] == '-' { sign = -1.0; i += 1; } else if s[i] == '+' { i += 1; }
+	var digits = 0;
+	var v = 0.0;
+	while i < n && s[i] >= '0' && s[i] <= '9' {
+		v = v * 10.0 + ((s[i] - '0') as real);
+		digits += 1;
+		i += 1;
+	}
+	if i < n && s[i] == '.' {
+		i += 1;
+		var scale = 0.1;
+		while i < n && s[i] >= '0' && s[i] <= '9' {
+			v += ((s[i] - '0') as real) * scale;
+			scale *= 0.1;
+			digits += 1;
+			i += 1;
+		}
+	}
+	if digits == 0 { return NumScan { ok: false, val: 0.0, next: pos }; }
+	NumScan { ok: true, val: v * sign, next: i }
+}
+fn valid_coord(lat real, lon real) CoordHit {
+	let ok = lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0 && (lat != 0.0 || lon != 0.0);
+	CoordHit { ok: ok, lat: lat, lon: lon }
+}
+fn find_sub_from(hay const byte[:], needle const byte[:], start int) int {
+	let hn = hay.len;
+	let nn = needle.len;
+	if nn <= 0 || start < 0 || start + nn > hn { return -1; }
+	var i = start;
+	while i + nn <= hn {
+		if hay[i..i + nn] == needle { return i; }
+		i += 1;
+	}
+	-1
+}
+fn parse_pair_sep(s const byte[:], pos int) CoordHit {
+	let n = s.len;
+	var i = pos;
+	while i < n && s[i] == ' ' { i += 1; }
+	let a = parse_num_at(s, i);
+	if !a.ok { return CoordHit { ok: false, lat: 0.0, lon: 0.0 }; }
+	i = a.next;
+	while i < n && s[i] == ' ' { i += 1; }
+	if i < n && s[i] == ',' {
+		i += 1;
+	} else if i + 2 < n && s[i] == '%' && s[i + 1] == '2' && (s[i + 2] == 'C' || s[i + 2] == 'c') {
+		i += 3;
+	} else {
+		return CoordHit { ok: false, lat: 0.0, lon: 0.0 };
+	}
+	while i < n && s[i] == ' ' { i += 1; }
+	let b = parse_num_at(s, i);
+	if !b.ok { return CoordHit { ok: false, lat: 0.0, lon: 0.0 }; }
+	valid_coord(a.val, b.val)
+}
+fn extract_coords(raw const byte[:]) CoordHit {
+	let n = raw.len;
+	var best = CoordHit { ok: false, lat: 0.0, lon: 0.0 };
+	var p = find_sub_from(raw, "!3d", 0);
+	while p >= 0 {
+		let a = parse_num_at(raw, p + 3);
+		if a.ok && a.next + 3 <= n && raw[a.next..a.next + 3] == "!4d" {
+			let b = parse_num_at(raw, a.next + 3);
+			if b.ok {
+				let c = valid_coord(a.val, b.val);
+				if c.ok { best = c; }
+			}
+		}
+		p = find_sub_from(raw, "!3d", p + 3);
+	}
+	if best.ok { return best; }
+	var at = find_sub_from(raw, "@", 0);
+	while at >= 0 {
+		let c = parse_pair_sep(raw, at + 1);
+		if c.ok { return c; }
+		at = find_sub_from(raw, "@", at + 1);
+	}
+	let tags const byte[:][5] = ["geo:", "q=", "query=", "ll=", "center="];
+	for t in tags {
+		let idx = find_sub_from(raw, t, 0);
+		if idx >= 0 {
+			let c = parse_pair_sep(raw, idx + t.len);
+			if c.ok { return c; }
+		}
+	}
+	var l = 0;
+	var r = n;
+	while l < r && raw[l] <= 32 { l += 1; }
+	while r > l && raw[r - 1] <= 32 { r -= 1; }
+	let a = parse_num_at(raw, l);
+	if !a.ok { return CoordHit { ok: false, lat: 0.0, lon: 0.0 }; }
+	var m = a.next;
+	var sep = false;
+	while m < r && (raw[m] == ' ' || raw[m] == ',') {
+		if raw[m] == ',' || raw[m] == ' ' { sep = true; }
+		m += 1;
+	}
+	if !sep { return CoordHit { ok: false, lat: 0.0, lon: 0.0 }; }
+	let b = parse_num_at(raw, m);
+	if !b.ok || b.next != r { return CoordHit { ok: false, lat: 0.0, lon: 0.0 }; }
+	valid_coord(a.val, b.val)
+}
+fn is_weak_search(count i32, top_dist_m real, top_weight real) i32 {
+	if count <= 0 { return 1; }
+	if top_weight > 3.5 { return 1; }
+	if top_dist_m > 80000.0 { return 1; }
+	if top_dist_m > 28000.0 && top_weight > 1.5 { return 1; }
+	0
+}
+fn is_digit(c u8) bool { c >= '0' && c <= '9' }
+fn is_alpha(c u8) bool { (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') }
+fn is_upper(c u8) bool { c >= 'A' && c <= 'Z' }
+fn strip_html_clean(raw const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	let n = raw.len;
+	var i = 0;
+	var in_tag = false;
+	var prev_sp = true;
+	while i < n {
+		let c = raw[i];
+		if c == '<' {
+			if i + 7 <= n && (raw[i + 1] == 's' || raw[i + 1] == 'S') && (raw[i + 2] == 'c' || raw[i + 2] == 'C') && (raw[i + 3] == 'r' || raw[i + 3] == 'R') {
+				let end = find_sub_from(raw, "</script", i + 7);
+				if end >= 0 { i = end + 8; in_tag = true; continue; }
+			}
+			if i + 6 <= n && (raw[i + 1] == 's' || raw[i + 1] == 'S') && (raw[i + 2] == 't' || raw[i + 2] == 'T') && (raw[i + 3] == 'y' || raw[i + 3] == 'Y') {
+				let end = find_sub_from(raw, "</style", i + 6);
+				if end >= 0 { i = end + 7; in_tag = true; continue; }
+			}
+			in_tag = true;
+			if !prev_sp { out.push(' '); prev_sp = true; }
+			i += 1;
+			continue;
+		}
+		if in_tag {
+			if c == '>' { in_tag = false; }
+			i += 1;
+			continue;
+		}
+		if c == '&' {
+			if i + 5 <= n && raw[i..i + 5] == "&amp;" { out.push('&'); prev_sp = false; i += 5; continue; }
+			if i + 6 <= n && raw[i..i + 6] == "&#x27;" { out.push('\''); prev_sp = false; i += 6; continue; }
+			if i + 5 <= n && raw[i..i + 5] == "&#39;" { out.push('\''); prev_sp = false; i += 5; continue; }
+			if i + 6 <= n && raw[i..i + 6] == "&apos;" { out.push('\''); prev_sp = false; i += 6; continue; }
+			if i + 6 <= n && raw[i..i + 6] == "&quot;" { out.push('"'); prev_sp = false; i += 6; continue; }
+			if i + 6 <= n && raw[i..i + 6] == "&nbsp;" { if !prev_sp { out.push(' '); prev_sp = true; } i += 6; continue; }
+			if i + 7 <= n && (raw[i..i + 7] == "&ndash;" || raw[i..i + 7] == "&mdash;") { out.push('-'); prev_sp = false; i += 7; continue; }
+			if i + 8 <= n && raw[i..i + 8] == "&middot;" { out.push(','); prev_sp = false; i += 8; continue; }
+		}
+		if c <= 32 {
+			if !prev_sp { out.push(' '); prev_sp = true; }
+		} else {
+			out.push(c);
+			prev_sp = false;
+		}
+		i += 1;
+	}
+	out
+}
+fn is_street_suffix(w const byte[:]) bool {
+	let lw = normalize_key(w);
+	lw == "st" || lw == "street" || lw == "ave" || lw == "avenue" || lw == "rd" || lw == "road" || lw == "blvd" || lw == "boulevard" || lw == "dr" || lw == "drive" || lw == "ln" || lw == "lane" || lw == "way" || lw == "pkwy" || lw == "parkway" || lw == "hwy" || lw == "highway" || lw == "pl" || lw == "place" || lw == "ct" || lw == "court" || lw == "cir" || lw == "circle" || lw == "trl" || lw == "trail" || lw == "ter" || lw == "terrace" || lw == "pike" || lw == "tpke" || lw == "turnpike" || lw == "rt" || lw == "rte" || lw == "route" || lw == "sq" || lw == "square" || lw == "broadway" || lw == "plaza" || lw == "loop" || lw == "walk" || lw == "expy" || lw == "xing" || lw == "crossing" || lw == "ridge" || lw == "run" || lw == "row"
+}
+fn is_us_state(a u8, b u8) bool {
+	if !is_upper(a) || !is_upper(b) { return false; }
+	let c = ((a as i32) << 8) | (b as i32);
+	c == 0x414C || c == 0x414B || c == 0x415A || c == 0x4152 || c == 0x4341 || c == 0x434F || c == 0x4354 || c == 0x4445 || c == 0x4443 || c == 0x464C || c == 0x4741 || c == 0x4849 || c == 0x4944 || c == 0x494C || c == 0x494E || c == 0x4941 || c == 0x4B53 || c == 0x4B59 || c == 0x4C41 || c == 0x4D45 || c == 0x4D44 || c == 0x4D41 || c == 0x4D49 || c == 0x4D4E || c == 0x4D53 || c == 0x4D4F || c == 0x4D54 || c == 0x4E45 || c == 0x4E56 || c == 0x4E48 || c == 0x4E4A || c == 0x4E4D || c == 0x4E59 || c == 0x4E43 || c == 0x4E44 || c == 0x4F48 || c == 0x4F4B || c == 0x4F52 || c == 0x5041 || c == 0x5249 || c == 0x5343 || c == 0x5344 || c == 0x544E || c == 0x5458 || c == 0x5554 || c == 0x5654 || c == 0x5641 || c == 0x5741 || c == 0x5756 || c == 0x5749 || c == 0x5759
+}
+fn is_zip5(s const byte[:], pos int) bool {
+	if pos + 5 > s.len { return false; }
+	for k in 5 { if !is_digit(s[pos + k]) { return false; } }
+	pos + 5 == s.len || !is_digit(s[pos + 5])
+}
+fn push_clean_addr(dst byte[>..]&, s const byte[:], a int, b int) {
+	var i = a;
+	var prev_sp = false;
+	while i < b {
+		let c = s[i];
+		if c == ' ' && i + 1 < b && s[i + 1] == ',' { i += 1; continue; }
+		if c == ' ' {
+			if !prev_sp { dst.push(' '); prev_sp = true; }
+		} else {
+			dst.push(c);
+			prev_sp = false;
+		}
+		i += 1;
+	}
+}
+fn extract_addresses(raw const byte[:]) byte[>..] {
+	let s = strip_html_clean(raw);
+	let n = s.len;
+	var out byte[>..] = [];
+	var keys byte[>..] = [];
+	var found = 0;
+	var i = 0;
+	while i < n && found < 5 {
+		if is_digit(s[i]) && (i == 0 || (!is_alnum(s[i - 1]) && s[i - 1] != '.' && s[i - 1] != '/')) {
+			let start = i;
+			var j = i;
+			var digs = 0;
+			while j < n && is_digit(s[j]) { digs += 1; j += 1; }
+			if j < n && s[j] == '-' && j + 1 < n && is_digit(s[j + 1]) {
+				j += 1;
+				var d2 = 0;
+				while j < n && is_digit(s[j]) { d2 += 1; j += 1; }
+				if d2 > 5 { i = j; continue; }
+			}
+			if digs >= 1 && digs <= 5 && j < n && s[j] == ' ' {
+				var k = j + 1;
+				var wcnt = 0;
+				var suf_end = -1;
+				while k < n && wcnt < 5 && k - start < 48 {
+					let ws = k;
+					while k < n && s[k] != ' ' && s[k] != ',' && s[k] != ';' && s[k] != '|' { k += 1; }
+					if k > ws {
+						wcnt += 1;
+						if is_street_suffix(s[ws..k]) {
+							suf_end = k;
+							break;
+						}
+					}
+					if k < n && (s[k] == ',' || s[k] == ';' || s[k] == '|') { break; }
+					while k < n && s[k] == ' ' { k += 1; }
+				}
+				if suf_end > 0 {
+					var m = suf_end;
+					var addr_end = -1;
+					var words_after = 0;
+					while m < n && m - start < 92 && words_after < 8 {
+						while m < n && (s[m] == ' ' || s[m] == ',' || s[m] == '.') { m += 1; }
+						if m >= n || s[m] == '|' || s[m] == ';' { break; }
+						let ts = m;
+						while m < n && s[m] != ' ' && s[m] != ',' && s[m] != ';' && s[m] != '|' && s[m] != '.' { m += 1; }
+						let tl = m - ts;
+						if tl == 2 && is_us_state(s[ts], s[ts + 1]) {
+							addr_end = m;
+							var z = m;
+							while z < n && (s[z] == ' ' || s[z] == ',') { z += 1; }
+							if is_zip5(s, z) { addr_end = z + 5; }
+							break;
+						}
+						if tl == 5 && is_zip5(s, ts) {
+							addr_end = m;
+							break;
+						}
+						words_after += 1;
+					}
+					if addr_end > suf_end {
+						var cand byte[>..] = [];
+						push_clean_addr(cand, s, start, addr_end);
+						let nk = normalize_key(cand);
+						var tag byte[>..] = [];
+						tag.push('|');
+						tag.append(nk);
+						tag.push('|');
+						if nk.len >= 10 && !bytes_contains(keys, tag) {
+							if found > 0 { out.push('\n'); }
+							out.append(cand);
+							keys.append(tag);
+							found += 1;
+						}
+						i = addr_end;
+						continue;
+					}
+				}
+			}
+		}
+		i += 1;
+	}
+	out
+}
+fn search_radius_m(speed_mps real, pass i32) i32 {
+	if speed_mps >= 21.5 {
+		return if pass <= 0 { 17000 } else { 28000 };
+	}
+	if speed_mps >= 13.4 {
+		return if pass <= 0 { 5500 } else if pass == 1 { 13000 } else { 24000 };
+	}
+	if pass <= 0 { 2800 } else if pass == 1 { 7500 } else { 18000 }
+}
+fn category_rank_score(dist_m real, bearing_diff_deg real, speed_mps real, has_course i32, exact_cat i32) real {
+	let d = if dist_m < 80.0 { 80.0 } else { dist_m };
+	var eff = d;
+	if speed_mps < 13.4 {
+		if d > 4800.0 {
+			let over = d - 4800.0;
+			eff = d + (over * over) / 4000.0;
+		}
+	} else if speed_mps >= 20.0 && has_course != 0 {
+		let ad = if bearing_diff_deg < 0.0 { -bearing_diff_deg } else { bearing_diff_deg };
+		let hf = if ad <= 50.0 { 0.70 } else if ad <= 105.0 { 1.15 } else { 2.50 };
+		eff = d * hf;
+	} else if has_course != 0 {
+		let ad = if bearing_diff_deg < 0.0 { -bearing_diff_deg } else { bearing_diff_deg };
+		let hf = if ad <= 55.0 { 0.88 } else if ad > 120.0 { 1.45 } else { 1.0 };
+		eff = d * hf;
+	}
+	if exact_cat == 0 { eff * 1.75 } else { eff }
+}
+fn main() {
+	let c1 = extract_coords("42.7525, -73.7552");
+	let c2 = extract_coords("https://www.google.com/maps/place/Spot/@42.7000,-73.8000,17z/data=!3d42.7525!4d-73.7552");
+	let c3 = extract_coords("geo:42.7525,-73.7552?q=test");
+	let sample = "<div class='result'>DeFazio&#x27;s Pizzeria, <b>266 4th Street</b>, Troy, NY 12180 &middot; Open</div><div>204 Henry Johnson Blvd, Albany, NY 12210</div>";
+	let addrs = extract_addresses(sample);
+	let weak0 = is_weak_search(0, 0.0, 1.0);
+	let weak_far = is_weak_search(3, 1931000.0, 0.72);
+	let strong = is_weak_search(3, 1200.0, 0.72);
+	let troy = place_rank_score("YMCA", "Capital District YMCA Troy", "Troy", 0, 1, 4200.0);
+	let beth = place_rank_score("YMCA", "YMCA", "Bethlehem", 0, 1, 23200.0);
+	let r_local = search_radius_m(5.0, 0);
+	let r_hwy = search_radius_m(29.0, 0);
+	let s_1mi = category_rank_score(1600.0, 170.0, 5.0, 1, 1);
+	let s_10mi = category_rank_score(16000.0, 0.0, 5.0, 1, 1);
+	let s_fwd = category_rank_score(8000.0, 10.0, 29.0, 1, 1);
+	let s_back = category_rank_score(4000.0, 170.0, 29.0, 1, 1);
+	if !c1.ok || !c2.ok || !c3.ok || c2.lat < 42.75 || c2.lon > -73.75 || !bytes_contains(addrs, "266 4th Street, Troy, NY 12180") || !bytes_contains(addrs, "204 Henry Johnson Blvd, Albany, NY 12210") || weak0 != 1 || weak_far != 1 || strong != 0 || troy >= beth || r_local != 2800 || r_hwy != 17000 || s_1mi >= s_10mi || s_fwd >= s_back || classify_intent("fastfood") != 2 || classify_intent("drivethru") != 3 {
+		print("biz_search FAILED\n");
+		exit(1);
+	} else {
+		print("biz_search gold+helium ok\n");
+	}
+}

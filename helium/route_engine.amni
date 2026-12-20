@@ -1,0 +1,323 @@
+import math;
+import dictionary;
+import lane_notch;
+struct TrackSnap { along real, off real, seg i32 }
+struct GlideOut { lat real, lon real, along real, o_lat real, o_lon real, speed real, cam_zoom real, heading f32, cam_bearing f32, moving i32 }
+struct CamPose { zoom real, pitch real, pad_y real }
+fn car_lane_offset_m(speed real, lanes i32) real {
+	if lanes >= 4 || speed >= 22.0 { 2.2 } else { 1.75 }
+}
+fn follow_camera_pose(speed real, to_turn_m real, globe_on i32) CamPose {
+	let base_z = glide_zoom_for(speed);
+	let turn_t = if to_turn_m > 0.0 && to_turn_m < 250.0 { clamp(1.0 - to_turn_m / 250.0, 0.0, 1.0) } else { 0.0 };
+	let turn_ease = turn_t * turn_t * (3.0 - 2.0 * turn_t);
+	let z = clamp(base_z + turn_ease * 1.45, 14.5, 18.4);
+	let base_p = if globe_on != 0 { 65.0 - clamp((speed - 8.0) / 20.0, 0.0, 1.0) * 4.0 } else { 58.0 - clamp((speed - 8.0) / 20.0, 0.0, 1.0) * 5.0 };
+	let p = clamp(base_p - turn_ease * 12.0, 42.0, 68.0);
+	CamPose { zoom: z, pitch: p, pad_y: 0.28 + turn_ease * 0.04 }
+}
+fn re_wrap_turn(from_deg f32, to_deg f32) f32 {
+	var d = (to_deg as real) - (from_deg as real);
+	d = d - floor((d + 180.0) / 360.0) * 360.0;
+	d as! f32
+}
+fn re_smooth_angle(cur f32, target f32, factor f32) f32 {
+	let f = clamp(factor, 0.0, 1.0) as real;
+	var a = (cur as real) + (re_wrap_turn(cur, target) as real) * f;
+	a = a - floor(a / 360.0) * 360.0;
+	if a < 0.0 { a += 360.0; }
+	a as! f32
+}
+fn track_build(lats const real[:], lons const real[:], out_cum real[>..]&, out_brg f32[>..]&) i32 {
+	let n = min(lats.len, lons.len);
+	out_cum.clear();
+	out_brg.clear();
+	if n <= 0 { return 0; }
+	out_cum.push(0.0);
+	var acc = 0.0;
+	for i in n - 1 {
+		let d = haversine_m(lats[i], lons[i], lats[i + 1], lons[i + 1]);
+		acc += d;
+		out_cum.push(acc);
+		out_brg.push(ln_bearing_deg(lats[i], lons[i], lats[i + 1], lons[i + 1]));
+	}
+	n as i32
+}
+fn track_idx(cum const real[:], total real, along real) int {
+	let n = cum.len;
+	if n < 2 { return 0; }
+	let d = clamp(along, 0.0, total);
+	var lo = 0;
+	var hi = n - 2;
+	while lo < hi {
+		let mid = (lo + hi + 1) >> 1;
+		if cum[mid] <= d { lo = mid; } else { hi = mid - 1; }
+	}
+	lo
+}
+fn track_interp(lats const real[:], lons const real[:], cum const real[:], along real) GeoPt {
+	let n = min(min(lats.len, lons.len), cum.len);
+	if n <= 0 { return GeoPt { lat: 0.0, lon: 0.0 }; }
+	if n == 1 { return GeoPt { lat: lats[0], lon: lons[0] }; }
+	let total = cum[n - 1];
+	let d = clamp(along, 0.0, total);
+	let i = track_idx(cum, total, d);
+	let span = max(1e-6, cum[i + 1] - cum[i]);
+	let t = clamp((d - cum[i]) / span, 0.0, 1.0);
+	GeoPt { lat: lats[i] + (lats[i + 1] - lats[i]) * t, lon: lons[i] + (lons[i + 1] - lons[i]) * t }
+}
+fn track_nearest(lats const real[:], lons const real[:], cum const real[:], brg const f32[:], lat real, lon real, from_i i32, to_i i32, course f32, has_course i32) TrackSnap {
+	let n = min(lats.len, lons.len);
+	if n < 2 {
+		let off = if n == 1 { haversine_m(lat, lon, lats[0], lons[0]) } else { 1e18 };
+		return TrackSnap { along: 0.0, off: off, seg: 0 };
+	}
+	let max_seg = n - 2;
+	var lo = from_i as int;
+	var hi = to_i as int;
+	if lo < 0 { lo = 0; }
+	if lo > max_seg { lo = max_seg; }
+	if hi < 0 { hi = 0; }
+	if hi > max_seg { hi = max_seg; }
+	if hi < lo { hi = lo; }
+	let m_lat = 111320.0;
+	let m_lon = 111320.0 * cos(deg_to_rad(lat));
+	let has_cum = cum.len >= n;
+	let has_brg = has_course != 0 && brg.len >= n - 1;
+	var best_along = 0.0;
+	var best_off = 1e18;
+	var best_cost = 1e18;
+	var best_seg = lo;
+	var i = lo;
+	while i <= hi {
+		let ax = (lons[i] - lon) * m_lon;
+		let ay = (lats[i] - lat) * m_lat;
+		let dx = (lons[i + 1] - lon) * m_lon - ax;
+		let dy = (lats[i + 1] - lat) * m_lat - ay;
+		let len2 = dx * dx + dy * dy;
+		let t = if len2 < 1e-9 { 0.0 } else { clamp((-ax * dx - ay * dy) / len2, 0.0, 1.0) };
+		let px = ax + t * dx;
+		let py = ay + t * dy;
+		let d = sqrt(px * px + py * py);
+		var pen = 0.0;
+		if has_brg && len2 > 1.0 {
+			let ang = abs(re_wrap_turn(course, brg[i]) as real);
+			if ang > 105.0 { pen = 90.0; } else if ang > 55.0 { pen = (ang - 55.0) * 0.35; }
+		}
+		let cost = d + pen;
+		if cost < best_cost {
+			best_cost = cost;
+			best_off = d;
+			best_seg = i;
+			best_along = if has_cum { cum[i] + (cum[i + 1] - cum[i]) * t } else { 0.0 };
+		}
+		i++;
+	}
+	TrackSnap { along: best_along, off: best_off, seg: best_seg as i32 }
+}
+fn re_cell(lat real, lon real, m real) i64 {
+	let cy = (lat * 111320.0 / m) as i64;
+	let cx = (lon * 111320.0 * cos(deg_to_rad(lat)) / m) as i64;
+	(cy << 32) ^ (cx & 0xFFFFFFFF)
+}
+fn route_overlap(a_lat const real[:], a_lon const real[:], b_lat const real[:], b_lon const real[:], tol_m real, step_m real) real {
+	let na = min(a_lat.len, a_lon.len);
+	let nb = min(b_lat.len, b_lon.len);
+	if na < 2 || nb < 2 || tol_m <= 0.0 || step_m <= 0.0 { return 0.0; }
+	var grid = dictionary<i64, i32> {};
+	let half_tol = tol_m * 0.5;
+	for i in nb - 1 {
+		let p_lat = b_lat[i];
+		let p_lon = b_lon[i];
+		let q_lat = b_lat[i + 1];
+		let q_lon = b_lon[i + 1];
+		let dist = haversine_m(p_lat, p_lon, q_lat, q_lon);
+		let steps = max(1, (dist / half_tol) as int);
+		let d_lat_step = tol_m / 111320.0;
+		for k in steps + 1 {
+			let f = (k as real) / (steps as real);
+			let la = p_lat + (q_lat - p_lat) * f;
+			let lo = p_lon + (q_lon - p_lon) * f;
+			let d_lon_step = tol_m / (111320.0 * max(0.05, cos(deg_to_rad(la))));
+			for dy_i in 3 {
+				let dy = (dy_i - 1) as real;
+				let la2 = la + dy * d_lat_step;
+				for dx_i in 3 {
+					let dx = (dx_i - 1) as real;
+					grid.insert(re_cell(la2, lo + dx * d_lon_step, tol_m), 1);
+				}
+			}
+		}
+	}
+	var hits = 0;
+	var total = 0;
+	for i in na - 1 {
+		let p_lat = a_lat[i];
+		let p_lon = a_lon[i];
+		let q_lat = a_lat[i + 1];
+		let q_lon = a_lon[i + 1];
+		let dist = haversine_m(p_lat, p_lon, q_lat, q_lon);
+		let steps = max(1, (dist / step_m) as int);
+		for k in steps {
+			let f = (k as real) / (steps as real);
+			let la = p_lat + (q_lat - p_lat) * f;
+			let lo = p_lon + (q_lon - p_lon) * f;
+			if grid.contains(re_cell(la, lo, tol_m)) { hits++; }
+			total++;
+		}
+	}
+	if total <= 0 { return 0.0; }
+	(hits as real) / (total as real)
+}
+fn glide_keep(age real, long_mode bool) real {
+	let t1 = if long_mode { 10.0 } else { 1.5 };
+	let t2 = if long_mode { 25.0 } else { 3.0 };
+	if age <= t1 { 1.0 } else if age <= t2 { 1.0 - (age - t1) / (t2 - t1) } else { 0.0 }
+}
+fn glide_reach(age real, long_mode bool) real {
+	let t1 = if long_mode { 10.0 } else { 1.5 };
+	let t2 = if long_mode { 25.0 } else { 3.0 };
+	if age <= t1 { age } else if age <= t2 { age - (age - t1) * (age - t1) / (2.0 * (t2 - t1)) } else { (t1 + t2) * 0.5 }
+}
+fn glide_zoom_for(v real) real {
+	16.8 - clamp((v - 8.0) / 17.0, 0.0, 1.0) * 1.6
+}
+fn glide_step(lats const real[:], lons const real[:], cum const real[:], snapped i32, wrong_way i32, total real, dt real, age real, fix_s real, fix_v real, f_lat real, f_lon real, f_brg f32, cur_along real, cur_o_lat real, cur_o_lon real, cur_hdg f32, cur_cam_brg f32, cur_cam_zoom real) GlideOut {
+	let long_mode = snapped != 0 && fix_v > 4.0;
+	let k = glide_keep(age, long_mode);
+	let decay = exp(-dt * 4.0);
+	let o_lat = cur_o_lat * decay;
+	let o_lon = cur_o_lon * decay;
+	var lat = f_lat;
+	var lon = f_lon;
+	var along = cur_along;
+	var speed = 0.0;
+	var ht = cur_hdg;
+	var ct = cur_hdg;
+	if snapped != 0 && wrong_way == 0 && lats.len >= 2 && cum.len >= lats.len {
+		let err = min(fix_s + fix_v * glide_reach(age, long_mode), total) - along;
+		let base = fix_v * k;
+		speed = if base < 0.7 && abs(err) < 8.0 { 0.0 } else { clamp(base + err * 0.9, 0.0, base * 2.0 + 8.0) };
+		along = min(along + speed * dt, total);
+		let look = clamp(speed * 0.8, 6.0, 25.0);
+		let pa = track_interp(lats, lons, cum, along - look);
+		let pb = track_interp(lats, lons, cum, along + look);
+		let rt_hdg = ln_bearing_deg(pa.lat, pa.lon, pb.lat, pb.lon);
+		ht = if fix_v > 1.5 && abs(re_wrap_turn(f_brg, rt_hdg) as real) > 95.0 { f_brg } else { rt_hdg };
+		let ahead = clamp(speed * 3.0, 30.0, 150.0);
+		let ca = track_interp(lats, lons, cum, along - ahead * 0.25);
+		let cb = track_interp(lats, lons, cum, along + ahead);
+		let rt_cam = ln_bearing_deg(ca.lat, ca.lon, cb.lat, cb.lon);
+		ct = if fix_v > 1.5 && abs(re_wrap_turn(f_brg, rt_cam) as real) > 95.0 { f_brg } else { rt_cam };
+		let pos = track_interp(lats, lons, cum, along);
+		lat = pos.lat + o_lat;
+		lon = pos.lon + o_lon;
+	} else {
+		let ft1 = if fix_v >= 15.0 { 2.75 } else { 1.5 };
+		let ft2 = if fix_v >= 15.0 { 4.5 } else { 3.0 };
+		let f_reach = if age <= ft1 { age } else if age <= ft2 { age - (age - ft1) * (age - ft1) / (2.0 * (ft2 - ft1)) } else { (ft1 + ft2) * 0.5 };
+		let f_keep = if age <= ft1 { 1.0 } else if age <= ft2 { 1.0 - (age - ft1) / (ft2 - ft1) } else { 0.0 };
+		let d = fix_v * f_reach;
+		let r = deg_to_rad(f_brg as real);
+		speed = fix_v * f_keep;
+		lat = f_lat + d * cos(r) / 111320.0 + o_lat;
+		lon = f_lon + d * sin(r) / (111320.0 * cos(deg_to_rad(f_lat))) + o_lon;
+		ht = if fix_v > 1.5 || wrong_way != 0 || abs(re_wrap_turn(cur_hdg, f_brg) as real) > 1.5 { f_brg } else { cur_hdg };
+		ct = ht;
+	}
+	let hdg = re_smooth_angle(cur_hdg, ht, (1.0 - exp(-dt * 6.0)) as! f32);
+	let cam_rate = clamp(2.6 - speed * 0.07, 1.0, 2.6);
+	let cam_brg = re_smooth_angle(cur_cam_brg, ct, (1.0 - exp(-dt * cam_rate)) as! f32);
+	let target_zoom = glide_zoom_for(speed);
+	let cam_zoom = cur_cam_zoom + (target_zoom - cur_cam_zoom) * (1.0 - exp(-dt * 0.6));
+	let moving i32 = if speed > 0.05 || abs(o_lat) + abs(o_lon) > 3e-6 || abs(re_wrap_turn(hdg, ht) as real) > 0.3 || abs(re_wrap_turn(cam_brg, ct) as real) > 0.3 || abs(target_zoom - cam_zoom) > 0.01 { 1 } else { 0 };
+	GlideOut { lat: lat, lon: lon, along: along, o_lat: o_lat, o_lon: o_lon, speed: speed, cam_zoom: cam_zoom, heading: hdg, cam_bearing: cam_brg, moving: moving }
+}
+fn point_in_ring(lat real, lon real, ring_lat const real[:], ring_lon const real[:]) i32 {
+	let n = min(ring_lat.len, ring_lon.len);
+	if n < 3 { return 0; }
+	var inside = false;
+	var j = n - 1;
+	for i in n {
+		let yi = ring_lat[i];
+		let xi = ring_lon[i];
+		let yj = ring_lat[j];
+		let xj = ring_lon[j];
+		if (yi > lat) != (yj > lat) {
+			let dy = yj - yi;
+			let denom = if abs(dy) < 1e-12 { 1e-12 } else { dy };
+			if lon < (xj - xi) * (lat - yi) / denom + xi { inside = !inside; }
+		}
+		j = i;
+	}
+	if inside { 1 } else { 0 }
+}
+struct CachedTrack { id i32, lats real[>..], lons real[>..], cum real[>..], brg f32[>..] }
+struct InterpOut { lat real, lon real, ok i32 }
+var TRACK_NEXT_ID i32 = 1;
+var TRACK_SLOTS CachedTrack[>..] = [];
+fn track_find(id i32) int {
+	if id <= 0 { return -1; }
+	let slot = ((id - 1) & 7) as int;
+	if slot < TRACK_SLOTS.len && TRACK_SLOTS[slot].id == id { slot } else { -1 }
+}
+fn track_register(lats const real[:], lons const real[:], out_cum real[>..]&, out_brg f32[>..]&) i32 {
+	let cnt = track_build(lats, lons, out_cum, out_brg);
+	if cnt <= 0 { return 0; }
+	let id = TRACK_NEXT_ID;
+	TRACK_NEXT_ID += 1;
+	let slot = ((id - 1) & 7) as int;
+	while TRACK_SLOTS.len <= slot {
+		TRACK_SLOTS.push(CachedTrack { id: 0, lats: [], lons: [], cum: [], brg: [] });
+	}
+	TRACK_SLOTS[slot].id = id;
+	TRACK_SLOTS[slot].lats.clear();
+	TRACK_SLOTS[slot].lons.clear();
+	TRACK_SLOTS[slot].cum.clear();
+	TRACK_SLOTS[slot].brg.clear();
+	for i in cnt as int {
+		TRACK_SLOTS[slot].lats.push(lats[i]);
+		TRACK_SLOTS[slot].lons.push(lons[i]);
+		TRACK_SLOTS[slot].cum.push(out_cum[i]);
+	}
+	for i in out_brg.len { TRACK_SLOTS[slot].brg.push(out_brg[i]); }
+	id
+}
+fn track_nearest_id(id i32, lat real, lon real, from_i i32, to_i i32, course f32, has_course i32) TrackSnap {
+	let slot = track_find(id);
+	if slot < 0 { return TrackSnap { along: 0.0, off: -1.0, seg: -1 }; }
+	track_nearest(TRACK_SLOTS[slot].lats, TRACK_SLOTS[slot].lons, TRACK_SLOTS[slot].cum, TRACK_SLOTS[slot].brg, lat, lon, from_i, to_i, course, has_course)
+}
+fn track_interp_id(id i32, along real) InterpOut {
+	let slot = track_find(id);
+	if slot < 0 { return InterpOut { lat: 0.0, lon: 0.0, ok: 0 }; }
+	let p = track_interp(TRACK_SLOTS[slot].lats, TRACK_SLOTS[slot].lons, TRACK_SLOTS[slot].cum, along);
+	InterpOut { lat: p.lat, lon: p.lon, ok: 1 }
+}
+fn glide_step_id(id i32, snapped i32, wrong_way i32, total real, dt real, age real, fix_s real, fix_v real, f_lat real, f_lon real, f_brg f32, cur_along real, cur_o_lat real, cur_o_lon real, cur_hdg f32, cur_cam_brg f32, cur_cam_zoom real) GlideOut {
+	if snapped != 0 && wrong_way == 0 {
+		let slot = track_find(id);
+		if slot < 0 { return GlideOut { lat: 0.0, lon: 0.0, along: 0.0, o_lat: 0.0, o_lon: 0.0, speed: 0.0, cam_zoom: 0.0, heading: 0.0, cam_bearing: 0.0, moving: -1 }; }
+		return glide_step(TRACK_SLOTS[slot].lats, TRACK_SLOTS[slot].lons, TRACK_SLOTS[slot].cum, snapped, wrong_way, total, dt, age, fix_s, fix_v, f_lat, f_lon, f_brg, cur_along, cur_o_lat, cur_o_lon, cur_hdg, cur_cam_brg, cur_cam_zoom);
+	}
+	var empty real[>..] = [];
+	glide_step(empty, empty, empty, snapped, wrong_way, total, dt, age, fix_s, fix_v, f_lat, f_lon, f_brg, cur_along, cur_o_lat, cur_o_lon, cur_hdg, cur_cam_brg, cur_cam_zoom)
+}
+fn main() {
+	var lats real[>..] = [42.6500, 42.6520, 42.6540];
+	var lons real[>..] = [-73.7500, -73.7500, -73.7480];
+	var cum real[>..] = [];
+	var brg f32[>..] = [];
+	let tid = track_register(lats, lons, cum, brg);
+	let snap = track_nearest_id(tid, 42.6510, -73.7500, 0, 1, 0.0, 1);
+	let mid = track_interp_id(tid, cum[1] * 0.5);
+	let ov = route_overlap(lats, lons, lats, lons, 40.0, 80.0);
+	let g = glide_step_id(tid, 1, 0, cum[2], 0.017, 0.1, 100.0, 15.0, 42.6509, -73.7500, 0.0, 99.0, 0.0, 0.0, 0.0, 0.0, 16.8);
+	var rlat real[>..] = [0.0, 0.0, 1.0, 1.0];
+	var rlon real[>..] = [0.0, 1.0, 1.0, 0.0];
+	if tid <= 0 || cum[2] < 400.0 || snap.seg != 0 || snap.off > 1.0 || mid.ok != 1 || abs(mid.lat - 42.6510) > 0.0002 || ov < 0.99 || g.moving != 1 || point_in_ring(0.5, 0.5, rlat, rlon) != 1 || point_in_ring(2.0, 2.0, rlat, rlon) != 0 {
+		print("route_engine FAILED\n");
+		exit(1);
+	}
+	print("route_engine gold+helium ok\n");
+}

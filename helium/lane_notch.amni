@@ -1,0 +1,100 @@
+import math;
+struct GeoPt { lat real, lon real }
+struct NotchParams { start_along real, hold_along real, end_along real, lat_m real, active bool }
+fn deg_to_rad(d real) real { d * PI / 180.0 }
+fn haversine_m(a_lat real, a_lon real, b_lat real, b_lon real) real {
+	let s_lat = sin(deg_to_rad(b_lat - a_lat) * 0.5);
+	let s_lon = sin(deg_to_rad(b_lon - a_lon) * 0.5);
+	let h = clamp(s_lat * s_lat + cos(deg_to_rad(a_lat)) * cos(deg_to_rad(b_lat)) * s_lon * s_lon, 0.0, 1.0);
+	6371000.0 * 2.0 * atan2(sqrt(h), sqrt(1.0 - h))
+}
+fn ln_bearing_deg(a_lat real, a_lon real, b_lat real, b_lon real) f32 {
+	let p1 = deg_to_rad(a_lat);
+	let p2 = deg_to_rad(b_lat);
+	let dl = deg_to_rad(b_lon - a_lon);
+	let y = sin(dl) * cos(p2);
+	let x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl);
+	var deg = atan2(y, x) * 180.0 / PI;
+	if deg < 0.0 { deg += 360.0; }
+	let r = deg as! f32;
+	if r >= 360.0 { 0.0 as! f32 } else { r }
+}
+fn geo_offset(lat real, lon real, bearing real, dist_m real) GeoPt {
+	let br = deg_to_rad(bearing);
+	GeoPt { lat: lat + dist_m * cos(br) / 111320.0, lon: lon + dist_m * sin(br) / (111320.0 * cos(deg_to_rad(lat))) }
+}
+fn smootherstep(t real) real {
+	let x = clamp(t, 0.0, 1.0);
+	x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+fn lane_bias_mask(lane_count i32, valid_mask i32) real {
+	if lane_count < 2 { return 0.0; }
+	let n int = lane_count;
+	let bits int = valid_mask;
+	var sum = 0.0;
+	var valid = 0;
+	for i in n {
+		if i < 32 {
+			if ((bits >> i) & 1) != 0 {
+				let pos real = i;
+				let span real = n - 1;
+				sum += (2.0 * pos / span) - 1.0;
+				valid++;
+			}
+		}
+	}
+	if valid == 0 || valid == n { return 0.0; }
+	let total real = valid;
+	sum / total
+}
+fn synth_lane_mask(maneuver_kind i32, side_dir i32, is_freeway i32) i32 {
+	if maneuver_kind == 1 {
+		if side_dir < 0 { return (3 << 16) | 1; }
+		return (3 << 16) | 4;
+	}
+	if maneuver_kind == 2 {
+		if side_dir < 0 { return (3 << 16) | 1; }
+		if side_dir > 0 { return (3 << 16) | 4; }
+		return 0;
+	}
+	if maneuver_kind == 3 {
+		if side_dir < 0 { return (2 << 16) | 1; }
+		if side_dir > 0 { return (2 << 16) | 2; }
+		return 0;
+	}
+	if maneuver_kind == 4 {
+		if side_dir == 2 { return (2 << 16) | 1; }
+		if side_dir < 0 && is_freeway != 0 { return (3 << 16) | 1; }
+		if side_dir > 0 && is_freeway != 0 { return (3 << 16) | 4; }
+		if side_dir < 0 { return (2 << 16) | 1; }
+		if side_dir > 0 { return (2 << 16) | 2; }
+		return 0;
+	}
+	return 0;
+}
+fn resolve_bias(lane_count i32, valid_mask i32, maneuver_kind i32, side_dir i32, is_freeway i32) real {
+	if lane_count > 1 { return lane_bias_mask(lane_count, valid_mask); }
+	let p = synth_lane_mask(maneuver_kind, side_dir, is_freeway);
+	lane_bias_mask(p >> 16, p & 65535)
+}
+fn compute_notch(prev_along real, end_along real, bias real, is_exit i32) NotchParams {
+	if end_along - prev_along < 38.0 || abs(bias) < 0.35 {
+		return NotchParams { start_along: 0.0, hold_along: 0.0, end_along: 0.0, lat_m: 0.0, active: false };
+	}
+	let avail = end_along - prev_along;
+	let max_lead = if is_exit != 0 { 340.0 } else { 185.0 };
+	let lead = min(max_lead, avail * 0.78);
+	let start_along = end_along - lead;
+	let hold_raw = end_along - max(lead * 0.52, 32.0);
+	let hold_along = clamp(hold_raw, start_along + 12.0, end_along - 12.0);
+	let lat_m = if is_exit != 0 { bias * 5.8 } else { bias * 3.8 };
+	NotchParams { start_along: start_along, hold_along: hold_along, end_along: end_along, lat_m: lat_m, active: true }
+}
+fn notch_offset_at(start_along real, hold_along real, end_along real, lat_m real, along real) real {
+	if along < start_along || along > end_along { return 0.0; }
+	let rejoin = max(4.0, min(12.0, (end_along - hold_along) * 0.35));
+	if along <= hold_along { return lat_m * smootherstep((along - start_along) / max(1.0, hold_along - start_along)); }
+	if along <= end_along - rejoin { return lat_m; }
+	lat_m * smootherstep((end_along - along) / rejoin)
+}
+fn main() {}
