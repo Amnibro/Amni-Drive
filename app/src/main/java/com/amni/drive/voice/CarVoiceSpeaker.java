@@ -36,6 +36,7 @@ public final class CarVoiceSpeaker {
             tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override public void onStart(String id) {}
                 @Override public void onDone(String id) { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusReq != null && am != null) am.abandonAudioFocusRequest(focusReq); }
+                @Override public void onStop(String id, boolean interrupted) { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusReq != null && am != null) am.abandonAudioFocusRequest(focusReq); }
                 @SuppressWarnings("deprecation") @Override public void onError(String id) { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusReq != null && am != null) am.abandonAudioFocusRequest(focusReq); }
             });
             String q = pendingText;

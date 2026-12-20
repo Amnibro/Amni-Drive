@@ -93,6 +93,37 @@ public final class WebLoginActivity extends Activity {
         VoiceSearch.listen(ctx, stCb, spoken -> {
             String q = spoken == null ? "" : spoken.trim();
             if (q.isEmpty()) return;
+            String qLow = q.toLowerCase(Locale.US).replaceAll("[.!?]+$", "").trim();
+            if (qLow.equals("volume up") || qLow.equals("louder")) {
+                android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI);
+                announce(ctx, "Volume up", stCb);
+                return;
+            }
+            if (qLow.equals("volume down") || qLow.equals("quieter") || qLow.equals("softer")) {
+                android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI);
+                announce(ctx, "Volume down", stCb);
+                return;
+            }
+            if (qLow.equals("mute") || qLow.equals("unmute") || qLow.equals("mute voice") || qLow.equals("unmute voice")
+                || qLow.equals("mute guidance") || qLow.equals("alerts only") || qLow.equals("all prompts")
+                || qLow.equals("repeat") || qLow.equals("say again") || qLow.equals("eta") || qLow.equals("how long")
+                || qLow.equals("when do we arrive") || qLow.equals("speed limit") || qLow.equals("next turn")
+                || qLow.equals("what road") || qLow.equals("copilot") || qLow.equals("co-pilot") || qLow.equals("brief me")
+                || qLow.equals("what's ahead") || qLow.equals("whats ahead") || qLow.equals("traffic ahead")
+                || qLow.equals("reroute") || qLow.equals("recalculate") || qLow.equals("faster route") || qLow.equals("take faster")
+                || qLow.equals("cancel route") || qLow.equals("stop navigation") || qLow.equals("end trip") || qLow.equals("end route")
+                || qLow.equals("avoid tolls") || qLow.equals("allow tolls") || qLow.equals("avoid highways") || qLow.equals("allow highways")
+                || qLow.equals("overview") || qLow.equals("recenter") || qLow.equals("take me home") || qLow.equals("go to work")
+                || qLow.startsWith("report ") || qLow.startsWith("add stop ")) {
+                if (onMapSearch != null) onMapSearch.run();
+                CarEmbed.attach(ctx, CarEmbed.MAP_PKG);
+                CarEmbed.sendQuery(q, true, true);
+                VoiceSearch.postStatus(q, 2500L);
+                stCb.accept(q);
+                return;
+            }
             int kind = HeliumCore.voiceIntentKind(q);
             String rawArg = HeliumCore.voiceIntentQuery(q);
             String arg = rawArg != null && !rawArg.trim().isEmpty() ? rawArg : q;

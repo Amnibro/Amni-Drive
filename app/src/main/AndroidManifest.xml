@@ -171,6 +171,10 @@
             android:configChanges="orientation|screenSize|keyboardHidden|density|uiMode"
             android:theme="@style/Theme.AmniDrive" />
         <service
+            android:name=".launcher.NavKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+        <service
             android:name=".auto.CarConnectionService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />

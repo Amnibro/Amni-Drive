@@ -53,7 +53,7 @@ import java.util.regex.Pattern;
 public final class ShellAngel {
     public static final int PORT = 37717;
     public static final String[] LOOPBACKS = { "127.0.0.1", "::1" };
-    public static final int VERSION = 18;
+    public static final int VERSION = 19;
     public static final int MIN_COMPAT = 7;
     public static final int START = 1, TOUCH = 2, KEY = 3, KEEP = 5, HELLO = 6, TASKS = 7, DISPLAY = 8, INTENT = 10, DIAG = 11, AUTH = 12, TEXT = 13, KEY_META = 14;
     private static final String AUTHORITY = "com.amni.drive.tile";
@@ -167,18 +167,41 @@ public final class ShellAngel {
     private static void sendInput(InputEvent ev, int display) {
         try { ensureInput(); setDisplayMethod.invoke(ev, display); injectMethod.invoke(injectTarget, ev, 0); } catch (Throwable t) { err("inject disp=" + display + ": " + rootCause(t)); }
     }
-    private static void configureDisplay(int id) {
+    private static void lockDisplayOrientation(Object wm, int id) {
+        boolean ignSet = false, fixSet = false, rotSet = false;
+        if (wm != null) {
+            try { wm.getClass().getMethod("setIgnoreOrientationRequest", int.class, boolean.class).invoke(wm, id, true); ignSet = true; } catch (Throwable ignored) {}
+            try { wm.getClass().getMethod("setFixedToUserRotation", int.class, int.class).invoke(wm, id, 2); fixSet = true; } catch (Throwable ignored) {}
+            try { wm.getClass().getMethod("freezeDisplayRotation", int.class, int.class).invoke(wm, id, 0); rotSet = true; } catch (Throwable ignored) {}
+        }
+        if (!ignSet) sh("cmd", "window", "set-ignore-orientation-request", "-d", String.valueOf(id), "true");
+        if (!fixSet) sh("cmd", "window", "fixed-to-user-rotation", "-d", String.valueOf(id), "enabled");
+        if (!rotSet) sh("cmd", "window", "user-rotation", "-d", String.valueOf(id), "lock", "0");
+        log("display " + id + " rotLock ign=" + ignSet + " fix=" + fixSet + " rot=" + rotSet);
+    }
+    private static Object windowManager() {
         try {
             IBinder b = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "window");
-            Object wm = Class.forName("android.view.IWindowManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
-            try { wm.getClass().getMethod("setShouldShowSystemDecors", int.class, boolean.class).invoke(wm, id, false); } catch (Throwable ignored) {}
-            boolean fullSet = false;
-            try { wm.getClass().getMethod("setWindowingMode", int.class, int.class).invoke(wm, id, 1); fullSet = true; } catch (Throwable ignored) {}
-            if (!fullSet) sh("cmd", "window", "set-display-windowing-mode", "-d", String.valueOf(id), "1");
-            try { wm.getClass().getMethod("setDisplayImePolicy", int.class, int.class).invoke(wm, id, 2); } catch (Throwable ignored) {}
-            log("display " + id + " configured fullscreen+noDecors+noIme");
+            return Class.forName("android.view.IWindowManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
+        } catch (Throwable ignored) { return null; }
+    }
+    private static void configureDisplay(int id) {
+        Object wm = windowManager();
+        try {
+            if (wm != null) {
+                try { wm.getClass().getMethod("setShouldShowSystemDecors", int.class, boolean.class).invoke(wm, id, false); } catch (Throwable ignored) {}
+                boolean fullSet = false;
+                try { wm.getClass().getMethod("setWindowingMode", int.class, int.class).invoke(wm, id, 1); fullSet = true; } catch (Throwable ignored) {}
+                if (!fullSet) sh("cmd", "window", "set-display-windowing-mode", "-d", String.valueOf(id), "1");
+                try { wm.getClass().getMethod("setDisplayImePolicy", int.class, int.class).invoke(wm, id, 2); } catch (Throwable ignored) {}
+            } else {
+                sh("cmd", "window", "set-display-windowing-mode", "-d", String.valueOf(id), "1");
+            }
+            lockDisplayOrientation(wm, id);
+            log("display " + id + " configured fullscreen+noDecors+noIme+rotLock");
         } catch (Throwable t) {
             sh("cmd", "window", "set-display-windowing-mode", "-d", String.valueOf(id), "1");
+            lockDisplayOrientation(wm, id);
             log("display " + id + " cfg fallback: " + rootCause(t));
         }
     }
@@ -286,7 +309,9 @@ public final class ShellAngel {
                     if (existing.getDisplay() != null && existing.getDisplay().isValid()) {
                         existing.resize(w, h, dpi);
                         existing.setSurface(surf);
-                        return existing.getDisplay().getDisplayId();
+                        int exId = existing.getDisplay().getDisplayId();
+                        lockDisplayOrientation(windowManager(), exId);
+                        return exId;
                     }
                 } catch (Throwable ignored) {}
                 try { existing.release(); } catch (Throwable ignored) {}

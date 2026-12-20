@@ -29,7 +29,7 @@ import java.util.function.BiPredicate;
 public final class CarEmbed {
     public static final String ACTION = "com.amniscient.DASH_INPUT", MAP_PKG = "com.amniscient.map";
     private static final String TAG = "Amni.Embed";
-    private static final int HELLO = 1, TOUCH = 2, KEY = 3, SURFACE = 4, GONE = 5, LOCATION = 6, TEXT = 7, VOICE_REQ = 8, KB_REQ = 9, CONFIG = 10, GMAPS_REQ = 11;
+    private static final int HELLO = 1, TOUCH = 2, KEY = 3, SURFACE = 4, GONE = 5, LOCATION = 6, TEXT = 7, VOICE_REQ = 8, KB_REQ = 9, CONFIG = 10, GMAPS_REQ = 11, NAV_KEEPALIVE = 12;
     public static final class Shown {
         public final String pkg, label;
         public final int displayId;
@@ -89,6 +89,8 @@ public final class CarEmbed {
                 boolean hasLoc = b.getBoolean("hasLoc", false);
                 gmapsPulse.set(new GmapsReq(q, hasLoc ? b.getDouble("lat") : null, hasLoc ? b.getDouble("lon") : null, SystemClock.uptimeMillis()));
             }
+        } else if (m.what == NAV_KEEPALIVE) {
+            NavKeepAliveService.setActive(bound, m.arg1 != 0);
         }
         return true;
     }));
@@ -148,6 +150,7 @@ public final class CarEmbed {
     public static void drop(int displayId) {
         cancelActiveDrag(); shown.set(null); area = null; overlayBlocking = false; tileKeyboardBlocking = false; CarApps.drop();
         Context a = bound;
+        NavKeepAliveService.setActive(a, false);
         unbind();
         owners.values().removeIf(o -> !o.local);
         carMap.set(false);

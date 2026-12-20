@@ -283,7 +283,7 @@ public final class VoiceSearch {
                 if (flags[0] || g != listenGen) return;
                 carMicDone();
                 boolean quietErr = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
-                if (lastPartial[0] != null && quietErr) {
+                if (lastPartial[0] != null) {
                     flags[0] = true; pendingCallbacks = null; listening.set(false);
                     String text = lastPartial[0];
                     playChime(false);
@@ -305,8 +305,8 @@ public final class VoiceSearch {
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appCtx.getPackageName())
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2200L);
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1800L);
         if (onDevice) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
         ParcelFileDescriptor readFd = null;
         if (useCarMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && Boolean.TRUE.equals(CarMic.available.get())) {
