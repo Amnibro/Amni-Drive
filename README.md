@@ -108,7 +108,13 @@ The renderer, 13 cockpit layouts, 39 themes, typography scaling, 3D dash roller 
 
 ## Dashboard status and projection
 
-The dashboard and full-screen app view show the phone's local time, GPS fix, network, battery and charging status. During projection the status bar also identifies the USB or wireless connection. The clock follows Android's 12-hour or 24-hour setting.
+The command shortcut sits beside the clock and alerts. It opens typed commands and quick actions for playback, home and the phone. The clock follows Android's 12-hour or 24-hour setting. **Set → Car** shows the connection type, projection size and target frame rate.
+
+The map shows speed in MPH when a GPS fix is available. The globe switches camera views, the crosshair returns to your vehicle and the palette changes the map theme. Choose a named style or vehicle under **Set → Map**.
+
+Choose **Nearby** before navigation or **Stops** during a route. Pick gas, EV charging, food, coffee or restrooms, or type a place. Drive looks for places ahead near the route. The distances show progress along the route and the approximate distance off it. Selecting a stop recalculates the route through that stop to the original destination. **Google Maps** carries your search into the map pane when the app and live app connection are available. On the phone, the Maps link can also open externally.
+
+**Report** saves hazards, crashes, roadwork and closures on this device for up to two hours or until the app restarts. **My reports** lets you review or remove them. For permanent corrections, choose **Report → Map note**, select a missing feature or write a short description and check the pin. **Publish note** sends the coordinates and text to [OpenStreetMap Notes](https://wiki.openstreetmap.org/wiki/Notes) as a public anonymous report for mappers to review. Leave personal information out. Drive requires a recent location fix and disables reporting in preview mode.
 
 Choose **Set → Dash → Clock position → Side rail** to put the time above Nav. If the dock is at the bottom, this selects the left rail. Choose **Dock position → Right rail** to move it across. Portrait, bottom dock, focus mode and full-screen apps use the top bar.
 

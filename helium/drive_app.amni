@@ -4,6 +4,7 @@ import math;
 import ffi;
 import gfx;
 import net.tls;
+import net.http_client;
 import look;
 import layout;
 import cockpit_render;
@@ -40,6 +41,15 @@ fn ds_start_workers() bool {
 	qput(DriveWorkers { started: true })
 }
 struct DriveState {
+	pending i32 = 0,
+	posting i32 = 0,
+	maps_start real = 0.0,
+	next_lat real = 0.0,
+	next_lon real = 0.0,
+	note_lat real = 0.0,
+	note_lon real = 0.0,
+	report_idx int = -1,
+	hud_down i32 = 0,
 	clock_rail i32 = 0,
 	clock_delay i32 = 0,
 	clock_since real = -1.0,
@@ -54,6 +64,8 @@ struct DriveState {
 	onboarded i32 = 0,
 	full_dock i32 = 0,
 	adv_car i32 = 0,
+	adv_apps i32 = 0,
+	picker i32 = 0,
 	map_theme i32 = 0,
 	ride_idx i32 = 1,
 	view_mode i32 = 2,
@@ -232,7 +244,7 @@ fn ds_save_all() {
 fn ds_sync_flags() {
 	let media_live i32 = if drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 { 1 } else { 0 };
 	let ef i32 = embed_mask_for_slots(1, media_live) | (if DS.edgeless != 0 { 8 as i32 } else { 0 as i32 });
-	let dmask i32 = (if DS.clock_rail != 0 { DOCK_CLOCK } else { 0 }) | (if DS.full_dock != 0 { 1983 } else { 143 }) | (if DS_MEDIA_PKG.len > 0 { 2048 } else { 0 });
+	let dmask i32 = (if DS.clock_rail != 0 { DOCK_CLOCK } else { 0 }) | (if DS.full_dock != 0 { 1975 } else { 135 }) | (if DS_MEDIA_PKG.len > 0 { 2048 } else { 0 });
 	ui_set_flags(DS.swap_sides, DS.focus_mode, dmask, DS.high_contrast, 0, ef);
 }
 fn ds_pkg_label(pkg const byte[:]) const byte[:] {
@@ -260,6 +272,7 @@ fn ds_update_words() bool {
 	DS_WORDS[..] != prev[..]
 }
 fn ds_clear_route() {
+	DS_SEARCH_Q.clear(); ds_cancel_search();
 	DS.nav_active = false;
 	DS.demo_on = 0;
 	DS.track_id = 0;
@@ -293,29 +306,126 @@ fn ds_activate_route(demo bool) {
 	}
 	DS.hud_dirty = true;
 }
-fn ds_req_route_to(lat real, lon real) {
-	DS.dest_lat = lat; DS.dest_lon = lon;
-	DS.loading = true;
-	DS_HITS.clear();
-	DS.nav_engine = 0;
-	drive_apps::da_close(2);
-	let _ = map_net::mn_req_route(DS.car_lat, DS.car_lon, lat, lon, 0, 0);
+struct RoadReport { kind i32, lat real, lon real, at real }
+var DS_REPORTS RoadReport[>..] = [];
+fn ds_show(page i32, msg const byte[:]) {
+	drive_hud::D.page = page; drive_hud::D.first = 0;
+	drive_hud::D.message.clear(); drive_hud::D.message.append(msg[..min(msg.len,127)]);
 	DS.hud_dirty = true;
 }
-fn ds_submit_search(raw const byte[:], auto_first bool) {
-	DS_SEARCH_Q.clear(); DS_SEARCH_Q.append(raw);
-	DS.auto_route_first = auto_first;
-	if raw.len == 0 { DS_HITS.clear(); DS.hud_dirty = true; return; }
-	var pt = NodePt { lat: 0.0, lon: 0.0 };
-	if globe_words_decode(raw, pt) != 0 { ds_req_route_to(pt.lat, pt.lon); return; }
-	let ch = extract_coords(raw);
-	if ch.ok { ds_req_route_to(ch.lat, ch.lon); return; }
+fn ds_cancel_search() {
+	DS.pending = 0; DS.loading = false; DS.auto_route_first = false; DS_HITS.clear();
+	if !DS.nav_active { DS_SEARCH_Q.clear(); }
+	drive_hud::D.via = false; ds_show(0,"");
+}
+fn ds_next_turn(steps const map_net::RouteStep[:], at real, idx i32) i32 {
+	var i = clamp(idx as int,0,max(0,steps.len-1));
+	while i > 0 && steps[i-1].along > at+3.0 { i -= 1; }
+	while i+1 < steps.len && steps[i].along <= at-3.0 { i += 1; }
+	if i == 0 && steps.len > 1 && steps[0].along == 0.0 { i = 1; }
+	i as i32
+}
+fn ds_google(q const byte[:], directions bool) {
+	let pkg = "com.google.android.apps.maps";
+	let enc = net::url_encode(q);
+	if drive_apps::DA_READY && drive_apps::da_find_pkg(pkg) >= 0 {
+		DS.nav_engine = 1;
+		drive_apps::da_open_ex(2,pkg,max(240,ui_get_pref(14)),max(240,ui_get_pref(15)),0,1);
+		if enc.len > 0 {
+			let uri = str(if directions { "google.navigation:q=" } else { "geo:0,0?q=" },enc[..]);
+			drive_apps::da_uri(2,pkg,uri[..]);
+		}
+		ds_cancel_search(); DS.maps_start = clock(); ds_save_all();
+	} else if drive_car::DC_VIDEO_LIVE { ds_show(11,"Install Maps and connect live apps on your phone"); }
+	else {
+		let url = str(if directions { "https://www.google.com/maps/dir/?api=1&destination=" } else { "https://www.google.com/maps/search/?api=1&query=" },enc[..]);
+		if android_hw::hw_open_url(if enc.len > 0 { url[..] } else { "https://maps.google.com/" }) { ds_cancel_search(); }
+		else { ds_show(11,"Google Maps unavailable"); }
+	}
+}
+fn ds_req_route_to(lat real, lon real) {
+	let via = drive_hud::D.via && DS.nav_active && DS_RT_LATS.len >= 2;
+	let end = max(0,DS_RT_LATS.len-1);
+	DS.next_lat = if via { DS_RT_LATS[end] } else { lat }; DS.next_lon = if via { DS_RT_LONS[end] } else { lon };
+	DS.loading = true; DS_HITS.clear();
+	if DS.nav_engine != 0 { DS.nav_engine = 0; drive_apps::da_close(2); }
+	DS.pending = map_net::mn_route(DS.car_lat,DS.car_lon,DS.next_lat,DS.next_lon,0,0,via,lat,lon);
+	ds_show(10,if via { "Adding stop..." } else { "Finding a route..." });
+}
+fn ds_find(raw const byte[:], auto_first bool,category i32) {
+	DS_SEARCH_Q.clear(); DS_SEARCH_Q.append(raw[..min(raw.len,127)]);
+	DS.auto_route_first = auto_first; DS_HITS.clear();
+	if raw.len > 127 { ds_show(4,"Try a shorter search (127 characters max)"); return; }
+	if raw.len == 0 { ds_cancel_search(); return; }
+	if category == 0 {
+		var pt = NodePt { lat: 0.0, lon: 0.0 };
+		if globe_words_decode(raw, pt) != 0 { ds_req_route_to(pt.lat, pt.lon); return; }
+		let ch = extract_coords(raw);
+		if ch.ok { ds_req_route_to(ch.lat, ch.lon); return; }
+	}
+	let ahead = drive_hud::D.via && DS.nav_active;
+	let pt = if ahead { track_interp_id(DS.track_id,min(DS.track_total,DS.along+3500.0)) } else { InterpOut { .. } };
 	DS.loading = true;
-	let _ = map_net::mn_req_search(raw, DS.cam_lat, DS.cam_lon);
-	DS.hud_dirty = true;
+	DS.pending = map_net::mn_search(raw,if pt.ok != 0 { pt.lat } else { DS.cam_lat },if pt.ok != 0 { pt.lon } else { DS.cam_lon },category);
+	ds_show(10,if ahead { "Looking ahead along your route..." } else { "Finding places..." });
+}
+fn ds_submit_search(raw const byte[:], auto_first bool) {
+	drive_hud::D.via = false;
+	ds_find(raw,auto_first,0);
+}
+fn ds_rank_stops() {
+	if !DS.nav_active || DS.track_id <= 0 || DS_RT_CUM.len < 2 { DS_HITS.clear(); return; }
+	let start = track_idx(DS_RT_CUM[..],DS.track_total,max(0.0,DS.along-1700.0)) as i32;
+	let end = track_idx(DS_RT_CUM[..],DS.track_total,min(DS.track_total,DS.along+15000.0)) as i32;
+	var n = 0; var scores real[35];
+	for i in DS_HITS.len {
+		var h = DS_HITS[i];
+		let snap = track_nearest_id(DS.track_id,h.lat,h.lon,start,end,0.0,0);
+		let ahead = snap.along-DS.along;
+		if snap.off < 0.0 || snap.off > 1500.0 || ahead < 0.0 || ahead > 15000.0 { continue; }
+		let score = ahead+snap.off*2.0;
+		let desc = str(dist_text(ahead)[..]," ahead  /  ",dist_text(snap.off)[..]," off route");
+		h.detail.clear(); h.detail.append(desc[..]);
+		var j = n;
+		while j > 0 && scores[j-1] > score { scores[j] = scores[j-1]; DS_HITS[j] = DS_HITS[j-1]; j -= 1; }
+		scores[j] = score; DS_HITS[j] = h; n += 1;
+	}
+	DS_HITS.resize(n,map_net::SearchHit { .. });
+}
+fn ds_net_result(nres map_net::NetRes) {
+	if nres.kind == 4 {
+		if nres.seq != DS.posting { return; }
+		DS.posting = 0;
+		let msg = if nres.ok == 1 { "Map note published" } else if nres.ok < 0 { "Note rejected by OpenStreetMap" } else { "Unconfirmed. Check OSM before retrying." };
+		if drive_hud::D.page == 9 { ds_show(9,msg); }
+		else { android_hw::hw_toast(msg); }
+		return;
+	}
+	if DS.pending == 0 || nres.seq != DS.pending { return; }
+	DS.pending = 0; DS.loading = false;
+	var body byte[>..] = [];
+	if nres.ok != 1 || !read_file(nres.out_path[..],body) { ds_show(4,if nres.kind == 2 { "Route unavailable" } else { "Search unavailable" }); return; }
+	if nres.kind == 1 {
+		map_net::mn_parse_photon(body[..],DS_HITS);
+		if drive_hud::D.via { ds_rank_stops(); }
+		if DS_HITS.len == 0 { ds_show(4,if drive_hud::D.via { "No stops found ahead" } else { "No matching places" }); }
+		else if DS.auto_route_first {
+			DS.auto_route_first = false;
+			let h = DS_HITS[0]; ds_req_route_to(h.lat,h.lon);
+		} else { ds_show(3,""); }
+	} else if nres.kind == 2 {
+		var alts map_net::RouteAlt[>..] = [];
+		map_net::mn_parse_osrm(body[..],alts);
+		if alts.len == 0 { ds_show(4,"No route found"); return; }
+		DS_ALTS = copy(alts);
+		DS.dest_lat = DS.next_lat; DS.dest_lon = DS.next_lon;
+		ds_activate_route(DS.demo_on != 0); ds_cancel_search();
+	}
 }
 fn ds_rebuild_settings() {
 	let tab = ui_get_pref(5);
+	if tab == 1 { let _ = ds_update_words(); }
+	if DS.last_set_tab != tab { DS.picker = 0; }
 	DS.last_set_tab = tab;
 	var r byte[>..] = [];
 	if tab == 0 {
@@ -327,40 +437,61 @@ fn ds_rebuild_settings() {
 		r.append(str("C\tClock position\tTOP BAR|SIDE RAIL\t",DS.clock_rail,"\n")[..]);
 		r.append(str("C\tClock screensaver\tMANUAL|1 MIN|3 MIN|5 MIN\t",DS.clock_delay,"\n")[..]);
 		r.append("B\tShow clock now\tTap the time to start. Tap anywhere to return.\tSTART\n");
-		r.append(str("T\tCompact dock\tKeep navigation, media, Full, apps, voice and settings\t", if DS.full_dock != 0 { 0 } else { 1 }, "\n")[..]);
+		r.append(str("T\tCompact dock\tKeep navigation, media, Full, apps and settings\t", if DS.full_dock != 0 { 0 } else { 1 }, "\n")[..]);
 		r.append(str("T\tSwap map & media\tPut media on the left side\t", DS.swap_sides, "\n")[..]);
 		r.append(str("T\tFocus mode\tHide dock while driving\t", DS.focus_mode, "\n")[..]);
 		r.append(str("T\tHigh contrast\tBoost legibility for bright sun\t", DS.high_contrast, "\n")[..]);
-		r.append("B\tSetup guide\tOpen 3-step phone & car walkthrough\tOPEN\n");
 	} else if tab == 1 {
 		r.append("H\tNAVIGATION & 3D MAP\n");
 		r.append(str("C\tNavigation app\tAMNI-MAP 3D|GOOGLE MAPS\t", clamp(DS.nav_engine, 0, 1), "\n")[..]);
 		r.append(str("C\tCamera view\t2D|3D|GLOBE\t", clamp(DS.view_mode, 0, 2), "\n")[..]);
-		r.append(str("B\tMap style\t", ds_map_theme_name(DS.map_theme), " (", DS.map_theme + 1, "/13)\tNEXT\n")[..]);
-		r.append(str("B\t3D vehicle\t", ds_ride_name(DS.ride_idx), " (", DS.ride_idx + 1, "/11)\tNEXT\n")[..]);
+		for i in 3..5 {
+			let style = i == 3;
+			let title = if style { "Map style" } else { "3D vehicle" };
+			let selected = if style { DS.map_theme } else { DS.ride_idx };
+			if DS.picker == i {
+				r.append(str("C\t",title,"\t")[..]);
+				for k in (if style { 13 } else { 11 }) {
+					if k > 0 { r.push('|'); }
+					r.append(if style { ds_map_theme_name(k as i32) } else { ds_ride_name(k as i32) });
+				}
+				r.append(str("\t",selected,"\n")[..]);
+			} else { r.append(str("B\t",title,"\t",if style { ds_map_theme_name(selected) } else { ds_ride_name(selected) },"\tCHOOSE\n")[..]); }
+		}
 		r.append(str("T\tPreview drive\tSimulate route motion while parked\t", DS.demo_on, "\n")[..]);
-		r.append(str("I\t3-word location\t///", DS_WORDS[..], "\t1\n")[..]);
+		r.append(str("I\t3-word location\t///", DS_WORDS[..], "\t\n")[..]);
 	} else if tab == 2 {
 		r.append("H\tMEDIA & LIVE APPS\n");
-		r.append(str("I\tLive app engine\t", if drive_apps::DA_READY { "Ready — Spotify, Maps & Video active on phone" } else { "One-time phone setup needed — open Setup Guide" }, "\t", if drive_apps::DA_READY { 1 } else { 0 }, "\n")[..]);
-		r.append(str("B\tDefault media app\t", if DS_MEDIA_PKG.len > 0 { ds_pkg_label(DS_MEDIA_PKG[..]) } else { "None selected" }, "\tCHANGE\n")[..]);
+		r.append(str("I\tLive app engine\t", if drive_apps::DA_READY { "Connected to phone" } else { "Use Pair on phone under Advanced" }, "\t", if drive_apps::DA_READY { 1 } else { 0 }, "\n")[..]);
+		var names byte[>..] = []; var sel i32 = -1; var count i32 = 0;
+		for a in drive_apps::APPS {
+			if a.is_media == 0 || count >= 63 { continue; }
+			if a.pkg[..] == DS_MEDIA_PKG[..] { sel = count; }
+			if count > 0 { names.push('|'); }
+			for ch in a.label { names.push(if ch == '|' || ch < 32 { ' ' } else { ch }); }
+			count += 1;
+		}
+		if count > 1 { r.append(str("C\tDefault media app\t",names[..],"\t",sel,"\n")[..]); }
+		else { r.append(str("I\tDefault media app\t",if count == 0 { "Install a music app and rescan" } else { names[..] },"\t\n")[..]); }
 		r.append(str("B\tInstalled apps\t", drive_apps::APPS.len, " phone apps ready\tRESCAN\n")[..]);
 		r.append("B\tRestart live apps\tRefresh active media & navigation panes\tRELOAD\n");
-		r.append(str("B\tLocation & voice access\t", if DS_PERM_OK { "GPS and microphone ready" } else { "Allow GPS speed and microphone voice control" }, "\t", if DS_PERM_OK { "READY" } else { "ALLOW" }, "\n")[..]);
-		r.append(str("T\tAdvanced\tOn-phone pairing & manual code entry\t", DS.adv_car, "\n")[..]);
-		if DS.adv_car != 0 {
+		if DS_PERM_OK { r.append("I\tLocation & voice access\tAllowed on this phone\t\n"); }
+		else { r.append("B\tLocation & voice access\tEnable GPS speed and microphone access\tALLOW\n"); }
+		r.append(str("T\tAdvanced\tOn-phone pairing & manual code entry\t", DS.adv_apps, "\n")[..]);
+		if DS.adv_apps != 0 {
 			r.append(str("B\tPair on phone\t", if drive_adb::DADB_STATUS.len > 0 { drive_adb::DADB_STATUS[..] } else { "Open Wireless debugging pairing" }, "\tPAIR\n")[..]);
 			r.append("B\tEnter pairing code\tType pairing code inside Amni-Drive\tCODE\n");
 			r.append("B\tReconnect live apps\tStart on-phone app engine\tSTART\n");
 		}
 	} else if tab == 3 {
 		r.append("H\tCAR DISPLAY & AUDIO\n");
-		let car_txt const byte[:] = if drive_car::DC_STATE == 9 { "Connected to car display" } else if drive_car::DC_STATE >= 4 { "Starting car display..." } else { "Plug phone into car USB port to start" };
-		r.append(str("I\tCar display\t", car_txt, "\t", if drive_car::DC_STATE == 9 { 1 } else { 0 }, "\n")[..]);
-		r.append("B\tConnect car USB\tStart or retry wired car connection\tCONNECT\n");
+		let car_txt const byte[:] = if drive_car::DC_VIDEO_LIVE { if drive_car::DC_USB_HELD { "Connected over USB" } else { "Connected wirelessly" } } else if drive_car::DC_USB_HELD { "Starting USB projection" } else { "Waiting for a compatible display" };
+		r.append(str("I\tCar display\t",car_txt,"\t\n")[..]);
+		if drive_car::DC_VIDEO_LIVE { r.append(str("I\tProjection\t",drive_car::DC_VIDEO_W," x ",drive_car::DC_VIDEO_H," at ",drive_car::DC_VIDEO_FPS," fps target\t\n")[..]); }
+		else { r.append("B\tRetry USB\tConnect the phone to your car first\tRETRY\n"); }
 		r.append("B\tCar Bluetooth\tPair car speaker audio & hands-free calls\tOPEN\n");
-		r.append("B\tRecenter map\tSnap 3D camera back to your car\tCENTER\n");
-		r.append("B\tSetup guide\tOpen 3-step car setup walkthrough\tOPEN\n");
+		r.append("B\tMap location\tReturn to your vehicle on the dashboard\tSHOW\n");
+		r.append("B\tNotifications\tReview your notification categories\tVIEW\n");
 		r.append(str("T\tAdvanced\tWireless receiver address & projection keys\t", DS.adv_car, "\n")[..]);
 		if DS.adv_car != 0 {
 			r.append(str("B\tWireless receiver\t", if DS_CAR_IP.len > 0 { DS_CAR_IP[..] } else { "Connect wireless receiver by address" }, "\tCONNECT\n")[..]);
@@ -369,24 +500,12 @@ fn ds_rebuild_settings() {
 			r.append("B\tReset key\tRestore built-in projection key\tRESET\n");
 		}
 	} else {
-		r.append("H\tAMNI-DRIVE 4.1.4\n");
-		r.append("I\tEngine\t100% Pure Helium Automotive Suite\t1\n");
-		r.append(str("I\tLive apps\t", if drive_apps::DA_READY { "Active on phone (zero computer)" } else { "Ready for one-time phone setup" }, "\t", if drive_apps::DA_READY { 1 } else { 0 }, "\n")[..]);
-		r.append("B\tAmni-Scient\tUpdates & downloads\tOPEN\n");
+		r.append("H\tAMNI-DRIVE 4.1.13\n");
+		r.append("I\tRoad reports\tPrivate to this drive. Cleared after 2 hours or when the app restarts.\t\n");
+		r.append("B\tOpenStreetMap contributors\tMap data and license\tOPEN\n");
+		r.append("B\tAmni-Drive updates\tAmni-Scient downloads\tOPEN\n");
 	}
-	let sq = ui_get_search();
-	if sq.len > 0 {
-		var filt byte[>..] = [];
-		var p = 0;
-		while p < r.len {
-			var e = p;
-			while e < r.len && r[e] != '\n' { e += 1; }
-			let ln = r[p..e];
-			if ln.len > 0 && (ln[0] == 'H' || settings_query_match(sq, ln) != 0) { filt.append(ln); filt.push('\n'); }
-			p = e + 1;
-		}
-		ui_set_text(6, filt[..]);
-	} else { ui_set_text(6, r[..]); }
+	ui_set_text(6,r[..]);
 }
 fn ds_handle_settings_row(arg i32) {
 	let tab = ui_get_pref(5);
@@ -409,29 +528,32 @@ fn ds_handle_settings_row(arg i32) {
 		else if row == 8 { DS.swap_sides = if DS.swap_sides != 0 { 0 } else { 1 }; }
 		else if row == 9 { DS.focus_mode = if DS.focus_mode != 0 { 0 } else { 1 }; }
 		else if row == 10 { DS.high_contrast = if DS.high_contrast != 0 { 0 } else { 1 }; }
-		else if row == 11 { let _ = ui_open_tutorial(); return; }
 	} else if tab == 1 {
 		if row == 1 {
-			DS.nav_engine = clamp(opt, 0, 1);
+			if opt == 1 && (!drive_apps::DA_READY || drive_apps::da_find_pkg("com.google.android.apps.maps") < 0) { android_hw::hw_toast("Connect live apps and install Google Maps"); return; }
+			DS.nav_engine = clamp(opt,0,1); DS.maps_start = clock(); ds_cancel_search();
 			if DS.nav_engine == 0 { drive_apps::da_close(2); }
 			DS.hud_dirty = true;
 		} else if row == 2 { DS.view_mode = clamp(opt, 0, 2); DS.hud_dirty = true; }
-		else if row == 3 { DS.map_theme = (DS.map_theme + 1) % 13; DS.hud_dirty = true; }
-		else if row == 4 { DS.ride_idx = (DS.ride_idx + 1) % 11; }
+		else if row == 3 || row == 4 {
+			if DS.picker != row { DS.picker = row; ds_rebuild_settings(); return; }
+			if row == 3 { DS.map_theme = clamp(opt,0,12); } else { DS.ride_idx = clamp(opt,0,10); }
+			DS.picker = 0; DS.hud_dirty = true;
+		}
 		else if row == 5 { DS.demo_on = if DS.demo_on != 0 { 0 } else { 1 }; }
 	} else if tab == 2 {
 		if row == 2 {
-			var cur = -1;
-			for a, i in drive_apps::APPS { if a.pkg[..] == DS_MEDIA_PKG[..] { cur = i as i32; break; } }
-			for step in drive_apps::APPS.len {
-				let ni = ((cur + 1 + (step as i32)) % (drive_apps::APPS.len as i32)) as int;
-				if drive_apps::APPS[ni].is_media != 0 {
+			var idx i32 = 0;
+			for a,ni in drive_apps::APPS {
+				if a.is_media == 0 { continue; }
+				if idx == opt {
 					DS_MEDIA_PKG.clear(); DS_MEDIA_PKG.append(drive_apps::APPS[ni].pkg[..]);
 					drive_apps::da_close(0);
 					let _ = ds_set(0, "media_pkg", DS_MEDIA_PKG[..], 1);
 					ds_sync_media_labels();
 					break;
 				}
+				idx += 1;
 			}
 		} else if row == 3 {
 			drive_apps::da_scan_apps();
@@ -440,15 +562,15 @@ fn ds_handle_settings_row(arg i32) {
 			for i in 3 { drive_apps::DA_SLOT_DISP[i] = -1; drive_apps::DA_SLOT_SEQ[i] = 0; }
 			if DS_MEDIA_PKG.len > 0 { drive_apps::da_open_ex(0, DS_MEDIA_PKG[..], max(240, ui_get_pref(18)), max(240, ui_get_pref(19)), 0, 1); }
 		} else if row == 5 { android_hw::hw_request_setup_perms(); }
-		else if row == 6 { DS.adv_car = if DS.adv_car != 0 { 0 } else { 1 }; }
+		else if row == 6 { DS.adv_apps = if DS.adv_apps != 0 { 0 } else { 1 }; }
 		else if row == 7 { drive_adb::dadb_begin_phone_pair(); }
 		else if row == 8 { ds_open_kbd(7, "", "Enter pairing code"); }
 		else if row == 9 { drive_adb::dadb_request_activate(); }
 	} else if tab == 3 {
 		if row == 2 { drive_car::dc_retry_usb(); }
 		else if row == 3 { android_hw::hw_open_bt_settings(); }
-		else if row == 4 { DS.follow = true; DS.cam_lat = DS.car_lat; DS.cam_lon = DS.car_lon; DS.hud_dirty = true; }
-		else if row == 5 { let _ = ui_open_tutorial(); return; }
+		else if row == 4 { ds_hud_action(7); dispatch_hit(10,0); }
+		else if row == 5 { dispatch_hit(10,0); dispatch_hit(89,0); return; }
 		else if row == 6 { DS.adv_car = if DS.adv_car != 0 { 0 } else { 1 }; }
 		else if row == 7 {
 			let cur = if DS_CAR_IP.len > 0 { copy(DS_CAR_IP) } else { str("") };
@@ -456,7 +578,8 @@ fn ds_handle_settings_row(arg i32) {
 		} else if row == 9 { drive_car::dc_download_cert_async(); }
 		else if row == 10 { drive_car::dc_clear_cert_async(); }
 	} else if tab == 4 {
-		if row == 3 { let _ = android_hw::hw_open_url("https://amni-scient.com"); }
+		if row == 2 { let _ = android_hw::hw_open_url("https://www.openstreetmap.org/copyright"); }
+		else if row == 3 { let _ = android_hw::hw_open_url("https://amni-scient.com"); }
 	}
 	ds_save_all();
 	ds_sync_flags();
@@ -553,14 +676,7 @@ fn ds_exec_voice(raw const byte[:]) {
 	} else if k == 19 {
 		let _ = ui_open_phone(2);
 	} else if k == 11 || k == 12 {
-		DS.nav_engine = 1;
-		DS.hud_dirty = true;
-		ds_save_all();
-		dispatch_hit(10, 0);
-		if drive_apps::DA_READY && q.len > 0 {
-			let uri = str("google.navigation:q=", q[..]);
-			drive_apps::da_uri(2, "com.google.android.apps.maps", uri[..]);
-		}
+		dispatch_hit(10,0); ds_google(q[..],true);
 	} else if k == 1 || k == 2 {
 		dispatch_hit(10, 0);
 		if q.len > 0 { ds_submit_search(q[..], k == 2); }
@@ -578,7 +694,8 @@ fn ds_open_kbd(mode i32, init_txt const byte[:], hint const byte[:]) {
 	DS.kbd_mode = mode;
 	DS.kbd_open = true;
 	let _ = kbd_set_style(DS.preset_idx, 0, DS.high_contrast, 1.0);
-	let _ = kbd_reset(if mode == 7 { 3 } else if mode == 2 || mode == 4 || mode == 5 { 0 } else { 1 }, init_txt, hint);
+	let km i32 = match mode { 1 => 1, 3 => 4, 4 => 0, 7 => 3, _ => 5 };
+	let _ = kbd_reset(km,init_txt,hint);
 	DS_KBD_DIRTY = true;
 }
 fn ds_handle_kbd_event() {
@@ -593,7 +710,7 @@ fn ds_handle_kbd_event() {
 	let txt = kbd_get_text();
 	let chunk = kbd_get_chunk();
 	if DS.kbd_mode == 1 {
-		if ev == 1 || ev == 8 { drive_apps::da_text(0, chunk); }
+		if ev == 1 || ev == 8 { drive_apps::da_text(0,chunk); }
 		else if ev == 2 { drive_apps::da_key(0, 67); }
 		else if ev == 4 { drive_apps::da_key(0, 66); DS.kbd_open = false; UI.dirty = true; }
 	} else if DS.kbd_mode == 2 {
@@ -602,9 +719,13 @@ fn ds_handle_kbd_event() {
 	} else if DS.kbd_mode == 3 {
 		if ev == 4 { DS.kbd_open = false; ds_exec_voice(txt); UI.dirty = true; }
 	} else if DS.kbd_mode == 4 {
-		DS_SEARCH_Q.clear(); DS_SEARCH_Q.append(txt);
-		DS.hud_dirty = true;
-		if ev == 4 { DS.kbd_open = false; ds_submit_search(txt, false); UI.dirty = true; }
+		if ev == 4 || (ev >= 11 && ev <= 15) { DS.kbd_open = false; ds_find(txt,false,max(0,ev-10)); UI.dirty = true; }
+	} else if DS.kbd_mode == 8 {
+		if ev == 4 {
+			DS.kbd_open = false; UI.dirty = true;
+			if trim(txt).len == 0 || trim(txt).len > 95 { let draft = str(txt); ds_open_kbd(8,draft[..],"Use 1 to 95 characters for your map note"); }
+			else { ds_review(txt); }
+		}
 	} else if DS.kbd_mode == 5 {
 		if ev == 4 {
 			DS.kbd_open = false;
@@ -622,19 +743,88 @@ fn ds_handle_kbd_event() {
 		}
 	}
 }
+fn ds_coord(v real) byte[>..] { str(round(v*100000.0)/100000.0) }
+fn ds_fix_ok() bool {
+	DS.demo_on == 0 && DS.fix_time_ms > 0 && abs((time_ns()/1000000) as i64-DS.fix_time_ms) <= 17000
+}
+fn ds_nearby() {
+	let stamp = clock();
+	var best = 805.0; var kind i32 = 0;
+	for i in DS_REPORTS.len {
+		let r = DS_REPORTS[i];
+		if r.at <= 0.0 { continue; }
+		if stamp-r.at >= 7200.0 { DS_REPORTS[i] = RoadReport { .. }; continue; }
+		if !ds_fix_ok() { continue; }
+		let d = dl_dist_m(DS.car_lat,DS.car_lon,r.lat,r.lon);
+		if d < best { best = d; kind = r.kind; }
+	}
+	if kind == 0 && drive_hud::D.nearby.len == 0 { return; }
+	let label = if kind == 0 { str("") } else { str(drive_hud::dh_choice(kind),"  ",if best < 25.0 { str("here") } else { dist_text(best) }) };
+	if label[..] != drive_hud::D.nearby[..] {
+		drive_hud::D.nearby.clear(); drive_hud::D.nearby.append(label[..]); DS.hud_dirty = true;
+	}
+}
+fn ds_report_list() {
+	drive_hud::D.pin.clear();
+	for i in DS_REPORTS.len {
+		DS.report_idx = (DS.report_idx+1) % DS_REPORTS.len;
+		let r = DS_REPORTS[DS.report_idx];
+		if r.at <= 0.0 || clock()-r.at >= 7200.0 { continue; }
+		drive_hud::D.pin.append(str(ds_coord(r.lat)[..],", ",ds_coord(r.lon)[..],"  /  ",floor((clock()-r.at)/60.0) as int," min ago")[..]);
+		ds_show(8,drive_hud::dh_choice(r.kind)); return;
+	}
+	ds_show(8,"No local reports");
+}
+fn ds_review(txt const byte[:]) {
+	let note = trim(txt);
+	if note.len == 0 || note.len > 95 { return; }
+	drive_hud::D.note.clear(); drive_hud::D.note.append(note);
+	drive_hud::D.pin.clear();
+	drive_hud::D.pin.append(str("GPS pin   ",ds_coord(DS.note_lat)[..],", ",ds_coord(DS.note_lon)[..])[..]);
+	ds_show(7,"Publish this text and pin anonymously?");
+}
+fn ds_report_action(hid i32) {
+	if hid == 45 || hid == 47 || hid == 48 {
+		if hid == 45 { DS.report_idx = -1; }
+		if hid == 48 && DS.report_idx >= 0 && DS.report_idx < DS_REPORTS.len { DS_REPORTS[DS.report_idx] = RoadReport { .. }; ds_nearby(); }
+		ds_report_list(); return;
+	}
+	if hid == 54 {
+		if drive_hud::D.page != 7 || DS.posting != 0 || drive_hud::D.note.len == 0 { return; }
+		if DS.demo_on != 0 { ds_show(11,"Leave preview drive to report"); return; }
+		DS.posting = map_net::mn_req_note(DS.note_lat,DS.note_lon,drive_hud::D.note[..]);
+		ds_show(9,"Publishing note..."); return;
+	}
+	if hid == 55 { ds_open_kbd(8,drive_hud::D.note[..],"Permanent map correction (95 characters max)"); return; }
+	if !ds_fix_ok() { ds_show(11,if DS.demo_on != 0 { "Leave preview drive to report" } else { "Waiting for GPS. Check location access." }); return; }
+	if hid == 44 { ds_show(if DS.posting == 0 { 5 } else { 9 },"Publishing note..."); return; }
+	if hid >= 50 && hid <= 53 {
+		DS.note_lat = DS.fix_lat; DS.note_lon = DS.fix_lon;
+		if hid == 53 { ds_open_kbd(8,"","Describe a permanent map correction (95 characters max)"); }
+		else { ds_review(str(drive_hud::dh_choice(hid)," missing from the map at this location.")[..]); }
+		return;
+	}
+	if hid >= 40 && hid <= 43 {
+		let report = RoadReport { kind: hid,lat: DS.fix_lat,lon: DS.fix_lon,at: clock() };
+		var slot = DS_REPORTS.len;
+		for r,i in DS_REPORTS {
+			if r.at <= 0.0 || clock()-r.at >= 7200.0 || (r.kind == hid && dl_dist_m(r.lat,r.lon,report.lat,report.lon) < 75.0) { slot = i; break; }
+		}
+		if slot < DS_REPORTS.len { DS_REPORTS[slot] = report; } else { DS_REPORTS.push(report); }
+		ds_show(0,""); ds_nearby();
+	}
+}
 fn ds_hud_action(hid i32) {
 	if hid == 1 {
+		drive_hud::D.via = false;
 		let cur = copy(DS_SEARCH_Q);
 		ds_open_kbd(4, cur[..], "Search destination or ///words...");
 	} else if hid == 2 {
-		DS.nav_engine = if DS.nav_engine == 0 { 1 } else { 0 };
-		if DS.nav_engine == 0 { drive_apps::da_close(2); }
-		else if !drive_apps::DA_READY { DS.nav_engine = 0; }
-		else { drive_apps::da_open_ex(2, "com.google.android.apps.maps", max(240, ui_get_pref(14)), max(240, ui_get_pref(15)), 0, 1); }
-		DS.hud_dirty = true;
-		ds_save_all();
+		if DS.nav_engine == 0 { ds_google(DS_SEARCH_Q[..],false); }
+		else { DS.nav_engine = 0; drive_apps::da_close(2); DS.hud_dirty = true; ds_save_all(); }
 	} else if hid == 3 {
 		DS.view_mode = (DS.view_mode + 1) % 3;
+		if !DS.follow { DS.cam_pitch = match DS.view_mode { 0 => 12.0, 1 => 52.0, _ => 57.0 }; }
 		DS.hud_dirty = true;
 		ds_save_all();
 	} else if hid == 4 {
@@ -655,12 +845,17 @@ fn ds_hud_action(hid i32) {
 		ds_save_all();
 	} else if hid == 9 {
 		ds_clear_route();
-	} else if hid == 19 {
-		DS_HITS.clear(); DS.hud_dirty = true;
-	} else if hid == 20 {
-		if DS_WORDS.len > 0 { android_hw::hw_toast(str("///", DS_WORDS[..])[..]); }
-	} else if hid >= 10 && hid < 19 {
-		let idx = (hid - 10) as int;
+	} else if hid == 19 { ds_cancel_search(); }
+	else if hid == 21 || hid == 22 { ds_show(if hid == 21 { 1 } else { 2 },""); }
+	else if hid == 23 || hid == 35 {
+		if hid == 35 { drive_hud::D.via = DS.nav_active; DS_SEARCH_Q.clear(); }
+		ds_open_kbd(4,DS_SEARCH_Q[..],if drive_hud::D.via { "Search along route" } else { "Where to?" });
+	} else if hid == 24 { ds_google(DS_SEARCH_Q[..],false); }
+	else if hid == 25 { drive_hud::D.first = if drive_hud::D.first+4 < DS_HITS.len { drive_hud::D.first+4 } else { 0 }; DS.hud_dirty = true; }
+	else if hid >= 30 && hid <= 34 { drive_hud::D.via = DS.nav_active; ds_find(drive_hud::dh_choice(hid),false,hid-29); }
+	else if hid >= 40 && hid <= 55 { ds_report_action(hid); }
+	else if hid >= 10 && hid < 19 {
+		let idx = (drive_hud::D.first+hid-10) as int;
 		if idx < DS_HITS.len {
 			let ht = DS_HITS[idx];
 			DS_SEARCH_Q.clear(); DS_SEARCH_Q.append(ht.name[..]);
@@ -687,7 +882,7 @@ fn ds_handle_actions() {
 		} else if act == 8 {
 			drive_car::dc_retry_usb();
 		} else if act == 10 {
-			ds_open_kbd(3, "", "Say or type command (navigate to..., open spotify...)");
+			ds_open_kbd(3, "", "Command: navigate to..., open Spotify...");
 		} else if act == 12 || act == 25 {
 			if act == 25 { DS.preset_idx = (DS.preset_idx + 1) % (presets().len as i32); ui_set_prefs(DS.preset_idx, DS.layout_id, DS.dock_mode); }
 			else { DS.preset_idx = ui_get_pref(0); DS.layout_id = ui_get_pref(1); DS.dock_mode = ui_get_pref(2); DS.onboarded = ui_get_pref(3); }
@@ -746,6 +941,7 @@ fn ds_handle_actions() {
 				}
 			}
 		} else if act == 42 {
+			ds_cancel_search();
 			ds_open_kbd(4, "", "Search destination or ///words...");
 		} else if act == 43 {
 			if DS_MEDIA_PKG.len > 0 { let mp = copy(DS_MEDIA_PKG); ds_open_pkg_tile(mp[..], max(0, drive_apps::da_find_pkg(mp[..]))); }
@@ -871,7 +1067,7 @@ fn ds_idle_clock(now real, touching bool) {
 		return;
 	}
 	let delay = match DS.clock_delay { 1 => 60.0, 2 => 180.0, 3 => 300.0, _ => 0.0 };
-	if delay == 0.0 || busy || moving || UI.screen != 0 || UI.alerts_open || UI.quick_theme_open != 0 || touching || DS.touch_target != 0 || UI.dragging || UI.scrolling {
+	if delay == 0.0 || drive_hud::D.page != 0 || busy || moving || UI.screen != 0 || UI.alerts_open || UI.quick_theme_open != 0 || touching || DS.touch_target != 0 || UI.dragging || UI.scrolling {
 		DS.clock_since = -1.0;
 	} else if DS.clock_since < 0.0 || now < DS.clock_since { DS.clock_since = now; }
 	else if now-DS.clock_since >= delay { DS.clock_auto = true; ui_clock_mode(true); }
@@ -880,7 +1076,7 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 	DS.clock_since = -1.0;
 	if UI.saver && act == 0 { DS.touch_target = -1; }
 	if UI.saver || (DS.touch_target == -1 && act != 0) {
-		if act == 2 && UI.saver { ds_wake_clock(); }
+		if act == 2 && UI.saver { ds_wake_clock(); DS.hud_down = 0; }
 		if act == 2 || act == 3 { DS.touch_target = 0; }
 		return;
 	}
@@ -906,7 +1102,7 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 			DS.touch_target = 1;
 		} else if !overlay && scr == 0 && ds_in_rect(x, y, ui_get_pref(12), ui_get_pref(13), ui_get_pref(14), ui_get_pref(15)) {
 			let hid = drive_hud::dh_hit(x - (ui_get_pref(12) as f32), y - (ui_get_pref(13) as f32));
-			if hid > 0 { DS.touch_target = 5; }
+			if hid > 0 { DS.touch_target = 5; DS.hud_down = hid; }
 			else { DS.touch_target = if DS.nav_engine == 1 && drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[2] > 0 { 3 } else { 4 }; }
 		}
 	}
@@ -923,7 +1119,7 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 	} else if DS.touch_target == 5 {
 		if act == 2 {
 			let hid = drive_hud::dh_hit(x - (ui_get_pref(12) as f32), y - (ui_get_pref(13) as f32));
-			if hid > 0 { ds_hud_action(hid); }
+			if hid > 0 && hid == DS.hud_down { ds_hud_action(hid); }
 		}
 	} else if DS.touch_target == 4 {
 		if act == 1 && (abs((x - DS.down_x) as real) + abs((y - DS.down_y) as real) > 10.0) { DS.map_moved = true; }
@@ -944,30 +1140,13 @@ fn ds_step_motion(dt real, now_s real) {
 	DS.time_s += dt;
 	let _ = mvt::mvt_pump();
 	var nres = map_net::NetRes { kind: 0, seq: 0, ok: 0, out_path: [] };
-	if map_net::mn_poll(nres) {
-		DS.loading = false;
-		if nres.ok != 0 {
-			var body byte[>..] = [];
-			if read_file(nres.out_path[..], body) {
-				if nres.kind == 1 {
-					map_net::mn_parse_photon(body[..], DS_HITS);
-					if DS.auto_route_first && DS_HITS.len > 0 {
-						DS.auto_route_first = false;
-						let h0 = DS_HITS[0];
-						DS_SEARCH_Q.clear(); DS_SEARCH_Q.append(h0.name[..]);
-						ds_req_route_to(h0.lat, h0.lon);
-					}
-				} else if nres.kind == 2 {
-					map_net::mn_parse_osrm(body[..], DS_ALTS);
-					if DS_ALTS.len > 0 { ds_activate_route(DS.demo_on != 0); }
-				}
-			}
-		}
-		DS.hud_dirty = true;
-	}
-	let ready = drive_apps::DA_READY;
+	if map_net::mn_poll(nres) { ds_net_result(nres); }
+		let ready = drive_apps::DA_READY;
+	let map_visible = drive_apps::DA_SLOT_SEQ[2] > 0;
 	let was_visible = drive_apps::DA_SLOT_SEQ[0] > 0;
-	if drive_apps::da_pump() && (ready != drive_apps::DA_READY || was_visible != (drive_apps::DA_SLOT_SEQ[0] > 0)) {
+	let pumped = drive_apps::da_pump();
+	if map_visible != (drive_apps::DA_SLOT_SEQ[2] > 0) || ready != drive_apps::DA_READY { DS.hud_dirty = true; }
+	if pumped && (ready != drive_apps::DA_READY || was_visible != (drive_apps::DA_SLOT_SEQ[0] > 0)) {
 		ds_sync_flags();
 		ds_sync_media_labels();
 		if ui_get_pref(4) == 4 { ds_rebuild_settings(); }
@@ -1002,7 +1181,7 @@ fn ds_step_motion(dt real, now_s real) {
 			ds_pointer(cev.a, cx, cy, DS.ui_w, DS.ui_h, dx, dy);
 		} else if cev.kind == 4 && cev.b != 0 {
 			DS.clock_since = -1.0;
-			if cev.a == 4 { if UI.saver { ds_wake_clock(); } else if UI.alerts_open { dispatch_hit(89,0); } else if ui_get_pref(4) == 5 { drive_apps::da_key(0, 4); } else { dispatch_hit(10, 0); } }
+			if cev.a == 4 { if UI.saver { ds_wake_clock(); } else if DS.kbd_open { DS.kbd_open = false; UI.dirty = true; } else if UI.screen == 0 && !UI.alerts_open && drive_hud::D.page != 0 { ds_cancel_search(); } else if UI.alerts_open { dispatch_hit(89,0); } else if ui_get_pref(4) == 5 { drive_apps::da_key(0, 4); } else { dispatch_hit(10, 0); } }
 			else if cev.a == 85 || cev.a == 87 || cev.a == 88 || cev.a == 126 || cev.a == 127 { ds_media_cmd(cev.a); }
 		} else if cev.kind == 5 && !UI.saver && !UI.alerts_open && ui_get_pref(4) == 0 {
 			DS.clock_since = -1.0; DS.cam_zoom = clamp(DS.cam_zoom + (cev.b as real) * 0.45, 11.0, 19.0);
@@ -1035,8 +1214,9 @@ fn ds_step_motion(dt real, now_s real) {
 	} else { DS.still_s = 0.0; android_hw::hw_set_compass(true); }
 	var to_turn_m real = 9999.0;
 	if DS.nav_active && DS_ALTS.len > 0 {
+		DS.step_idx = ds_next_turn(DS_ALTS[0].steps[..],DS.along,DS.step_idx);
 		let si = clamp(DS.step_idx, 0, max(0, (DS_ALTS[0].steps.len - 1) as i32)) as int;
-		if si < DS_ALTS[0].steps.len { to_turn_m = max(0.0, DS_ALTS[0].steps[si].along + DS_ALTS[0].steps[si].dist_m - DS.along); }
+		if si < DS_ALTS[0].steps.len { to_turn_m = max(0.0, DS_ALTS[0].steps[si].along - DS.along); }
 	}
 	if DS.demo_on != 0 {
 		if DS.nav_active && DS.track_id > 0 {
@@ -1137,12 +1317,20 @@ fn ds_step_motion(dt real, now_s real) {
 	}
 	ui_set_telemetry(mph, 72, 1, DS_PLAYING, 1, 0, 0);
 	let lflags i32 = (if (DS.fix_time_ms > 0 && abs((time_ns() / 1000000) as i64 - DS.fix_time_ms) <= 17000) || DS.demo_on != 0 { 2 } else { 0 }) | (if DS_PERM_OK { 8 } else { 0 }) | (if drive_apps::DA_READY { 16 } else { 0 }) | (if drive_adb::DADB_PAIRED { 32 } else { 0 });
+	if (lflags & 2) != (UI.live_flags & 2) { DS.hud_dirty = true; }
 	ui_set_live(-1, 0, lflags);
 	if now_s - DS.hud_last_s > 0.5 {
 		DS.hud_last_s = now_s;
-		let wchg = ds_update_words();
+		if DS_REPORTS.len > 0 { ds_nearby(); }
+		if DS.nav_engine == 0 || drive_apps::DA_SLOT_SEQ[2] > 0 || UI.screen != 0 || UI.saver || UI.alerts_open { DS.maps_start = 0.0; }
+		else if DS.maps_start <= 0.0 { DS.maps_start = clock(); }
+		else if clock()-DS.maps_start > 12.0 {
+			DS.nav_engine = 0; drive_apps::da_close(2); ds_show(11,"Google Maps did not open"); ds_save_all();
+		}
+		let wchg = UI.screen == 4 && UI.set_tab == 1 && ds_update_words();
+		if wchg { ds_rebuild_settings(); }
 		let dist_b i32 = if DS.nav_active { (to_turn_m / 8.0) as i32 } else { -1 };
-		if wchg || mph != DS.hud_mph || DS.nav_active != DS.hud_nav || DS.loading != DS.hud_load || DS.step_idx != DS.hud_step || dist_b != DS.hud_dist_b {
+		if mph != DS.hud_mph || DS.nav_active != DS.hud_nav || DS.loading != DS.hud_load || DS.step_idx != DS.hud_step || dist_b != DS.hud_dist_b {
 			DS.hud_mph = mph; DS.hud_nav = DS.nav_active; DS.hud_load = DS.loading; DS.hud_step = DS.step_idx; DS.hud_dist_b = dist_b;
 			DS.hud_dirty = true;
 		}
@@ -1360,6 +1548,7 @@ fn main() {
 				if UI.saver { ds_wake_clock(); }
 				else if UI.alerts_open { dispatch_hit(89,0); }
 				else if DS.kbd_open { DS.kbd_open = false; UI.dirty = true; }
+				else if UI.screen == 0 && drive_hud::D.page != 0 { ds_cancel_search(); }
 				else if ui_get_pref(4) == 5 && drive_apps::DA_READY { drive_apps::da_key(0, 4); }
 				else if ui_get_pref(4) != 0 { dispatch_hit(10, 0); }
 			} else if e.kind == gfx::EVENT_MOUSE_WHEEL && !UI.saver && !UI.alerts_open && ui_get_pref(4) == 0 {
@@ -1427,17 +1616,16 @@ fn main() {
 						let alt = &DS_ALTS[0];
 						let rem_m = max(0.0, DS.track_total - DS.along);
 						let rem_s = if DS.track_total > 1.0 { alt.dur_s * (rem_m / DS.track_total) } else { 0.0 };
-						var sti = clamp(DS.step_idx, 0, max(0, (alt.steps.len - 1) as i32)) as int;
-						while sti + 1 < alt.steps.len && alt.steps[sti].along + alt.steps[sti].dist_m < DS.along + 18.0 { sti += 1; }
-						DS.step_idx = sti as i32;
-						let tt = if sti < alt.steps.len { max(0.0, alt.steps[sti].along + alt.steps[sti].dist_m - DS.along) } else { rem_m };
-						tdist = dist_text(tt);
+						let sti = ds_next_turn(alt.steps[..],DS.along,DS.step_idx) as int;
+						let tt = if sti < alt.steps.len { max(0.0,alt.steps[sti].along-DS.along) } else { rem_m };
+						drive_hud::D.kind = if sti < alt.steps.len { alt.steps[sti].kind } else { 0 };
+						tdist = if tt < 14.0 { str("Now") } else { dist_text(tt) };
 						if sti < alt.steps.len && alt.steps[sti].instr.len > 0 { tinstr.append(alt.steps[sti].instr[..]); } else { tinstr.append("Follow route"); }
 						eta = str(ds_fmt_dur(rem_s)[..], " - ", dist_text(rem_m)[..]);
 					}
 					let mph = floor(DS.car_spd * 2.23694 + 0.5) as i32;
 					let ne_ui i32 = if gmaps_live { 2 } else if DS.nav_engine == 1 { 1 } else { 0 };
-					DS_HUD_CANVAS = drive_hud::dh_render(mw, mh, style_at(DS.map_theme).dark, ne_ui, DS.view_mode, DS.follow, mph, DS_WORDS[..], DS_SEARCH_Q[..], DS.loading, DS.nav_active, tdist[..], tinstr[..], eta[..], DS_HITS[..]);
+					DS_HUD_CANVAS = drive_hud::dh_render(mw, mh, style_at(DS.map_theme).dark, ne_ui, DS.view_mode, DS.follow, if (UI.live_flags & 2) != 0 { mph } else { -1 }, DS_SEARCH_Q[..], DS.nav_active, tdist[..], tinstr[..], eta[..], DS_HITS[..]);
 				}
 				if DS_HUD_CANVAS.px.len >= (mw as int) * (mh as int) * 4 {
 					ds_button_pass(2,clock());

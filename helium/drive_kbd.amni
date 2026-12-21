@@ -52,7 +52,7 @@ fn kbd_set_style(preset_idx i32, custom_acc i32, high_contrast i32, font_scale f
 }
 fn kbd_reset(mode i32, initial const byte[:], hint const byte[:]) i32 {
 	kbd_ensure();
-	KBD.mode = clamp(mode, 0, 3);
+	KBD.mode = clamp(mode,0,5);
 	KBD.layer = if KBD.mode == 3 { 3 } else { 0 };
 	KBD.shift = 0;
 	KBD.shift_tap_armed = 0;
@@ -132,15 +132,9 @@ fn kbd_draw_char_row(c Canvas&, pal Palette, row const byte[:], x0 f32, y f32, r
 }
 fn kbd_chip_label(mode i32, idx i32) const byte[:] {
 	if mode == 0 {
-		match idx {
-			0 => "GAS",
-			1 => "COFFEE",
-			2 => "FOOD",
-			3 => "PARKING",
-			4 => "EV",
-			5 => "HOME",
-			_ => "WORK",
-		}
+		match idx { 0 => "GAS", 1 => "EV", 2 => "FOOD", 3 => "COFFEE", _ => "RESTROOMS" }
+	} else if mode == 4 {
+		match idx { 0 => "PLAY", 1 => "PAUSE", 2 => "NEXT", 3 => "PHONE", _ => "HOME" }
 	} else if mode == 1 {
 		match idx {
 			0 => ".com",
@@ -184,9 +178,8 @@ fn kbd_render(w i32, h i32) Canvas {
 	let top_y f32 = mg;
 	let close_w f32 = clamp(47.0 * s, 38.0 * s, inner_w * 0.11);
 	let clr_w f32 = clamp(58.0 * s, 47.0 * s, inner_w * 0.13);
-	let voice_w f32 = clamp(78.0 * s, 58.0 * s, inner_w * 0.17);
-	let eye_w f32 = if KBD.mode == 3 { 0.0 } else { clamp(52.0 * s, 42.0 * s, inner_w * 0.11) };
-	let right_tot f32 = close_w + clr_w + voice_w + eye_w + gap * (if eye_w > 0.0 { 4.0 } else { 3.0 });
+	let eye_w f32 = if KBD.mode != 1 { 0.0 } else { clamp(52.0 * s, 42.0 * s, inner_w * 0.11) };
+	let right_tot f32 = close_w + clr_w + eye_w + gap * (if eye_w > 0.0 { 3.0 } else { 2.0 });
 	let box_w f32 = max(inner_w - right_tot, 70.0 * s);
 	fill_round_rect(c, bx0, top_y, box_w, top_h, 10.0 * s, pal.panel, pal.acc, 1.5 * s);
 	let txt_sz f32 = clamp(top_h * 0.52, 17.0 * s, 25.0 * s);
@@ -205,7 +198,7 @@ fn kbd_render(w i32, h i32) Canvas {
 		while start + 4 < shown.len && measure_ttf(shown[start..], txt_sz * KBD.font_scale) > max_tw { start += 1; }
 		kbd_label(c, shown[start..], bx0 + 10.0 * s, top_y + top_h * 0.5, txt_sz, max_tw, pal.ink, false);
 	} else {
-		let ph const byte[:] = if KBD.hint.len > 0 { KBD.hint[..] } else { "Type or tap VOICE..." };
+		let ph const byte[:] = if KBD.hint.len > 0 { KBD.hint[..] } else { "Type here..." };
 		kbd_label(c, ph, bx0 + 10.0 * s, top_y + top_h * 0.5, clamp(top_h * 0.44, 15.0 * s, 21.0 * s), max(box_w - 18.0 * s, 20.0 * s), pal.dim, false);
 	}
 	var rx f32 = bx0 + box_w + gap;
@@ -213,15 +206,13 @@ fn kbd_render(w i32, h i32) Canvas {
 		kbd_draw_key(c, pal, rx, top_y, eye_w, top_h, s, if KBD.mask_pw != 0 { "SHOW" } else { "***" }, KBD.mask_pw != 0, true, 9, 0, "");
 		rx += eye_w + gap;
 	}
-	kbd_draw_key(c, pal, rx, top_y, voice_w, top_h, s, "VOICE", true, false, 5, 0, "");
-	rx += voice_w + gap;
 	kbd_draw_key(c, pal, rx, top_y, clr_w, top_h, s, "CLR", false, true, 3, 0, "");
 	rx += clr_w + gap;
 	kbd_draw_key(c, pal, rx, top_y, close_w, top_h, s, "X", false, true, 7, 0, "");
 	var grid_y f32 = top_y + top_h + gap;
-	if KBD.layer != 3 {
+	if KBD.layer != 3 && KBD.mode != 5 {
 		let chip_h f32 = clamp(sh * 0.11, 28.0 * s, 38.0 * s);
-		let nchips i32 = 7;
+		let nchips i32 = if KBD.mode == 0 || KBD.mode == 4 { 5 } else { 7 };
 		let cw f32 = (inner_w - gap * (nchips - 1) as f32) / nchips as f32;
 		for i in nchips {
 			let lbl = kbd_chip_label(KBD.mode, i);
@@ -250,7 +241,7 @@ fn kbd_render(w i32, h i32) Canvas {
 			} else if r == 2 {
 				kbd_draw_key(c, pal, ax, ry, cw, rh, s, "ABC", false, true, 10, 0, "");
 			} else {
-				kbd_draw_key(c, pal, ax, ry, cw, rh, s, if KBD.mode == 3 { "CALL" } else { "GO" }, true, false, 4, 0, "");
+				kbd_draw_key(c, pal, ax, ry, cw, rh, s, if KBD.mode == 3 { "PAIR" } else { "GO" }, true, false, 4, 0, "");
 			}
 		}
 	} else {
@@ -314,7 +305,7 @@ fn kbd_render(w i32, h i32) Canvas {
 		bx += unit * 2.65 + gap;
 		kbd_draw_key(c, pal, bx, cy, unit * 0.75, rh, s, ".", false, false, 1, '.' as i32, ".");
 		bx += unit * 0.75 + gap;
-		let go_lbl const byte[:] = if KBD.mode == 0 || KBD.mode == 1 { "GO" } else { "ENTER" };
+		let go_lbl const byte[:] = if KBD.mode == 4 { "RUN" } else if KBD.mode == 5 { "DONE" } else { "GO" };
 		kbd_draw_key(c, pal, bx, cy, max(bx0 + inner_w - bx, unit), rh, s, go_lbl, true, false, 4, 0, "");
 	}
 	if KBD.pressed_idx >= 0 && (KBD.pressed_idx as int) < KBD.keys.len {
@@ -366,23 +357,19 @@ fn kbd_fire_key(idx i32) i32 {
 			KBD.evt_kind = 4;
 			4
 		},
-		5 => {
-			KBD.evt_kind = 5;
-			5
-		},
 		7 => {
 			KBD.evt_kind = 7;
 			7
 		},
 		8 => {
 			if k.tok.len > 0 {
-				if KBD.mode == 0 {
+				if KBD.mode == 0 || KBD.mode == 4 {
 					KBD.text.clear();
 					let n = min(k.tok.len, KBD.text.cap);
 					KBD.text.append(k.tok[..n]);
 					KBD.evt_chunk.append(k.tok[..n]);
-					KBD.evt_kind = 4;
-					return 4;
+					KBD.evt_kind = if KBD.mode == 0 { 11+k.arg } else { 4 };
+					return KBD.evt_kind;
 				}
 				let rem = KBD.text.cap - KBD.text.len;
 				let n = min(k.tok.len, rem);
@@ -465,5 +452,12 @@ fn main() {
 		let _ = kbd_render(1280, 340);
 		if KBD.layer != 1 { ok = false; }
 	}
-	if ok { print("drive_kbd gold+helium ok"); } else { print("drive_kbd FAILED"); }
+	kbd_reset(0,"","Find a stop");
+	let _ = kbd_render(1280,340);
+	var categories i32 = 0;
+	for k,i in KBD.keys {
+		if k.kind == 8 { assert(kbd_fire_key(i as i32) == 11+k.arg); categories += 1; }
+	}
+	assert(categories == 5 && ok);
+	print("drive_kbd gold+helium ok");
 }

@@ -9,6 +9,8 @@ import drive_car;
 import drive_aap;
 import drive_app;
 import drive_ui;
+import map_net;
+import drive_hud;
 import layout;
 import drive_status;
 import map_gpu;
@@ -294,6 +296,66 @@ fn check_clock() {
 	UI.call_state = 1; dispatch_hit(91,0); assert(!UI.saver);
 	UI.call_state = 0; ui_init(0,11,1,1);
 }
+fn check_navigation() {
+	ui_init(0,11,0,1);
+	let _ = ui_open_settings(0); ds_rebuild_settings();
+	UI.search_open = 1; UI.search_query.clear(); UI.search_query.append("contrast");
+	let _ = ui_render_rgba(1280,720);
+	assert(has_hit(33));
+	for z in UI.hits { if z.kind == 33 { assert(z.arg == 10*64); } }
+	UI.search_open = 0; UI.search_query.clear();
+	let _ = ui_open_settings(1); ds_rebuild_settings();
+	ds_handle_settings_row(3*64);
+	assert(DS.picker == 3 && find(UI.set_rows[..],"Night Neon|Golden Hour") >= 0);
+	DS.picker = 0;
+	ui_init(0,11,0,1); ds_sync_flags();
+	let _ = ui_render_rgba(1280,720);
+	assert(has_hit(22) && (UI.dock_mask & 8) == 0);
+	for w in [235,480,800,1090] {
+		let h i32 = if w == 235 { 285 } else { 480 };
+		for pg in [0,1,2,3,4,5,7,8,9,10,11] {
+			ds_show(pg as i32,"Test");
+			let _ = drive_hud::dh_render(w as i32,h,true,0,2,true,52,"test",true,"1 mi","Turn left","3 min",DS_HITS[..]);
+			for hit in drive_hud::DH_HITS {
+				assert(hit.x >= 0.0 && hit.y >= 0.0 && hit.x+hit.w <= w as f32+0.1 && hit.y+hit.h <= h as f32+0.1);
+				if hit.id != 19 && hit.id != 99 { assert(drive_hud::dh_hit(hit.x+hit.w*0.5,hit.y+hit.h*0.5) == hit.id); }
+			}
+		}
+	}
+	let sr = map_net::NetReq { category: 1,lat0: 40.0,lon0: -74.0, .. };
+	assert(find(map_net::mn_search_url(sr)[..],"osm_tag=amenity:fuel") >= 0);
+	let body = map_net::mn_note_body(40.0,-74.0,"Crossing & curb");
+	assert(find(body[..],"Crossing%20%26%20curb") >= 0);
+	DS.demo_on = 1; ds_hud_action(50); assert(drive_hud::D.page == 11 && DS.posting == 0);
+	DS.demo_on = 0; DS.fix_time_ms = (time_ns()/1000000) as i64;
+	DS.car_lat = 40.0; DS.car_lon = -74.0; DS.fix_lat = DS.car_lat; DS.fix_lon = DS.car_lon;
+	ds_hud_action(22); ds_hud_action(40); assert(DS_REPORTS.len == 1 && drive_hud::D.nearby.len > 0);
+	ds_hud_action(45); ds_hud_action(48); assert(drive_hud::D.nearby.len == 0);
+	ds_hud_action(44); ds_hud_action(51); assert(drive_hud::D.page == 7 && DS.posting == 0);
+	ds_hud_action(19); ds_hud_action(54); assert(DS.posting == 0);
+	var route = map_net::RouteAlt { dur_s: 500.0, .. };
+	for j in 10 { route.lats.push(40.0+j as real*0.01); route.lons.push(-74.0); }
+	route.steps.push(map_net::RouteStep { along: 0.0,dist_m: 150.0, .. });
+	route.steps.push(map_net::RouteStep { along: 150.0,dist_m: 1100.0,kind: 2, .. });
+	route.steps.push(map_net::RouteStep { along: 1250.0,dist_m: 750.0,kind: 4, .. });
+	assert(ds_next_turn(route.steps[..],0.0,0) == 1 && ds_next_turn(route.steps[..],170.0,0) == 2);
+	DS_ALTS.push(copy(route)); ds_activate_route(false); DS.along = 2000.0;
+	DS_HITS.clear();
+	for lat in [40.049,40.009,40.025] { DS_HITS.push(map_net::SearchHit { lat: lat,lon: -74.0, .. }); }
+	DS_HITS.push(map_net::SearchHit { lat: 40.025, lon: -73.9, .. });
+	ds_rank_stops();
+	assert(DS_HITS.len == 2 && DS_HITS[0].lat == 40.025 && DS_HITS[1].lat == 40.049);
+	drive_hud::D.via = true; ds_hud_action(10);
+	let req = qget<map_net::NetReq>();
+	assert(req.via && req.via_lat == 40.025 && req.lat1 == DS_RT_LATS[9]);
+	let path = map_net::mn_route_path(req);
+	assert(find(path[..],"40.025;") > 0);
+	ds_net_result(map_net::NetRes { kind: 2,seq: req.seq, .. });
+	assert(DS.nav_active && DS_ALTS.len == 1 && drive_hud::D.page == 4);
+	ds_hud_action(19); ds_net_result(map_net::NetRes { kind: 1,seq: req.seq, .. });
+	assert(drive_hud::D.page == 0);
+	ds_clear_route();
+}
 fn main() {
 	check_status();
 	check_clock();
@@ -305,6 +367,7 @@ fn main() {
 	check_frames();
 	check_restart();
 	check_press();
+	check_navigation();
 	print("Projection handoff checks passed");
 }
 ```

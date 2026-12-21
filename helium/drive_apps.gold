@@ -29,7 +29,7 @@ struct AngelCmd {
 	x f32,
 	y f32,
 	pkg byte[..127],
-	text byte[..127]
+	text byte[..447]
 }
 struct AngelEv { kind i32, slot i32, w i32, h i32, seq i32, ready i32, disp_id i32, ptr uint, len i32 }
 struct AngelFlow { slot i32, seq i32 }
@@ -541,7 +541,7 @@ fn da_uri(slot i32, pkg const byte[:], uri const byte[:]) {
 	if !DA_READY || pkg.len == 0 || uri.len == 0 { return; }
 	var c = AngelCmd { kind: 7, slot: slot, w: 0, h: 0, dpi: 0, secure: 0, act: 0, x: 0.0, y: 0.0, pkg: [], text: [] };
 	c.pkg.append(pkg[..min(pkg.len, 127)]);
-	c.text.append(uri[..min(uri.len, 127)]);
+	c.text.append(uri[..min(uri.len, 447)]);
 	qput(c);
 }
 fn da_stream_pkg(idx i32) const byte[:] {
