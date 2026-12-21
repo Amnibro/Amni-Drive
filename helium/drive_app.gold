@@ -26,6 +26,7 @@ import map_net;
 import drive_hud;
 import drive_car;
 import drive_adb;
+import drive_status;
 extern "libSDL3.so.0?" {
 	fn ds_delay_ns(ns uint) = "SDL_DelayNS";
 }
@@ -661,7 +662,8 @@ fn ds_handle_actions() {
 		if packed == 0 { break; }
 		let act = packed >> 16;
 		let arg = packed & 0xFFFF;
-		if act == 1 { ds_media_cmd(88); }
+		if act == 47 && !drive_car::DC_VIDEO_LIVE && !DS_PHONE_BG { let _ = android_hw::hw_start_settings_action("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS",""); }
+		else if act == 1 { ds_media_cmd(88); }
 		else if act == 2 { ds_media_cmd(85); }
 		else if act == 3 { ds_media_cmd(87); }
 		else if act == 4 && arg >= 0 && (arg as int) < drive_apps::APPS.len {
@@ -751,6 +753,21 @@ fn ds_handle_actions() {
 		}
 	}
 }
+var DS_NEXT_STATUS = 0.0;
+fn ds_status_poll(now real) {
+	let link i32 = if !drive_car::DC_VIDEO_LIVE { 0 } else if drive_car::DC_USB_HELD { 1 } else { 2 };
+	if link != UI.link_mode { UI.link_mode = link; UI.dirty = true; }
+	if !android_hw::hw_is_android() || drive_apps::DA_VM == 0 || drive_apps::DA_ACT_REF == 0 { return; }
+	if now >= DS_NEXT_STATUS {
+		DS_NEXT_STATUS = now + 0.75;
+		qput(drive_status::Probe { vm: drive_apps::DA_VM, ctx: drive_apps::DA_ACT_REF });
+	}
+	let state, ok = qpoll<drive_status::Snapshot>();
+	if ok {
+		if UI.status.clock24 != state.clock24 { DS.last_clk_s = -1; }
+		ui_set_status(state,!DS_PHONE_BG || drive_car::DC_VIDEO_LIVE);
+	}
+}
 fn ds_update_clock(usec i64) {
 	let m = usec / 60;
 	if m == DS.last_clk_s { return; }
@@ -763,7 +780,8 @@ fn ds_update_clock(usec i64) {
 	let am = hr24 < 12;
 	let hr12 = if hr24 % 12 == 0 { 12 } else { hr24 % 12 };
 	let zp = if minv < 10 { "0" } else { "" };
-	ui_set_text(0, str(hr12, ":", zp, minv, if am { " AM" } else { " PM" })[..]);
+	if UI.status.clock24 { ui_set_text(0,str(if hr24 < 10 { "0" } else { "" },hr24,":",zp,minv)[..]); }
+	else { ui_set_text(0, str(hr12, ":", zp, minv, if am { " AM" } else { " PM" })[..]); }
 }
 fn ds_route_window() int, int {
 	let count = min(DS_RT_LATS.len, DS_RT_LONS.len);
@@ -834,7 +852,7 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 		}
 	}
 	let scr = ui_get_pref(4);
-	let overlay = ui_get_pref(28) != 0 || ui_get_pref(31) != 0;
+	let overlay = UI.alerts_open || ui_get_pref(28) != 0 || ui_get_pref(31) != 0;
 	let a_act i32 = if act == 1 { 2 } else if act == 2 { 1 } else { act };
 	if act == 0 {
 		DS.touch_target = 0;
@@ -939,9 +957,9 @@ fn ds_step_motion(dt real, now_s real) {
 			DS.car_last_x = cx; DS.car_last_y = cy;
 			ds_pointer(cev.a, cx, cy, DS.ui_w, DS.ui_h, dx, dy);
 		} else if cev.kind == 4 && cev.b != 0 {
-			if cev.a == 4 { if ui_get_pref(4) == 5 { drive_apps::da_key(0, 4); } else { dispatch_hit(10, 0); } }
+			if cev.a == 4 { if UI.alerts_open { dispatch_hit(89,0); } else if ui_get_pref(4) == 5 { drive_apps::da_key(0, 4); } else { dispatch_hit(10, 0); } }
 			else if cev.a == 85 || cev.a == 87 || cev.a == 88 || cev.a == 126 || cev.a == 127 { ds_media_cmd(cev.a); }
-		} else if cev.kind == 5 && ui_get_pref(4) == 0 {
+		} else if cev.kind == 5 && !UI.alerts_open && ui_get_pref(4) == 0 {
 			DS.cam_zoom = clamp(DS.cam_zoom + (cev.b as real) * 0.45, 11.0, 19.0);
 		} else if cev.kind == 7 {
 			if (cev.a & 16) != 0 && cev.lat >= -85.0 && cev.lat <= 85.0 && cev.lon >= -180.0 && cev.lon <= 180.0 {
@@ -1073,7 +1091,7 @@ fn ds_step_motion(dt real, now_s real) {
 		ui_set_text(20, drive_adb::DADB_STATUS[..]);
 	}
 	ui_set_telemetry(mph, 72, 1, DS_PLAYING, 1, 0, 0);
-	let lflags i32 = (if DS.fix_time_ms > 0 || DS.demo_on != 0 { 2 } else { 0 }) | (if DS_PERM_OK { 8 } else { 0 }) | (if drive_apps::DA_READY { 16 } else { 0 }) | (if drive_adb::DADB_PAIRED { 32 } else { 0 });
+	let lflags i32 = (if (DS.fix_time_ms > 0 && abs((time_ns() / 1000000) as i64 - DS.fix_time_ms) <= 17000) || DS.demo_on != 0 { 2 } else { 0 }) | (if DS_PERM_OK { 8 } else { 0 }) | (if drive_apps::DA_READY { 16 } else { 0 }) | (if drive_adb::DADB_PAIRED { 32 } else { 0 });
 	ui_set_live(-1, 0, lflags);
 	if now_s - DS.hud_last_s > 0.5 {
 		DS.hud_last_s = now_s;
@@ -1153,7 +1171,7 @@ fn main() {
 		ai += 1;
 	}
 	if headless { assert(gfx::open_headless(w, h)); }
-	else { android_hw::hw_pre_open(); if !gfx::open("Amni-Drive", w, h, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int) { print("Drive window unavailable ",gfx::error(),"\n"); if android_hw::hw_is_android() { gfx::s_quit(0x2000); return; } exit(1); } }
+	else { android_hw::hw_pre_open(); if !gfx::open("Amni-Drive", w, h, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK | (if android_hw::hw_is_android() { gfx::WINDOW_FULLSCREEN } else { 0 })) as int) { print("Drive window unavailable ",gfx::error(),"\n"); if android_hw::hw_is_android() { gfx::s_quit(0x2000); return; } exit(1); } }
 	DS_UI_TW = 0; DS_UI_TH = 0; DS_HUD_TW = 0; DS_HUD_TH = 0; DS_KBD_TW = 0; DS_KBD_TH = 0; DS_CAR_RTW = 0; DS_CAR_RTH = 0;
 	for i in 3 { DS_SLOT_TW[i] = 0; DS_SLOT_TH[i] = 0; }
 	DS.ui_w = 0; DS.ui_h = 0; DS.hud_w = 0; DS.hud_h = 0; DS.hud_dirty = true; DS_KBD_DIRTY = true;
@@ -1200,6 +1218,10 @@ fn main() {
 	mvt::mvt_init(str(DS_PREF[..], "/tiles")[..]);
 	map_net::mn_init(DS_PREF[..]);
 	drive_apps::da_init(str(DS_PREF[..], "/angel")[..], start);
+	if start && android_hw::hw_is_android() {
+		qlimit<drive_status::Probe>(1); qlimit<drive_status::Snapshot>(1);
+		let _ = thread_spawn(drive_status::monitor);
+	}
 	if DS_MEDIA_PKG.len == 0 || (drive_apps::APPS.len > 0 && drive_apps::da_find_pkg(DS_MEDIA_PKG[..]) < 0) {
 		DS_MEDIA_PKG.clear();
 		DS_MEDIA_PKG.append(drive_apps::da_default_media_pkg());
@@ -1248,7 +1270,7 @@ fn main() {
 		fno += 1;
 		ds_phone_surface(DS_PHONE_BG || gfx::in_background());
 		let in_bg = DS_PHONE_BG || gfx::in_background() || DS_UNCLAIMED;
-		drive_apps::DA_PAUSED = (in_bg && !car_on) || (UI.screen != 0 && UI.screen != 5);
+		drive_apps::DA_PAUSED = UI.alerts_open || (in_bg && !car_on) || (UI.screen != 0 && UI.screen != 5);
 		android_hw::hw_set_imu(!in_bg || car_on);
 		if !car_on && ((!was_bg && DS_PHONE_BG) || gfx::backgrounded()) { android_hw::hw_pause_location(); android_hw::hw_set_compass(false); ds_save_all(); }
 		if (was_bg && !DS_PHONE_BG) || gfx::foregrounded() { DS_CAR_HIDE = DS_CAR_HIDE || car_on; android_hw::hw_set_poll_ms(1000); DS.hud_dirty = true; UI.dirty = true; }
@@ -1272,9 +1294,10 @@ fn main() {
 		let now_s = gfx::time();
 		let dt = clamp(now_s - last_frame, 0.001, 0.1); last_frame = now_s;
 		let usec = (time_ns() / 1000000000) as i64;
+		if !in_bg || car_on { ds_status_poll(frame_t0); }
 		ds_update_clock(usec);
 		let fs = gfx::fingers();
-		if !in_bg && !car_on && fs.len == 2 && ui_get_pref(4) == 0 && DS.nav_engine == 0 {
+		if !in_bg && !car_on && !UI.alerts_open && fs.len == 2 && ui_get_pref(4) == 0 && DS.nav_engine == 0 {
 			m_down = false;
 			let d = sqrt(((fs[1].x - fs[0].x) * (fs[1].x - fs[0].x) + (fs[1].y - fs[0].y) * (fs[1].y - fs[0].y)) as real) as f32;
 			if pinch_d > 10.0 && d > 10.0 { DS.cam_zoom = clamp(DS.cam_zoom + log((d / pinch_d) as real) * 1.45, 11.0, 19.0); }
@@ -1286,10 +1309,11 @@ fn main() {
 			if in_bg || car_on { continue; }
 			DS.touch_wake_s = now_s + 0.75;
 			if e.kind == gfx::EVENT_KEY && e.down && e.scancode == 270 {
-				if DS.kbd_open { DS.kbd_open = false; UI.dirty = true; }
+				if UI.alerts_open { dispatch_hit(89,0); }
+				else if DS.kbd_open { DS.kbd_open = false; UI.dirty = true; }
 				else if ui_get_pref(4) == 5 && drive_apps::DA_READY { drive_apps::da_key(0, 4); }
 				else if ui_get_pref(4) != 0 { dispatch_hit(10, 0); }
-			} else if e.kind == gfx::EVENT_MOUSE_WHEEL && ui_get_pref(4) == 0 {
+			} else if e.kind == gfx::EVENT_MOUSE_WHEEL && !UI.alerts_open && ui_get_pref(4) == 0 {
 				DS.cam_zoom = clamp(DS.cam_zoom + (e.y as real) * 0.45, 11.0, 19.0);
 			} else if fs.len < 2 {
 				let down = e.kind == gfx::EVENT_FINGER_DOWN || (!touch_events && e.kind == gfx::EVENT_MOUSE_BUTTON && e.button == gfx::MOUSE_LEFT && e.down);
@@ -1330,7 +1354,7 @@ fn main() {
 			map_gpu::mg_blit_rgba(target, DS_UI_TEX, DS_UI_TW, DS_UI_TH, sw, sh, DS_UI_CANVAS.px[..], ui_dirty, 0, 0, sw, sh, false, 0.0);
 		}
 		let scr = ui_get_pref(4);
-		let overlay = ui_get_pref(28) != 0 || ui_get_pref(31) != 0;
+		let overlay = UI.alerts_open || ui_get_pref(28) != 0 || ui_get_pref(31) != 0;
 		if scr == 0 && !overlay {
 			let mx = ui_get_pref(12); let my = ui_get_pref(13); let mw = ui_get_pref(14); let mh = ui_get_pref(15);
 			if mw >= 64 && mh >= 64 {

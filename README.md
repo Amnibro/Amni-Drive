@@ -102,9 +102,17 @@ The renderer, 13 cockpit layouts, 39 themes, typography scaling, 3D dash roller 
 
 1. Install **Amni-Drive** (and **Amni-Map** via the Car Suite ZIP or **Settings → APPS**).
 2. In **Settings → CAR**, tap **Android Auto App Info** and disable or clear defaults on stock Android Auto so Amni-Drive connects over USB directly.
-3. Grant **Media & notification access** in **Settings → SETUP** so your music apps appear and control cleanly in the Media pod.
+3. For optional notification counts, tap the dashboard bell on your phone while parked. Tap **Open phone settings**, choose **Amni-Drive** and allow notification access. You can revoke access there at any time.
 4. Connect to the car’s Android Auto USB port or start Wireless AA and tap **Always open Amni-Drive**. For full music apps, [check the window helper](docs/usb-app-windows.md) after projection starts. Switching USB modes can stop it.
 5. While parked, choose **Media → Spotify → Home** to put Spotify beside the map. Tap **Search** or **Your Library** inside Spotify. Hold **NAV** to type a destination.
+
+## Dashboard status and projection
+
+The dashboard and full-screen app view show the phone's local time, GPS fix, network, battery and charging status. During projection the status bar also identifies the USB or wireless connection. The clock follows Android's 12-hour or 24-hour setting.
+
+Tap the bell to see active, dismissible notifications grouped into messages, calls, reminders and other alerts. Drive skips group summaries, ongoing services and playback controls. It uses categories and counts without displaying sender names or reading message bodies. Do Not Disturb suppresses new alert banners. **Done** returns to the previous view without clearing any phone notifications.
+
+Amni-Drive projects its own dashboard directly to a compatible Android Auto receiver and accepts input from the car. The stock Android Auto launcher uses a [separate app integration](https://developer.android.com/training/cars/apps/auto). This build does not add a launcher icon there.
 
 ---
 

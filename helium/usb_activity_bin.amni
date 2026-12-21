@@ -41,8 +41,35 @@ fn method(c byte[>..]&, name const byte[:], sig const byte[:]) {
 }
 fn window(c byte[>..]&) { c.push(0x2a); member(c,0xb6,PARENT,"getWindow","()Landroid/view/Window;"); }
 fn decor(c byte[>..]&) { window(c); member(c,0xb6,WINDOW,"getDecorView","()Landroid/view/View;"); }
+let ALERTS = "com/amni/drive/DriveAlerts";
+let LISTENER = "android/service/notification/NotificationListenerService";
+let LIVE = "Lcom/amni/drive/DriveAlerts;";
+fn alert_change(c byte[>..]&) {
+	member(c,0xb2,ALERTS,"revision","I"); c.push(0x04); c.push(0x60); member(c,0xb3,ALERTS,"revision","I");
+}
+fn alert_service(path const byte[:]) {
+	pool.clear(); count = 1; methods.clear(); method_count = 0;
+	let own = cls(ALERTS); let parent = cls(LISTENER);
+	let live = utf("current"); let ref = utf(LIVE); let rev = utf("revision"); let integer = utf("I");
+	var c byte[>..] = []; var jumps int[>..] = [];
+	c.push(0x2a); member(c,0xb7,LISTENER,"<init>","()V"); method(c,"<init>","()V");
+	c.push(0x2a); member(c,0xb3,ALERTS,"current",LIVE); alert_change(c); method(c,"onListenerConnected","()V");
+	for name in ["onNotificationPosted","onNotificationRemoved"] {
+		alert_change(c); method(c,name,"(Landroid/service/notification/StatusBarNotification;)V");
+	}
+	for name in ["onListenerDisconnected","onDestroy"] {
+		member(c,0xb2,ALERTS,"current",LIVE); c.push(0x2a); jumps.push(c.len); emit(c,0xa6,0);
+		c.push(0x01); member(c,0xb3,ALERTS,"current",LIVE); alert_change(c);
+		done(c,jumps); c.push(0x2a); member(c,0xb7,LISTENER,name,"()V"); method(c,name,"()V");
+	}
+	var result byte[>..] = [];
+	for v in [0xcafe,0xbabe,0,49,count] { word(result,v); }
+	result.append(pool[..]);
+	for v in [0x31,own,parent,0,2,0x49,live,ref,0,0x49,rev,integer,0,method_count] { word(result,v); }
+	result.append(methods[..]); word(result,0); assert(write_file_atomic(path,result[..]));
+}
 fn main() {
-	let av = args(); assert(av.len == 2);
+	let av = args(); assert(av.len == 3);
 	let own = cls(SELF); let parent = cls(PARENT); let runner = cls("java/lang/Runnable");
 	let serial = utf("usbSerial"); let integer = utf("I"); let mask = utf("masked"); let boolean = utf("Z");
 	let flags = entry(3,FLAG_SHOW_WHEN_LOCKED >> 16,FLAG_SECURE | FLAG_NOT_TOUCHABLE); let black = entry(3,0xff00,0);
@@ -88,4 +115,5 @@ fn main() {
 	result.append(pool[..]);
 	for v in [0x31,own,parent,1,runner,2,0x49,serial,integer,0,2,mask,boolean,0,method_count] { word(result,v); }
 	result.append(methods[..]); word(result,0); assert(write_file_atomic(av[1][..],result[..]));
+	alert_service(av[2][..]);
 }

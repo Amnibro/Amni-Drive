@@ -5,8 +5,14 @@ import drum3d;
 import cockpit_render;
 import nav_engine;
 import drive_logic;
+import drive_status;
 struct HitZone { x f32, y f32, w f32, h f32, kind i32, arg i32 }
 struct DriveUiState {
+	status drive_status::Snapshot,
+	link_mode i32 = 0,
+	alerts_open bool = false,
+	new_alert i32 = -1,
+	alert_time f32 = 0.0,
 	screen i32 = 0,
 	set_tab i32 = 0,
 	apps_tab i32 = 0,
@@ -168,6 +174,7 @@ fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
 	if layout_id != 9 { UI.prev_layout_id = layout_id; }
 	UI.dock_mode = dock_mode;
 	UI.onboarded = onboarded;
+	UI.alerts_open = false;
 	UI.screen = if onboarded != 0 { 0 } else { 2 };
 	UI.tutorial_step = 0;
 	UI.apps_tab = 0;
@@ -721,6 +728,133 @@ fn draw_media_strip(c Canvas&, pal Palette, x f32, y f32, w f32, h f32, show_tex
 	draw_pill_btn(c, sx + gap, by, bw, bh, "PREV", false, pal, 23, 0);
 	draw_pill_btn(c, sx + gap * 2.0 + bw, by, bw, bh, play_label, true, pal, 24, 0);
 	draw_pill_btn(c, sx + gap * 3.0 + bw * 2.0, by, bw, bh, "NEXT", false, pal, 25, 0);
+}
+fn status_scale(w i32, h i32) f32 { min(ui_dp(w,h),min((w as f32) / 318.0,(h as f32) / 250.0)) }
+fn draw_alert_bell(c Canvas&, x f32, y f32, s f32, ink u32, quiet bool) {
+	fill_round_rect(c,x-2.0*s,y-10.0*s,4.0*s,4.0*s,2.0*s,ink,0,0.0);
+	fill_round_rect(c,x-7.0*s,y-8.0*s,14.0*s,14.0*s,7.0*s,ink,0,0.0);
+	fill_round_rect(c,x-7.0*s,y,14.0*s,5.0*s,1.0*s,ink,0,0.0);
+	fill_round_rect(c,x-9.0*s,y+3.0*s,18.0*s,3.0*s,1.5*s,ink,0,0.0);
+	fill_round_rect(c,x-2.5*s,y+7.0*s,5.0*s,3.0*s,1.5*s,ink,0,0.0);
+	if quiet { draw_line(c,x-10.0*s,y-9.0*s,x+9.0*s,y+10.0*s,s,ink); }
+}
+fn ui_set_status(state drive_status::Snapshot, fresh bool) {
+	if !drive_status::changed(UI.status,state) { return; }
+	if !state.access || state.quiet || !fresh || UI.alerts_open || drive_status::total(state) == 0 { UI.alert_time = 0.0; }
+	else if UI.status.access {
+		for n,i in state.counts {
+			if n > UI.status.counts[i] { UI.new_alert = i as i32; UI.alert_time = 4.0; break; }
+			if i == UI.new_alert && n == 0 { UI.alert_time = 0.0; }
+		}
+	}
+	UI.status = state; UI.dirty = true;
+}
+fn draw_status(c Canvas&, pal Palette, y f32, bh f32) {
+	let s = status_scale(c.w,c.h);
+	let cy = y + bh * 0.5;
+	let w = c.w as f32;
+	let data = UI.status;
+	let count = drive_status::total(data);
+	let badge = if count > 99 { str("99+") } else { str(count) };
+	let bw = (if count > 0 { 79.0 } else { 49.0 }) * s;
+	let bx = w - bw - 10.0*s;
+	fill_round_rect(c,0.0,y,w,bh,0.0,pal.bg,0,0.0);
+	draw_ui_label(c,UI.time_txt[..],15.0*s,cy,21.0*s,100.0*s,pal.ink,false);
+	let active = count > 0 && !data.quiet;
+	let tint = if active { pal.on_acc } else { pal.ink };
+	fill_round_rect(c,bx,cy-15.0*s,bw,30.0*s,15.0*s,if active { pal.acc } else { pal.panel2 },0,0.0);
+	draw_alert_bell(c,bx + (if count > 0 { 19.0 } else { 24.5 })*s,cy,0.85*s,tint,data.quiet);
+	if count > 0 { draw_ui_label(c,badge[..],bx+52.0*s,cy,15.0*s,34.0*s,tint,true); }
+	add_hit(bx-4.0*s,y,bw+10.0*s,bh,89,0);
+	var right = bx - 13.0*s;
+	let notice = UI.alert_time > 0.0 && !data.quiet && count > 0;
+	if data.battery >= 0 && !(notice && right < 300.0*s) {
+		let col = if data.charging { pal.ok } else if data.battery <= 15 { pal.err } else { pal.ink };
+		let x = right - 27.0*s;
+		fill_round_rect(c,x,cy-7.0*s,23.0*s,14.0*s,3.5*s,pal.bg,col,1.5*s);
+		fill_round_rect(c,x+24.0*s,cy-3.0*s,2.5*s,7.0*s,1.0*s,col,0,0.0);
+		if data.battery > 0 { fill_round_rect(c,x+3.0*s,cy-4.0*s,max(1.0,17.0 * (data.battery as f32) / 100.0)*s,8.0*s,1.5*s,col,0,0.0); }
+		let pct = str(data.battery,"%");
+		let tx = if data.charging { x-39.0*s } else { x-25.0*s };
+		draw_ui_label(c,pct[..],tx,cy,15.5*s,42.0*s,col,true);
+		if data.charging {
+			let lx = x-10.0*s;
+			draw_line(c,lx+2.0*s,cy-7.0*s,lx-3.0*s,cy,1.1*s,col);
+			draw_line(c,lx-3.0*s,cy,lx+3.0*s,cy,1.1*s,col);
+			draw_line(c,lx+3.0*s,cy,lx-2.0*s,cy+7.0*s,1.1*s,col);
+		}
+		right = tx-30.0*s;
+	}
+	if notice && right < 457.0*s {
+		let label = match UI.new_alert { 0 => "Message", 1 => "Call", 2 => "Reminder", _ => "Alert" };
+		draw_ui_label(c,label,(110.0*s+right)*0.5,cy,15.0*s,right-112.0*s,pal.acc,true); return;
+	}
+	if data.network >= 0 && right >= 172.0*s {
+		let net = match data.network { 0 => "Offline", 1 => "Wi-Fi", 2 => "Mobile", 3 => "Wired", 5 => "VPN", _ => "Online" };
+		draw_ui_label(c,net,right-27.0*s,cy,15.0*s,54.0*s,if data.network == 0 { pal.err } else { pal.soft },true);
+		right -= 70.0*s;
+	}
+	if UI.link_mode > 0 && right >= 180.0*s {
+		let label = if UI.link_mode == 1 { "USB" } else { "Wireless" };
+		let size = if UI.link_mode == 1 { 54.0*s } else { 78.0*s };
+		if right >= 115.0*s+size {
+			let x = right-size;
+			fill_round_rect(c,x,cy-3.5*s,7.0*s,7.0*s,3.5*s,pal.ok,0,0.0);
+			draw_ui_label(c,label,x+13.0*s,cy,15.0*s,size-13.0*s,pal.ink,false);
+			right = x-15.0*s;
+		}
+	}
+	if right >= 142.0*s {
+		let gps = (UI.live_flags & 2) != 0;
+		let color = if gps { pal.ok } else { pal.dim };
+		draw_hud_icon(c,1,130.0*s,cy,10.0*s,color);
+		if right >= 171.0*s { draw_ui_label(c,if gps { "GPS" } else { "No fix" },145.0*s,cy,14.0*s,min(54.0*s,right-145.0*s),color,false); }
+	}
+	if notice {
+		let msg = match UI.new_alert { 0 => "New message", 1 => "Call alert", 2 => "New reminder", _ => "New alert" };
+		let left = min(202.0*s,right-75.0*s);
+		if right >= 275.0*s { draw_ui_label(c,msg,(left+right)*0.5,cy,15.0*s,right-left-4.0*s,pal.acc,true); }
+	}
+}
+fn draw_alerts(c Canvas&, pal Palette) {
+	let s = status_scale(c.w,c.h);
+	let data = UI.status;
+	UI.hits.clear();
+	let top = UI.inset_top as f32;
+	let h = (c.h - UI.inset_top - UI.inset_bottom) as f32;
+	let w = c.w as f32;
+	let cw = min(w - 24.0*s,570.0*s);
+	let ch = min(h - 18.0*s,295.0*s);
+	let x = (w-cw)*0.5;
+	let y = top + (h-ch)*0.5;
+	let u = min(s,ch / 255.0);
+	fill_round_rect(c,0.0,top,w,h,0.0,pal.bg,0,0.0);
+	fill_round_rect(c,x,y,cw,ch,21.0*u,pal.panel,pal.line,1.5*u);
+	draw_alert_bell(c,x+27.0*u,y+35.0*u,u,pal.acc,data.quiet);
+	draw_ui_label(c,"Notifications",x+47.0*u,y+35.0*u,22.0*u,cw-155.0*u,pal.ink,false);
+	draw_pill_btn(c,x+cw-99.0*u,y+13.0*u,85.0*u,44.0*u,"DONE",true,pal,89,0);
+	let mx = x+cw*0.5;
+	if data.access {
+		let gap = 9.0*u;
+		let bw = (cw - 37.0*u)*0.5;
+		let bh = (ch - 121.0*u)*0.5;
+		for name,i in ["Messages","Calls","Reminders","Other"] {
+			let left = x+14.0*u+(i%2) as f32*(bw+gap);
+			let by = y+70.0*u+(i/2) as f32*(bh+gap);
+			let n = data.counts[i];
+			fill_round_rect(c,left,by,bw,bh,13.0*u,pal.panel2,0,0.0);
+			draw_ui_label(c,name,left+12.0*u,by+bh*0.5,17.0*u,bw-58.0*u,pal.ink,false);
+			draw_ui_label(c,str(n)[..],left+bw-27.0*u,by+bh*0.5,25.0*u,37.0*u,if n > 0 { pal.acc } else { pal.dim },true);
+		}
+		let note = if data.quiet { "Do Not Disturb is on" } else if drive_status::total(data) == 0 { "All caught up" } else { "Names and message text stay private" };
+		draw_ui_label(c,note,mx,y+ch-21.0*u,14.0*u,cw-37.0*u,pal.soft,true);
+	} else {
+		draw_ui_label(c,"Notification access is off",mx,y+ch*0.39,20.0*u,cw-34.0*u,pal.ink,true);
+		draw_ui_label(c,"Drive shows counts without names or message text.",mx,y+ch*0.53,15.0*u,cw-34.0*u,pal.soft,true);
+		if UI.link_mode == 0 {
+			draw_pill_btn(c,mx-114.0*u,y+ch*0.70,228.0*u,48.0*u,"OPEN PHONE SETTINGS",true,pal,90,0);
+		} else { draw_ui_label(c,"Enable access on your phone when parked.",mx,y+ch*0.79,15.0*u,cw-34.0*u,pal.acc,true); }
+	}
 }
 fn draw_home_screen(c Canvas&, pal Palette) {
 	let s f32 = ui_dp(c.w, c.h);
@@ -2201,6 +2335,10 @@ fn ui_render_rgba(w i32, h i32) Canvas {
 	var c = new_canvas(w, h, pal.bg);
 	let base_top i32 = UI.inset_top;
 	UI.inset_top = base_top + (if UI.call_state != 0 { round((call_bar_h(w, h) + 7.0 * ui_dp(w, h)) as real) as i32 } else { 0 });
+	let status_y = UI.inset_top;
+	let band = if UI.screen == 0 || UI.screen == 5 { round((40.0 * status_scale(w,h)) as real) as i32 } else { 0 };
+	if band == 0 { UI.alerts_open = false; }
+	UI.inset_top += band;
 	match UI.screen {
 		0 => draw_home_screen(c, pal),
 		1 => draw_apps_screen(c, pal),
@@ -2209,7 +2347,10 @@ fn ui_render_rgba(w i32, h i32) Canvas {
 		7 => draw_phone_screen(c, pal),
 		_ => draw_tile_screen(c, pal),
 	}
-	if UI.quick_theme_open != 0 { draw_quick_theme_drawer(c, pal); }
+	UI.inset_top = status_y;
+	if band > 0 { draw_status(c,pal,status_y as f32,band as f32); }
+	if UI.alerts_open { draw_alerts(c,pal); }
+	else if UI.quick_theme_open != 0 { draw_quick_theme_drawer(c, pal); }
 	else if UI.voice_active != 0 { draw_voice_overlay(c, pal); }
 	UI.inset_top = base_top;
 	if UI.call_state != 0 { draw_call_banner(c, pal); }
@@ -2217,6 +2358,7 @@ fn ui_render_rgba(w i32, h i32) Canvas {
 	c
 }
 fn ui_tick(dt f32) i32 {
+	if dt > 0.0 && UI.alert_time > 0.0 { UI.alert_time = max(0.0,UI.alert_time-dt); if UI.alert_time <= 0.0 { UI.dirty = true; } }
 	if dt > 0.0 && (UI.screen == 0 || UI.screen == 5) {
 		UI.window_clock += dt;
 		if UI.window_clock >= 7.0 && UI.pending_action == 0 && !UI.dragging && UI.nav_hold <= 0.0 {
@@ -2526,6 +2668,8 @@ fn dispatch_hit(kind i32, arg i32) {
 		85 => { emit_action(43, 0); },
 		87 => { emit_action(44, arg); UI.dirty = true; },
 		88 => { emit_action(45, arg); UI.dirty = true; },
+		89 => { UI.alerts_open = !UI.alerts_open; UI.alert_time = 0.0; UI.quick_theme_open = 0; UI.voice_active = 0; UI.dirty = true; },
+		90 => { if UI.alerts_open && UI.link_mode == 0 { emit_action(47,0); } },
 		_ => { return; },
 	}
 }
@@ -2558,7 +2702,7 @@ fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
 		UI.last_x = x;
 		UI.drag_start_roll = UI.roll_deg;
 		UI.moved = false;
-		UI.dragging = !in_qt && UI.voice_active == 0 && UI.screen == 0 && UI.layout_id == 10;
+		UI.dragging = !UI.alerts_open && !in_qt && UI.voice_active == 0 && UI.screen == 0 && UI.layout_id == 10;
 		UI.scrolling = in_qt || in_phone_list || (in_settings && x < scroll_limit_x) || in_apps;
 		UI.drag_start_scroll = if in_qt { UI.quick_theme_scroll } else if in_phone_list { UI.phone_scroll } else if in_apps { UI.apps_scroll } else { UI.set_scroll };
 		return 1;

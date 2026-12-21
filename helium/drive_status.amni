@@ -1,0 +1,139 @@
+import std;
+import ffi;
+import android_hw;
+import drive_car;
+namespace drive_status;
+struct Snapshot {
+	battery i32 = -1,
+	charging bool = false,
+	network i32 = -1,
+	quiet bool = false,
+	clock24 bool = false,
+	access bool = false,
+	counts i32[4] = [0; 4],
+}
+struct Probe { vm uint, ctx uint }
+fn total(s Snapshot) i32 { s.counts[0] + s.counts[1] + s.counts[2] + s.counts[3] }
+fn changed(a Snapshot, b Snapshot) bool {
+	for v,i in a.counts { if v != b.counts[i] { return true; } }
+	a.battery != b.battery || a.charging != b.charging || a.network != b.network || a.quiet != b.quiet || a.clock24 != b.clock24 || a.access != b.access
+}
+fn category(cat const byte[:], flags i32) int {
+	if (flags & 0x242) != 0 || cat == "transport" { return -1; }
+	if cat == "msg" || cat == "email" || cat == "social" { 0 } else if cat == "call" || cat == "missed_call" { 1 } else if cat == "event" || cat == "reminder" || cat == "alarm" { 2 } else { 3 }
+}
+fn method(e uint, obj uint, name const byte[:], sig const byte[:]) uint {
+	if obj == 0 { return 0; }
+	let cls = android_hw::jobj_cls(e,obj);
+	if !android_hw::jgood(e,cls) { return 0; }
+	let mid = android_hw::jmid(e,cls,name,sig,33);
+	if android_hw::jgood(e,mid) { mid } else { 0 }
+}
+fn obj_call(e uint, obj uint, name const byte[:], sig const byte[:], arg uint) uint {
+	let mid = method(e,obj,name,sig);
+	if mid == 0 { return 0; }
+	let v = android_hw::jcall_obj(e,36,obj,mid,arg,0,0,0);
+	if android_hw::jgood(e,v) { v } else { 0 }
+}
+fn service(e uint, ctx uint, name const byte[:]) uint {
+	obj_call(e,ctx,"getSystemService","(Ljava/lang/String;)Ljava/lang/Object;",android_hw::jstr(e,name))
+}
+fn battery(e uint, ctx uint, s Snapshot&) {
+	s.battery = -1; s.charging = false;
+	let cls = android_hw::jcls(e,"android/content/IntentFilter");
+	if !android_hw::jgood(e,cls) { return; }
+	let ctor = android_hw::jmid(e,cls,"<init>","(Ljava/lang/String;)V",33);
+	if !android_hw::jgood(e,ctor) { return; }
+	let filter = android_hw::jcall_obj(e,30,cls,ctor,android_hw::jstr(e,"android.intent.action.BATTERY_CHANGED"),0,0,0);
+	if !android_hw::jgood(e,filter) { return; }
+	let recv = method(e,ctx,"registerReceiver","(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;");
+	if recv == 0 { return; }
+	let info = android_hw::jcall_obj(e,36,ctx,recv,0,filter,0,0);
+	if !android_hw::jgood(e,info) { return; }
+	let extra = method(e,info,"getIntExtra","(Ljava/lang/String;I)I");
+	if extra == 0 { return; }
+	var data i32[4];
+	for key,i in ["level","scale","plugged","status"] {
+		data[i] = android_hw::jcall_i32(e,51,info,extra,android_hw::jstr(e,key),0xFFFFFFFF);
+		if !android_hw::jgood(e,1) { return; }
+	}
+	if data[1] > 0 && data[0] >= 0 && data[0] <= data[1] { s.battery = (data[0] * 100 + data[1]/2) / data[1]; }
+	s.charging = data[2] > 0 && (data[3] == 2 || data[3] == 5);
+}
+fn phone(e uint, ctx uint, s Snapshot&) {
+	battery(e,ctx,s);
+	let nm = service(e,ctx,"notification");
+	let mode = method(e,nm,"getCurrentInterruptionFilter","()I");
+	s.quiet = mode != 0 && android_hw::jcall_i32(e,51,nm,mode,0,0) > 1;
+	let _ = android_hw::jgood(e,1);
+	let fmt = android_hw::jcls(e,"android/text/format/DateFormat");
+	if android_hw::jgood(e,fmt) {
+		let h24 = android_hw::jmid(e,fmt,"is24HourFormat","(Landroid/content/Context;)Z",113);
+		if android_hw::jgood(e,h24) { s.clock24 = android_hw::jcall_bool(e,119,fmt,h24,ctx,0); let _ = android_hw::jgood(e,1); }
+	}
+	let cm = service(e,ctx,"connectivity");
+	let net = obj_call(e,cm,"getActiveNetwork","()Landroid/net/Network;",0);
+	s.network = if cm == 0 { -1 } else if net == 0 { 0 } else { 4 };
+	if net == 0 { return; }
+	let cap = obj_call(e,cm,"getNetworkCapabilities","(Landroid/net/Network;)Landroid/net/NetworkCapabilities;",net);
+	let has = method(e,cap,"hasTransport","(I)Z");
+	if has == 0 { return; }
+	for id in [1,0,3,4] {
+		let yes = android_hw::jcall_bool(e,39,cap,has,id as uint,0);
+		if android_hw::jgood(e,1) && yes { s.network = if id == 1 { 1 } else if id == 0 { 2 } else if id == 3 { 3 } else { 5 }; break; }
+	}
+}
+fn alert_type(e uint, item uint) int {
+	let clearable = method(e,item,"isClearable","()Z");
+	if clearable == 0 || !android_hw::jcall_bool(e,39,item,clearable,0,0) || !android_hw::jgood(e,1) { return -1; }
+	let n = obj_call(e,item,"getNotification","()Landroid/app/Notification;",0);
+	if n == 0 { return -1; }
+	let cls = android_hw::jobj_cls(e,n);
+	let ff = android_hw::jmid(e,cls,"flags","I",94);
+	if !android_hw::jgood(e,ff) { return -1; }
+	let flags = c_call<i32>(android_hw::japi(e,100),e,n,ff);
+	let cf = android_hw::jmid(e,cls,"category","Ljava/lang/String;",94);
+	var name byte[>..] = [];
+	if android_hw::jgood(e,cf) {
+		let cat = c_call<uint>(android_hw::japi(e,95),e,n,cf);
+		if android_hw::jgood(e,cat) { drive_car::dc_j_str_get(e,cat,name); }
+	}
+	category(name[..],flags)
+}
+fn read_alerts(e uint, cls uint, last i32&, s Snapshot&) {
+	if cls == 0 { return; }
+	let rev = drive_car::dc_j_sfield_i32(e,cls,"revision","I");
+	if rev == last { return; }
+	let live = drive_car::dc_j_sfield_obj(e,cls,"current","Lcom/amni/drive/DriveAlerts;");
+	s.counts = [0; 4]; s.access = false;
+	if !android_hw::jgood(e,live) { last = rev; return; }
+	let items = obj_call(e,live,"getActiveNotifications","()[Landroid/service/notification/StatusBarNotification;",0);
+	if items == 0 { return; }
+	let count = drive_car::dc_j_arr_len(e,items);
+	for i in count as int {
+		if c_call<i32>(android_hw::japi(e,19),e,17 as i32) < 0 { return; }
+		let k = alert_type(e,drive_car::dc_j_arr_obj(e,items,i as i32));
+		let _ = android_hw::jgood(e,1);
+		c_call<uint>(android_hw::japi(e,20),e,0 as uint);
+		if k >= 0 { s.counts[k] += 1; }
+	}
+	last = rev; s.access = true;
+}
+thread_fn monitor() {
+	var e uint = 0; var cls uint = 0; var last i32 = -1; var next = 0.0;
+	var s = Snapshot { .. };
+	loop {
+		let job = qget<Probe>();
+		if e == 0 { e = drive_car::dc_attach_env(job.vm); }
+		if e == 0 || job.ctx == 0 || c_call<i32>(android_hw::japi(e,19),e,51 as i32) < 0 { continue; }
+		if cls == 0 {
+			let loader = obj_call(e,job.ctx,"getClassLoader","()Ljava/lang/ClassLoader;",0);
+			let local = obj_call(e,loader,"loadClass","(Ljava/lang/String;)Ljava/lang/Class;",android_hw::jstr(e,"com.amni.drive.DriveAlerts"));
+			cls = drive_car::dc_j_gref(e,local);
+		}
+		if clock() >= next { phone(e,job.ctx,s); next = clock() + 5.0; }
+		read_alerts(e,cls,last,s);
+		c_call<uint>(android_hw::japi(e,20),e,0 as uint);
+		qput(s);
+	}
+}

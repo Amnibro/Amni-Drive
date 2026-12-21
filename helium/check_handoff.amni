@@ -7,6 +7,7 @@ import drive_car;
 import drive_aap;
 import drive_app;
 import drive_ui;
+import drive_status;
 import map_gpu;
 extern "libc.so.6?" {
 	fn link_pair(d i32, t i32, p i32, sv uint) i32 = "socketpair";
@@ -207,7 +208,44 @@ fn check_rates() {
 		assert(ds_frame_deadline(deadline,deadline+1000000000,rate as i32) > deadline+1000000000);
 	}
 }
+fn check_status() {
+	for name in ["msg","email","social"] { assert(drive_status::category(name,0) == 0); }
+	assert(drive_status::category("missed_call",0) == 1 && drive_status::category("event",0) == 2 && drive_status::category("",0) == 3);
+	for flag in [0x2,0x40,0x200] { assert(drive_status::category("msg",flag as i32) == -1); }
+	assert(drive_status::category("transport",0) == -1);
+	ui_init(0,11,1,1);
+	let off = drive_status::Snapshot { battery: 17, network: 1, .. };
+	var live = drive_status::Snapshot { battery: 83, charging: true, network: 2, access: true, counts: [1,0,0,0], .. };
+	ui_set_status(off,false); ui_set_status(live,true);
+	assert(drive_status::total(UI.status) == 1 && UI.alert_time == 0.0);
+	live.counts[2] = 1; ui_set_status(live,true);
+	assert(UI.alert_time > 0.0 && UI.new_alert == 2);
+	for i in 45 { let _ = ui_tick(0.1); }
+	assert(UI.alert_time == 0.0);
+	live.quiet = true; live.counts[0] += 1; ui_set_status(live,true);
+	assert(UI.alert_time == 0.0 && drive_status::total(UI.status) == 3);
+	ui_set_status(off,true);
+	for w in [320,480,800,1280,1920] {
+		let h i32 = if w == 320 { 720 } else if w == 480 { 270 } else if w == 800 { 480 } else { 720 };
+		let width = w as i32; let wf = w as f32; let hf = h as f32;
+		UI.link_mode = if w < 480 { 0 } else { 1 };
+		for screen in [0,5] {
+			UI.screen = screen as i32;
+			let _ = ui_render_inset(width,h,7,9);
+			assert(UI.inset_top == 7 && has_hit(89));
+			for z in UI.hits {
+				if z.kind == 89 { assert(z.x >= 0.0 && z.x+z.w <= wf && z.y >= 7.0 && z.y+z.h <= (if screen == 0 { UI.map_y } else { UI.tile_y }) as f32 + 1.0); }
+			}
+			assert(tap_kind(89,wf,hf) && UI.alerts_open);
+			let _ = ui_render_rgba(width,h);
+			assert(!has_hit(37) && has_hit(90) == (UI.link_mode == 0));
+			assert(tap_kind(89,wf,hf) && !UI.alerts_open && UI.screen == screen);
+		}
+	}
+	UI.link_mode = 0; ui_set_insets(0,0);
+}
 fn main() {
+	check_status();
 	check_rates();
 	check_route();
 	check_picker();
