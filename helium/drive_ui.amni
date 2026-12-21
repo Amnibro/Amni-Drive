@@ -1603,6 +1603,16 @@ fn draw_wrapped(c Canvas&, text const byte[:], x f32, y f32, max_w f32, size f32
 				line.clear();
 				line.append(word);
 			}
+			if line.len == word.len && line.len > 1 && measure_ttf(word,scaled_sz) > max_w {
+				line.clear();
+				for ch in word {
+					line.push(ch);
+					if line.len > 1 && measure_ttf(line[..],scaled_sz) > max_w {
+						if draw { draw_text_ttf(c,line[..line.len-1],x,y+scaled_lh*(lines as f32+0.5),scaled_sz,col,false); }
+						lines += 1; line.clear(); line.push(ch);
+					}
+				}
+			}
 		}
 		start = i + 1;
 	}
@@ -1714,7 +1724,7 @@ fn draw_theme_dropdown_row(c Canvas&, pal Palette, rx f32, ry f32, card_w f32, t
 fn draw_settings_rows_in(c Canvas&, pal Palette, area_x f32, area_w f32, top f32, bottom f32) {
 	let s f32 = ui_dp(c.w, c.h);
 	let margin f32 = 12.0 * s;
-	let inset f32 = 12.0 * s;
+	let inset f32 = if UI.set_tab == 5 { 10.0*s } else { 12.0*s };
 	let rx f32 = area_x + margin;
 	let card_w f32 = area_w - margin * 2.0 - 5.0 * s;
 	let gap f32 = 7.0 * s;
@@ -1774,12 +1784,13 @@ fn draw_settings_rows_in(c Canvas&, pal Palette, area_x f32, area_w f32, top f32
 			let rows_cnt i32 = (n + cols - 1) / cols;
 			let cell_h f32 = if use_seg { 34.0 * s } else { 35.0 * s };
 			let track_pad f32 = if use_seg { 7.0 * s } else { 0.0 };
-			let hdr_off f32 = th_px + 7.0 * s;
-			let ch f32 = inset * 2.0 + hdr_off + track_pad + rows_cnt as f32 * cell_h + max(rows_cnt - 1, 0) as f32 * 7.0 * s;
+			let vpad f32 = if line_field(line,1).len == 0 { 0.0 } else { inset };
+			let hdr_off f32 = if vpad > 0.0 { th_px + 7.0*s } else { 0.0 };
+			let ch f32 = vpad * 2.0 + hdr_off + track_pad + rows_cnt as f32 * cell_h + max(rows_cnt - 1, 0) as f32 * 7.0 * s;
 			if y + ch > top && y < bottom {
 				fill_round_rect(c, rx, y, card_w, ch, 14.0 * s, pal.panel, 0, 0.0);
 				draw_ui_label(c, line_field(line, 1), rx + inset, y + inset + th_px * 0.45, 14.5 * s, inner_w, pal.ink, false);
-				let gy f32 = y + inset + hdr_off;
+				let gy f32 = y + vpad + hdr_off;
 				if use_seg {
 					fill_round_rect(c, rx + inset, gy, inner_w, cell_h + 7.0 * s, 11.0 * s, pal.bg, pal.line, 1.2 * s);
 					let seg_w f32 = (inner_w - 7.0 * s - 5.0 * s * (n - 1) as f32) / n as f32;
@@ -1812,8 +1823,8 @@ fn draw_settings_rows_in(c Canvas&, pal Palette, area_x f32, area_w f32, top f32
 				}
 			}
 			y += ch + gap;
-		} else if kind == "B" || kind == "I" {
-			let button = kind == "B";
+		} else if kind == "B" || kind == "I" || kind == "S" {
+			let button = kind != "I";
 			let state = line_field(line, 3);
 			let has_badge = !button && (state == "1" || state == "0");
 			let bw f32 = if button && state.len > 0 { min(measure_ttf(state, 13.0 * s * UI.font_scale) + 28.0 * s, card_w * 0.44) } else if has_badge { 74.0 * s } else { 0.0 };
@@ -1829,7 +1840,8 @@ fn draw_settings_rows_in(c Canvas&, pal Palette, area_x f32, area_w f32, top f32
 				if detail.len > 0 { draw_wrapped(c, detail, rx + inset, y + inset + th_px + 4.0 * s, text_w, 12.5 * s, 17.0 * s, pal.soft, true); }
 				if button {
 					if bw > 0.0 { draw_pill_btn(c, rx + card_w - inset - bw, y + ch * 0.5 - 18.5 * s, bw, 37.0 * s, state, true, pal, 0, 0); }
-					add_clipped_hit(rx, y, card_w, ch, top, bottom, 33, r * 64);
+					if kind == "S" { add_clipped_hit(rx+card_w-inset-bw,y+ch*0.5-22.0*s,bw,44.0*s,top,bottom,33,r*64); }
+					else { add_clipped_hit(rx, y, card_w, ch, top, bottom, 33, r * 64); }
 				} else if has_badge {
 					let bcol u32 = if state == "1" { pal.ok } else { pal.gold };
 					let btxt const byte[:] = if state == "1" { "READY" } else { "CHECK" };
@@ -1860,7 +1872,7 @@ fn draw_settings_rows_in(c Canvas&, pal Palette, area_x f32, area_w f32, top f32
 	UI.set_scroll = clamp(UI.set_scroll, 0.0, max(0.0, UI.set_content_h - UI.set_view_h));
 }
 fn quick_chip_label(idx i32) const byte[:] {
-	let choices = match UI.set_tab { 0 => "CLOCK|DOCK|THEME|FOCUS", 1 => "CAMERA|MAP|VEHICLE|PREVIEW", 2 => "MEDIA|APPS|ACCESS|PAIR", 3 => "DISPLAY|LOCATION|AUDIO|WIRELESS", _ => "DRIVE|MAP|REPORT|UPDATE" };
+	let choices = match UI.set_tab { 0 => "CLOCK|DOCK|THEME|FOCUS", 1 => "CAMERA|MAP|VEHICLE|PREVIEW", 2 => "MEDIA|APPS|ACCESS|PAIR", 3 => "DISPLAY|LOCATION|AUDIO|WIRELESS", 5 => "BUG|FEATURE|SEND|DRAFT", _ => "DRIVE|MAP|REPORT|UPDATE" };
 	list_item(choices,'|',idx)
 }
 fn draw_search_keyboard(c Canvas&, pal Palette, kx f32, ky f32, kw f32, kh f32) {

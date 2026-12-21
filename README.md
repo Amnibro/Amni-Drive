@@ -114,6 +114,16 @@ The map shows speed in MPH when a GPS fix is available. The globe switches camer
 
 Choose **Nearby** before navigation or **Stops** during a route. Pick gas, EV charging, food, coffee or restrooms, or type a place. Drive looks for places ahead near the route. The distances show progress along the route and the approximate distance off it. Selecting a stop recalculates the route through that stop to the original destination. **Google Maps** carries your search into the map pane when the app and live app connection are available. On the phone, the Maps link can also open externally.
 
+### Bug reports and feature requests
+
+While parked, open **Set → Feedback**. Choose **Report a bug** or **Request a feature**. Enter a description and optionally add steps to reproduce the bug or an example of how you would use the feature. Each field holds up to 256 characters. Tap **Done** to review your draft, then **Send**.
+
+Drive sends your words, the feedback category and the app version to the Amni-Map feedback inbox. It leaves out location, device IDs, logs and screenshots. Leave personal details out of your message. Feedback is separate from road reports and works with Community alerts turned off.
+
+Drive keeps each draft in memory until you send it, clear it or close the app. A receipt appears when the gateway confirms delivery. If delivery is unconfirmed, check your connection before tapping **Retry**. A second submission can create a duplicate if the first receipt was lost.
+
+For maintainers, open the **amni-map** D1 database and filter the **feedback** table by versions beginning with `Drive `. Each message starts with `[Amni-Drive] [Bug report]` or `[Amni-Drive] [Feature request]`. The gateway records the UTC day. Run `../../amni-lang/helium/build/hcn run check_feedback.amni` in `helium/` for offline checks. With an isolated copy of the gateway and its schema running locally on port 8795, append `-- --local` to check delivery of both sample messages.
+
 ### Road reports
 
 Tap **Report** and choose **Hazard**, **Crash**, **Roadwork** or **Closure**. With **Set → Map → Community alerts** on (the default), Drive sends the category, a random report ID and a pin rounded to a 0.0005° grid to the Amni-Map gateway. This request omits your name, device ID and route. Drive requires a recent location fix and disables reporting during a preview drive.

@@ -12,6 +12,7 @@ import layout;
 import cockpit_render;
 import drive_ui;
 import drive_kbd;
+import drive_net;
 import drive_logic;
 import nav_engine;
 import drive_store;
@@ -109,6 +110,8 @@ struct DriveState {
 	cam_pad_y real = 0.28,
 	follow bool = true,
 	time_s real = 0.0,
+	feedback_type int = 0,
+	feedback_moving bool = false,
 	kbd_mode i32 = 0,
 	kbd_open bool = false,
 	touch_target i32 = 0,
@@ -410,7 +413,89 @@ fn ds_rank_stops() {
 	}
 	DS_HITS.resize(n,map_net::SearchHit { .. });
 }
+struct FeedbackDraft { body map_net::Feedback, seq i32, status i32 }
+var DS_DRAFTS FeedbackDraft[2];
+fn ds_feedback_moving() bool {
+	DS.demo_on == 0 && DS.car_spd > 1.0
+}
+fn ds_feedback_rows(r byte[>..]&) {
+	let i = DS.feedback_type;
+	let d = DS_DRAFTS[i];
+	let bug = i == 0;
+	let title = if bug { "Bug report" } else { "Feature request" };
+	r.append(str("C\t\tReport a bug|Request a feature\t",i,"\n")[..]);
+	if d.seq > 0 { r.append("I\tSending feedback...\tWaiting for confirmation.\t\n"); return; }
+	if ds_feedback_moving() { r.append("I\tPark to write feedback\tYour draft will stay here while the app is open.\t\n"); return; }
+	if d.status == 1 {
+		r.append(str("B\t",title," sent\tThanks for helping improve Amni-Drive.\tWRITE ANOTHER\n")[..]); return;
+	}
+	let ready = d.body.message.len > 0;
+	let prompt = if bug { "What went wrong?" } else { "What would you add?" };
+	let hint = if bug { "Include any error message." } else { "Describe the change you want." };
+	let detail = if bug { "Steps to reproduce" } else { "How would you use it?" };
+	r.append(str("B\t",prompt,"\t",if ready { d.body.message[..] } else if d.status == -4 { "Enter a description before sending." } else { hint },"\t",if ready { "EDIT" } else { "WRITE" },"\n")[..]);
+	r.append(str("B\t",detail,"\t",if d.body.extra.len > 0 { d.body.extra[..] } else { "Optional" },"\t",if d.body.extra.len > 0 { "EDIT" } else { "ADD" },"\n")[..]);
+	let shared = str("Sends your text, category and version ",map_net::MN_VERSION,". Omit personal details.");
+	let note = match d.status {
+		-2 => "Too many requests. Wait a bit and try again.",
+		-1 => "Submission rejected. Review your message and try again.",
+		-3 => "Delivery unconfirmed. Your draft is still here.",
+		_ => shared[..]
+	};
+	let action = if bug { "Send bug report" } else { "Send feature request" };
+	let can_send = ready && UI.search_open == 0;
+	r.append(str(if can_send { "S\t" } else { "I\t" },if ready && UI.search_open != 0 { "Close search to review and send" } else { action },"\t",note,"\t",if can_send { if d.status < 0 { "RETRY" } else { "SEND" } } else { "" },"\n")[..]);
+	if ready || d.body.extra.len > 0 { r.append("S\tDiscard this draft\t\tCLEAR\n"); }
+}
+fn ds_feedback_action(row i32,opt i32) {
+	if DS.kbd_open { return; }
+	if row == 0 {
+		DS.feedback_type = clamp(opt as int,0,1);
+		UI.search_open = 0; UI.search_query.clear(); UI.set_scroll = 0.0;
+	} else {
+		let i = DS.feedback_type;
+		var d = DS_DRAFTS[i];
+		if ds_feedback_moving() || d.seq > 0 { return; }
+		if row == 1 || row == 2 {
+			UI.search_open = 0; UI.search_query.clear();
+			let hint = if row == 1 { if i == 0 { "What went wrong?" } else { "What would you add?" } } else { if i == 0 { "Steps to reproduce" } else { "How would you use it?" } };
+			ds_open_kbd(row+8,if row == 1 { d.body.message[..] } else { d.body.extra[..] },hint);
+		} else if row == 3 && UI.search_open == 0 && d.body.message.len > 0 {
+			d.body.feature = i == 1;
+			d.seq = map_net::mn_req_feedback(d.body);
+			d.status = if d.seq > 0 { 0 } else { -3 };
+			DS_DRAFTS[i] = d;
+			UI.set_scroll = 0.0;
+		} else if row == 4 { DS_DRAFTS[i] = FeedbackDraft { .. }; UI.set_scroll = 0.0; }
+	}
+	ds_rebuild_settings();
+}
+fn ds_feedback_done() {
+	let i = DS.feedback_type;
+	var d = DS_DRAFTS[i];
+	var clean byte[>..] = [];
+	dnet_append_clean_field(clean,kbd_get_text());
+	let txt = trim(clean[..]);
+	if DS.kbd_mode == 9 { d.body.message.clear(); d.body.message.append(txt); }
+	else { d.body.extra.clear(); d.body.extra.append(txt); }
+	d.status = if DS.kbd_mode == 9 && txt.len == 0 { -4 } else { 0 };
+	DS_DRAFTS[i] = d;
+	let _ = kbd_set_text("");
+	DS.kbd_open = false; UI.dirty = true;
+	ds_rebuild_settings();
+}
+fn ds_feedback_result(res map_net::NetRes) {
+	if res.seq <= 0 { return; }
+	for d,i in DS_DRAFTS {
+		if d.seq != res.seq { continue; }
+		if res.ok == 1 { DS_DRAFTS[i] = FeedbackDraft { status: 1, .. }; }
+		else { DS_DRAFTS[i].seq = 0; DS_DRAFTS[i].status = if res.ok == 0 { -3 } else { res.ok }; }
+		if UI.screen == 4 && UI.set_tab == 5 && i == DS.feedback_type { UI.set_scroll = 0.0; ds_rebuild_settings(); }
+		return;
+	}
+}
 fn ds_net_result(nres map_net::NetRes) {
+	if nres.kind == 5 { ds_feedback_result(nres); return; }
 	if nres.kind == 4 {
 		if nres.seq != DS.posting { return; }
 		DS.posting = 0;
@@ -518,8 +603,9 @@ fn ds_rebuild_settings() {
 			r.append("B\tCompatibility key\tDownload head-unit key (opt-in)\tDOWNLOAD\n");
 			r.append("B\tReset key\tRestore built-in projection key\tRESET\n");
 		}
-	} else {
-		r.append("H\tAMNI-DRIVE 4.1.14\n");
+	} else if tab == 5 { ds_feedback_rows(r); }
+	else {
+		r.append(str("H\tAMNI-DRIVE ",map_net::MN_VERSION,"\n")[..]);
 		r.append("I\tRoad reports\tCommunity alerts use a broad area. Reports share a rounded pin.\t\n");
 		r.append("B\tOpenStreetMap contributors\tMap data and license\tOPEN\n");
 		r.append("B\tAmni-Drive updates\tAmni-Scient downloads\tOPEN\n");
@@ -530,6 +616,7 @@ fn ds_handle_settings_row(arg i32) {
 	let tab = ui_get_pref(5);
 	let row = arg / 64;
 	let opt = arg % 64;
+	if tab == 5 { ds_feedback_action(row,opt); return; }
 	if tab == 0 {
 		if row == 2 {
 			let ids i32[6] = [11, 8, 12, 7, 9, 10];
@@ -717,7 +804,7 @@ fn ds_open_kbd(mode i32, init_txt const byte[:], hint const byte[:]) {
 	DS.kbd_mode = mode;
 	DS.kbd_open = true;
 	let _ = kbd_set_style(DS.preset_idx, 0, DS.high_contrast, 1.0);
-	let km i32 = match mode { 1 => 1, 3 => 4, 4 => 0, 7 => 3, _ => 5 };
+	let km i32 = match mode { 1 => 1, 3 => 4, 4 => 0, 7 => 3, 9 => 7, 10 => 7, _ => 5 };
 	let _ = kbd_reset(km,init_txt,hint);
 	DS_KBD_DIRTY = true;
 }
@@ -743,6 +830,8 @@ fn ds_handle_kbd_event() {
 		if ev == 4 { DS.kbd_open = false; ds_exec_voice(txt); UI.dirty = true; }
 	} else if DS.kbd_mode == 4 {
 		if ev == 4 || (ev >= 11 && ev <= 15) { DS.kbd_open = false; ds_find(txt,false,max(0,ev-10)); UI.dirty = true; }
+	} else if DS.kbd_mode == 9 || DS.kbd_mode == 10 {
+		if ev == 4 { ds_feedback_done(); }
 	} else if DS.kbd_mode == 8 {
 		if ev == 4 {
 			DS.kbd_open = false; UI.dirty = true;
@@ -1236,9 +1325,10 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 		if y >= (ky as f32) && y < ((ky + kh) as f32) {
 			if kbd_touch(act, x, y - (ky as f32)) != 0 { DS_KBD_DIRTY = true; ds_handle_kbd_event(); }
 			return;
-		} else if act == 0 {
-			DS.kbd_open = false; UI.dirty = true; return;
 		}
+		if act == 0 { DS.touch_target = -1; DS.kbd_open = false; UI.dirty = true; }
+		else { let _ = kbd_touch(3,0.0,0.0); DS_KBD_DIRTY = true; }
+		return;
 	}
 	let scr = ui_get_pref(4);
 	let overlay = UI.saver || UI.alerts_open || ui_get_pref(28) != 0 || ui_get_pref(31) != 0;
@@ -1472,6 +1562,11 @@ fn ds_step_motion(dt real, now_s real) {
 	ui_set_live(-1, 0, lflags);
 	if now_s - DS.hud_last_s > 0.5 {
 		DS.hud_last_s = now_s;
+		if DS.feedback_moving != ds_feedback_moving() {
+			DS.feedback_moving = ds_feedback_moving();
+			if DS.feedback_moving && DS.kbd_open && (DS.kbd_mode == 9 || DS.kbd_mode == 10) { ds_feedback_done(); }
+			else if UI.screen == 4 && UI.set_tab == 5 { ds_rebuild_settings(); }
+		}
 		ds_report_tick();
 		if DS_REPORTS.len > 0 || DS_FEED.len > 0 || drive_hud::D.nearby.len > 0 { ds_nearby(); }
 		if DS.nav_engine == 0 || drive_apps::DA_SLOT_SEQ[2] > 0 || UI.screen != 0 || UI.saver || UI.alerts_open { DS.maps_start = 0.0; }
@@ -1626,7 +1721,7 @@ fn main() {
 	var tnames byte[>..] = [];
 	for p in presets() { tnames.append(p.label[..]); tnames.push('\n'); }
 	ui_set_text(11, tnames[..]);
-	ui_set_text(7, "DASH\nMAP\nAPPS\nCAR\nABOUT");
+	ui_set_text(7, "DASH\nMAP\nAPPS\nCAR\nABOUT\nFEEDBACK");
 	ui_set_text(20, drive_adb::DADB_STATUS[..]);
 	ui_set_text(5, drive_apps::APPS_CSV[..]);
 	ui_set_text(8, "Amni-Map 3D");

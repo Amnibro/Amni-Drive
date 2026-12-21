@@ -1,0 +1,109 @@
+into check_feedback.amni
+```amni
+import std;
+import os;
+import net.http_client;
+import drive_app;
+import drive_ui;
+import drive_kbd;
+import map_net;
+fn fb_tap(kind i32,arg i32) {
+	let _ = ui_render_rgba(1280,720);
+	for z in UI.hits {
+		if z.kind != kind || z.arg != arg { continue; }
+		let x = z.x+z.w*0.5; let y = z.y+z.h*0.5;
+		if kind == 33 && arg == 3*64 { assert(z.w < 300.0); }
+		ui_touch(0,x,y,1280.0,720.0); ui_touch(2,x,y,1280.0,720.0); ds_handle_actions(); return;
+	}
+	print("Missing control ",kind," ",arg);
+	assert(false);
+}
+fn fb_type(field i32,txt const byte[:],key i32) {
+	fb_tap(33,field*64); assert(DS.kbd_open && KBD.mode == 7);
+	let _ = kbd_set_text(txt);
+	let _ = kbd_render(1280,310);
+	for k in KBD.keys {
+		if k.kind != key { continue; }
+		let x = k.x+k.w*0.5; let y = k.y+k.h*0.5;
+		kbd_touch(0,x,y); kbd_touch(2,x,y); ds_handle_kbd_event();
+		assert(!DS.kbd_open); return;
+	}
+	assert(false);
+}
+thread_fn fb_local_worker() {
+	let req = qget<map_net::NetReq>();
+	var cl = net::http_client_new();
+	let ok = map_net::mn_feedback_post(cl,"http://127.0.0.1:8795",req.feedback);
+	net::http_client_close(cl);
+	qput(map_net::NetRes { kind: req.kind,seq: req.seq,ok: ok, .. });
+}
+fn fb_post(local bool,feature bool) {
+	fb_tap(33,3*64); ds_handle_settings_row(3*64);
+	let req, ok = qget<map_net::NetReq>(0);
+	let _, duplicate = qget<map_net::NetReq>(0);
+	assert(ok && !duplicate && req.kind == 5 && req.feedback.feature == feature);
+	let body = map_net::mn_feedback_body(req.feedback);
+	assert(find(body[..],str("Drive ",map_net::MN_VERSION)[..]) >= 0 && find(body[..],"[Amni-Drive]") >= 0);
+	assert(find(body[..],"latitude") < 0 && find(body[..],"device") < 0 && find(body[..],"spotify") < 0);
+	if feature { assert(find(body[..],"[Feature request]") >= 0 && find(body[..],"Use case: ") >= 0); }
+	else { assert(find(body[..],"[Bug report]") >= 0 && find(body[..],"\\\"clock\\\"") >= 0 && find(body[..],"Steps: ") >= 0); }
+	ds_net_result(map_net::NetRes { kind: 5,seq: req.seq+100,ok: 1, .. });
+	assert(DS_DRAFTS[DS.feedback_type].seq == req.seq);
+	var result i32 = 1;
+	if local {
+		assert(qput(req));
+		let tid = thread_spawn(fb_local_worker);
+		let res, ready = qget<map_net::NetRes>(14000);
+		thread_wait(tid);
+		assert(ready && res.ok == 1);
+		result = res.ok;
+	}
+	ds_net_result(map_net::NetRes { kind: 5,seq: req.seq,ok: result, .. });
+	assert(DS_DRAFTS[DS.feedback_type].body.message.len == 0 && find(UI.set_rows[..]," sent") >= 0);
+}
+fn main() {
+	var local = false;
+	let av = args();
+	for arg in av { if arg[..] == "--local" { local = true; } }
+	assert(map_net::mn_feedback_result(200,"{\"ok\":true}") == 1);
+	assert(map_net::mn_feedback_result(200,"{\"ok\":\"true\"}") == 0);
+	assert(map_net::mn_feedback_result(200,"{\"ok\":false}") == 0);
+	assert(map_net::mn_feedback_result(200,"{") == 0);
+	assert(map_net::mn_feedback_result(429,"") == -2 && map_net::mn_feedback_result(500,"") == 0);
+	ui_init(0,11,0,1); ui_set_text(7,"DASH\nMAP\nAPPS\nCAR\nABOUT\nFEEDBACK"); ui_open_settings(0); ds_rebuild_settings();
+	fb_tap(32,5);
+	assert(UI.set_tab == 5 && find(UI.set_rows[..],"Report a bug") >= 0);
+	DS.car_spd = 15.0; ds_rebuild_settings(); ds_handle_settings_row(64);
+	assert(!DS.kbd_open && find(UI.set_rows[..],"Park to write") >= 0);
+	DS.car_spd = 0.0; ds_rebuild_settings();
+	fb_type(1,"   ",4); ds_handle_settings_row(3*64);
+	let _, blank = qget<map_net::NetReq>(0); assert(!blank);
+	fb_type(1,"The \"clock\" disappears.",4); fb_type(2,"Switch tabs, then return.",4);
+	fb_type(1,"Discarded by cancel",7);
+	assert(DS_DRAFTS[0].body.message[..] == "The \"clock\" disappears.");
+	let _ = ui_render_rgba(1080,2340);
+	var tested = false;
+	for z in UI.hits {
+		if z.kind == 33 && z.arg == 3*64 {
+			let x = z.x+z.w*0.5; let y = z.y+z.h*0.5;
+			ds_handle_settings_row(64);
+			ds_pointer(0,x,y,1080,2340,0.0,0.0); ds_pointer(2,x,y,1080,2340,0.0,0.0);
+			ds_handle_actions(); tested = true;
+		}
+	}
+	assert(tested && !DS.kbd_open && DS_DRAFTS[0].seq == 0);
+	fb_tap(33,1); assert(DS.feedback_type == 1 && DS_DRAFTS[1].body.message.len == 0);
+	fb_type(1,"Show an analog clock.",4); fb_type(2,"While parked.",4);
+	fb_tap(33,0); assert(DS.feedback_type == 0);
+	fb_tap(33,3*64);
+	let pending, ok = qget<map_net::NetReq>(0); assert(ok && pending.kind == 5);
+	ds_net_result(map_net::NetRes { kind: 5,seq: pending.seq,ok: 0, .. });
+	assert(find(UI.set_rows[..],"RETRY") >= 0 && DS_DRAFTS[0].body.message.len > 0);
+	fb_post(local,false);
+	fb_tap(33,1); assert(DS_DRAFTS[1].body.extra[..] == "While parked.");
+	fb_post(local,true);
+	fb_type(1,"Clear me",4); ds_handle_settings_row(4*64);
+	assert(DS_DRAFTS[1].body.message.len == 0);
+	print("Amni-Drive feedback checks passed");
+}
+```

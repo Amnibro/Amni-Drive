@@ -54,7 +54,7 @@ fn kbd_set_style(preset_idx i32, custom_acc i32, high_contrast i32, font_scale f
 }
 fn kbd_reset(mode i32, initial const byte[:], hint const byte[:]) i32 {
 	kbd_ensure();
-	KBD.mode = clamp(mode,0,5);
+	KBD.mode = clamp(mode,0,7);
 	KBD.layer = if KBD.mode == 3 { 3 } else { 0 };
 	KBD.shift = 0;
 	KBD.shift_tap_armed = 0;
@@ -195,9 +195,18 @@ fn kbd_render(w i32, h i32) Canvas {
 			shown.append(KBD.text[..]);
 		}
 		shown.push('_');
-		let max_tw f32 = max(box_w - 18.0 * s, 20.0 * s);
+		let count_w f32 = if KBD.mode == 7 { 74.0*s } else { 0.0 };
+		if count_w > 0.0 {
+			let count = str(KBD.text.len,"/",KBD.text.cap);
+			kbd_label(c,count[..],bx0+box_w-count_w*0.5,top_y+top_h*0.5,13.5*s,count_w-7.0*s,if KBD.text.len == KBD.text.cap { pal.gold } else { pal.dim },true);
+		}
+		let max_tw f32 = max(box_w - 18.0 * s - count_w, 20.0 * s);
 		var start = 0;
-		while start + 4 < shown.len && measure_ttf(shown[start..], txt_sz * KBD.font_scale) > max_tw { start += 1; }
+		var end = max(0,shown.len-1);
+		while start < end {
+			let mid = (start+end)/2;
+			if measure_ttf(shown[mid..],txt_sz*KBD.font_scale) > max_tw { start = mid+1; } else { end = mid; }
+		}
 		kbd_label(c, shown[start..], bx0 + 10.0 * s, top_y + top_h * 0.5, txt_sz, max_tw, pal.ink, false);
 	} else {
 		let ph const byte[:] = if KBD.hint.len > 0 { KBD.hint[..] } else { "Type here..." };
@@ -212,7 +221,7 @@ fn kbd_render(w i32, h i32) Canvas {
 	rx += clr_w + gap;
 	kbd_draw_key(c, pal, rx, top_y, close_w, top_h, s, "X", false, true, 7, 0, "");
 	var grid_y f32 = top_y + top_h + gap;
-	if KBD.layer != 3 && KBD.mode != 5 {
+	if KBD.layer != 3 && KBD.mode < 5 {
 		let chip_h f32 = clamp(sh * 0.11, 28.0 * s, 38.0 * s);
 		let nchips i32 = if KBD.mode == 0 || KBD.mode == 4 { 5 } else { 7 };
 		let cw f32 = (inner_w - gap * (nchips - 1) as f32) / nchips as f32;
@@ -243,7 +252,7 @@ fn kbd_render(w i32, h i32) Canvas {
 			} else if r == 2 {
 				kbd_draw_key(c, pal, ax, ry, cw, rh, s, "ABC", false, true, 10, 0, "");
 			} else {
-				kbd_draw_key(c, pal, ax, ry, cw, rh, s, if KBD.mode == 3 { "PAIR" } else { "GO" }, true, false, 4, 0, "");
+				kbd_draw_key(c, pal, ax, ry, cw, rh, s, if KBD.mode == 3 { "PAIR" } else if KBD.mode >= 5 { "DONE" } else { "GO" }, true, false, 4, 0, "");
 			}
 		}
 	} else {
@@ -307,7 +316,7 @@ fn kbd_render(w i32, h i32) Canvas {
 		bx += unit * 2.65 + gap;
 		kbd_draw_key(c, pal, bx, cy, unit * 0.75, rh, s, ".", false, false, 1, '.' as i32, ".");
 		bx += unit * 0.75 + gap;
-		let go_lbl const byte[:] = if KBD.mode == 4 { "RUN" } else if KBD.mode == 5 { "DONE" } else { "GO" };
+		let go_lbl const byte[:] = if KBD.mode == 4 { "RUN" } else if KBD.mode >= 5 { "DONE" } else { "GO" };
 		kbd_draw_key(c, pal, bx, cy, max(bx0 + inner_w - bx, unit), rh, s, go_lbl, true, false, 4, 0, "");
 	}
 	if KBD.pressed_idx >= 0 && (KBD.pressed_idx as int) < KBD.keys.len {

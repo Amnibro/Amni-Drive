@@ -114,7 +114,7 @@ fn exchange(cl net::HttpClient&,base const byte[:],job Job) Reply {
 }
 thread_fn worker() {
 	var cl = net::http_client_new();
-	cl.user_agent.clear(); cl.user_agent.append("Amni-Drive/4.1.14 (https://amni-scient.com)");
+	cl.user_agent.clear(); cl.user_agent.append(str("Amni-Drive/",map_net::MN_VERSION," (https://amni-scient.com)")[..]);
 	cl.max_redirects = 0;
 	loop {
 		let job = qget<Job>();
