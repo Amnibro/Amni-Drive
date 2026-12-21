@@ -1,0 +1,91 @@
+into check_handoff.amni
+```amni
+import std;
+import os;
+import ffi;
+import net.sock;
+import drive_apps;
+import drive_car;
+extern "libc.so.6?" {
+	fn link_pair(d i32, t i32, p i32, sv uint) i32 = "socketpair";
+}
+fn check_reader() {
+	let tid = thread_spawn(drive_car::dc_usb_rx_worker);
+	var sv i32[2] = [-1, -1];
+	var buf byte[16384];
+	for k in 21 {
+		assert(link_pair(1, 1, 0, ffi::ptr(bytes_of(sv))) == 0);
+		var io = drive_car::CarIo { kind: 1, fd: sv[0], gen: k as i32 + 1, alive: true, reading: false };
+		assert(drive_car::dc_io_read(io, buf[..], 7) == 0 && io.alive && io.reading);
+		let data = str("session ", k);
+		assert(net::send(sv[1] as int, data[..]) == data.len);
+		assert(drive_car::dc_io_read(io, buf[..], 750) == data.len && buf[..data.len] == data[..]);
+		assert(drive_car::dc_io_write_all(io, "ack") && net::recv_into(sv[1] as int, buf[..]) == 3 && buf[..3] == "ack");
+		assert(drive_car::dc_io_read(io, buf[..], 7) == 0);
+		if k % 2 == 0 {
+			let _ = net::close(sv[1] as int);
+			assert(drive_car::dc_io_read(io, buf[..], 750) == -1 && !io.alive);
+			drive_car::dc_io_close(io);
+		} else {
+			drive_car::dc_io_close(io);
+			let _ = net::close(sv[1] as int);
+		}
+	}
+	qput(drive_car::UsbRxStart { fd: -1, gen: 0 });
+	thread_wait(tid);
+}
+fn check_ownership() {
+	var ev drive_car::CarEv;
+	drive_car::dc_emit_state(9, 1, 15, "live");
+	drive_car::dc_emit_state(4, 0, 0, "wifi");
+	assert(drive_car::dc_poll(ev) && drive_car::dc_poll(ev));
+	assert(drive_car::DC_VIDEO_LIVE && drive_car::DC_STATE == 9 && drive_car::DC_STATUS[..] == "live");
+	qlimit<drive_car::CarFrame>(2);
+	for i in 7 { assert(drive_car::dc_submit_rgba("abcd", 1, 1, 1, i as i32) == (i < 2)); }
+	for i in 2 {
+		let fr, ok = qpoll<drive_car::CarFrame>();
+		assert(ok && fr.seq == i as i32);
+		drive_car::c_free(fr.ptr);
+	}
+	drive_car::dc_emit_state(0, 0, 0, "gone");
+	assert(drive_car::dc_poll(ev) && !drive_car::DC_VIDEO_LIVE);
+}
+fn check_frames() {
+	drive_apps::DA_READY = true;
+	drive_apps::da_open(0, "com.spotify.music", 1008, 867, 0);
+	drive_apps::da_open(0, "com.spotify.music", 1008, 867, 0);
+	let cmd, ok = qpoll<drive_apps::AngelCmd>();
+	let extra, dup = qpoll<drive_apps::AngelCmd>();
+	assert(ok && !dup && cmd.w == 880 && cmd.h == 757);
+	qput(drive_apps::AngelEv { kind: 2, w: cmd.w, h: cmd.h, disp_id: 17, slot: 0, .. });
+	assert(drive_apps::da_pump() && drive_apps::DA_SLOT_DISP[0] == 17);
+	for j in 17 {
+		let seq = j as i32 + 1;
+		let w = if j == 7 { 752 } else { cmd.w };
+		let len = w * cmd.h * 4;
+		let p = drive_apps::c_malloc(len as uint);
+		assert(p != 0);
+		let marker byte[1] = [seq as! byte];
+		ffi::write(p, marker[..]);
+		qput(drive_apps::AngelEv { kind: 3, slot: 0, seq: seq, ptr: p, len: len, w: w, h: cmd.h, .. });
+		assert(drive_apps::da_pump() == (j != 7));
+		let flow, ack = qpoll<drive_apps::AngelFlow>();
+		assert(ack && flow.seq == seq && flow.slot == 0);
+		if j != 7 { assert(drive_apps::DA_FRAME_0[0] == marker[0] && drive_apps::DA_SLOT_SEQ[0] == seq); }
+	}
+	drive_apps::da_open(0, "com.spotify.music", 675, 665, 0);
+	assert(drive_apps::DA_SLOT_SEQ[0] == 0);
+	for state in [true, false] {
+		drive_apps::DA_PAUSED = state;
+		let _ = drive_apps::da_pump();
+		let flow, ack = qpoll<drive_apps::AngelFlow>();
+		assert(ack && flow.slot == -1 && (flow.seq != 0) == state);
+	}
+}
+fn main() {
+	check_reader();
+	check_ownership();
+	check_frames();
+	print("Projection handoff checks passed");
+}
+```

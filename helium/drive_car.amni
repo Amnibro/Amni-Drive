@@ -9,9 +9,11 @@ import net.http_client;
 import android_hw;
 import aap;
 import drive_aap;
+import drive_logic;
 import drive_adb;
 namespace drive_car;
-extern "libc.so?" {
+extern "libc.so.6?" {
+	fn c_dup(fd i32) i32 = "dup";
 	fn c_read(fd i32, buf uint, n uint) int = "read";
 	fn c_write(fd i32, buf uint, n uint) int = "write";
 	fn c_close(fd i32) i32 = "close";
@@ -50,10 +52,10 @@ let AA_WAA_UUID = "4de17a00-52cb-11e6-bdf4-0800200c9a66";
 let AA_P12_PASS = "amni_aa_research";
 let AA_TCP_PORT = 5277;
 struct CarCmd { kind i32, port i32, arg i32, host byte[..127] }
-struct CarBtEv { port i32, host byte[..127] }
+struct CarBtEv { port i32, host byte[..127], seen real }
 struct CarFrame { ptr uint, w i32, h i32, len i32, fmt i32, seq i32 }
 struct CarEv { kind i32, a i32, b i32, c i32, x f32, y f32, lat real, lon real, spd real, brg f32, text byte[..127] }
-struct CarIo { kind i32, fd i32, gen i32, alive bool }
+struct CarIo { kind i32, fd i32, gen i32, alive bool, reading bool }
 struct CarVSpec { w i32, h i32, fps i32, dpi i32, wm i32, hm i32 }
 struct UsbRxStart { fd i32, gen i32 }
 struct UsbRxChunk { gen i32, ptr uint, len i32 }
@@ -281,53 +283,55 @@ thread_fn dc_usb_rx_worker() {
 	loop {
 		let st = qget<UsbRxStart>();
 		if st.fd < 0 { break; }
-		loop {
-			let n = c_read(st.fd, ffi::ptr(buf[..]), buf.len as uint);
-			if n <= 0 { qput(UsbRxChunk { gen: st.gen, ptr: 0, len: -1 }); break; }
-			let p = c_malloc(n as uint);
-			if p != 0 {
-				ffi::write(p, buf[..n]);
-				qput(UsbRxChunk { gen: st.gen, ptr: p, len: n as i32 });
-			}
-		}
+		var n = c_read(st.fd, ffi::ptr(buf[..]), buf.len as uint);
+		while n < 0 && net::err() == net::INTR { n = c_read(st.fd, ffi::ptr(buf[..]), buf.len as uint); }
+		let _ = c_close(st.fd);
+		let p = if n > 0 { c_malloc(n as uint) } else { 0 };
+		if p != 0 { ffi::write(p, buf[..n]); }
+		qput(UsbRxChunk { gen: st.gen, ptr: p, len: if p != 0 { n as i32 } else { -1 } });
 	}
 }
 fn dc_io_read(io CarIo&, out byte[:], wait_ms i32) int {
 	if !io.alive || io.fd < 0 { return -1; }
 	if io.kind == 1 {
-		let dl = clock() + (max(1, wait_ms) as real) * 0.001;
+		if !io.reading {
+			let fd = c_dup(io.fd);
+			if fd < 0 { io.alive = false; return -1; }
+			qput(UsbRxStart { fd: fd, gen: io.gen });
+			io.reading = true;
+		}
 		loop {
-			let ch, ok = qpoll<UsbRxChunk>();
-			if ok {
-				if ch.gen != io.gen { if ch.ptr != 0 { c_free(ch.ptr); } continue; }
-				if ch.len < 0 { io.alive = false; return -1; }
-				if ch.ptr != 0 && ch.len > 0 {
-					let take = min(out.len, ch.len as int);
-					ffi::read(ch.ptr, out[..take]);
-					c_free(ch.ptr);
-					return take;
-				}
+			let ch, ok = qget<UsbRxChunk>(max(1, wait_ms) as int);
+			if !ok { return 0; }
+			if ch.gen != io.gen { if ch.ptr != 0 { c_free(ch.ptr); } continue; }
+			io.reading = false;
+			if ch.len <= 0 || (ch.len as int) > out.len {
+				if ch.ptr != 0 { c_free(ch.ptr); }
+				io.alive = false; return -1;
 			}
-			if clock() >= dl { return 0; }
-			sleep_ms(4);
+			ffi::read(ch.ptr, out[..ch.len as int]);
+			c_free(ch.ptr);
+			return ch.len as int;
 		}
 	}
 	let ev = net::wait_one(io.fd as int, 1, wait_ms as int);
-	if ev < 0 { return if ev == net::INTR { 0 } else { -1 }; }
+	if ev < 0 { if ev == net::INTR { return 0; } io.alive = false; return -1; }
 	if ev == 0 { return 0; }
 	if (ev & 24) != 0 && (ev & 1) == 0 { io.alive = false; return -1; }
 	let n = net::recv_into(io.fd as int, out);
 	if n == 0 { io.alive = false; return -1; }
-	if n < 0 { return if n == net::AGAIN { 0 } else { io.alive = false; -1 }; }
+	if n < 0 { return if n == net::AGAIN || n == net::INTR { 0 } else { io.alive = false; -1 }; }
 	n
 }
 fn dc_io_write_all(io CarIo&, data const byte[:]) bool {
 	if !io.alive || io.fd < 0 { return false; }
 	var off = 0;
+	let limit = clock() + 2.0;
 	while off < data.len {
 		let n = if io.kind == 1 { c_write(io.fd, ffi::ptr(data[off..]), (data.len - off) as uint) } else { net::send(io.fd as int, data[off..]) };
 		if n < 0 {
-			if io.kind == 2 && n == net::AGAIN { let _ = net::wait_one(io.fd as int, 4, 50); continue; }
+			let err = if io.kind == 1 { net::err() } else { n };
+			if clock() < limit && (err == net::INTR || (err == net::AGAIN && net::wait_one(io.fd as int, 4, 50) >= 0)) { continue; }
 			io.alive = false; return false;
 		}
 		if n == 0 { io.alive = false; return false; }
@@ -943,7 +947,7 @@ fn dc_tx_enc(e uint, io CarIo&, ssl CarSsl&, ch i32, control bool, msg_id i32, b
 		let first = off == 0;
 		let last = off + cn == plain.len;
 		let fl = base_fl | (if first { 1 } else { 0 }) | (if last { 2 } else { 0 });
-		if !dc_ssl_wrap(e, ssl, plain[off..off + cn], cipher) { return false; }
+		if !dc_ssl_wrap(e, ssl, plain[off..off + cn], cipher) || cipher.len == 0 { io.alive = false; return false; }
 		frame.clear();
 		encode_frame_header(ch as! byte, fl as! byte, cipher.len as! u16, plain.len as u32, frame);
 		frame.append(cipher[..]);
@@ -1022,6 +1026,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 	var vis_w i32 = 800; var vis_h i32 = 480;
 	var vlive = false; var unacked i32 = 0; var max_unacked i32 = 4;
 	var fps_cnt i32 = 0; var fps_t = clock(); var last_ping = clock(); var last_rx = clock(); var last_ack = clock();
+	let setup_start = clock();
 	var enc = CarEnc { codec: 0, w: 800, h: 480, wm: 0, hm: 0, stride: 800, vstride: 480, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
 	var reasm Reassembler;
 	var pl byte[>..] = []; var dec byte[>..] = []; var comp byte[>..] = []; var sbuf byte[>..] = [];
@@ -1029,7 +1034,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 	while io.alive {
 		let cmd, cok = qpoll<CarCmd>();
 		if cok {
-			if cmd.kind == 3 || cmd.kind < 0 { break; }
+			if cmd.kind == 3 || cmd.kind < 0 || (cmd.kind == 1 && !vlive) { break; }
 			else if cmd.kind == 4 { dc_download_cert(pref); }
 			else if cmd.kind == 5 { dc_clear_cert(pref); }
 			else if cmd.kind == 7 { dc_refresh_cert_status(pref); }
@@ -1043,7 +1048,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 			latest = fr; has_fr = true;
 		}
 		if has_fr {
-			if vlive && enc.codec != 0 && latest.ptr != 0 && latest.len >= (latest.w as int) * (latest.h as int) * 4 {
+			if vlive && enc.codec != 0 && latest.w == vis_w && latest.h == vis_h && latest.ptr != 0 && latest.len >= (latest.w as int) * (latest.h as int) * 4 {
 				if unacked >= max(2, max_unacked) && clock() - last_ack > 0.4 { unacked = 0; }
 				if unacked < max(2, max_unacked) {
 					if sbuf.len != (latest.len as int) { sbuf.resize(latest.len as int, 0); }
@@ -1057,9 +1062,9 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 						if ip != 0 && (sz_a[0] as int) >= need {
 							ffi::write(ip, enc.yuv[..]);
 							enc.pts_us += 66667;
-							let _ = mc_q_in(enc.codec, iidx as uint, 0, need as uint, enc.pts_us, 0);
-							fps_cnt += 1;
-						}
+							if mc_q_in(enc.codec, iidx as uint, 0, need as uint, enc.pts_us, 0) != 0 { io.alive = false; }
+							else { fps_cnt += 1; }
+						} else { io.alive = false; }
 					}
 					dc_enc_drain(e, io, ssl, av_ch, enc, vlive, unacked, 8000);
 				}
@@ -1068,14 +1073,15 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 			qput(CarEv { kind: 9, a: latest.seq, b: 0, c: 0, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
 		}
 		let n = dc_io_read(io, rb[..], 12);
-		if n > 0 { rx.append(rb[..n]); last_rx = clock(); }
+		if n > 0 { rx.append(rb[..n]); }
 		var ch i32 = 0; var fl i32 = 0; var tlen u32 = 0;
 		while dc_rx_pop_aap(rx, ch, fl, tlen, pl) {
 			if (fl & 8) != 0 {
-				if !dc_ssl_unwrap(e, ssl, pl[..], dec) { continue; }
+				if !dc_ssl_unwrap(e, ssl, pl[..], dec) { io.alive = false; break; }
 			} else { dec.clear(); dec.append(pl[..]); }
 			let hdr = FrameHeader { channel: ch as! byte, flags: fl as! byte, length: dec.len as! u16, total_length: tlen, header_size: 4 };
 			if !reassemble_push(reasm, hdr, dec[..], comp) || comp.len < 2 { continue; }
+			last_rx = clock();
 			let mid = dc_u16_be(comp[..], 0);
 			let body = comp[2..];
 			if ch == 0 {
@@ -1142,6 +1148,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 					if !vlive {
 						let sp = if vspec_cnt > 0 && cidx >= 0 && cidx < vspec_cnt { vspecs[cidx as int] } else { CarVSpec { w: 800, h: 480, fps: 15, dpi: 160, wm: 0, hm: 0 } };
 						enc = dc_enc_open(sp.w, sp.h, sp.wm, sp.hm, 15);
+						if enc.codec == 0 { io.alive = false; break; }
 						vis_w = max(320, enc.w - enc.wm);
 						vis_h = max(240, enc.h - enc.hm);
 						vlive = true;
@@ -1192,7 +1199,8 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 				}
 			}
 		}
-		if clock() - last_rx > 12.0 && clock() - last_ping > 12.0 {
+		if !io.alive || clock() - last_rx >= 12.0 || (!vlive && clock() - setup_start >= 15.0) { break; }
+		if clock() - last_rx > 3.0 && clock() - last_ping > 3.0 {
 			last_ping = clock();
 			var pb byte[>..] = [];
 			aapx_pb_u32(pb, 1, ((time_ns() / 1000000) & 0x7FFFFFFF) as! u32);
@@ -1481,7 +1489,7 @@ thread_fn dc_bt_worker() {
 												let sr = aapx_waa_encode_wifi_start(if lip.len > 0 { lip[..] } else { st[..tab] }, wp, 0, 1);
 												let _ = dc_waa_write(e, outp, 7, sr[..]);
 											}
-											var be = CarBtEv { port: wp, host: [] };
+											var be = CarBtEv { port: wp, host: [], seen: clock() };
 											be.host.append(st[..min(tab, 127)]);
 											qput(be);
 										}
@@ -1530,12 +1538,12 @@ thread_fn dc_worker() {
 		let cmd, cok = qpoll<CarCmd>();
 		if cok {
 			if cmd.kind < 0 { break; }
-			if cmd.kind == 1 { last_usb = -10.0; asked_usb = false; }
+			if cmd.kind == 1 { last_usb = -10.0; asked_usb = false; last_st = -1; }
 			else if cmd.kind == 2 && cmd.host.len > 0 {
 				dc_emit_state(5, 0, 0, str("Connecting TCP ", cmd.host[..], ":", cmd.port, "...")[..]);
 				let cfd = dc_connect_host_port(cmd.host[..], cmd.port);
 				if cfd >= 0 {
-					var io = CarIo { kind: 2, fd: cfd, gen: 0, alive: true };
+					var io = CarIo { kind: 2, fd: cfd, gen: 0, alive: true, reading: false };
 					dc_run_session(e, io, cfg.pref[..], p12[..], "TCP");
 					dc_io_close(io);
 				} else {
@@ -1546,10 +1554,10 @@ thread_fn dc_worker() {
 			else if cmd.kind == 7 { dc_refresh_cert_status(cfg.pref[..]); }
 		}
 		let bev, bok = qpoll<CarBtEv>();
-		if bok && bev.host.len > 0 {
+		if bok && bev.host.len > 0 && clock() - bev.seen < 5.0 {
 			let cfd = dc_connect_host_port(bev.host[..], bev.port);
 			if cfd >= 0 {
-				var io = CarIo { kind: 2, fd: cfd, gen: 0, alive: true };
+				var io = CarIo { kind: 2, fd: cfd, gen: 0, alive: true, reading: false };
 				dc_run_session(e, io, cfg.pref[..], p12[..], "Wireless");
 				dc_io_close(io);
 			}
@@ -1562,24 +1570,25 @@ thread_fn dc_worker() {
 				let cfd = net::accept(listen_fd);
 				if cfd >= 0 {
 					let _ = net::nodelay(cfd, true);
-					var io = CarIo { kind: 2, fd: cfd as i32, gen: 0, alive: true };
+					var io = CarIo { kind: 2, fd: cfd as i32, gen: 0, alive: true, reading: false };
 					dc_run_session(e, io, cfg.pref[..], p12[..], "TCP:5277");
 					dc_io_close(io);
 				}
 			}
 		}
-		if e != 0 && cfg.act_ref != 0 && clock() - last_usb >= 1.5 {
+		if e != 0 && cfg.act_ref != 0 && clock() - last_usb >= 0.45 {
 			last_usb = clock();
 			var ust i32 = 1;
 			let ufd = dc_usb_open(e, cfg.act_ref, cfg.pkg[..], !asked_usb, ust);
 			if ufd >= 0 {
-				asked_usb = false;
+				asked_usb = false; last_st = -1;
 				usb_gen += 1;
-				qput(UsbRxStart { fd: ufd, gen: usb_gen });
-				var io = CarIo { kind: 1, fd: ufd, gen: usb_gen, alive: true };
+				var io = CarIo { kind: 1, fd: ufd, gen: usb_gen, alive: true, reading: false };
 				dc_run_session(e, io, cfg.pref[..], p12[..], "USB AOA");
 				dc_io_close(io);
+				last_usb = clock() - 0.2;
 			} else if ust != last_st {
+				if ust == 1 { asked_usb = false; }
 				last_st = ust;
 				if ust == 2 { asked_usb = true; dc_emit_state(2, 0, 0, "Approve USB prompt on phone"); }
 				else if ust == 3 { dc_emit_state(3, 0, 0, "USB busy (Google AA active)"); }
@@ -1782,6 +1791,7 @@ fn dc_init(pref_dir const byte[:], pkg const byte[:]) {
 	let p12 = embed_file("assets/amni_aa_host.p12");
 	let p12_p = if p12.len > 0 { c_malloc(p12.len as uint) } else { 0 };
 	if p12_p != 0 { ffi::write(p12_p, p12); }
+	qlimit<CarFrame>(2);
 	let _ = thread_spawn(dc_usb_rx_worker);
 	let _ = thread_spawn(dc_worker);
 	var cfg = CarWorkerCfg { vm: DC_VM, act_ref: DC_ACT_REF, pref: [], pkg: [], p12_ptr: p12_p, p12_len: p12.len as i32 };
@@ -1820,17 +1830,19 @@ fn dc_connect_tcp(spec const byte[:]) bool {
 fn dc_disconnect() { qput(CarCmd { kind: 3, port: 0, arg: 0, host: [] }); }
 fn dc_download_cert_async() { qput(CarCmd { kind: 4, port: 0, arg: 0, host: [] }); }
 fn dc_clear_cert_async() { qput(CarCmd { kind: 5, port: 0, arg: 0, host: [] }); }
-fn dc_submit_rgba(px const byte[:], w i32, h i32, fmt i32, seq i32) {
-	if !DC_VIDEO_LIVE || px.len < (w as int) * (h as int) * 4 { return; }
+fn dc_submit_rgba(px const byte[:], w i32, h i32, fmt i32, seq i32) bool {
+	if !DC_VIDEO_LIVE || px.len < (w as int) * (h as int) * 4 { return false; }
 	let p = c_malloc(px.len as uint);
-	if p == 0 { return; }
+	if p == 0 { return false; }
 	ffi::write(p, px);
-	qput(CarFrame { ptr: p, w: w, h: h, len: px.len as i32, fmt: fmt, seq: seq });
+	if qput(CarFrame { ptr: p, w: w, h: h, len: px.len as i32, fmt: fmt, seq: seq }) { return true; }
+	c_free(p); false
 }
 fn dc_poll(out CarEv&) bool {
 	let ev, ok = qpoll<CarEv>();
 	if !ok { return false; }
 	if ev.kind == 1 {
+		if ev.a == 4 && DC_STATE >= 5 { out = ev; out.kind = 0; return true; }
 		DC_STATE = ev.a;
 		DC_VIDEO_LIVE = ev.b != 0;
 		DC_FPS_LIVE = ev.c;

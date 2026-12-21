@@ -22,6 +22,8 @@ extern "libmediandk.so" {
 	fn ir_del(r uint) = "AImageReader_delete";
 	fn img_plane(img uint, plane i32, out_p uint, out_len uint) i32 = "AImage_getPlaneData";
 	fn img_stride(img uint, plane i32, out_st uint) i32 = "AImage_getPlaneRowStride";
+	fn img_width(img uint, out_w uint) i32 = "AImage_getWidth";
+	fn img_height(img uint, out_h uint) i32 = "AImage_getHeight";
 	fn img_del(img uint) = "AImage_delete";
 }
 extern "libandroid.so" {
@@ -209,8 +211,41 @@ fn close_slot(si int) {
 	SLOTS[si].empty_frames = 0;
 	SLOTS[si].framed = false;
 }
+fn lock_slot_orientation(id i32) {
+	if id <= 0 { return; }
+	let cls = jcls("android/view/WindowManagerGlobal");
+	if !jgood(cls) { return; }
+	let get = jmid(cls, "getWindowManagerService", "()Landroid/view/IWindowManager;", 113);
+	if !jgood(get) { return; }
+	let wm = jcall_o(116, cls, get, 0, 0, 0, 0);
+	if !jgood(wm) { return; }
+	let wc = jobj_cls(wm);
+	let ignore = jmid(wc, "setIgnoreOrientationRequest", "(IZ)V", 33);
+	if jgood(ignore) { jcall_v(63, wm, ignore, id as uint, 1); jgood(1); }
+	let fixed = jmid(wc, "setFixedToUserRotation", "(II)V", 33);
+	if jgood(fixed) { jcall_v(63, wm, fixed, id as uint, 2); jgood(1); }
+	let freeze = jmid(wc, "freezeDisplayRotation", "(IILjava/lang/String;)V", 33);
+	if jgood(freeze) {
+		let args uint[3] = [id as uint, 0, jstr("AmniDrive")];
+		c_call(japi(63), ENV, wm, freeze, ffi::ptr(bytes_of(args))); jgood(1);
+	} else {
+		let legacy = jmid(wc, "freezeDisplayRotation", "(II)V", 33);
+		if jgood(legacy) { jcall_v(63, wm, legacy, id as uint, 0); jgood(1); }
+	}
+}
+fn resize_slot(vd uint, surf uint, w i32, h i32, dpi i32) bool {
+	let cls = jobj_cls(vd);
+	let resize = jmid(cls, "resize", "(III)V", 33);
+	if !jgood(resize) { return false; }
+	let bind = jmid(cls, "setSurface", "(Landroid/view/Surface;)V", 33);
+	if !jgood(bind) { return false; }
+	let args uint[3] = [w as uint, h as uint, dpi as uint];
+	c_call(japi(63), ENV, vd, resize, ffi::ptr(bytes_of(args)));
+	if !jgood(1) { return false; }
+	jcall_v(63, vd, bind, surf, 0);
+	jgood(1)
+}
 fn create_vd_for(si int, w i32, h i32, dpi i32, secure i32) i32 {
-	close_slot(si);
 	var ir uint[1] = [0];
 	let r_ir = ir_new(w, h, 1, 2, ffi::ptr(bytes_of(ir)));
 	if r_ir != 0 || ir[0] == 0 { return -1; }
@@ -221,7 +256,12 @@ fn create_vd_for(si int, w i32, h i32, dpi i32, secure i32) i32 {
 	let surf = win_to_surf(ENV, win[0]);
 	var disp_id i32 = -1;
 	var vd_g uint = 0;
-	if jgood(surf) {
+	if !jgood(surf) { c_call<uint>(japi(20), ENV, 0 as uint); ir_del(ir[0]); return -1; }
+	if SLOTS[si].active && SLOTS[si].secure == secure && resize_slot(SLOTS[si].vd_ref, surf, w, h, dpi) {
+		disp_id = SLOTS[si].disp_id; vd_g = SLOTS[si].vd_ref;
+		ir_del(SLOTS[si].ir);
+	} else {
+		close_slot(si);
 		let c_bld = jcls("android/hardware/display/VirtualDisplayConfig$Builder");
 		let m_bc = jmid(c_bld, "<init>", "(Ljava/lang/String;III)V", 33);
 		let m_ss = jmid(c_bld, "setSurface", "(Landroid/view/Surface;)Landroid/hardware/display/VirtualDisplayConfig$Builder;", 33);
@@ -259,6 +299,7 @@ fn create_vd_for(si int, w i32, h i32, dpi i32, secure i32) i32 {
 			}
 		}
 	}
+	if disp_id > 0 && vd_g != 0 { lock_slot_orientation(disp_id); }
 	c_call<uint>(japi(20), ENV, 0 as uint);
 	if disp_id <= 0 || vd_g == 0 { ir_del(ir[0]); return -1; }
 	SLOTS[si].active = true;
@@ -393,12 +434,15 @@ fn grab_frame(si int, out byte[>..]&) bool {
 	if !SLOTS[si].active || SLOTS[si].ir == 0 { return false; }
 	var img uint[1] = [0];
 	if ir_acq(SLOTS[si].ir, ffi::ptr(bytes_of(img))) != 0 || img[0] == 0 { return false; }
+	var iw i32[1] = [0]; var ih i32[1] = [0];
+	if img_width(img[0], ffi::ptr(bytes_of(iw))) != 0 || img_height(img[0], ffi::ptr(bytes_of(ih))) != 0 || iw[0] != SLOTS[si].w || ih[0] != SLOTS[si].h { img_del(img[0]); return false; }
 	var ptr uint[1] = [0]; var plen i32[1] = [0]; var stride i32[1] = [0];
 	let r1 = img_plane(img[0], 0, ffi::ptr(bytes_of(ptr)), ffi::ptr(bytes_of(plen)));
 	let r2 = img_stride(img[0], 0, ffi::ptr(bytes_of(stride)));
 	if r1 == 0 && r2 == 0 && ptr[0] != 0 && SLOTS[si].w > 0 && SLOTS[si].h > 0 {
 		let row_b = (SLOTS[si].w as int) * 4;
-		let st = max(row_b, stride[0] as int);
+		let st = stride[0] as int;
+		if st < row_b || (plen[0] as int) < st * ((SLOTS[si].h as int) - 1) + row_b { img_del(img[0]); return false; }
 		let tot = row_b * (SLOTS[si].h as int);
 		out.resize(tot, 0);
 		if st == row_b {
@@ -486,9 +530,9 @@ fn handle_client(srv int, fd int) int {
 		let cmd = tok_at(line[..], 0);
 		if cmd == "AUTH" {
 			authed = check_token(tok_at(line[..], 1));
-			let _ = send_all(fd, if authed { "OK 22\n" } else { "ERR AUTH\n" });
+			let _ = send_all(fd, if authed { "OK 23\n" } else { "ERR AUTH\n" });
 		} else if cmd == "HELLO" {
-			let _ = send_all(fd, "OK 22\n");
+			let _ = send_all(fd, "OK 23\n");
 		} else if !authed {
 			let _ = send_all(fd, "ERR AUTH\n");
 		} else if cmd == "OPEN" {
@@ -500,7 +544,7 @@ fn handle_client(srv int, fd int) int {
 			let rw = clamp(wi as i32, 160, 1280); let rh = clamp(hi as i32, 160, 1600); let rd = clamp(di as i32, 72, 420);
 			SLOTS[si].name.clear(); SLOTS[si].name.append(sn[..min(sn.len, 31)]);
 			if !SLOTS[si].active || SLOTS[si].w != rw || SLOTS[si].h != rh || SLOTS[si].dpi != rd || SLOTS[si].secure != (se as i32) {
-				let _ = create_vd_for(si, rw, rh, rd, se as i32);
+				if create_vd_for(si, rw, rh, rd, se as i32) <= 0 { let _ = send_all(fd, "ERR VD\n"); continue; }
 			}
 			if SLOTS[si].disp_id > 0 {
 				if SLOTS[si].pkg[..] != pkg || fo != 0 || (!SLOTS[si].framed && SLOTS[si].empty_frames >= 45) {
@@ -508,6 +552,10 @@ fn handle_client(srv int, fd int) int {
 					SLOTS[si].empty_frames = 0;
 					SLOTS[si].framed = false;
 					launch_on_display(SLOTS[si].disp_id, pkg, "");
+					if c_call<i32>(japi(19), ENV, 16 as i32) >= 0 {
+						lock_slot_orientation(SLOTS[si].disp_id);
+						c_call<uint>(japi(20), ENV, 0 as uint);
+					}
 				}
 				let _ = send_all(fd, str("OK ", SLOTS[si].disp_id, "\n")[..]);
 			} else { let _ = send_all(fd, "ERR VD\n"); }
@@ -597,7 +645,7 @@ fn main() {
 	let srv = net::listen_raw(0x7F000001, 37717, 16);
 	if srv < 0 { print("amni_angel bind failed\n"); c_exit(2); }
 	let _ = net::blocking(srv, true);
-	print("amni_angel v22 pure-helium listening on 127.0.0.1:37717\n");
+	print("amni_angel v23 pure-helium listening on 127.0.0.1:37717\n");
 	var cur = -1;
 	loop {
 		if cur < 0 { cur = net::accept(srv); }
