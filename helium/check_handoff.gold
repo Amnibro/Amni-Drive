@@ -6,6 +6,8 @@ import ffi;
 import net.sock;
 import drive_apps;
 import drive_car;
+import drive_app;
+import drive_ui;
 extern "libc.so.6?" {
 	fn link_pair(d i32, t i32, p i32, sv uint) i32 = "socketpair";
 }
@@ -82,7 +84,56 @@ fn check_frames() {
 		assert(ack && flow.slot == -1 && (flow.seq != 0) == state);
 	}
 }
+fn check_picker() {
+	ui_init(0, 9, 0, 1);
+	drive_apps::DA_READY = true;
+	for pkg in ["com.spotify.music", "com.netflix.mediaclient", "com.google.android.youtube"] {
+		var info = drive_apps::AppInfo { label: [], pkg: [], cat: [], is_media: 1, is_nav: 0, is_drm: 0 };
+		info.pkg.append(pkg);
+		drive_apps::APPS.push(info);
+	}
+	for i in [0, 1, 2, 0] {
+		dispatch_hit(30, i as i32);
+		ds_handle_actions();
+		assert(UI.screen == 0 && UI.layout_id == 11);
+		let pane = ui_render_rgba(1920, 720);
+		assert(UI.media_w > 0 && UI.map_w > 0 && UI.map_radius == UI.media_radius && has_hit(37));
+		ds_ensure_slots();
+		let close, ok = qpoll<drive_apps::AngelCmd>();
+		assert(ok && close.slot == 0 && close.kind == 5);
+		let open, got = qpoll<drive_apps::AngelCmd>();
+		assert(got && open.slot == 0 && open.kind == 1 && open.secure == 0 && open.pkg[..] == drive_apps::APPS[i].pkg[..]);
+		assert(tap_kind(37, 1920.0, 720.0));
+		ds_handle_actions();
+		assert(UI.screen == 5);
+		let full = ui_render_rgba(1920, 720);
+		ds_ensure_slots();
+		let grow, hit = qpoll<drive_apps::AngelCmd>();
+		assert(hit && grow.slot == 0 && grow.kind == 1 && grow.pkg[..] == open.pkg[..] && grow.w > open.w);
+		assert(tap_kind(10, 1920.0, 720.0));
+		let returned = ui_render_rgba(1920, 720);
+		ds_ensure_slots();
+		let shrink, back = qpoll<drive_apps::AngelCmd>();
+		assert(back && UI.screen == 0 && shrink.slot == 0 && shrink.kind == 1 && shrink.w == open.w && shrink.h == open.h);
+	}
+}
+fn check_route() {
+	let empty, size = ds_route_window();
+	assert(empty == 0 && size == 0);
+	for i in 21 { DS_RT_LATS.push(i as real * 0.01); DS_RT_LONS.push(0.0); DS_RT_CUM.push(i as real * 1000.0); }
+	DS.track_total = 20000.0; DS.follow = true; DS.along = 10000.0;
+	let start, end = ds_route_window();
+	assert(start == 8 && end == 19);
+	DS.along = 20000.0;
+	let near, finish = ds_route_window();
+	assert(near == 18 && finish == 21);
+	DS.follow = false;
+	let first, last = ds_route_window();
+	assert(first == 0 && last == 21);
+}
 fn main() {
+	check_route();
+	check_picker();
 	check_reader();
 	check_ownership();
 	check_frames();

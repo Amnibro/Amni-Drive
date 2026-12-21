@@ -1,51 +1,301 @@
-use std
 into layout.amni
-lang amni
-Amni-Drive's refined, zero-void, concave-arc hugging cockpit layout and driver-ergonomic button-placement engine. Every interactive surface (Map, Media, 3D Dash Drum, Voice/Nav rail) maximizes display area; secondary telemetry (Speed, Weather icon, Clock) sits compactly in geometric spandrel corners calculated from exact chord geometry so nothing ever overlaps or clips an arc. All coordinates and sizes are 32-bit floats in logical pixels.
-Struct `Rect` holds `x`, `y`, `w`, and `h` as 32-bit floats.
-Struct `Circle` holds `cx`, `cy`, and `r` as 32-bit floats.
-Struct `HitButton` holds `id` as a 32-bit integer, `rect` as a `Rect`, and `primary` as a boolean.
-Struct `Pod` holds `kind` as a 32-bit integer (0 map, 1 media, 2 speed_badge, 3 weather_badge, 4 apps_badge, 5 clock_badge, 6 drum_3d), `shape` as a 32-bit integer (0 rect, 1 circle, 2 hex, 3 capsule, 4 crescent_left, 5 crescent_right, 6 crescent_bottom), `rect` as a `Rect`, `circle` as a `Circle`, `cutout` as a `Circle`, `safe_rect` as a `Rect`, and `chamfer` as a 32-bit float.
-Struct `CockpitPlan` holds `screen_w` and `screen_h` as 32-bit floats, `layout_id` as a 32-bit integer, `dock_rect` as a `Rect`, `stage_rect` as a `Rect`, `portrait` as a boolean, `dock_bottom` as a boolean, `buttons` as a growable list of `HitButton`, and `pods` as a growable list of `Pod`.
-Function `make_rect` takes `x`, `y`, `w`, and `h` as 32-bit floats and returns a `Rect`.
-Function `rects_overlap` takes two `Rect` values `a` and `b` and returns true if their interiors strictly overlap by more than 0.5 pixels on both axes.
-Function `rect_inside` takes `inner` and `outer` as `Rect` values and returns true if `inner` lies inside `outer` within 0.5 pixel tolerance on all four edges and has positive width and height.
-Function `inscribe_circle` takes a `Rect` `r` and returns a `Circle` centered in `r` with radius equal to half of the smaller of `r.w` and `r.h`.
-Function `circle_safe_rect` takes a `Circle` `c` and returns the chord-safe inner `Rect` centered at `c.cx`, `c.cy` with width and height equal to `c.r * 1.4142`.
-Function `make_pod` takes `kind` and `shape` as 32-bit integers, `r` as a `Rect`, and `cutout` as a `Circle`, returning a `Pod`.
-- When `shape` is 1 (circle): set `circle` to `inscribe_circle` of `r`, `safe_rect` to `circle_safe_rect` of that circle, and `chamfer` to 0.
-- When `shape` is 2 (hex): set `chamfer` to `min(r.w, r.h) * 0.07` clamped between 12 and 24, and inset `safe_rect` by `chamfer * 0.55` on all sides.
-- When `shape` is 3 (capsule): set `chamfer` to `min(min(r.w, r.h) * 0.28, 44.0)` and inset `safe_rect` horizontally by `min(r.w * 0.08, chamfer * 0.5)` and vertically by 8.
-- When `shape` is 5 (crescent_right): set `chamfer` to 24.0. Compute `left_clear = max(r.x + 12.0, cutout.cx + cutout.r + 12.0)` so `safe_rect` sits strictly to the right of the concave cutout arc (`x = left_clear`, `y = r.y + 16.0`, `w = max(40.0, r.x + r.w - left_clear - 14.0)`, `h = max(40.0, r.h - 32.0)`).
-- When `shape` is 4 (crescent_left): set `chamfer` to 24.0. Compute `right_clear = min(r.x + r.w - 12.0, cutout.cx - cutout.r - 12.0)` so `safe_rect` sits strictly to the left of the cutout (`x = r.x + 14.0`, `y = r.y + 16.0`, `w = max(40.0, right_clear - (r.x + 14.0))`, `h = max(40.0, r.h - 32.0)`).
-- When `shape` is 6 (crescent_bottom): set `chamfer` to 24.0. Compute `top_clear = max(r.y + 12.0, cutout.cy + cutout.r + 14.0)` so `safe_rect` sits strictly below the concave cutout arc (`x = r.x + 18.0`, `y = top_clear`, `w = max(40.0, r.w - 36.0)`, `h = max(40.0, r.y + r.h - top_clear - 16.0)`).
-- Otherwise (rect): `safe_rect` equals `r` and `chamfer` is 0.
-Function `compute_cockpit_ex` takes `screen_w`, `screen_h`, `min_hit`, `gutter`, and `pad` as 32-bit floats, `layout_id` as a 32-bit integer (0 twin chrono, 1 solar binnacle, 2 orb center, 3 horizon dials, 4 hex cockpit, 5 capsule deck, 6 asym triptych, 7 tri cockpit, 8 split, 9 full map, 10 drum 3d, 11 map hero, 12 media hero), `dock_mode` as a 32-bit integer (0 auto LHD rail, 1 bottom dock, 2 RHD rail), `swap_map_media` as a boolean, `focus_mode` as a boolean, and `dock_mask` as a 32-bit integer bitmask of visible dock buttons (bit 0 id 1 NAV, bit 1 id 2 MEDIA, bit 2 id 3 APPS, bit 3 id 4 VOICE primary, bit 4 id 7 SWAP, bit 5 id 8 FOCUS, bit 6 id 5 3D, bit 7 id 6 SET, bit 8 id 12 THEME, bit 9 id 13 PHONE), returning a `CockpitPlan`.
-First decide orientation: `portrait` is true when `screen_h` is greater than `screen_w * 1.05`. `dock_bottom` is true when `portrait` is true or `dock_mode` is 1.
-Compute the slim driver-ergonomic dock and stage rectangles:
-- When `focus_mode` is true: set `dock_rect` to zero `(0.0, 0.0, 0.0, 0.0)`, leave `buttons` empty, and expand `stage_rect` to the entire usable screen `(pad, pad, screen_w - 2.0 * pad, screen_h - 2.0 * pad)`.
-- When `focus_mode` is false and `dock_bottom` is true: `dock_h` is `max(min_hit + 8.0, 66.0)` clamped to at most `screen_h * 0.15`. `dock_rect` sits along the bottom edge `(pad, screen_h - dock_h - pad, screen_w - 2.0 * pad, dock_h)`. `stage_rect` fills `(pad, pad, screen_w - 2.0 * pad, screen_h - dock_h - 2.0 * pad - gutter)`.
-- When `focus_mode` is false and `dock_bottom` is false: `dock_w` is `max(min_hit + 12.0, 74.0)` clamped to at most `screen_w * 0.12`. If `dock_mode` is 2 (RHD), `dock_rect` sits on the right edge `(screen_w - dock_w - pad, pad, dock_w, screen_h - 2.0 * pad)` and `stage_rect` fills `(pad, pad, screen_w - dock_w - 2.0 * pad - gutter, screen_h - 2.0 * pad)`. Otherwise (LHD default), `dock_rect` sits on the left edge `(pad, pad, dock_w, screen_h - 2.0 * pad)` and `stage_rect` fills `(pad + dock_w + gutter, pad, screen_w - dock_w - 2.0 * pad - gutter, screen_h - 2.0 * pad)`.
-When `focus_mode` is false, collect the active button ids in priority order `[1 NAV, 2 MEDIA, 3 APPS, 13 PHONE, 4 VOICE primary, 12 THEME, 7 SWAP, 8 FOCUS, 5 3D, 6 SET]` checking bits of `eff_mask` (using 959 when `dock_mask` is non-positive, and forcing bit 7 SET if no bits are set), dropping optional lower-priority bits (`6`, `5`, `4`, `1`, `2`) when `long_span` cannot keep every slot at least 48 pixels wide. Let `btn_n` be the active button count:
-- Along the dock's long axis, divide `long_span - (btn_n - 1) * btn_gap` into `btn_n` equal slots where `btn_gap` starts at `max(gutter * 0.65, 7.0)` and reduces down to 2.0 if needed so every slot stays at least `min_hit * 0.85` (never below 48 pixels). Inset each button by 3 pixels on the cross axis.
-Next, place primary interactive pods and optional spandrel corner badges (skip badges `speed_badge`, `weather_badge`, and `clock_badge` whenever `focus_mode` is true for a clean distraction-free layout) inside `stage_rect` (`sx = stage_rect.x`, `sy = stage_rect.y`, `sw = stage_rect.w`, `sh = stage_rect.h`, `g = gutter`). Let `zero_c` be a zero `Circle`, `k_left` be 1 if `swap_map_media` else 0, `k_right` be 0 if `swap_map_media` else 1.
-- Layout 0 (`TWIN_CHRONO`): Maximized dual circular dials filling full height with tight geometric V-spandrel badges that never clip either dial.
-  - If `portrait`: top circular pod (`k_left`, `dial_d = min(sw * 0.94, (sh - g) * 0.495)` centered horizontally at `sy`) and bottom circular pod (`k_right`, same `dial_d`, centered horizontally at `sy + sh - dial_d`). Unless `focus_mode` is true, tuck compact `speed_badge` (92 by 40 capsule) at top-left `(sx + 4, sy + 4)` and `weather_badge` (92 by 40 capsule) at top-right `(sx + sw - 96, sy + 4)`.
-  - If landscape: compute `dial_d = min(sh * 0.96, (sw - g) * 0.50)`. Place left circular pod (`k_left`, square `dial_d` by `dial_d` vertically centered at `sx` on left) and right circular pod (`k_right`, square `dial_d` by `dial_d` vertically centered at `sx + sw - dial_d` on right). Unless `focus_mode` is true, compute badge height `bh = clamp(sh * 0.10, 38.0, 48.0)` and badge width `bw = clamp(sw * 0.21, 108.0, 158.0)`, placing `speed_badge` capsule centered horizontally in the top V-spandrel `(sx + (sw - bw) * 0.5, sy + 2.0, bw, bh)` and `weather_badge` capsule centered horizontally in the bottom V-spandrel `(sx + (sw - bw) * 0.5, sy + sh - bh - 2.0, bw, bh)`.
-- Layout 1 (`SOLAR_BINNACLE`): Giant circular hero map with a sweeping concave-arc Media Wing filling the rest of the stage, honoring `swap_map_media` cleanly in both landscape and portrait!
-  - If `portrait`: giant top circular pod (`k_left`, `dial_d = min(sw * 0.94, sh * 0.50)` centered horizontally at `sy + 2`). Its circle is `(cx, cy, r)`. Below it, place a sweeping `crescent_bottom` pod (`k_right`) starting at `y_wing = cy + r * 0.42` down to `sy + sh` (full width `sw`), with `cutout = Circle(cx, cy, r + g)`. Unless `focus_mode` is true, tuck compact `speed_badge` (`w = 104, h = 42` capsule) at `(sx + 6, sy + 6)` and `weather_badge` (`w = 104, h = 42` capsule) at `(sx + sw - 110, sy + 6)`.
-  - If landscape and `swap_map_media` is false: `map_d = min(sh * 0.97, sw * 0.56)`. Anchor the giant circular `map` (`0`) on the left (`cx = sx + map_d * 0.5`, `cy = sy + sh * 0.5`, `r = map_d * 0.5`). Define `cut = Circle(cx, cy, r + g)`. Place a sweeping `crescent_right` `media` (`1`) wing from `x_wing = cx + r * 0.44` to `sx + sw` (full height `sh`), using `cut`. Unless `focus_mode` is true, tuck `speed_badge` (`w = clamp(sw * 0.125, 108.0, 144.0), h = 42`) at `(sx + 4, sy + 4)`, `weather_badge` (`w = clamp(sw * 0.115, 96.0, 132.0), h = 42`) at `(sx + 4, sy + sh - 46)`, and `clock_badge` (`w = 108, h = 38`) at `(sx + sw - 118, sy + 10)`.
-  - If landscape and `swap_map_media` is true: `map_d = min(sh * 0.97, sw * 0.56)`. Anchor the giant circular `map` (`0`) on the right (`cx = sx + sw - map_d * 0.5`, `cy = sy + sh * 0.5`, `r = map_d * 0.5`). Define `cut = Circle(cx, cy, r + g)`. Place a sweeping `crescent_left` `media` (`1`) wing from `sx` with width `cx - r * 0.44 - sx` (full height `sh`), using `cut`. Unless `focus_mode` is true, tuck `speed_badge` (`w = clamp(sw * 0.125, 108.0, 144.0), h = 42`) at `(sx + sw - bw - 4, sy + 4)` and `weather_badge` (`w = clamp(sw * 0.115, 96.0, 132.0), h = 42`) at `(sx + sw - wbw - 4, sy + sh - 46)` and `clock_badge` (`w = 108, h = 38`) at `(sx + 10, sy + 10)`.
-- Layout 2 (`ORB_CENTER`): Same geometry as Layout 1 with `map_d = min(sh * 0.96, sw * 0.54)` (honoring `swap_map_media` in landscape and portrait).
-- Layout 3 (`HORIZON_DIALS`): Full-bleed rectangular `k_left` filling `stage_rect`, with optional compact floating `speed_badge` + `weather_badge` pills top-left (unless `focus_mode`) and a floating circular `k_right` orb (`clamp(min(sw, sh) * 0.40, 128.0, 210.0)`) tucked at bottom-right when `swap_map_media` is false else bottom-left.
-- Layout 4 (`HEX_COCKPIT`): Two crisp chamfered octagonal interactive pods (`shape = 2`) filling 100 percent of `stage_rect`, keeping `map` at 60 percent and `media` at 40 percent while swapping sides cleanly when `swap_map_media` is true (landscape: `map` left 60% + `media` right 40% when not swapped, `media` left 40% + `map` right 60% when swapped; portrait: `map` top 58% + `media` bottom 42% when not swapped, `media` top 42% + `map` bottom 58% when swapped), plus optional compact `speed_badge` (`w = 108, h = 38`) and `weather_badge` (`w = 96, h = 38`) unless `focus_mode`.
-- Layout 5 (`CAPSULE_DECK`): Sleek architectural rounded pods (`shape = 3`, radius clamped to at most 44px) keeping `map` at 60 percent and `media` at 40 percent while swapping sides cleanly when `swap_map_media` is true in both landscape and portrait, plus optional compact `speed_badge` + `weather_badge` pills unless `focus_mode`.
-- Layout 6 (`ASYM_TRIPTYCH`): Golden-ratio interactive split (`shape = 0`) keeping `map` at 62 percent and `media` at 38 percent while swapping sides cleanly when `swap_map_media` is true in both landscape and portrait, plus optional compact `speed_badge` + `weather_badge` pills unless `focus_mode`.
-- Layout 7 (`TOP_BOTTOM`): Panoramic horizontal top-and-bottom stack (`shape = 0`, always stacked vertically even in landscape) keeping `map` at 57 percent height on top and `media` at 43 percent height below while flipping top and bottom cleanly when `swap_map_media` is true, plus optional compact `speed_badge` and `weather_badge` pills unless `focus_mode`.
-- Layout 8 (`SPLIT`): Equal 50/50 split (`shape = 0`) with `k_left` on left (or top in portrait) and `k_right` on right (or bottom in portrait).
-- Layout 9 (`FULL_MAP`): Single rectangular `map` (`0`) pod filling `stage_rect` plus optional top-right `speed_badge` and `weather_badge` pills unless `focus_mode`.
-- Layout 11 (`MAP_HERO`): Wide Hero Map (68 percent width in landscape, 66 percent height in portrait) and compact Media pane (32 percent width in landscape, 34 percent height in portrait), both `shape = 0`. When `swap_map_media` is false: `map` (`0`) sits on the left (or top in portrait) and `media` (`1`) sits on the right (or bottom in portrait). When `swap_map_media` is true: `media` (`1`) sits on the left (or top in portrait) and `map` (`0`) sits on the right (or bottom in portrait), so Map stays the wide hero while swapping cleanly to the opposite side!
-- Layout 12 (`MEDIA_HERO`): Wide Hero Media (70 percent width in landscape, 59 percent height in portrait) and companion Map pane (30 percent width / 41 percent height), both `shape = 0`, honoring `swap_map_media` symmetrically (Media left + Map right when false, Map left + Media right when true).
-- Layout 10 (`DRUM_3D`, or any other value): Single full-stage `drum_3d` (`kind = 6`, `shape = 0`) filling `stage_rect`, flanked by optional compact top-left `speed_badge` (`w = 112, h = 40`) and top-right `weather_badge` (`w = 104, h = 40`) pills unless `focus_mode`.
-Function `compute_cockpit` takes `screen_w`, `screen_h`, `min_hit`, `gutter`, and `pad` as 32-bit floats, `layout_id` and `dock_mode` as 32-bit integers, and `swap_map_media` as a boolean, returning `compute_cockpit_ex` with `focus_mode` false and `dock_mask` 207.
-Function `validate_cockpit` takes a `CockpitPlan` and returns 0 if every button is inside `dock_rect`, no two buttons overlap, every button has width and height at least 48 pixels, `dock_rect` and `stage_rect` do not overlap (when `dock_rect` has positive area), and every pod's `rect` lies inside `stage_rect`; otherwise return a nonzero error code (1 button out of dock, 2 buttons overlap, 3 button too small, 4 dock overlaps stage, 5 pod out of stage).
+```amni
+struct Rect { x f32, y f32, w f32, h f32 }
+struct Circle { cx f32, cy f32, r f32 }
+struct HitButton { id i32, rect Rect, primary bool }
+struct Pod { kind i32, shape i32, rect Rect, circle Circle, cutout Circle, safe_rect Rect, chamfer f32 }
+struct CockpitPlan { screen_w f32, screen_h f32, layout_id i32, dock_rect Rect, stage_rect Rect, portrait bool, dock_bottom bool, buttons HitButton[..12], pods Pod[..8] }
+fn make_rect(x f32, y f32, w f32, h f32) Rect {
+	Rect { x: x, y: y, w: w, h: h }
+}
+fn rects_overlap(a Rect, b Rect) bool {
+	let ox f32 = min(a.x + a.w, b.x + b.w) - max(a.x, b.x);
+	let oy f32 = min(a.y + a.h, b.y + b.h) - max(a.y, b.y);
+	ox > 0.5 && oy > 0.5
+}
+fn rect_inside(inner Rect, outer Rect) bool {
+	inner.w > 0.0 && inner.h > 0.0 && inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5 && inner.x + inner.w <= outer.x + outer.w + 0.5 && inner.y + inner.h <= outer.y + outer.h + 0.5
+}
+fn inscribe_circle(r Rect) Circle {
+	Circle { cx: r.x + r.w * 0.5, cy: r.y + r.h * 0.5, r: min(r.w, r.h) * 0.5 }
+}
+fn circle_safe_rect(c Circle) Rect {
+	let side f32 = c.r * 1.4142;
+	make_rect(c.cx - side * 0.5, c.cy - side * 0.5, side, side)
+}
+fn make_pod(kind i32, shape i32, r Rect, cutout Circle) Pod {
+	var pod = Pod { kind: kind, shape: shape, rect: r, circle: Circle { cx: 0.0, cy: 0.0, r: 0.0 }, cutout: cutout, safe_rect: r, chamfer: 0.0 };
+	if shape == 1 {
+		pod.circle = inscribe_circle(r);
+		pod.safe_rect = circle_safe_rect(pod.circle);
+	} else if shape == 2 {
+		pod.chamfer = clamp(min(r.w, r.h) * 0.07, 12.0, 24.0);
+		let inset f32 = pod.chamfer * 0.55;
+		pod.safe_rect = make_rect(r.x + inset, r.y + inset, r.w - 2.0 * inset, r.h - 2.0 * inset);
+	} else if shape == 3 {
+		pod.chamfer = min(min(r.w, r.h) * 0.28, 44.0);
+		let inset_x f32 = min(r.w * 0.08, pod.chamfer * 0.5);
+		pod.safe_rect = make_rect(r.x + inset_x, r.y + 8.0, r.w - 2.0 * inset_x, r.h - 16.0);
+	} else if shape == 5 {
+		pod.chamfer = 24.0;
+		let left_clear f32 = max(r.x + 12.0, cutout.cx + cutout.r + 12.0);
+		pod.safe_rect = make_rect(left_clear, r.y + 16.0, max(40.0, r.x + r.w - left_clear - 14.0), max(40.0, r.h - 32.0));
+	} else if shape == 4 {
+		pod.chamfer = 24.0;
+		let right_clear f32 = min(r.x + r.w - 12.0, cutout.cx - cutout.r - 12.0);
+		pod.safe_rect = make_rect(r.x + 14.0, r.y + 16.0, max(40.0, right_clear - (r.x + 14.0)), max(40.0, r.h - 32.0));
+	} else if shape == 6 {
+		pod.chamfer = 24.0;
+		let top_clear f32 = max(r.y + 12.0, cutout.cy + cutout.r + 14.0);
+		pod.safe_rect = make_rect(r.x + 18.0, top_clear, max(40.0, r.w - 36.0), max(40.0, r.y + r.h - top_clear - 16.0));
+	}
+	pod
+}
+fn cockpit_add_pod(plan CockpitPlan&, kind i32, shape i32, x f32, y f32, w f32, h f32) {
+	plan.pods.push(make_pod(kind, shape, make_rect(x, y, w, h), Circle { cx: 0.0, cy: 0.0, r: 0.0 }));
+}
+fn cockpit_add_cut(plan CockpitPlan&, kind i32, shape i32, x f32, y f32, w f32, h f32, cutout Circle) {
+	plan.pods.push(make_pod(kind, shape, make_rect(x, y, w, h), cutout));
+}
+fn cockpit_add_chips(plan CockpitPlan&, right f32, y f32, g f32) {
+	cockpit_add_pod(plan, 2, 3, right - 188.0 - g, y, 94.0, 44.0);
+	cockpit_add_pod(plan, 3, 3, right - 94.0, y, 94.0, 44.0);
+}
+fn cockpit_split(plan CockpitPlan&, shape i32, left_kind i32, right_kind i32, left_frac f32, sx f32, sy f32, sw f32, sh f32, g f32, portrait bool) f32 {
+	if portrait {
+		let first_h f32 = (sh - g) * left_frac;
+		cockpit_add_pod(plan, left_kind, shape, sx, sy, sw, first_h);
+		cockpit_add_pod(plan, right_kind, shape, sx, sy + first_h + g, sw, sh - g - first_h);
+		first_h
+	} else {
+		let first_w f32 = (sw - g) * left_frac;
+		cockpit_add_pod(plan, left_kind, shape, sx, sy, first_w, sh);
+		cockpit_add_pod(plan, right_kind, shape, sx + first_w + g, sy, sw - g - first_w, sh);
+		first_w
+	}
+}
+fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_px f32, layout_id i32, dock_mode i32, swap_map_media bool, focus_mode bool, dock_mask i32) CockpitPlan {
+	let portrait = screen_h > screen_w * 1.05;
+	let dock_bottom = portrait || dock_mode == 1;
+	var dock = make_rect(0.0, 0.0, 0.0, 0.0);
+	var stage = make_rect(0.0, 0.0, 0.0, 0.0);
+	if focus_mode {
+		stage = make_rect(pad_px, pad_px, screen_w - 2.0 * pad_px, screen_h - 2.0 * pad_px);
+	} else if dock_bottom {
+		let dock_h f32 = min(max(min_hit + 12.0, 72.0), screen_h * 0.175);
+		dock = make_rect(pad_px, screen_h - dock_h - pad_px, screen_w - 2.0 * pad_px, dock_h);
+		stage = make_rect(pad_px, pad_px, screen_w - 2.0 * pad_px, screen_h - dock_h - 2.0 * pad_px - gutter);
+	} else {
+		let dock_w f32 = min(max(min_hit + 15.0, 82.0), screen_w * 0.135);
+		if dock_mode == 2 {
+			dock = make_rect(screen_w - dock_w - pad_px, pad_px, dock_w, screen_h - 2.0 * pad_px);
+			stage = make_rect(pad_px, pad_px, screen_w - dock_w - 2.0 * pad_px - gutter, screen_h - 2.0 * pad_px);
+		} else {
+			dock = make_rect(pad_px, pad_px, dock_w, screen_h - 2.0 * pad_px);
+			stage = make_rect(pad_px + dock_w + gutter, pad_px, screen_w - dock_w - 2.0 * pad_px - gutter, screen_h - 2.0 * pad_px);
+		}
+	}
+	var plan = CockpitPlan { screen_w: screen_w, screen_h: screen_h, layout_id: layout_id, dock_rect: dock, stage_rect: stage, portrait: portrait, dock_bottom: dock_bottom, buttons: [], pods: [] };
+	if !focus_mode {
+		var eff_mask i32 = if dock_mask <= 0 { 143 } else { dock_mask };
+		if (eff_mask & 2047) == 0 { eff_mask = eff_mask | 128; }
+		let bits i32[12] = [0, 1, 11, 2, 9, 3, 8, 10, 4, 5, 6, 7];
+		let b_ids i32[12] = [1, 2, 15, 3, 13, 4, 12, 14, 7, 8, 5, 6];
+		let long_span f32 = if dock_bottom { dock.w } else { dock.h };
+		let max_fit int = max(floor((long_span + 2.0) / 50.0) as int, 1);
+		let drop_order i32[10] = [6, 5, 4, 10, 8, 9, 1, 3, 11, 2];
+		var keep_mask i32 = eff_mask;
+		var cur_cnt int = 0;
+		for k in bits.len { if ((keep_mask >> bits[k]) & 1) != 0 { cur_cnt += 1; } }
+		for d in drop_order.len {
+			if cur_cnt <= max_fit { break; }
+			if ((keep_mask >> drop_order[d]) & 1) != 0 {
+				keep_mask = keep_mask & ~(1 << drop_order[d]);
+				cur_cnt -= 1;
+			}
+		}
+		var ids i32[..12] = [];
+		for k in bits.len {
+			if ((keep_mask >> bits[k]) & 1) != 0 { ids.push(b_ids[k]); }
+		}
+		let btn_n int = ids.len;
+		let nf f32 = btn_n as f32;
+		let min_slot f32 = max(min_hit * 0.85, 48.0);
+		var btn_gap f32 = max(gutter * 0.65, 7.0);
+		var slot f32 = (long_span - (nf - 1.0) * btn_gap) / nf;
+		if slot < min_slot {
+			slot = min_slot;
+			btn_gap = if btn_n > 1 { (long_span - nf * min_slot) / (nf - 1.0) } else { 0.0 };
+			if btn_gap < 2.0 {
+				btn_gap = 2.0;
+				slot = (long_span - (nf - 1.0) * btn_gap) / nf;
+			}
+		}
+		for i in btn_n {
+			let along f32 = (i as f32) * (slot + btn_gap);
+			let br = if dock_bottom { make_rect(dock.x + along, dock.y + 3.0, slot, dock.h - 6.0) } else { make_rect(dock.x + 3.0, dock.y + along, dock.w - 6.0, slot) };
+			plan.buttons.push(HitButton { id: ids[i], rect: br, primary: ids[i] == 4 });
+		}
+	}
+	let sx f32 = stage.x;
+	let sy f32 = stage.y;
+	let sw f32 = stage.w;
+	let sh f32 = stage.h;
+	let g f32 = gutter;
+	let zero_c = Circle { cx: 0.0, cy: 0.0, r: 0.0 };
+	let k_left i32 = if swap_map_media { 1 } else { 0 };
+	let k_right i32 = if swap_map_media { 0 } else { 1 };
+	if layout_id == 0 {
+		if portrait {
+			let dial_d f32 = min(sw * 0.94, (sh - g) * 0.495);
+			let dial_x f32 = sx + (sw - dial_d) * 0.5;
+			cockpit_add_pod(plan, k_left, 1, dial_x, sy, dial_d, dial_d);
+			cockpit_add_pod(plan, k_right, 1, dial_x, sy + sh - dial_d, dial_d, dial_d);
+			if !focus_mode {
+				cockpit_add_pod(plan, 2, 3, sx + 4.0, sy + 4.0, 92.0, 40.0);
+				cockpit_add_pod(plan, 3, 3, sx + sw - 96.0, sy + 4.0, 92.0, 40.0);
+			}
+		} else {
+			let dial_d f32 = min(sh * 0.96, (sw - g) * 0.50);
+			let dial_y f32 = sy + (sh - dial_d) * 0.5;
+			cockpit_add_pod(plan, k_left, 1, sx, dial_y, dial_d, dial_d);
+			cockpit_add_pod(plan, k_right, 1, sx + sw - dial_d, dial_y, dial_d, dial_d);
+			if !focus_mode {
+				let bw f32 = clamp(sw * 0.21, 108.0, 158.0);
+				let bh f32 = clamp(sh * 0.10, 38.0, 48.0);
+				let bx f32 = sx + (sw - bw) * 0.5;
+				cockpit_add_pod(plan, 2, 3, bx, sy + 2.0, bw, bh);
+				cockpit_add_pod(plan, 3, 3, bx, sy + sh - bh - 2.0, bw, bh);
+			}
+		}
+	} else if layout_id == 1 || layout_id == 2 {
+		if portrait {
+			let dial_d f32 = min(sw * 0.94, sh * 0.50);
+			let map_r f32 = dial_d * 0.5;
+			let cx f32 = sx + sw * 0.5;
+			let cy f32 = sy + 2.0 + map_r;
+			let wing_y f32 = cy + map_r * 0.42;
+			let cut = Circle { cx: cx, cy: cy, r: map_r + g };
+			cockpit_add_pod(plan, k_left, 1, sx + (sw - dial_d) * 0.5, sy + 2.0, dial_d, dial_d);
+			cockpit_add_cut(plan, k_right, 6, sx, wing_y, sw, sy + sh - wing_y, cut);
+			if !focus_mode {
+				cockpit_add_pod(plan, 2, 3, sx + 6.0, sy + 6.0, 104.0, 42.0);
+				cockpit_add_pod(plan, 3, 3, sx + sw - 110.0, sy + 6.0, 104.0, 42.0);
+			}
+		} else {
+			let hf f32 = if layout_id == 2 { 0.96 } else { 0.97 };
+			let wf f32 = if layout_id == 2 { 0.54 } else { 0.56 };
+			let map_d f32 = min(sh * hf, sw * wf);
+			let map_r f32 = map_d * 0.5;
+			let cy f32 = sy + sh * 0.5;
+			let bw f32 = clamp(sw * 0.125, 108.0, 144.0);
+			let wbw f32 = clamp(sw * 0.115, 96.0, 132.0);
+			if !swap_map_media {
+				let cx f32 = sx + map_r;
+				let cut = Circle { cx: cx, cy: cy, r: map_r + g };
+				let right_x f32 = cx + map_r * 0.44;
+				cockpit_add_pod(plan, 0, 1, cx - map_r, cy - map_r, map_d, map_d);
+				cockpit_add_cut(plan, 1, 5, right_x, sy, sx + sw - right_x, sh, cut);
+				if !focus_mode {
+					cockpit_add_pod(plan, 2, 3, sx + 4.0, sy + 4.0, bw, 42.0);
+					cockpit_add_pod(plan, 3, 3, sx + 4.0, sy + sh - 46.0, wbw, 42.0);
+					cockpit_add_pod(plan, 5, 3, sx + sw - 118.0, sy + 10.0, 108.0, 38.0);
+				}
+			} else {
+				let cx f32 = sx + sw - map_r;
+				let cut = Circle { cx: cx, cy: cy, r: map_r + g };
+				let left_w f32 = cx - map_r * 0.44 - sx;
+				cockpit_add_pod(plan, 0, 1, cx - map_r, cy - map_r, map_d, map_d);
+				cockpit_add_cut(plan, 1, 4, sx, sy, left_w, sh, cut);
+				if !focus_mode {
+					cockpit_add_pod(plan, 2, 3, sx + sw - bw - 4.0, sy + 4.0, bw, 42.0);
+					cockpit_add_pod(plan, 3, 3, sx + sw - wbw - 4.0, sy + sh - 46.0, wbw, 42.0);
+					cockpit_add_pod(plan, 5, 3, sx + 10.0, sy + 10.0, 108.0, 38.0);
+				}
+			}
+		}
+	} else if layout_id == 3 {
+		let short_side f32 = min(sw, sh);
+		let media_d f32 = clamp(short_side * 0.40, 128.0, 210.0);
+		cockpit_add_pod(plan, k_left, 0, sx, sy, sw, sh);
+		if !focus_mode {
+			cockpit_add_pod(plan, 2, 3, sx + 12.0, sy + 12.0, 112.0, 44.0);
+			cockpit_add_pod(plan, 3, 3, sx + 124.0 + g, sy + 12.0, 112.0, 44.0);
+		}
+		let orb_x f32 = if swap_map_media { sx + 12.0 } else { sx + sw - 12.0 - media_d };
+		cockpit_add_pod(plan, k_right, 1, orb_x, sy + sh - 12.0 - media_d, media_d, media_d);
+	} else if layout_id == 4 {
+		let f f32 = if portrait { 0.58 } else { 0.60 };
+		let lf f32 = if swap_map_media { 1.0 - f } else { f };
+		let first f32 = cockpit_split(plan, 2, k_left, k_right, lf, sx, sy, sw, sh, g, portrait);
+		if !focus_mode {
+			if portrait {
+				cockpit_add_pod(plan, 2, 3, sx + sw - 16.0 - 204.0 - g, sy + 14.0, 108.0, 38.0);
+				cockpit_add_pod(plan, 3, 3, sx + sw - 16.0 - 96.0, sy + 14.0, 96.0, 38.0);
+			} else {
+				cockpit_add_pod(plan, 2, 3, sx + first - 16.0 - 204.0 - g, sy + 14.0, 108.0, 38.0);
+				cockpit_add_pod(plan, 3, 3, sx + first - 16.0 - 96.0, sy + 14.0, 96.0, 38.0);
+			}
+		}
+	} else if layout_id == 5 {
+		let lf f32 = if swap_map_media { 0.40 } else { 0.60 };
+		let first f32 = cockpit_split(plan, 3, k_left, k_right, lf, sx, sy, sw, sh, g, portrait);
+		if !focus_mode {
+			if portrait {
+				cockpit_add_chips(plan, sx + sw - 8.0, sy + 8.0, g);
+			} else {
+				cockpit_add_chips(plan, sx + first - 8.0, sy + 8.0, g);
+			}
+		}
+	} else if layout_id == 6 {
+		let lf f32 = if swap_map_media { 0.38 } else { 0.62 };
+		cockpit_split(plan, 0, k_left, k_right, lf, sx, sy, sw, sh, g, portrait);
+		if !focus_mode { cockpit_add_chips(plan, sx + sw - 8.0, sy + 8.0, g); }
+	} else if layout_id == 7 {
+		let lf f32 = if swap_map_media { 0.45 } else if portrait { 0.54 } else { 0.57 };
+		cockpit_split(plan, 0, k_left, k_right, lf, sx, sy, sw, sh, g, true);
+		if !focus_mode { cockpit_add_chips(plan, sx + sw - 8.0, sy + 8.0, g); }
+	} else if layout_id == 8 {
+		cockpit_split(plan, 0, k_left, k_right, 0.5, sx, sy, sw, sh, g, portrait);
+	} else if layout_id == 9 {
+		cockpit_add_pod(plan, 0, 0, sx, sy, sw, sh);
+		if !focus_mode { cockpit_add_chips(plan, sx + sw - 8.0, sy + 8.0, g); }
+	} else if layout_id == 11 {
+		let f f32 = if portrait { 0.57 } else { 0.59 };
+		let lf f32 = if swap_map_media { 1.0 - f } else { f };
+		cockpit_split(plan, 0, k_left, k_right, lf, sx, sy, sw, sh, g, portrait);
+	} else if layout_id == 12 {
+		let f f32 = if portrait { 0.57 } else { 0.59 };
+		let lf f32 = if swap_map_media { 1.0 - f } else { f };
+		cockpit_split(plan, 0, k_right, k_left, lf, sx, sy, sw, sh, g, portrait);
+	} else {
+		cockpit_add_pod(plan, 6, 0, sx, sy, sw, sh);
+		if !focus_mode {
+			cockpit_add_pod(plan, 2, 3, sx + 8.0, sy + 8.0, 112.0, 40.0);
+			cockpit_add_pod(plan, 3, 3, sx + sw - 112.0, sy + 8.0, 104.0, 40.0);
+		}
+	}
+	plan
+}
+fn compute_cockpit(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_px f32, layout_id i32, dock_mode i32, swap_map_media bool) CockpitPlan {
+	compute_cockpit_ex(screen_w, screen_h, min_hit, gutter, pad_px, layout_id, dock_mode, swap_map_media, false, 207)
+}
+fn validate_cockpit(plan CockpitPlan) int {
+	for i in plan.buttons.len {
+		if !rect_inside(plan.buttons[i].rect, plan.dock_rect) { return 1; }
+	}
+	for i in plan.buttons.len {
+		for j in i + 1..plan.buttons.len {
+			if rects_overlap(plan.buttons[i].rect, plan.buttons[j].rect) { return 2; }
+		}
+	}
+	for i in plan.buttons.len {
+		if plan.buttons[i].rect.w < 48.0 || plan.buttons[i].rect.h < 48.0 { return 3; }
+	}
+	if plan.dock_rect.w > 0.0 && plan.dock_rect.h > 0.0 && rects_overlap(plan.dock_rect, plan.stage_rect) { return 4; }
+	for i in plan.pods.len {
+		if !rect_inside(plan.pods[i].rect, plan.stage_rect) { return 5; }
+	}
+	0
+}
+```

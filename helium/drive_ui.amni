@@ -65,6 +65,8 @@ struct DriveUiState {
 	tile_w i32 = 0,
 	tile_h i32 = 0,
 	tile_app_idx i32 = -1,
+	map_radius f32 = 0.0,
+	media_radius f32 = 0.0,
 	map_x i32 = 0,
 	map_y i32 = 0,
 	map_w i32 = 0,
@@ -750,6 +752,7 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 			12 => 57,
 			13 => 70,
 			14 => 80,
+			15 => 37,
 			_ => 0,
 		};
 		let ha i32 = match b.id {
@@ -763,7 +766,9 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 		let py f32 = p.safe_rect.y * dp + 3.0 * dp + oy;
 		let pw f32 = p.safe_rect.w * dp - 6.0 * dp;
 		let ph f32 = p.safe_rect.h * dp - 6.0 * dp;
+		let radius = if p.shape == 1 { (p.circle.r - 3.0) * dp } else if is_edgeless() || p.shape == 2 { 0.0 } else if p.shape >= 3 { max(0.0, p.chamfer - 3.0 - max(p.safe_rect.x - p.rect.x, p.safe_rect.y - p.rect.y)) * dp } else { 19.0 * dp };
 		if p.kind == 0 {
+			UI.map_radius = radius;
 			var mx f32 = px;
 			var my f32 = py;
 			var mw f32 = pw;
@@ -781,6 +786,7 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 			UI.map_h = round(mh as real) as i32;
 			if !map_live { add_hit(mx, my, mw, mh, 21, 0); }
 		} else if p.kind == 1 {
+			UI.media_radius = radius;
 			var mx f32 = px;
 			var my f32 = py;
 			var mw f32 = pw;
@@ -1046,9 +1052,6 @@ fn draw_tile_screen(c Canvas&, pal Palette) {
 		let apps_w f32 = if wide { clamp(measure_ttf("APPS", 13.5 * s * UI.font_scale) + 40.0 * s, 84.0 * s, 118.0 * s) } else { 62.0 * s };
 		right -= 7.0 * s + apps_w;
 		if wide { draw_icon_pill(c, right, by, apps_w, 38.0 * s, 3, "APPS", false, pal, 10, 1); } else { draw_pill_btn(c, right, by, apps_w, 38.0 * s, "APPS", false, pal, 10, 1); }
-		let full_w f32 = if wide { clamp(measure_ttf("FULL", 13.5 * s * UI.font_scale) + 24.0 * s, 70.0 * s, 94.0 * s) } else { 58.0 * s };
-		right -= 7.0 * s + full_w;
-		draw_pill_btn(c, right, by, full_w, 38.0 * s, "FULL", false, pal, 37, 0);
 		if wide {
 			let type_w f32 = clamp(measure_ttf("TYPE", 13.5 * s * UI.font_scale) + 24.0 * s, 72.0 * s, 98.0 * s);
 			right -= 7.0 * s + type_w;
@@ -2286,7 +2289,7 @@ fn dispatch_hit(kind i32, arg i32) {
 		29 => emit_action(9, 0),
 		30 => {
 			UI.tile_app_idx = arg;
-			UI.screen = 5;
+			UI.screen = 0;
 			UI.quick_theme_open = 0;
 			UI.set_scroll = 0.0;
 			emit_action(4, arg);
@@ -2317,7 +2320,7 @@ fn dispatch_hit(kind i32, arg i32) {
 			UI.dirty = true;
 		},
 		37 => {
-			emit_action(21, 0);
+			if UI.screen == 5 { UI.screen = 0; } else { emit_action(21, 0); }
 			UI.dirty = true;
 		},
 		41 => {
@@ -2375,6 +2378,7 @@ fn dispatch_hit(kind i32, arg i32) {
 		},
 		48 => {
 			let sidx i32 = clamp(arg, 0, 16);
+			UI.screen = 0;
 			UI.quick_theme_open = 0;
 			emit_action(20, sidx);
 			UI.dirty = true;
@@ -2706,7 +2710,7 @@ fn main() {
 	ui_set_text(10, "");
 	ui_open_tile(0);
 	let tile1 = ui_render_rgba(1920, 720);
-	if !has_hit(54) || !has_hit(55) || !has_hit(37) { ok = false; }
+	if !has_hit(54) || !has_hit(55) || !has_hit(10) || has_hit(37) { ok = false; }
 	ui_select(0);
 	if ui_get_pref(4) != 2 { ok = false; }
 	if ok {

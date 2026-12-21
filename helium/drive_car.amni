@@ -69,7 +69,7 @@ var DC_STATE i32 = 0;
 var DC_VIDEO_LIVE = false;
 var DC_VIDEO_W i32 = 800;
 var DC_VIDEO_H i32 = 480;
-var DC_VIDEO_FPS i32 = 15;
+var DC_VIDEO_FPS i32 = 30;
 var DC_FPS_LIVE i32 = 0;
 var DC_DONE_SEQ i32 = 0;
 var DC_SVC_REG = false;
@@ -962,8 +962,8 @@ fn dc_enc_drain(e uint, io CarIo&, ssl CarSsl&, av_ch i32, enc CarEnc&, vlive bo
 	var info byte[24];
 	var sz_arr uint[1] = [0];
 	var nalu byte[>..] = [];
-	for _ in 8 {
-		let idx = mc_deq_out(enc.codec, ffi::ptr(info[..]), wait_us);
+	for attempt in 8 {
+		let idx = mc_deq_out(enc.codec, ffi::ptr(info[..]), if attempt == 0 { wait_us } else { 0 });
 		if idx < 0 { break; }
 		let off = (info[0] as int) | ((info[1] as int) << 8) | ((info[2] as int) << 16) | ((info[3] as int) << 24);
 		let sz = (info[4] as int) | ((info[5] as int) << 8) | ((info[6] as int) << 16) | ((info[7] as int) << 24);
@@ -1027,6 +1027,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 	var vlive = false; var unacked i32 = 0; var max_unacked i32 = 4;
 	var fps_cnt i32 = 0; var fps_t = clock(); var last_ping = clock(); var last_rx = clock(); var last_ack = clock();
 	let setup_start = clock();
+	var frame_us u64 = 33333;
 	var enc = CarEnc { codec: 0, w: 800, h: 480, wm: 0, hm: 0, stride: 800, vstride: 480, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
 	var reasm Reassembler;
 	var pl byte[>..] = []; var dec byte[>..] = []; var comp byte[>..] = []; var sbuf byte[>..] = [];
@@ -1061,18 +1062,18 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 						let need = enc.yuv.len;
 						if ip != 0 && (sz_a[0] as int) >= need {
 							ffi::write(ip, enc.yuv[..]);
-							enc.pts_us += 66667;
+							enc.pts_us += frame_us;
 							if mc_q_in(enc.codec, iidx as uint, 0, need as uint, enc.pts_us, 0) != 0 { io.alive = false; }
 							else { fps_cnt += 1; }
 						} else { io.alive = false; }
 					}
-					dc_enc_drain(e, io, ssl, av_ch, enc, vlive, unacked, 8000);
+					dc_enc_drain(e, io, ssl, av_ch, enc, vlive, unacked, 1500);
 				}
 			}
 			if latest.ptr != 0 { c_free(latest.ptr); }
 			qput(CarEv { kind: 9, a: latest.seq, b: 0, c: 0, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
 		}
-		let n = dc_io_read(io, rb[..], 12);
+		let n = dc_io_read(io, rb[..], if vlive { 5 } else { 12 });
 		if n > 0 { rx.append(rb[..n]); }
 		var ch i32 = 0; var fl i32 = 0; var tlen u32 = 0;
 		while dc_rx_pop_aap(rx, ch, fl, tlen, pl) {
@@ -1147,7 +1148,8 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 					let cidx = dc_pick_vspec(vspecs, vspec_cnt, mc[..]);
 					if !vlive {
 						let sp = if vspec_cnt > 0 && cidx >= 0 && cidx < vspec_cnt { vspecs[cidx as int] } else { CarVSpec { w: 800, h: 480, fps: 15, dpi: 160, wm: 0, hm: 0 } };
-						enc = dc_enc_open(sp.w, sp.h, sp.wm, sp.hm, 15);
+						frame_us = 1000000 / (sp.fps as u64);
+						enc = dc_enc_open(sp.w, sp.h, sp.wm, sp.hm, sp.fps);
 						if enc.codec == 0 { io.alive = false; break; }
 						vis_w = max(320, enc.w - enc.wm);
 						vis_h = max(240, enc.h - enc.hm);
@@ -1156,7 +1158,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 						let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8001, sb[..]);
 						var vf byte[>..] = []; aapx_pb_u32(vf, 2, 1); aapx_pb_u32(vf, 3, 0);
 						let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8007, vf[..]);
-						qput(CarEv { kind: 8, a: vis_w, b: vis_h, c: 15, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
+						qput(CarEv { kind: 8, a: vis_w, b: vis_h, c: sp.fps, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
 						dc_emit_state(9, 1, 0, str("LIVE ", via, " ", vis_w, "x", vis_h, " (", enc.w, "x", enc.h, ")")[..]);
 					}
 				} else if mid == 0x8004 {

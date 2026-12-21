@@ -355,6 +355,15 @@ fn draw_hud_icon(c Canvas&, kind i32, cx f32, cy f32, r f32, col u32) {
 			draw_line(c, cx + r * 0.34, cy + r * 0.76, cx + r * 0.72, cy + r * 0.56, hw * 1.35, col);
 			draw_line(c, cx + r * 0.72, cy + r * 0.56, cx + r * 0.34, cy + r * 0.22, hw * 1.35, col);
 		},
+		15 => {
+			for sx in [-1.0, 1.0] {
+				for sy in [-1.0, 1.0] {
+					let x = cx + (sx as f32) * r * 0.75; let y = cy + (sy as f32) * r * 0.7;
+					draw_line(c, x, y, cx + (sx as f32) * r * 0.27, y, hw, col);
+					draw_line(c, x, y, x, cy + (sy as f32) * r * 0.22, hw, col);
+				}
+			}
+		},
 		14 => {
 			let cr f32 = r * 0.18;
 			fill_round_rect(c, cx - r * 0.80, cy - r * 0.72, r * 0.88, r * 1.44, cr, 0, col, hw * 1.7);
@@ -523,6 +532,7 @@ fn button_label(id i32) const byte[:] {
 		12 => "THEME",
 		13 => "PHONE",
 		14 => "LAYOUT",
+		15 => "FULL",
 		_ => "",
 	}
 }

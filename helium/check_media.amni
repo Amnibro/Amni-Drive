@@ -91,15 +91,15 @@ fn main() {
 		ui_open_tile(0);
 		let deck = ui_render_inset(w, h, 23, 17);
 		check_pane(UI.tile_x, UI.tile_y, UI.tile_w, UI.tile_h, w, h);
-		verify(UI.tile_w > 0 && UI.tile_h > 0 && has_hit(37) && has_hit(54), "live app tile keeps back and fullscreen controls");
+		verify(UI.tile_w > 0 && UI.tile_h > 0 && has_hit(10) && has_hit(54) && !has_hit(37), "expanded app keeps back and home controls");
 		for z in UI.hits {
-			if z.kind == 37 || z.kind == 54 || z.kind == 55 {
+			if z.kind == 10 || z.kind == 54 || z.kind == 55 {
 				verify(z.x >= 0.0 && z.x + z.w <= w as f32 && z.y >= 23.0 && z.y + z.h <= (h - 17) as f32, "tile actions inside safe area");
 			}
 		}
 		ui_open_tile(1);
 		let drm = ui_render_inset(w, h, 23, 17);
-		verify(UI.tile_w > 0 && UI.tile_h > 0 && has_hit(37) && has_hit(54), "drm app opens live tile with fullscreen option");
+		verify(UI.tile_w > 0 && UI.tile_h > 0 && has_hit(54) && tap_kind(10, w as f32, h as f32) && ui_get_pref(4) == 0, "home restores split view from the expanded streaming app");
 		ui_init(0, 11, 1, 1);
 		ui_set_flags(0, 0, 1983, 0, 0, 0);
 		let home = ui_render_inset(w, h, 23, 17);
@@ -115,10 +115,18 @@ fn main() {
 			verify(tap_kind(84, w as f32, h as f32) && ui_get_pref(4) == 1 && ui_get_pref(27) == 1 && ui_poll_action() == 0, "media dock opens picker cleanly");
 		}
 		ui_init(0, 11, 1, 1);
-		ui_set_flags(0, 0, 143, 0, 0, 3);
+		ui_set_flags(0, 0, 143 | 2048, 0, 0, 3);
 		let live = ui_render_inset(w, h, 23, 17);
 		check_pane(UI.media_x, UI.media_y, UI.media_w, UI.media_h, w, h);
+		verify(UI.map_radius > 0.0 && UI.media_radius == UI.map_radius, "rounded live panels use the same inset curve");
+		verify(has_hit(37) && tap_kind(37, w as f32, h as f32) && ui_poll_action() >> 16 == 21, "full expands the current app from the dock");
 		verify(!has_hit(85) && !has_hit(52) && !has_hit(23) && !has_hit(24) && !has_hit(25), "live Spotify owns the panel without overlapping playback controls");
+		dispatch_hit(10, 1);
+		dispatch_hit(30, 3);
+		verify(ui_get_pref(4) == 0 && ui_poll_action() == (4 << 16 | 3), "installed app returns to split view");
+		dispatch_hit(52, 2);
+		dispatch_hit(48, 1);
+		verify(ui_get_pref(4) == 0 && ui_poll_action() == (20 << 16 | 1) && drive_apps::da_stream_pkg(1) == "com.netflix.mediaclient", "Netflix opens in split view");
 	}
 	if fails > 0 { exit(1); }
 	print("native media checks passed");

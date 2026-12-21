@@ -10,7 +10,7 @@ namespace map_gpu;
 let MAP_VS = "layout(location=0) in vec4 p;layout(location=1) in vec4 c;layout(location=2) in vec4 n;layout(set=1,binding=0) uniform Cam{vec4 eye;vec4 right;vec4 up;vec4 look;};layout(location=0) out vec4 v_col;layout(location=1) out vec4 v_w;layout(location=2) out vec4 v_n;layout(location=3) out float v_dist;void main(){v_col=c;v_n=n;if(p.w<-0.5){v_w=vec4(look.xyz+right.xyz*(p.x/right.w)+up.xyz*(p.y/up.w),-1.0);v_dist=0.0;gl_Position=vec4(p.xy,0.99997,1.0);return;}vec3 wp=p.xyz;float r2=wp.x*wp.x+wp.z*wp.z;wp.y-=r2*eye.w;vec3 q=wp-eye.xyz;float d=dot(q,look.xyz);v_w=vec4(wp,p.w);v_dist=max(0.0,d);gl_Position=vec4(dot(q,right.xyz)*right.w,dot(q,up.xyz)*up.w,d*1.00008-0.35,d);}";
 let MAP_FS = "layout(location=0) in vec4 v_col;layout(location=1) in vec4 v_w;layout(location=2) in vec4 v_n;layout(location=3) in float v_dist;layout(set=3,binding=0) uniform Sky{vec4 zen;vec4 mid;vec4 haze;vec4 sun_d;vec4 sun_c;};layout(location=0) out vec4 out_c;float h21(vec2 p){vec3 a=fract(vec3(p.xyx)*vec3(.1031,.103,.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}float n2(vec2 q){vec2 p=floor(q);vec2 f=fract(q);f=f*f*(3.-2.*f);return mix(mix(h21(p),h21(p+vec2(1.,0.)),f.x),mix(h21(p+vec2(0.,1.)),h21(p+1.),f.x),f.y);}void main(){float mat=v_w.w;if(mat<-0.5){vec3 r=normalize(v_w.xyz);float h=clamp(r.y,0.0,1.0);vec3 sky=mix(haze.rgb,mid.rgb,smoothstep(0.0,0.22,h));sky=mix(sky,zen.rgb,smoothstep(0.14,0.78,h));vec3 sd=normalize(sun_d.xyz);float ds=length(r-sd);sky+=sun_c.rgb*(0.35*exp(-ds*2.4)+0.85*exp(-ds*13.0)+smoothstep(0.055,0.032,ds)*0.95)*sun_d.w;vec2 uv=r.xz/(h+0.19);float cl=n2(uv*vec2(1.7,3.1)+vec2(sun_c.w*0.008,0.0))*0.62+n2(uv*vec2(4.3,7.7))*0.38;float ch=smoothstep(0.03,0.28,h)*(1.0-smoothstep(0.55,0.92,h));sky=mix(sky,mix(haze.rgb,vec3(1.0),0.32),smoothstep(0.52,0.85,cl)*ch*(zen.w>0.5?0.17:0.35));if(mid.w>0.03){float st=h21(floor(uv*175.0));sky+=vec3(0.85,0.93,1.0)*smoothstep(0.992,1.0,st)*mid.w*smoothstep(0.05,0.3,h);}out_c=vec4(sky,1.0);return;}vec3 rgb=v_col.rgb;vec3 sd=normalize(sun_d.xyz);vec3 nv=normalize(dot(v_n.xyz,v_n.xyz)>0.01?v_n.xyz:vec3(0.0,1.0,0.0));float ndl=max(0.0,dot(nv,sd));float hemi=0.5+0.5*nv.y;vec3 amb=mix(haze.rgb*0.55,zen.rgb*0.45+vec3(0.45),hemi);if(mat<0.5){float g=n2(v_w.xz*0.035)*0.5+n2(v_w.xz*0.14)*0.5;rgb*=0.94+0.11*g;}else if(mat<1.5){float w1=n2(v_w.xz*0.08+vec2(sun_c.w*0.15,sun_c.w*0.09));float w2=n2(v_w.xz*0.21-vec2(sun_c.w*0.11,sun_c.w*0.17));float rip=w1*0.55+w2*0.45;rgb=mix(rgb*0.88,mix(rgb,mid.rgb,0.35),rip*0.45);rgb+=sun_c.rgb*pow(max(0.0,rip),7.0)*(zen.w>0.5?0.15:0.32);}else if(mat<2.5){float gr=n2(v_w.xz*0.45);rgb*=0.95+0.09*gr;}else if(mat<3.5){float wall=1.0-abs(nv.y);float lit=0.45+0.55*ndl;rgb=rgb*mix(amb,sun_c.rgb,0.52)*lit;if(wall>0.5){float fy=fract(v_w.y*0.29);float fx=fract((v_w.x+v_w.z)*0.23);float win=step(0.24,fy)*step(fy,0.74)*step(0.22,fx)*step(fx,0.78);float flr=step(2.2,v_w.y);float rnd=h21(floor(vec2((v_w.x+v_w.z)*0.23,v_w.y*0.29)));vec3 wc=zen.w>0.5?mix(vec3(0.18,0.28,0.42),vec3(1.0,0.85,0.55),step(0.57,rnd)):mix(rgb*0.72,mid.rgb*0.95+vec3(0.18),0.55);rgb=mix(rgb,wc,win*flr*(zen.w>0.5?0.68:0.42));float ao=smoothstep(0.0,3.5,v_w.y);rgb*=0.72+0.28*ao;}else{rgb*=1.08;}}else if(mat<4.5){float lf=0.52+0.48*ndl+0.15*hemi;rgb*=lf;}else if(mat<5.5){rgb*=1.12;}else{float spec=pow(max(0.0,dot(nv,normalize(sd+vec3(0.0,0.75,0.4)))),23.0);float rim=pow(1.0-clamp(abs(nv.y),0.0,1.0),2.5);rgb=rgb*(0.52+0.58*ndl)+sun_c.rgb*spec*0.55+haze.rgb*rim*0.22;}float fog=1.0-exp(-v_dist*v_dist*haze.w);rgb=mix(rgb,haze.rgb,clamp(fog,0.0,0.94));out_c=vec4(rgb,v_col.a);}";
 let BLIT_VS = "layout(location=0) in vec2 pos;layout(location=1) in vec2 uv;layout(location=0) out vec2 v_uv;void main(){v_uv=uv;gl_Position=vec4(pos,0.0,1.0);}";
-let BLIT_FS = "layout(location=0) in vec2 v_uv;layout(set=2,binding=0) uniform sampler2D tex;layout(location=0) out vec4 out_c;void main(){out_c=texture(tex,v_uv);}";
+let BLIT_FS = "layout(location=0) in vec2 v_uv;layout(set=2,binding=0) uniform sampler2D tex;layout(set=3,binding=0) uniform Clip{vec4 panel;};layout(location=0) out vec4 out_c;void main(){out_c=texture(tex,v_uv);if(panel.z>0.0){vec2 d=abs(v_uv-0.5)*panel.xy-0.5*panel.xy+panel.z;float a=clamp(panel.z+0.5-length(max(d,0.0)),0.0,1.0);out_c.a*=a;if(panel.w>0.0)out_c.rgb*=a;}}";
 struct MapVtx { p float4, c float4, n float4 }
 struct BlitVtx { p float2, uv float2 }
 struct CamUbo { eye float4, right float4, up float4, look float4 }
@@ -42,6 +42,10 @@ var MG_DYN_VERTS MapVtx[>..] = [];
 var MG_ALPHA_VERTS MapVtx[>..] = [];
 var MG_WORLD_COUNT = 0;
 var MG_BUILT_KEY i64 = -1;
+var MG_LAST_MAP = -1.0;
+var MG_LAST_CAM MapCam;
+var MG_LAST_CAR float4;
+var MG_LAST_ROUTE = -1;
 var MG_ANCHOR_LAT real = 42.6526;
 var MG_ANCHOR_LON real = -73.7562;
 var MG_LBL_UI TextVtx[>..] = [];
@@ -481,7 +485,7 @@ fn mg_init(font_bytes const byte[:]) {
 	let first_init = !MG_READY;
 	MG_READY = true;
 	MG_OPEN_GEN = gfx::open_count();
-	MG_W = 0; MG_H = 0; MG_OUT_W = 0; MG_OUT_H = 0; MG_HUD_W = 0; MG_HUD_H = 0; MG_BUILT_KEY = -1; MG_WORLD_COUNT = 0;
+	MG_W = 0; MG_H = 0; MG_OUT_W = 0; MG_OUT_H = 0; MG_HUD_W = 0; MG_HUD_H = 0; MG_BUILT_KEY = -1; MG_WORLD_COUNT = 0; MG_LAST_MAP = -1.0;
 	if first_init && font_bytes.len > 0 {
 		var fd byte[>..] = []; fd.append(font_bytes);
 		TT = ttf::Info { fd };
@@ -539,11 +543,12 @@ fn mg_project(cam CamUbo, wp float4, w f32, h f32, out_x f32&, out_y f32&) bool 
 	out_y = (0.5 - ndy * 0.5) * h;
 	true
 }
-fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, car_lat real, car_lon real, car_hdg f32, lane_off_m real, rt_lats const real[:], rt_lons const real[:], unix_sec i64) {
+fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, car_lat real, car_lon real, car_hdg f32, lane_off_m real, rt_lats const real[:], rt_lons const real[:], unix_sec i64, radius f32, dirty bool, destination bool) {
 	if !MG_READY || vw < 16 || vh < 16 { return; }
 	let sw = gfx::texture_info(target).width;
 	let sh = gfx::texture_info(target).height;
 	let sub = vx != 0 || vy != 0 || vw != sw || vh != sh;
+	let resized = MG_OUT_W != vw || MG_OUT_H != vh;
 	mg_ensure_targets(if sub { vw } else { sw }, if sub { vh } else { sh }, sub);
 	let dst = if sub { MG_OUT } else { target };
 	let dvx = if sub { 0 } else { vx };
@@ -558,9 +563,14 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	let key = ((tz as i64) << 50) ^ ((cx as i64) << 30) ^ ((cy as i64) << 12) ^ ((cam.theme_idx as i64) << 4) ^ (cam.globe_on as i64) ^ (ready_cnt << 7);
 	let drift_m = abs(cam.lat - MG_ANCHOR_LAT) * 111320.0 + abs(cam.lon - MG_ANCHOR_LON) * mg_m_per_lon(cam.lat);
 	if key != MG_BUILT_KEY || drift_m > 350.0 {
-		MG_BUILT_KEY = key;
+		MG_BUILT_KEY = key; MG_LAST_MAP = -1.0;
 		mg_rebuild_world(cam);
 	}
+	let car = float4 { mg_geo_x(car_lon), mg_geo_z(car_lat), car_hdg, lane_off_m as! f32 };
+	if sub && !dirty && !resized && MG_LAST_MAP >= 0.0 && cam.time_s - MG_LAST_MAP < 0.14 && MG_LAST_ROUTE == rt_lats.len && abs(cam.lat - MG_LAST_CAM.lat) + abs(cam.lon - MG_LAST_CAM.lon) < 0.0000004 && abs(cam.bearing - MG_LAST_CAM.bearing) < 0.04 && abs(cam.pitch - MG_LAST_CAM.pitch) < 0.04 && abs(cam.pad_y - MG_LAST_CAM.pad_y) < 0.0004 && abs(cam.zoom - MG_LAST_CAM.zoom) < 0.001 && cam.globe_on == MG_LAST_CAM.globe_on && cam.theme_idx == MG_LAST_CAM.theme_idx && cam.ride_idx == MG_LAST_CAM.ride_idx && abs(car.x - MG_LAST_CAR.x) + abs(car.y - MG_LAST_CAR.y) < 0.07 && abs(car.z - MG_LAST_CAR.z) < 0.1 && car.w == MG_LAST_CAR.w {
+		mg_blit_tex(target, MG_OUT, vx, vy, vw, vh, radius, false); return;
+	}
+	MG_LAST_CAM = cam; MG_LAST_CAR = car; MG_LAST_MAP = if sub { cam.time_s } else { -1.0 }; MG_LAST_ROUTE = rt_lats.len;
 	let st = style_at(cam.theme_idx);
 	let sky = compute_sky_state(cam.lat, cam.lon, unix_sec * 1000, cam.pitch as f32, (vw as f32) / max(1.0, vh as f32), if st.dark { 1 } else { 0 });
 	let span_m = 40075016.686 * max(0.2, cos(cam.lat * PI / 180.0)) / pow(2.0, clamp(cam.zoom, 9.0, 19.5)) * 0.48;
@@ -569,11 +579,16 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	let fx = sin(brg_r); let fz = cos(brg_r);
 	let rx = cos(brg_r); let rz = -sin(brg_r);
 	let cam_dist = clamp(span_m, 38.0, 4200.0);
-	let tgt_x = mg_geo_x(cam.lon) as real + fx * cam_dist * cam.pad_y;
-	let tgt_z = mg_geo_z(cam.lat) as real + fz * cam_dist * cam.pad_y;
-	let ex = tgt_x - fx * cam_dist * sin(pitch_r);
+	let fov_y f32 = 1.65;
+	let behind = cam_dist * sin(pitch_r);
 	let ey = max(25.0, cam_dist * cos(pitch_r));
-	let ez = tgt_z - fz * cam_dist * sin(pitch_r);
+	let depth = sqrt(behind * behind + ey * ey);
+	let offset_y = clamp(cam.pad_y, 0.0, if vh < 400 { 0.22 } else { 0.29 });
+	let ahead = 2.0 * offset_y * depth * depth / ((fov_y as real) * ey + 2.0 * offset_y * behind);
+	let tgt_x = mg_geo_x(cam.lon) as real + fx * ahead;
+	let tgt_z = mg_geo_z(cam.lat) as real + fz * ahead;
+	let ex = tgt_x - fx * behind;
+	let ez = tgt_z - fz * behind;
 	let lx0 = tgt_x - ex; let ly0 = -ey; let lz0 = tgt_z - ez;
 	let ll = max(0.001, sqrt(lx0 * lx0 + ly0 * ly0 + lz0 * lz0));
 	let lxv = lx0 / ll; let lyv = ly0 / ll; let lzv = lz0 / ll;
@@ -581,7 +596,6 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	let uyv = lzv * rx - lxv * rz;
 	let uzv = lxv * 0.0 - lyv * rx;
 	let ul = max(0.001, sqrt(uxv * uxv + uyv * uyv + uzv * uzv));
-	let fov_y f32 = 1.65;
 	let fov_x f32 = fov_y * (vh as f32) / max(1.0, vw as f32);
 	let globe_inv f32 = if cam.globe_on != 0 { (0.00011 + clamp((cam.pitch - 45.0) / 30.0, 0.0, 1.0) * 0.00009) as! f32 } else { 0.0 };
 	let cam_u = CamUbo {
@@ -611,6 +625,12 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	let sky_n = float4 { 0.0, 1.0, 0.0, 0.0 };
 	let sky_col = float4 { 1.0, 1.0, 1.0, 1.0 };
 	mg_push_tri(MG_DYN_VERTS, float4 { -1.0, -1.0, 0.0, -1.0 }, float4 { 3.0, -1.0, 0.0, -1.0 }, float4 { -1.0, 3.0, 0.0, -1.0 }, sky_col, sky_n);
+	let near_depth = (depth - ahead * behind / depth) as! f32;
+	let car_sc = max(1.25, near_depth / 31.0);
+	let car_rad = (car_hdg as real) * PI / 180.0;
+	let car_x = car.x + (cos(car_rad) * lane_off_m) as! f32;
+	let car_z = car.y - (sin(car_rad) * lane_off_m) as! f32;
+	mg_add_vehicle(MG_DYN_VERTS, MG_ALPHA_VERTS, car_x, car_z, car_hdg, cam.ride_idx, st.route, st.dark, car_sc);
 	if rt_lats.len >= 2 && rt_lons.len == rt_lats.len {
 		var rxs f32[>..] = []; var rzs f32[>..] = [];
 		for i in rt_lats.len { rxs.push(mg_geo_x(rt_lons[i])); rzs.push(mg_geo_z(rt_lats[i])); }
@@ -618,18 +638,16 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 		let r_hi = mg_rgba(mg_mix_col(st.route, 0xFFFFFFFF, 0.45), 1.0, 1.0);
 		let r_halo = mg_rgba(st.route, 1.0, 0.28);
 		let r_off = lane_off_m as! f32;
-		mg_add_ribbon(MG_ALPHA_VERTS, rxs[..], rzs[..], 0.22, 4.9, r_off, 5.0, r_halo, false, 0.0);
-		mg_add_ribbon(MG_DYN_VERTS, rxs[..], rzs[..], 0.25, 2.35, r_off, 5.0, r_core, false, 0.0);
-		mg_add_ribbon(MG_DYN_VERTS, rxs[..], rzs[..], 0.28, 0.72, r_off, 5.0, r_hi, true, 5.5);
-		let d_x = rxs[rxs.len - 1]; let d_z = rzs[rzs.len - 1];
-		mg_box(MG_DYN_VERTS, d_x, d_z, 0.0, 1.0, 0.0, 0.3, 0.0, 0.55, 8.5, 0.55, 0.5, 0.0, 5.0, r_core);
-		mg_box(MG_DYN_VERTS, d_x, d_z, 0.0, 1.0, 0.0, 8.6, 0.0, 2.4, 2.4, 2.4, 0.85, 0.0, 5.0, r_hi);
+		let rw = clamp(near_depth * 0.037, 2.95, 17.5);
+		mg_add_ribbon(MG_ALPHA_VERTS, rxs[..], rzs[..], 0.22, rw * 1.55, r_off, 5.0, r_halo, false, 0.0);
+		mg_add_ribbon(MG_DYN_VERTS, rxs[..], rzs[..], 0.25, rw, r_off, 5.0, r_core, false, 0.0);
+		mg_add_ribbon(MG_DYN_VERTS, rxs[..], rzs[..], 0.28, rw * 0.3, r_off, 5.0, r_hi, true, 5.5);
+		if destination {
+			let d_x = rxs[rxs.len - 1]; let d_z = rzs[rzs.len - 1];
+			mg_box(MG_DYN_VERTS, d_x, d_z, 0.0, 1.0, 0.0, 0.3, 0.0, 0.55, 8.5, 0.55, 0.5, 0.0, 5.0, r_core);
+			mg_box(MG_DYN_VERTS, d_x, d_z, 0.0, 1.0, 0.0, 8.6, 0.0, 2.4, 2.4, 2.4, 0.85, 0.0, 5.0, r_hi);
+		}
 	}
-	let car_rad = (car_hdg as real) * PI / 180.0;
-	let car_x = mg_geo_x(car_lon) + (cos(car_rad) * lane_off_m) as! f32;
-	let car_z = mg_geo_z(car_lat) - (sin(car_rad) * lane_off_m) as! f32;
-	let car_sc = clamp((cam_dist / 58.0) as! f32, 1.55, 4.2);
-	mg_add_vehicle(MG_DYN_VERTS, MG_ALPHA_VERTS, car_x, car_z, car_hdg, cam.ride_idx, st.route, st.dark, car_sc);
 	let dyn_n = min(MG_DYN_VERTS.len, MG_MAX_DYN - 1000);
 	let alp_off = dyn_n;
 	let alp_n = min(MG_ALPHA_VERTS.len, MG_MAX_DYN - alp_off);
@@ -655,6 +673,7 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	}
 	MG_LBL_UI.clear();
 	var boxes LabelBox[>..] = [];
+	if abs(cam.lat - car_lat) + abs(cam.lon - car_lon) < 0.0001 { boxes.push(LabelBox { x: vw as f32 * 0.5 - vh as f32 * 0.1, y: vh as f32 * ((offset_y as! f32) + 0.37), w: vh as f32 * 0.2, h: vh as f32 * 0.22 }); }
 	let lbl_col byte[4] = [((st.label >> 16) & 255) as! byte, ((st.label >> 8) & 255) as! byte, (st.label & 255) as! byte, 245 as! byte];
 	let px_city f32 = clamp((vw as f32) * 0.024, 17.0, 30.0);
 	let px_road f32 = clamp((vw as f32) * 0.019, 14.0, 23.0);
@@ -688,19 +707,9 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 		}
 	}
 	if MG_LBL_UI.len > 0 { sdf_draw(dst, dsw as int, dsh as int, MG_LBL_UI); }
-	if sub {
-		if gfx::begin_pass(gfx::PassDesc { color: [target, empty, empty, empty], clear_color: false, clear_depth: false, .. }) {
-			gfx::viewport(vx as f32, vy as f32, vw as f32, vh as f32);
-			gfx::scissor(vx as int, vy as int, vw as int, vh as int);
-			gfx::bind(MG_PIPE_BLIT);
-			gfx::bind_texture(gfx::FRAGMENT as int, 0, MG_OUT, MG_SAMP);
-			gfx::bind_vertex_buffer(MG_BUF_BLIT);
-			gfx::draw(6);
-			gfx::end_pass();
-		}
-	}
+	if sub { mg_blit_tex(target, MG_OUT, vx, vy, vw, vh, radius, false); }
 }
-fn mg_blit_rgba(target gfx::Texture, tex gfx::Texture&, tw i32&, th i32&, w i32, h i32, px const byte[:], upload bool, vx i32, vy i32, vw i32, vh i32, premul bool) {
+fn mg_blit_rgba(target gfx::Texture, tex gfx::Texture&, tw i32&, th i32&, w i32, h i32, px const byte[:], upload bool, vx i32, vy i32, vw i32, vh i32, premul bool, radius f32) {
 	if !MG_READY || w <= 0 || h <= 0 { return; }
 	var do_up = upload;
 	if tw != w || th != h {
@@ -712,24 +721,17 @@ fn mg_blit_rgba(target gfx::Texture, tex gfx::Texture&, tw i32&, th i32&, w i32,
 	if do_up && px.len >= (w as int) * (h as int) * 4 {
 		gfx::update_texture(tex, px[..(w as int) * (h as int) * 4]);
 	}
-	let empty = gfx::Texture { 0 };
-	if gfx::begin_pass(gfx::PassDesc { color: [target, empty, empty, empty], clear_color: false, clear_depth: false, .. }) {
-		gfx::viewport(vx as f32, vy as f32, vw as f32, vh as f32);
-		gfx::scissor(vx as int, vy as int, vw as int, vh as int);
-		gfx::bind(if premul { MG_PIPE_HUD } else { MG_PIPE_BLIT });
-		gfx::bind_texture(gfx::FRAGMENT as int, 0, tex, MG_SAMP);
-		gfx::bind_vertex_buffer(MG_BUF_BLIT);
-		gfx::draw(6);
-		gfx::end_pass();
-	}
+	mg_blit_tex(target, tex, vx, vy, vw, vh, radius, premul);
 }
-fn mg_blit_tex(target gfx::Texture, src gfx::Texture, vx i32, vy i32, vw i32, vh i32) {
+fn mg_blit_tex(target gfx::Texture, src gfx::Texture, vx i32, vy i32, vw i32, vh i32, radius f32, premul bool) {
 	if !MG_READY || vw <= 0 || vh <= 0 { return; }
 	let empty = gfx::Texture { 0 };
 	if gfx::begin_pass(gfx::PassDesc { color: [target, empty, empty, empty], clear_color: false, clear_depth: false, .. }) {
 		gfx::viewport(vx as f32, vy as f32, vw as f32, vh as f32);
 		gfx::scissor(vx as int, vy as int, vw as int, vh as int);
-		gfx::bind(MG_PIPE_BLIT);
+		gfx::bind(if premul { MG_PIPE_HUD } else { MG_PIPE_BLIT });
+		let clip = float4 { vw as f32, vh as f32, min(radius, min(vw, vh) as f32 * 0.5), if premul { 1.0 } else { 0.0 } };
+		gfx::uniforms(gfx::FRAGMENT as int, 0, clip);
 		gfx::bind_texture(gfx::FRAGMENT as int, 0, src, MG_SAMP);
 		gfx::bind_vertex_buffer(MG_BUF_BLIT);
 		gfx::draw(6);
@@ -737,5 +739,5 @@ fn mg_blit_tex(target gfx::Texture, src gfx::Texture, vx i32, vy i32, vw i32, vh
 	}
 }
 fn mg_draw_hud(target gfx::Texture, w i32, h i32, px const byte[:], dirty bool, vx i32, vy i32, vw i32, vh i32) {
-	mg_blit_rgba(target, MG_HUD_TEX, MG_HUD_W, MG_HUD_H, w, h, px, dirty, vx, vy, vw, vh, true);
+	mg_blit_rgba(target, MG_HUD_TEX, MG_HUD_W, MG_HUD_H, w, h, px, dirty, vx, vy, vw, vh, true, 0.0);
 }

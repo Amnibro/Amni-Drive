@@ -1,67 +1,897 @@
-use std
-use ttf
-use amni-drive
 into cockpit_render.amni
-lang amni
-Amni-Drive's Helium + Gold software cockpit and 3D Rolling Dash Dial renderer with real anti-aliased TrueType font rendering via `ttf` (Atkinson Hyperlegible Bold), exact SDF concave-arc crescent wings, and cylindrical 3D perspective barrel shading.
-Struct `Canvas` holds `w` and `h` as 32-bit integers and `px` as a growable byte buffer of length `w * h * 4`.
-Module state caches a loaded `ttf::Info` (`FONT_INFO`), a boolean `FONT_READY` (default false), and a 32-bit float `FONT_SCALE` (default 1.0) so the TrueType font and live text scale are reused across every frame and label.
-Module state also keeps `MEDIA_X`, a `MediaExtra` holding `album` (up to 160 bytes), `art_w` and `art_h` as 32-bit integers (default 0), and `art` as a growable RGBA byte buffer. Function `set_media_album` stores `data` clamped to capacity into `MEDIA_X.album` and returns true only when the bytes changed. Function `set_album_art` takes `w` and `h` as 32-bit integers and `data` as a read-only byte slice; when `w` and `h` are each from 1 to 1024 and `data` holds at least `w * h * 4` bytes it copies those bytes into `MEDIA_X.art` and stores `w` and `h`, otherwise clears the art to 0 by 0 (returning false when already empty); returns true on change.
-Function `draw_album_art` takes a mutable `Canvas` `c`, `cx`, `cy`, `r`, and `shade` as 32-bit floats and returns false when no art is stored or `r` is below 2.0; otherwise nearest-samples `MEDIA_X.art` across the `2r` square into an anti-aliased circle of radius `r` centered at `(cx, cy)` (opaque, color passed through `shade_color` with `shade`) and returns true.
-Function `set_font_scale` takes `scale` as a 32-bit float and stores `scale` clamped between 0.85 and 1.35 into `FONT_SCALE`.
-Function `load_font_bytes` takes `data` as a read-only byte slice and returns a boolean. Reset `FONT_READY` to false and reset `FONT_INFO` to a fresh default-initialized `ttf::Info` so cached kerning and table offsets from any prior font are completely cleared; copy `data` into `FONT_INFO.d`, set `FONT_INFO.fo` to `ttf::font_offset(FONT_INFO.d, 0)` (return false if negative), call `ttf::init(FONT_INFO)`, store result in `FONT_READY`, and return `FONT_READY`.
-Function `load_font_file` takes `path` as a read-only byte slice and returns a boolean; reads the file bytes via `std` file read and passes them to `load_font_bytes`.
-Function `new_canvas` takes `w` and `h` as 32-bit integers and `bg` as an unsigned 32-bit ARGB color, returning a `Canvas` filled with `bg`.
-Function `shade_color` takes `col` as an unsigned 32-bit ARGB color and `factor` as a 32-bit float (clamped to `[0.0, 1.4]`), scaling R, G, B by `factor` (clamped to `0..255`) while preserving alpha.
-Function `blend_px` takes a mutable `Canvas` `c`, `x` and `y` as 32-bit integers, `col` as an unsigned 32-bit ARGB color, and `cov` as a 32-bit float coverage in 0 through 1. Alpha-blend R, G, B over the destination pixel, keeping alpha 255.
-Function `sdf_round_rect` takes `px`, `py`, `x`, `y`, `w`, `h`, and `radius` as 32-bit floats and returns the signed distance to the rounded rectangle.
-Function `fill_round_rect` takes a mutable `Canvas` `c`, `x`, `y`, `w`, `h`, and `radius` as 32-bit floats, `fill` and `stroke` as unsigned 32-bit colors, and `stroke_w` as a 32-bit float, drawing an anti-aliased rounded rectangle with border stroke. For interior pixels strictly inside the corner arcs and border margin when `fill` has full alpha 255, write the four RGBA bytes directly without square roots or blending.
-Function `fill_crescent_pod` takes a mutable `Canvas` `c`, `r` as `layout::Rect`, `radius` as a 32-bit float, `cutout` as `layout::Circle`, `fill` and `stroke` as unsigned 32-bit colors, and `stroke_w` as a 32-bit float. Subtract `cutout` via `max(sdf_round_rect, cutout.r - hypot(px - cutout.cx, py - cutout.cy))` when `cutout.r` is greater than 0, and draw anti-aliased fill + continuous border along both straight and concave curved edges.
-Function `fill_circle_pod` takes a mutable `Canvas` `c`, `cx`, `cy`, and `r` as 32-bit floats, `fill` and `stroke` as unsigned 32-bit colors, `stroke_w` as a 32-bit float, and `ticks` as a boolean. Draw anti-aliased filled circle + border ring; when `ticks` is true draw 36 radial compass ticks around the inner rim (`r - 10` to `r - 3`, longer every 90 degrees).
-Function `fill_hex_pod` takes a mutable `Canvas` `c`, `x`, `y`, `w`, `h`, and `cut` as 32-bit floats, `fill` and `stroke` as unsigned 32-bit colors, and `stroke_w` as a 32-bit float, drawing an anti-aliased 8-vertex chamfered octagon with border stroke.
-Function `draw_sun_icon` takes a mutable `Canvas` `c`, `cx`, `cy`, and `r` as 32-bit floats and `col` as an unsigned 32-bit color; draws a filled sun core (`r * 0.45`) with 8 radial rays.
-Function `draw_hud_icon` takes a mutable `Canvas` `c`, `kind` as a 32-bit integer, `cx`, `cy`, and `r` as 32-bit floats, and `col` as an unsigned 32-bit color, drawing crisp anti-aliased automotive HUD vector icons (`1` navigation arrow, `2` media play triangle, `3` four-tile apps grid, `4` voice microphone capsule and cradle, `5` isometric 3D diamond stack, `6` three horizontal tuning sliders with offset knobs for Settings, `7` opposing horizontal swap arrows, `8` four corner focus brackets, `9` home roof and walls, `10` search magnifier ring and handle, `11` speaker cone and sound arc, `12` theme palette ring with three swatches, `13` phone handset receiver).
-Function `measure_ttf` takes `text` as a read-only byte slice and `px_h` as a 32-bit float, returning total pixel width as a 32-bit float using `ttf::scale_for` on `FONT_INFO` and `px_h`, summing horizontal advance from `ttf::hmetrics` plus pair kerning from `ttf::kern` between adjacent glyphs, multiplied by `scale`.
-Function `draw_text_ttf` takes a mutable `Canvas` `c`, `text` as a read-only byte slice, `x` and `y` as 32-bit floats (`y` is the vertical center of the text line), `px_h` as a 32-bit float, `col` as an unsigned 32-bit color, and `center_x` as a boolean.
-When `FONT_READY` is true: compute `scale` from `ttf::scale_for` on `FONT_INFO` and `px_h`, vertical metrics `vm` from `ttf::vmetrics` on `FONT_INFO` where ascent is `vm.x` times `scale` and descent is `vm.y` times `scale`, and baseline `base_y` as `y` plus half of ascent plus descent rounded to the nearest integer pixel via `floor` after adding 0.5. When `center_x` is true, subtract half of `measure_ttf` from `pen_x`. Track `prev_g` starting at 0; for each byte `ch` in `text`, look up glyph `g` via `ttf::glyph_index`, add `ttf::kern` of `prev_g` and `g` times `scale` to `pen_x` when `prev_g` is positive, read `hm` via `ttf::hmetrics` and bounding box `b` via `ttf::bbox` at `scale` with zero shift, and when glyph width and height are positive, rasterize via `ttf::glyph_bitmap` and alpha-blend onto `c` at `pen_x` rounded to nearest integer plus `b.x0` and rounded `base_y` plus `b.y0`, then advance `pen_x` by `hm.x` times `scale` and set `prev_g` to `g`.
-If `FONT_READY` is false: fall back cleanly to drawing simple crisp horizontal bar placeholders or 5x7 ASCII bitmaps so text still renders even without a TTF file.
-Function `draw_map_graphic` takes a mutable `Canvas` `c`, `cx`, `cy`, `span_w`, and `span_h` as 32-bit floats, `pal` as `look::Palette`, `shade` as a 32-bit float, `title_px` as a 32-bit float, `nav_line` and `map_hint` as read-only byte slices, and `bearing_deg` as a 32-bit integer. Draws subtle perspective road lanes in `shade_color(pal.panel2, shade)`, a crisp illuminated navigation chevron in `shade_color(pal.acc, shade)` centered at `(cx, cy)` rotated clockwise by `bearing_deg` degrees when `bearing_deg` is non-negative else pointing straight up, `"AMNI-MAP"` above in `shade_color(pal.ink, shade)`, `nav_line` (or `"No GPS heading yet"` when `nav_line` is empty) below in `shade_color(pal.soft, shade)`, and when `map_hint` is non-empty and `span_h` is at least 110.0 draws `map_hint` below that in `shade_color(pal.dim, shade)` at 75 percent of `title_px`.
-Function `draw_media_content` takes a mutable `Canvas` `c`, `sr` as `layout::Rect`, `pal` as `look::Palette`, `shade` as a 32-bit float, `ts` as `look::TypeScale`, `app`, `title`, and `artist` as read-only byte slices, `playing` as a boolean, and `progress_permille` as a 32-bit integer. Let unit scale `k` be `ts.button_px` divided by 18.0, and center strictly inside `sr` horizontally:
-- Top 34 percent of `sr`: circular album puck with radius equal to the smaller of 22 percent of `sr.w` and 17 percent of `sr.h`, clamped between 24.0 times `k` and 57.0 times `k`, filled by `draw_album_art` at that radius minus 2.0 times `k` when art is stored, else showing an inner accent ring.
-- Middle band: `app` (or `"NOTHING PLAYING"` when empty) in accent color at `ts.meta_px`, `title` (or `"Nothing playing"` when empty) in ink color at `ts.title_px`, `artist` (or `"Start music in any app and it shows here"` when both `title` and `artist` are empty) in soft color at `ts.meta_px`; when `MEDIA_X.album` and `title` are non-empty the album sits on its own dim line when 6.5 percent of `sr.h` is at least 1.17 times `ts.meta_px` (rows at 37, 46.5, 54, and 60.5 percent of `sr.h`, scrubber at 67 percent) else it follows the artist after `" - "` (rows at 39, 49, and 57 percent, scrubber at 65 percent), and a horizontal scrubber bar of width equal to the smaller of 78 percent of `sr.w` and 280.0 times `k`, height 7.0 times `k`, filling `clamp(progress_permille, 0, 1000) / 1000.0` in accent color when `progress_permille` is non-negative else leaving the track unfilled.
-- Compact pods: when `sr.h` is below `ts.title_px` times 1.5 plus `ts.meta_px` times 3.0 plus 96.0 times `k`, `draw_media_content` skips the puck, the transport capsule, and the fixed row positions and instead stacks `app` (only when it fits) in accent color at `ts.meta_px`, `title` at `ts.title_px` in ink color, and `artist` at `ts.meta_px` in soft color followed by the album after `" - "` only when that whole line fits `sr.w` at `ts.meta_px`, each on a row 1.25 times its text height, centered vertically in `sr` and fitted to `sr.w`, with a 4.0 times `k` thin progress bar under them (0.6 of `sr.w` wide, at most 280.0 times `k`).
-- Bottom band: transport capsule sized to at most `sr.w` minus 12.0 times `k` and at most 270.0 times `k` wide, by 17 percent of `sr.h` clamped between 44.0 times `k` and 58.0 times `k` tall, with `"<<"`, single-pass crisp `"PAUSE"` when `playing` else `"PLAY"` pill in accent color (drawn once, never double-drawn), and `">>"` inside `sr`.
-Function `draw_drum_3d` takes a mutable `Canvas` `c`, `stage` as `layout::Rect`, `pal` as `look::Palette`, `ts` as `look::TypeScale`, `roll_deg` as a 32-bit float, `speed_mph`, `temp_f`, `progress_permille`, and `bearing_deg` as 32-bit integers, `speed_known`, `temp_known`, and `playing` as booleans, and `media_app`, `media_title`, `media_artist`, `nav_line`, and `map_hint` as read-only byte slices.
-Renders the futuristic 3D Cylindrical Rolling Dash Dial strictly clipped inside `stage` by drawing into a local `Canvas` `sc` of integer width `stage.w` and height `stage.h` initialized with `pal.bg` (using local `local_stage` at origin zero by `stage.w` and `stage.h`) and copying every pixel of `sc` back onto `c` at integer `stage.x` and `stage.y` at the end so rotated drum cards never spill outside `stage` onto the dock:
-1. Draw the dark recessed dashboard housing on `sc` (`local_stage` rounded rect, radius 27, fill `shade_color` of `pal.bg` at 0.7, stroke `pal.line2`, border width 2.0).
-2. Draw two brushed metallic roller collars on the left and right edges of `local_stage` (width 18px, height 84 percent of `local_stage.h` vertically centered) with horizontal knurled grip ticks shifted smoothly by sine of `roll_deg` so the side rollers visibly spin with the drum.
-3. Project all four app faces (`app_idx` 0 through 3) using `drum3d::drum_project_face` inside `local_stage` inset by 24.0 horizontally and 10.0 vertically. Sort the visible faces back-to-front by descending `z_depth` so the front-most active app paints on top.
-4. For each visible `DrumFace`:
-   - Compute shaded panel fill `shade_color` of `pal.panel` at `f.shade` and border `shade_color` of `pal.acc` at `f.shade` when absolute `f.rel_deg` is below 22.0 else `shade_color` of `pal.line2` at `f.shade`.
-   - Draw the perspective-foreshortened curved card on `sc` centered at half of `local_stage.w` and `f.y_center` with width `f.vis_w`, height `f.vis_h`, and corner radius 10 percent of `f.vis_h` clamped between 12.0 and 27.0.
-   - When `f.vis_h` is at least 65.0, render the app's live scaled content on `sc` inside that card (`sr` inset by 14.0):
-     - `app_idx` 0: `draw_map_graphic` with live `nav_line`, `map_hint`, and `bearing_deg`
-     - `app_idx` 1: `draw_media_content` with live `media_app`, `media_title`, `media_artist`, `playing`, and `progress_permille`
-     - `app_idx` 2: `"ALL APPS"` title plus `"Tap an app to run it here, inside Amni-Drive"` subtitle centered inside `sr`
-     - `app_idx` 3: `"SPEED & WEATHER"` title plus single-pass crisp speed gauge (`speed_mph` with `" MPH"` and `"PHONE GPS"` sub-label when `speed_known` else `"-- MPH"` and `"WAITING FOR GPS"`) and weather gauge (`temp_f` with `" F"` and `"OUTSIDE"` sub-label when `temp_known` else `"--"` and `"NO WEATHER YET"`), each drawn once, never double-drawn
-   - When `f.vis_h` is below 65.0, draw just the dimmed face title (`"AMNI-MAP"`, `"MEDIA"`, `"ALL APPS"`, or `"SPEED & WEATHER"`) centered on `sc` so it looks sleek and readable as it rolls away.
-5. Paint top and bottom recessed dash-slot shadow vignettes on `sc` (37px tall alpha gradient fading from `pal.bg` at top and bottom edges of `local_stage` to transparent inward) so the 3D barrel looks physically tucked inside the dashboard aperture.
-6. Draw four vertical detent dots on `sc` along the right inner bezel showing which app slot is centered (`pal.acc` for active, `pal.dim` for others), then copy every in-bounds pixel of `sc` onto `c` at integer `stage.x` and `stage.y`.
-Function `cockpit_dp` takes `w` and `h` as 32-bit integers and returns a 32-bit float pixel density factor equal to the smaller of `w` and `h` divided by 500.0, clamped between 0.35 and 2.5.
-Function `draw_cockpit_full` takes `w` and `h` as 32-bit integers, `preset_key` as a read-only byte slice, `layout_id`, `dock_mode`, `speed_mph`, `temp_f`, and `active_btn` as 32-bit integers, `drum_roll_deg` as a 32-bit float, `speed_known`, `temp_known`, and `playing` as booleans, `progress_permille` and `bearing_deg` as 32-bit integers, `time_txt`, `media_app`, `media_title`, `media_artist`, `nav_line`, and `map_hint` as read-only byte slices, `swap_map_media`, `focus_mode`, `high_contrast`, `embed_map_live`, and `embed_media_live` as booleans, `dock_mask` as a 32-bit integer, and `custom_acc` as an unsigned 32-bit integer, returning a `Canvas`.
-Compute `dp` via `cockpit_dp` on `w` and `h`, logical width `lw` as `w` divided by `dp`, and logical height `lh` as `h` divided by `dp`. Compute `pal` via `look::build_palette` on `preset_key` with `custom_acc` and `high_contrast`, `ts0` via `look::car_type_scale` on `lw`, `lh`, and `FONT_SCALE`, and `plan` via `layout::compute_cockpit_ex` on `lw`, `lh`, `ts0.min_hit_px`, `ts0.gutter_px`, `ts0.pad_px`, `layout_id`, `dock_mode`, `swap_map_media`, `focus_mode`, and `dock_mask`. Scale every field of `ts0` by `dp` into `ts`, and scale every rectangle, circle, cutout, safe rectangle, chamfer, corner radius, and border stroke in `plan` by `dp` as you rasterize directly onto the full-resolution `w` by `h` `Canvas`:
-1. Fill canvas with `pal.bg`. When `focus_mode` is false and `plan.dock_rect.w` is greater than 1.0 and `plan.dock_rect.h` is greater than 1.0, draw scaled `plan.dock_rect` (radius 18.0 times `dp`, stroke 1.5 times `dp`) and draw each active button in `plan.buttons` with `draw_hud_icon` for `b.id` in the upper half and the crisp label (`1` `"NAV"`, `2` `"MEDIA"`, `3` `"APPS"`, `4` `"VOICE"`, `5` `"3D"`, `6` `"SET"`, `7` `"SWAP"`, `8` `"FOCUS"`) below when button height is at least 42.0 times `dp` (falling back to centered label on compact preview thumbnails).
-2. Pass 1 (primary pods): draw scaled circles (`kind` 0 or 1), hexes, capsules, concave crescent wings, rects, and `kind` 6 (`draw_drum_3d` on scaled `pod.rect` with scaled `ts` and all live parameters). Use a slim 1.2 times `dp` border when `focus_mode` is true. For map pods (`kind` 0), render `draw_map_graphic` with live `nav_line`, `map_hint`, and `bearing_deg` only when `embed_map_live` is false. For media pods (`kind` 1), render `draw_media_content` inside scaled `pod.safe_rect` with live `media_app`, `media_title`, `media_artist`, `playing`, and `progress_permille` only when `embed_media_live` is false.
-3. Pass 2 (compact secondary spandrel badges `kind` 2, 3, 4, 5): when `focus_mode` is false, draw frosted-surface capsules (`pal.panel2` fill, `pal.line2` stroke of 1.4 times `dp`) with crisp `draw_text_ttf` (`speed_mph` with `" MPH"` when `speed_known` else `"-- MPH"`, `draw_sun_icon` plus `temp_f` with `"F"` when `temp_known` else `"-- F"`, and live `time_txt` when non-empty).
-Function `draw_cockpit_live` takes `w` and `h` as 32-bit integers, `preset_key` as a read-only byte slice, `layout_id`, `dock_mode`, `speed_mph`, `temp_f`, and `active_btn` as 32-bit integers, `drum_roll_deg` as a 32-bit float, `speed_known`, `temp_known`, and `playing` as booleans, `progress_permille` and `bearing_deg` as 32-bit integers, and `time_txt`, `media_app`, `media_title`, `media_artist`, `nav_line`, and `map_hint` as read-only byte slices, returning `draw_cockpit_full` with `swap_map_media` false, `focus_mode` false, `high_contrast` false, `embed_map_live` false, `embed_media_live` false, `dock_mask` 207, and `custom_acc` 0.
-Function `draw_cockpit_at` takes `w` and `h` as 32-bit integers, `preset_key` as a read-only byte slice, `layout_id`, `dock_mode`, `speed_mph`, `temp_f`, and `active_btn` as 32-bit integers, and `drum_roll_deg` as a 32-bit float, returning `draw_cockpit_live` with `speed_known` true, `temp_known` true, `playing` false, `progress_permille` -1, `bearing_deg` -1, and empty live text slices.
-Function `draw_cockpit` calls `draw_cockpit_at` with `drum_roll_deg = 0.0` (keeps full compatibility with existing callers).
-Function `write_ppm` writes binary P6 PPM to `path`.
-Function `main` verifies live font switching across all six bundled TrueType fonts (`assets/fonts/AtkinsonHyperlegible-Regular.ttf`, `res/font/archivo_bold.ttf`, `res/font/archivo_regular.ttf`, `res/font/source_serif_semibold.ttf`, `assets/fonts/JetBrainsMono-Bold.ttf`, and `assets/fonts/AtkinsonHyperlegible-Bold.ttf` under `/home/anmire/ai/amni-drive/app/src/main/`) by calling `load_font_file` and verifying `measure_ttf("AMNI-DRIVE", 20.0)` is positive for every font, verifies `set_font_scale(1.2)` updates `FONT_SCALE`, restores `set_font_scale(1.0)`, and renders six preview images into `/tmp/amni_he_preview/`:
-1. `honda_800x480_twin_chrono.ppm` (800 by 480, `"amni_dark"`, layout 0, dock 0, speed 65, temp 72, active 1, roll 0.0)
-2. `car_1280x720_solar_orbit.ppm` (1280 by 720, `"amni_dark"`, layout 1, dock 0, speed 68, temp 72, active 1, roll 0.0)
-3. `car_1280x720_hex_light.ppm` (1280 by 720, `"amni_light"`, layout 4, dock 0, speed 45, temp 74, active 2, roll 0.0)
-4. `portrait_720x1280_capsule.ppm` (720 by 1280, `"high_contrast"`, layout 1, dock 1, speed 55, temp 68, active 1, roll 0.0)
-5. `car_1280x720_drum3d_rest.ppm` (1280 by 720, `"amni_dark"`, layout 10, dock 0, speed 68, temp 72, active 5, roll 0.0)
-6. `car_1280x720_drum3d_swipe.ppm` (1280 by 720, `"amni_dark"`, layout 10, dock 0, speed 68, temp 72, active 5, roll 21.0)
-Print `"rendered 6 ttf+3d helium previews ok"` when done.
+```amni
+import look;
+import layout;
+import math;
+import os;
+import vec;
+import ttf;
+import drum3d;
+struct Canvas { w i32, h i32, px byte[>..] }
+struct MediaExtra { album byte[..160], art_w i32 = 0, art_h i32 = 0, art byte[>..] }
+var FONT_INFO = ttf::Info { .. };
+var FONT_READY = false;
+var FONT_SCALE f32 = 1.0;
+var MEDIA_X = MediaExtra { .. };
+fn set_font_scale(scale f32) {
+	FONT_SCALE = clamp(scale, 0.85, 1.35);
+}
+fn set_media_album(data const byte[:]) bool {
+	let n = min(data.len, MEDIA_X.album.cap);
+	if MEDIA_X.album[..] == data[..n] { return false; }
+	MEDIA_X.album.clear();
+	MEDIA_X.album.append(data[..n]);
+	true
+}
+fn set_album_art(w i32, h i32, data const byte[:]) bool {
+	let ok = w > 0 && h > 0 && w <= 1024 && h <= 1024 && data.len >= (w as int) * (h as int) * 4;
+	if !ok && MEDIA_X.art_w == 0 { return false; }
+	MEDIA_X.art.clear();
+	MEDIA_X.art_w = if ok { w } else { 0 };
+	MEDIA_X.art_h = if ok { h } else { 0 };
+	if ok { MEDIA_X.art.append(data[..(w as int) * (h as int) * 4]); }
+	true
+}
+fn load_font_bytes(data const byte[:]) bool {
+	FONT_READY = false;
+	FONT_INFO = ttf::Info { .. };
+	FONT_INFO.d.append(data);
+	let fo = ttf::font_offset(FONT_INFO.d[..], 0);
+	if fo < 0 { return false; }
+	FONT_INFO.fo = fo;
+	FONT_READY = ttf::init(FONT_INFO);
+	FONT_READY
+}
+fn load_font_file(path const byte[:]) bool {
+	var data byte[>..] = [];
+	if !read_file(path, data) { return false; }
+	load_font_bytes(data[..])
+}
+fn new_canvas(w i32, h i32, bg u32) Canvas {
+	var c = Canvas { w: w, h: h, px: [] };
+	let count int = (w as int) * (h as int);
+	c.px.resize(count * 4, 0);
+	let r = ((bg >> 16) & 255) as byte;
+	let g = ((bg >> 8) & 255) as byte;
+	let b = (bg & 255) as byte;
+	let a = ((bg >> 24) & 255) as byte;
+	for i in count {
+		c.px[i * 4] = r;
+		c.px[i * 4 + 1] = g;
+		c.px[i * 4 + 2] = b;
+		c.px[i * 4 + 3] = a;
+	}
+	c
+}
+fn shade_part(v u32, k f32) u32 {
+	let n = floor(((v & 255) as f32) * k + 0.5) as int;
+	clamp(n, 0, 255) as u32
+}
+fn shade_color(col u32, factor f32) u32 {
+	let k f32 = clamp(factor, 0.0, 1.4);
+	let r = shade_part(col >> 16, k);
+	let g = shade_part(col >> 8, k);
+	let b = shade_part(col, k);
+	(col & 0xFF000000) | (r << 16) | (g << 8) | b
+}
+fn mix_channel(src u32, dst byte, a f32) byte {
+	let s f32 = (src & 255) as f32;
+	let d f32 = dst as f32;
+	let v f32 = s * a + d * (1.0 - a) + 0.5;
+	let n = floor(v) as int;
+	clamp(n, 0, 255) as byte
+}
+fn blend_px(c Canvas&, x i32, y i32, col u32, cov f32) {
+	if x < 0 || y < 0 || x >= c.w || y >= c.h || cov <= 0.0 { return; }
+	let a f32 = (((col >> 24) & 255) as f32 / 255.0) * clamp(cov, 0.0, 1.0);
+	let i int = ((y as int) * (c.w as int) + (x as int)) * 4;
+	c.px[i] = mix_channel(col >> 16, c.px[i], a);
+	c.px[i + 1] = mix_channel(col >> 8, c.px[i + 1], a);
+	c.px[i + 2] = mix_channel(col, c.px[i + 2], a);
+	c.px[i + 3] = 255;
+}
+fn shade_sdf(c Canvas&, x i32, y i32, d f32, fill u32, stroke u32, stroke_w f32) {
+	if d >= 0.5 { return; }
+	let cov f32 = clamp(0.5 - d, 0.0, 1.0);
+	blend_px(c, x, y, fill, cov);
+	if stroke_w > 0.0 && ((stroke >> 24) & 255) != 0 && d >= 0.0 - stroke_w - 0.5 {
+		let inner f32 = clamp(d + stroke_w + 0.5, 0.0, 1.0);
+		blend_px(c, x, y, stroke, cov * inner);
+	}
+}
+fn low_bound(v f32) i32 {
+	max(floor(v - 2.0) as i32, 0)
+}
+fn high_bound(v f32, limit i32) i32 {
+	min(floor(v + 3.0) as i32, limit)
+}
+fn sdf_round_rect(px f32, py f32, x f32, y f32, w f32, h f32, radius f32) f32 {
+	let half_min f32 = min(w, h) * 0.5;
+	let rad f32 = min(radius, half_min);
+	let hw f32 = w * 0.5;
+	let hh f32 = h * 0.5;
+	let qx f32 = abs(px - (x + hw)) - (hw - rad);
+	let qy f32 = abs(py - (y + hh)) - (hh - rad);
+	let ox f32 = max(qx, 0.0);
+	let oy f32 = max(qy, 0.0);
+	let outside f32 = sqrt(ox * ox + oy * oy) as f32;
+	let inside f32 = min(max(qx, qy), 0.0);
+	outside + inside - rad
+}
+fn fill_round_rect(c Canvas&, x f32, y f32, w f32, h f32, radius f32, fill u32, stroke u32, stroke_w f32) {
+	let half_min f32 = min(w, h) * 0.5;
+	let rad f32 = min(radius, half_min);
+	let hw f32 = w * 0.5;
+	let hh f32 = h * 0.5;
+	let cx f32 = x + hw;
+	let cy f32 = y + hh;
+	let x0 = low_bound(x);
+	let x1 = high_bound(x + w, c.w);
+	let y0 = low_bound(y);
+	let y1 = high_bound(y + h, c.h);
+	let solid = ((fill >> 24) & 255) == 255;
+	let margin f32 = max(stroke_w, 0.0) + 0.5;
+	let fr = ((fill >> 16) & 255) as byte;
+	let fg = ((fill >> 8) & 255) as byte;
+	let fb = (fill & 255) as byte;
+	for iy in y0..y1 {
+		for ix in x0..x1 {
+			let dx f32 = (ix as f32) + 0.5 - cx;
+			let dy f32 = (iy as f32) + 0.5 - cy;
+			let qx f32 = abs(dx) - (hw - rad);
+			let qy f32 = abs(dy) - (hh - rad);
+			if solid && min(qx, qy) <= 0.0 && max(qx, qy) - rad < 0.0 - margin {
+				let i int = ((iy as int) * (c.w as int) + (ix as int)) * 4;
+				c.px[i] = fr;
+				c.px[i + 1] = fg;
+				c.px[i + 2] = fb;
+				c.px[i + 3] = 255;
+				continue;
+			}
+			let ox f32 = max(qx, 0.0);
+			let oy f32 = max(qy, 0.0);
+			let outside f32 = sqrt(ox * ox + oy * oy) as f32;
+			let inside f32 = min(max(qx, qy), 0.0);
+			let d f32 = outside + inside - rad;
+			shade_sdf(c, ix, iy, d, fill, stroke, stroke_w);
+		}
+	}
+}
+fn fill_crescent_pod(c Canvas&, r Rect, radius f32, cutout Circle, fill u32, stroke u32, stroke_w f32) {
+	let x0 = low_bound(r.x);
+	let x1 = high_bound(r.x + r.w, c.w);
+	let y0 = low_bound(r.y);
+	let y1 = high_bound(r.y + r.h, c.h);
+	for iy in y0..y1 {
+		for ix in x0..x1 {
+			let px f32 = (ix as f32) + 0.5;
+			let py f32 = (iy as f32) + 0.5;
+			let d_box f32 = sdf_round_rect(px, py, r.x, r.y, r.w, r.h, radius);
+			var d f32 = d_box;
+			if cutout.r > 0.0 {
+				let dx f32 = px - cutout.cx;
+				let dy f32 = py - cutout.cy;
+				let d_hole f32 = cutout.r - (sqrt(dx * dx + dy * dy) as f32);
+				d = max(d_box, d_hole);
+			}
+			shade_sdf(c, ix, iy, d, fill, stroke, stroke_w);
+		}
+	}
+}
+fn draw_line(c Canvas&, ax f32, ay f32, bx f32, by f32, half_w f32, col u32) {
+	let lx = low_bound(min(ax, bx) - half_w);
+	let hx = high_bound(max(ax, bx) + half_w, c.w);
+	let ly = low_bound(min(ay, by) - half_w);
+	let hy = high_bound(max(ay, by) + half_w, c.h);
+	let vx f32 = bx - ax;
+	let vy f32 = by - ay;
+	let len2 f32 = max(vx * vx + vy * vy, 0.0001);
+	for iy in ly..hy {
+		for ix in lx..hx {
+			let wx f32 = (ix as f32) + 0.5 - ax;
+			let wy f32 = (iy as f32) + 0.5 - ay;
+			let t f32 = clamp((wx * vx + wy * vy) / len2, 0.0, 1.0);
+			let ex f32 = wx - vx * t;
+			let ey f32 = wy - vy * t;
+			let d f32 = (sqrt(ex * ex + ey * ey) as f32) - half_w;
+			blend_px(c, ix, iy, col, clamp(0.5 - d, 0.0, 1.0));
+		}
+	}
+}
+fn fill_circle_pod(c Canvas&, cx f32, cy f32, r f32, fill u32, stroke u32, stroke_w f32, ticks bool) {
+	let x0 = low_bound(cx - r);
+	let x1 = high_bound(cx + r, c.w);
+	let y0 = low_bound(cy - r);
+	let y1 = high_bound(cy + r, c.h);
+	for iy in y0..y1 {
+		for ix in x0..x1 {
+			let dx f32 = (ix as f32) + 0.5 - cx;
+			let dy f32 = (iy as f32) + 0.5 - cy;
+			let d f32 = (sqrt(dx * dx + dy * dy) as f32) - r;
+			shade_sdf(c, ix, iy, d, fill, stroke, stroke_w);
+		}
+	}
+	if ticks {
+		for i in 36 {
+			let ang f32 = (i as f32) * 0.17453293;
+			let ux f32 = cos(ang) as f32;
+			let uy f32 = sin(ang) as f32;
+			let start f32 = if i % 9 == 0 { r - 16.0 } else { r - 10.0 };
+			let stop f32 = r - 3.0;
+			draw_line(c, cx + ux * start, cy + uy * start, cx + ux * stop, cy + uy * stop, 0.8, stroke);
+		}
+	}
+}
+fn fill_hex_pod(c Canvas&, x f32, y f32, w f32, h f32, cut f32, fill u32, stroke u32, stroke_w f32) {
+	let hw f32 = w * 0.5;
+	let hh f32 = h * 0.5;
+	let cx f32 = x + hw;
+	let cy f32 = y + hh;
+	let x0 = low_bound(x);
+	let x1 = high_bound(x + w, c.w);
+	let y0 = low_bound(y);
+	let y1 = high_bound(y + h, c.h);
+	for iy in y0..y1 {
+		for ix in x0..x1 {
+			let dx f32 = (ix as f32) + 0.5 - cx;
+			let dy f32 = (iy as f32) + 0.5 - cy;
+			let adx f32 = abs(dx);
+			let ady f32 = abs(dy);
+			let box_d f32 = max(adx - hw, ady - hh);
+			let cut_d f32 = (adx + ady - (hw + hh - cut)) * 0.70710678;
+			let d f32 = max(box_d, cut_d);
+			shade_sdf(c, ix, iy, d, fill, stroke, stroke_w);
+		}
+	}
+}
+fn draw_sun_icon(c Canvas&, cx f32, cy f32, r f32, col u32) {
+	fill_circle_pod(c, cx, cy, r * 0.45, col, col, 0.0, false);
+	let half_w f32 = max(r * 0.09, 0.7);
+	for i in 8 {
+		let ang f32 = (i as f32) * 0.78539816;
+		let ux f32 = cos(ang) as f32;
+		let uy f32 = sin(ang) as f32;
+		draw_line(c, cx + ux * r * 0.68, cy + uy * r * 0.68, cx + ux * r, cy + uy * r, half_w, col);
+	}
+}
+fn draw_hud_icon(c Canvas&, kind i32, cx f32, cy f32, r f32, col u32) {
+	if r < 2.5 { return; }
+	let hw f32 = max(r * 0.12, 0.85);
+	match kind {
+		1 => {
+			draw_line(c, cx + r * 0.72, cy - r * 0.72, cx - r * 0.78, cy - r * 0.08, hw, col);
+			draw_line(c, cx - r * 0.78, cy - r * 0.08, cx - r * 0.10, cy + r * 0.10, hw, col);
+			draw_line(c, cx - r * 0.10, cy + r * 0.10, cx + r * 0.08, cy + r * 0.78, hw, col);
+			draw_line(c, cx + r * 0.08, cy + r * 0.78, cx + r * 0.72, cy - r * 0.72, hw, col);
+		},
+		2 => {
+			draw_line(c, cx - r * 0.50, cy - r * 0.72, cx + r * 0.72, cy, hw, col);
+			draw_line(c, cx + r * 0.72, cy, cx - r * 0.50, cy + r * 0.72, hw, col);
+			draw_line(c, cx - r * 0.50, cy + r * 0.72, cx - r * 0.50, cy - r * 0.72, hw, col);
+		},
+		3 => {
+			let sz f32 = r * 0.58;
+			let off f32 = r * 0.72;
+			let gap f32 = r * 0.14;
+			let cr f32 = r * 0.15;
+			fill_round_rect(c, cx - off, cy - off, sz, sz, cr, col, col, 0.0);
+			fill_round_rect(c, cx + gap, cy - off, sz, sz, cr, col, col, 0.0);
+			fill_round_rect(c, cx - off, cy + gap, sz, sz, cr, col, col, 0.0);
+			fill_round_rect(c, cx + gap, cy + gap, sz, sz, cr, col, col, 0.0);
+		},
+		4 => {
+			fill_round_rect(c, cx - r * 0.30, cy - r * 0.82, r * 0.59, r * 0.98, r * 0.30, col, col, 0.0);
+			draw_line(c, cx - r * 0.58, cy - r * 0.10, cx - r * 0.58, cy + r * 0.32, hw, col);
+			draw_line(c, cx + r * 0.58, cy - r * 0.10, cx + r * 0.58, cy + r * 0.32, hw, col);
+			draw_line(c, cx - r * 0.58, cy + r * 0.32, cx + r * 0.58, cy + r * 0.32, hw, col);
+			draw_line(c, cx, cy + r * 0.32, cx, cy + r * 0.82, hw, col);
+		},
+		5 => {
+			draw_line(c, cx, cy - r * 0.78, cx + r * 0.78, cy - r * 0.18, hw, col);
+			draw_line(c, cx + r * 0.78, cy - r * 0.18, cx, cy + r * 0.40, hw, col);
+			draw_line(c, cx, cy + r * 0.40, cx - r * 0.78, cy - r * 0.18, hw, col);
+			draw_line(c, cx - r * 0.78, cy - r * 0.18, cx, cy - r * 0.78, hw, col);
+			draw_line(c, cx - r * 0.78, cy + r * 0.25, cx, cy + r * 0.82, hw, col);
+			draw_line(c, cx, cy + r * 0.82, cx + r * 0.78, cy + r * 0.25, hw, col);
+		},
+		6 => {
+			draw_line(c, cx - r * 0.80, cy - r * 0.55, cx + r * 0.80, cy - r * 0.55, hw, col);
+			draw_line(c, cx - r * 0.80, cy, cx + r * 0.80, cy, hw, col);
+			draw_line(c, cx - r * 0.80, cy + r * 0.55, cx + r * 0.80, cy + r * 0.55, hw, col);
+			fill_circle_pod(c, cx - r * 0.28, cy - r * 0.55, r * 0.23, col, col, 0.0, false);
+			fill_circle_pod(c, cx + r * 0.32, cy, r * 0.23, col, col, 0.0, false);
+			fill_circle_pod(c, cx - r * 0.15, cy + r * 0.55, r * 0.23, col, col, 0.0, false);
+		},
+		7 => {
+			draw_line(c, cx - r * 0.75, cy - r * 0.35, cx + r * 0.75, cy - r * 0.35, hw, col);
+			draw_line(c, cx + r * 0.35, cy - r * 0.72, cx + r * 0.75, cy - r * 0.35, hw, col);
+			draw_line(c, cx + r * 0.35, cy + r * 0.02, cx + r * 0.75, cy - r * 0.35, hw, col);
+			draw_line(c, cx + r * 0.75, cy + r * 0.35, cx - r * 0.75, cy + r * 0.35, hw, col);
+			draw_line(c, cx - r * 0.35, cy - r * 0.02, cx - r * 0.75, cy + r * 0.35, hw, col);
+			draw_line(c, cx - r * 0.35, cy + r * 0.72, cx - r * 0.75, cy + r * 0.35, hw, col);
+		},
+		8 => {
+			let e f32 = r * 0.78;
+			let a f32 = r * 0.32;
+			draw_line(c, cx - e, cy - e, cx - a, cy - e, hw, col);
+			draw_line(c, cx - e, cy - e, cx - e, cy - a, hw, col);
+			draw_line(c, cx + e, cy - e, cx + a, cy - e, hw, col);
+			draw_line(c, cx + e, cy - e, cx + e, cy - a, hw, col);
+			draw_line(c, cx - e, cy + e, cx - a, cy + e, hw, col);
+			draw_line(c, cx - e, cy + e, cx - e, cy + a, hw, col);
+			draw_line(c, cx + e, cy + e, cx + a, cy + e, hw, col);
+			draw_line(c, cx + e, cy + e, cx + e, cy + a, hw, col);
+		},
+		9 => {
+			draw_line(c, cx - r * 0.82, cy - r * 0.05, cx, cy - r * 0.78, hw, col);
+			draw_line(c, cx, cy - r * 0.78, cx + r * 0.82, cy - r * 0.05, hw, col);
+			draw_line(c, cx - r * 0.58, cy - r * 0.18, cx - r * 0.58, cy + r * 0.75, hw, col);
+			draw_line(c, cx + r * 0.58, cy - r * 0.18, cx + r * 0.58, cy + r * 0.75, hw, col);
+			draw_line(c, cx - r * 0.58, cy + r * 0.75, cx + r * 0.58, cy + r * 0.75, hw, col);
+		},
+		10 => {
+			fill_circle_pod(c, cx - r * 0.15, cy - r * 0.15, r * 0.52, 0, col, hw * 1.9, false);
+			draw_line(c, cx + r * 0.22, cy + r * 0.22, cx + r * 0.78, cy + r * 0.78, hw * 1.15, col);
+		},
+		11 => {
+			draw_line(c, cx - r * 0.70, cy - r * 0.30, cx - r * 0.28, cy - r * 0.30, hw, col);
+			draw_line(c, cx - r * 0.70, cy + r * 0.30, cx - r * 0.28, cy + r * 0.30, hw, col);
+			draw_line(c, cx - r * 0.70, cy - r * 0.30, cx - r * 0.70, cy + r * 0.30, hw, col);
+			draw_line(c, cx - r * 0.28, cy - r * 0.30, cx + r * 0.18, cy - r * 0.70, hw, col);
+			draw_line(c, cx - r * 0.28, cy + r * 0.30, cx + r * 0.18, cy + r * 0.70, hw, col);
+			draw_line(c, cx + r * 0.18, cy - r * 0.70, cx + r * 0.18, cy + r * 0.70, hw, col);
+			draw_line(c, cx + r * 0.48, cy - r * 0.42, cx + r * 0.70, cy, hw, col);
+			draw_line(c, cx + r * 0.70, cy, cx + r * 0.48, cy + r * 0.42, hw, col);
+		},
+		12 => {
+			fill_circle_pod(c, cx, cy, r * 0.78, 0, col, hw * 1.7, false);
+			fill_circle_pod(c, cx - r * 0.28, cy - r * 0.22, r * 0.17, col, col, 0.0, false);
+			fill_circle_pod(c, cx + r * 0.28, cy - r * 0.22, r * 0.17, col, col, 0.0, false);
+			fill_circle_pod(c, cx, cy + r * 0.30, r * 0.19, col, col, 0.0, false);
+		},
+		13 => {
+			draw_line(c, cx - r * 0.62, cy - r * 0.68, cx - r * 0.24, cy - r * 0.30, hw * 1.35, col);
+			draw_line(c, cx - r * 0.62, cy - r * 0.68, cx - r * 0.76, cy - r * 0.26, hw * 1.35, col);
+			draw_line(c, cx - r * 0.76, cy - r * 0.26, cx - r * 0.26, cy + r * 0.34, hw * 1.45, col);
+			draw_line(c, cx - r * 0.26, cy + r * 0.34, cx + r * 0.34, cy + r * 0.76, hw * 1.45, col);
+			draw_line(c, cx + r * 0.34, cy + r * 0.76, cx + r * 0.72, cy + r * 0.56, hw * 1.35, col);
+			draw_line(c, cx + r * 0.72, cy + r * 0.56, cx + r * 0.34, cy + r * 0.22, hw * 1.35, col);
+		},
+		15 => {
+			for sx in [-1.0, 1.0] {
+				for sy in [-1.0, 1.0] {
+					let x = cx + (sx as f32) * r * 0.75; let y = cy + (sy as f32) * r * 0.7;
+					draw_line(c, x, y, cx + (sx as f32) * r * 0.27, y, hw, col);
+					draw_line(c, x, y, x, cy + (sy as f32) * r * 0.22, hw, col);
+				}
+			}
+		},
+		14 => {
+			let cr f32 = r * 0.18;
+			fill_round_rect(c, cx - r * 0.80, cy - r * 0.72, r * 0.88, r * 1.44, cr, 0, col, hw * 1.7);
+			fill_round_rect(c, cx + r * 0.22, cy - r * 0.72, r * 0.58, r * 0.58, cr, col, col, 0.0);
+			fill_round_rect(c, cx + r * 0.22, cy + r * 0.14, r * 0.58, r * 0.58, cr, 0, col, hw * 1.7);
+		},
+		_ => {
+			fill_circle_pod(c, cx, cy, r * 0.42, col, col, 0.0, false);
+		},
+	}
+}
+fn pack_rows(a u64, b u64, d u64, e u64, f u64, g u64, h u64) u64 {
+	a | (b << 5) | (d << 10) | (e << 15) | (f << 20) | (g << 25) | (h << 30)
+}
+fn glyph_rows(ch byte) u64 {
+	let u byte = if ch >= 'a' && ch <= 'z' { ch - 32 } else { ch };
+	match u {
+		'A' => pack_rows(14, 17, 17, 31, 17, 17, 17),
+		'B' => pack_rows(30, 17, 17, 30, 17, 17, 30),
+		'C' => pack_rows(14, 17, 16, 16, 16, 17, 14),
+		'D' => pack_rows(30, 17, 17, 17, 17, 17, 30),
+		'E' => pack_rows(31, 16, 16, 30, 16, 16, 31),
+		'F' => pack_rows(31, 16, 16, 30, 16, 16, 16),
+		'G' => pack_rows(14, 17, 16, 23, 17, 17, 15),
+		'H' => pack_rows(17, 17, 17, 31, 17, 17, 17),
+		'I' => pack_rows(14, 4, 4, 4, 4, 4, 14),
+		'J' => pack_rows(7, 2, 2, 2, 2, 18, 12),
+		'K' => pack_rows(17, 18, 20, 24, 20, 18, 17),
+		'L' => pack_rows(16, 16, 16, 16, 16, 16, 31),
+		'M' => pack_rows(17, 27, 21, 21, 17, 17, 17),
+		'N' => pack_rows(17, 17, 25, 21, 19, 17, 17),
+		'O' => pack_rows(14, 17, 17, 17, 17, 17, 14),
+		'P' => pack_rows(30, 17, 17, 30, 16, 16, 16),
+		'Q' => pack_rows(14, 17, 17, 17, 21, 18, 13),
+		'R' => pack_rows(30, 17, 17, 30, 20, 18, 17),
+		'S' => pack_rows(15, 16, 16, 14, 1, 1, 30),
+		'T' => pack_rows(31, 4, 4, 4, 4, 4, 4),
+		'U' => pack_rows(17, 17, 17, 17, 17, 17, 14),
+		'V' => pack_rows(17, 17, 17, 17, 17, 10, 4),
+		'W' => pack_rows(17, 17, 17, 21, 21, 21, 10),
+		'X' => pack_rows(17, 17, 10, 4, 10, 17, 17),
+		'Y' => pack_rows(17, 17, 10, 4, 4, 4, 4),
+		'Z' => pack_rows(31, 1, 2, 4, 8, 16, 31),
+		'0' => pack_rows(14, 17, 19, 21, 25, 17, 14),
+		'1' => pack_rows(4, 12, 4, 4, 4, 4, 14),
+		'2' => pack_rows(14, 17, 1, 2, 4, 8, 31),
+		'3' => pack_rows(31, 2, 4, 2, 1, 17, 14),
+		'4' => pack_rows(2, 6, 10, 18, 31, 2, 2),
+		'5' => pack_rows(31, 16, 30, 1, 1, 17, 14),
+		'6' => pack_rows(6, 8, 16, 30, 17, 17, 14),
+		'7' => pack_rows(31, 1, 2, 4, 8, 8, 8),
+		'8' => pack_rows(14, 17, 17, 14, 17, 17, 14),
+		'9' => pack_rows(14, 17, 17, 15, 1, 2, 12),
+		' ' => pack_rows(0, 0, 0, 0, 0, 0, 0),
+		':' => pack_rows(0, 4, 4, 0, 4, 4, 0),
+		176 => pack_rows(12, 18, 18, 12, 0, 0, 0),
+		'.' => pack_rows(0, 0, 0, 0, 0, 12, 12),
+		'-' => pack_rows(0, 0, 0, 31, 0, 0, 0),
+		'/' => pack_rows(0, 1, 2, 4, 8, 16, 0),
+		'+' => pack_rows(0, 4, 4, 31, 4, 4, 0),
+		'<' => pack_rows(2, 4, 8, 16, 8, 4, 2),
+		'>' => pack_rows(8, 4, 2, 1, 2, 4, 8),
+		_ => pack_rows(0, 0, 0, 0, 0, 0, 0),
+	}
+}
+fn draw_text(c Canvas&, text const byte[:], x f32, y f32, scale i32, col u32, center_x bool) {
+	let s i32 = max(scale, 1);
+	let total int = text.len * 6 * (s as int) - (s as int);
+	let start f32 = if center_x { x - (total as f32) * 0.5 } else { x };
+	let left = floor(start) as i32;
+	let top = floor(y) as i32;
+	var pen i32 = left;
+	for ch in text {
+		let glyph = glyph_rows(ch);
+		for row in 7 {
+			for column in 5 {
+				let shift = (row * 5 + 4 - column) as u64;
+				if ((glyph >> shift) & 1) != 0 {
+					let bx i32 = pen + (column as i32) * s;
+					let by i32 = top + (row as i32) * s;
+					for oy in 0..s {
+						for ox in 0..s {
+							blend_px(c, bx + ox, by + oy, col, 1.0);
+						}
+					}
+				}
+			}
+		}
+		pen += 6 * s;
+	}
+}
+fn bitmap_scale(px_h f32) i32 {
+	max(floor(px_h / 9.0) as i32, 1)
+}
+fn measure_ttf(text const byte[:], px_h f32) f32 {
+	if !FONT_READY { return (text.len * 6 * (bitmap_scale(px_h) as int)) as f32; }
+	let scale = ttf::scale_for(FONT_INFO, px_h);
+	var total f32 = 0.0;
+	var prev_g = 0;
+	for ch in text {
+		let g = ttf::glyph_index(FONT_INFO, ch as int);
+		if prev_g > 0 { total += (ttf::kern(FONT_INFO, prev_g, g) as f32) * scale; }
+		let hm = ttf::hmetrics(FONT_INFO, g);
+		total += (hm.x as f32) * scale;
+		prev_g = g;
+	}
+	total
+}
+fn draw_text_ttf(c Canvas&, text const byte[:], x f32, y f32, px_h f32, col u32, center_x bool) {
+	if !FONT_READY {
+		let s = bitmap_scale(px_h);
+		draw_text(c, text, x, y - (s as f32) * 3.5, s, col, center_x);
+		return;
+	}
+	let scale = ttf::scale_for(FONT_INFO, px_h);
+	let vm = ttf::vmetrics(FONT_INFO);
+	let ascent f32 = (vm.x as f32) * scale;
+	let descent f32 = (vm.y as f32) * scale;
+	let base_y f32 = floor(y + (ascent + descent) * 0.5 + 0.5) as f32;
+	var pen_x f32 = x;
+	if center_x { pen_x -= measure_ttf(text, px_h) * 0.5; }
+	var prev_g = 0;
+	for ch in text {
+		let g = ttf::glyph_index(FONT_INFO, ch as int);
+		if prev_g > 0 { pen_x += (ttf::kern(FONT_INFO, prev_g, g) as f32) * scale; }
+		let hm = ttf::hmetrics(FONT_INFO, g);
+		let b = ttf::bbox(FONT_INFO, g, scale, scale, 0.0, 0.0);
+		let gw = b.x1 - b.x0;
+		let gh = b.y1 - b.y0;
+		if gw > 0 && gh > 0 {
+			var gbuf byte[>..] = [];
+			gbuf.resize(gw * gh, 0);
+			ttf::glyph_bitmap(FONT_INFO, gbuf, 0, gw, gh, gw, scale, scale, g);
+			let left i32 = (floor(pen_x + 0.5) as i32) + (b.x0 as i32);
+			let top i32 = (floor(base_y) as i32) + (b.y0 as i32);
+			for gy in 0..gh {
+				for gx in 0..gw {
+					let alpha = gbuf[gy * gw + gx];
+					if alpha != 0 {
+						blend_px(c, left + (gx as i32), top + (gy as i32), col, (alpha as f32) / 255.0);
+					}
+				}
+			}
+		}
+		pen_x += (hm.x as f32) * scale;
+		prev_g = g;
+	}
+}
+fn fit_px(text const byte[:], width f32, want f32) f32 {
+	let wide f32 = measure_ttf(text, want);
+	if wide > width && wide > 0.0 { want * max(width, 1.0) / wide } else { want }
+}
+fn draw_label(c Canvas&, text const byte[:], cx f32, cy f32, width f32, px_h f32, col u32) {
+	draw_text_ttf(c, text, cx, cy, fit_px(text, width, px_h), col, true);
+}
+fn button_label(id i32) const byte[:] {
+	match id {
+		1 => "NAV",
+		2 => "MEDIA",
+		3 => "APPS",
+		4 => "VOICE",
+		5 => "3D",
+		6 => "SET",
+		7 => "SWAP",
+		8 => "FOCUS",
+		12 => "THEME",
+		13 => "PHONE",
+		14 => "LAYOUT",
+		15 => "FULL",
+		_ => "",
+	}
+}
+fn rot_x(x f32, y f32, ca f32, sa f32) f32 {
+	x * ca - y * sa
+}
+fn rot_y(x f32, y f32, ca f32, sa f32) f32 {
+	x * sa + y * ca
+}
+fn draw_map_graphic(c Canvas&, cx f32, cy f32, span_w f32, span_h f32, pal Palette, shade f32, title_px f32, nav_line const byte[:], map_hint const byte[:], bearing_deg i32) {
+	let acc = shade_color(pal.acc, shade);
+	let ink = shade_color(pal.ink, shade);
+	let on u32 = if pal.light { 0xFFFFFFFF } else { 0xFF05070A };
+	let nav_name const byte[:] = if nav_line.len > 0 { nav_line } else { "Navigation" };
+	let btn_txt const byte[:] = if map_hint.len > 0 { map_hint } else { "Open Navigation" };
+	draw_label(c, nav_name, cx, cy - min(span_h * 0.14, title_px * 1.15), span_w - 16.0, title_px, ink);
+	let bw f32 = clamp(span_w * 0.54, 120.0, 240.0);
+	let bh f32 = clamp(span_h * 0.22, 34.0, 48.0);
+	let by f32 = cy + min(span_h * 0.08, title_px * 0.45);
+	fill_round_rect(c, cx - bw * 0.5, by, bw, bh, bh * 0.5, acc, acc, 0.0);
+	draw_label(c, btn_txt, cx, by + bh * 0.5, bw - 18.0, min(title_px * 0.72, bh * 0.46), shade_color(on, shade));
+}
+fn draw_album_art(c Canvas&, cx f32, cy f32, r f32, shade f32) bool {
+	if MEDIA_X.art_w <= 0 || MEDIA_X.art_h <= 0 || r < 2.0 { return false; }
+	let aw = MEDIA_X.art_w as int;
+	let ah = MEDIA_X.art_h as int;
+	let side f32 = 2.0 * r;
+	let x0 = low_bound(cx - r);
+	let x1 = high_bound(cx + r, c.w);
+	let y0 = low_bound(cy - r);
+	let y1 = high_bound(cy + r, c.h);
+	for iy in y0..y1 {
+		for ix in x0..x1 {
+			let dx f32 = (ix as f32) + 0.5 - cx;
+			let dy f32 = (iy as f32) + 0.5 - cy;
+			let d f32 = (sqrt(dx * dx + dy * dy) as f32) - r;
+			if d >= 0.5 { continue; }
+			let u = clamp(floor((dx + r) / side * (MEDIA_X.art_w as f32)) as int, 0, aw - 1);
+			let v = clamp(floor((dy + r) / side * (MEDIA_X.art_h as f32)) as int, 0, ah - 1);
+			let si = (v * aw + u) * 4;
+			let col u32 = 0xFF000000 | ((MEDIA_X.art[si] as u32) << 16) | ((MEDIA_X.art[si + 1] as u32) << 8) | (MEDIA_X.art[si + 2] as u32);
+			blend_px(c, ix, iy, shade_color(col, shade), clamp(0.5 - d, 0.0, 1.0));
+		}
+	}
+	true
+}
+fn draw_media_compact(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale, k f32, app const byte[:], title const byte[:], artist const byte[:], progress_permille i32) {
+	let cx f32 = sr.x + sr.w * 0.5;
+	let ink = shade_color(pal.ink, shade);
+	let soft = shade_color(pal.soft, shade);
+	let app_line const byte[:] = if app.len > 0 { app } else if title.len > 0 { title } else { "Media Apps" };
+	let sub_line const byte[:] = if artist.len > 0 { artist } else { "Open real app" };
+	let avail f32 = sr.h * 0.58;
+	draw_label(c, app_line, cx, sr.y + avail * 0.38, sr.w - 14.0 * k, ts.title_px, ink);
+	draw_label(c, sub_line, cx, sr.y + avail * 0.74, sr.w - 14.0 * k, ts.meta_px, soft);
+}
+fn draw_media_content(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale, app const byte[:], title const byte[:], artist const byte[:], playing bool, progress_permille i32) {
+	let k f32 = ts.button_px / 18.0;
+	draw_media_compact(c, sr, pal, shade, ts, k, app, title, artist, progress_permille);
+}
+fn draw_speed_content(c Canvas&, r Rect, pal Palette, ts TypeScale, speed_mph i32, speed_known bool, stacked bool) {
+	let cx f32 = if stacked { r.x + r.w * 0.42 } else { r.x + r.w * 0.5 };
+	let cy f32 = r.y + r.h * 0.5;
+	var number byte[>..] = [];
+	if stacked {
+		let big f32 = ts.telemetry_px * 1.2;
+		let small f32 = big * 0.5;
+		if speed_known { format(number, speed_mph); } else { number.append("--"); }
+		draw_label(c, number[..], cx, cy - small * 0.5, r.w, big, pal.ink);
+		draw_label(c, "MPH", cx, cy + big * 0.5, r.w, small, pal.acc);
+	} else {
+		if speed_known { format(number, speed_mph, " MPH"); } else { number.append("-- MPH"); }
+		let want f32 = min(ts.telemetry_px * 0.7, r.h * 0.7);
+		draw_label(c, number[..], cx, cy, r.w - 12.0, want, pal.ink);
+	}
+}
+fn draw_weather_content(c Canvas&, r Rect, pal Palette, ts TypeScale, temp_f i32, temp_known bool) {
+	let cy f32 = r.y + r.h * 0.5;
+	var temp byte[>..] = [];
+	if temp_known { format(temp, temp_f, "F"); } else { temp.append("-- F"); }
+	let sun f32 = min(r.h * 0.32, r.w * 0.16);
+	let gap f32 = sun * 0.5;
+	let want f32 = min(ts.telemetry_px * 0.7, r.h * 0.7);
+	let px_h = fit_px(temp[..], r.w - sun * 2.0 - gap - 8.0, want);
+	let text_w f32 = measure_ttf(temp[..], px_h);
+	let start f32 = r.x + max((r.w - (sun * 2.0 + gap + text_w)) * 0.5, 0.0);
+	draw_sun_icon(c, start + sun, cy, sun, pal.gold);
+	draw_text_ttf(c, temp[..], start + sun * 2.0 + gap, cy, px_h, pal.ink, false);
+}
+fn draw_apps_content(c Canvas&, r Rect, pal Palette, ts TypeScale) {
+	draw_label(c, "APPS", r.x + r.w * 0.5, r.y + r.h * 0.5, r.w - 12.0, min(ts.button_px, r.h * 0.7), pal.ink);
+}
+fn draw_clock_content(c Canvas&, r Rect, pal Palette, ts TypeScale, time_txt const byte[:]) {
+	if time_txt.len == 0 { return; }
+	draw_label(c, time_txt, r.x + r.w * 0.5, r.y + r.h * 0.5, r.w - 12.0, min(ts.button_px, r.h * 0.7), pal.soft);
+}
+fn draw_apps_panel(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale) {
+	let cx f32 = sr.x + sr.w * 0.5;
+	draw_label(c, "ALL APPS", cx, sr.y + sr.h * 0.35, sr.w, ts.title_px, shade_color(pal.ink, shade));
+	draw_label(c, "Tap an app to run it here, inside Amni-Drive", cx, sr.y + sr.h * 0.6, sr.w, ts.meta_px, shade_color(pal.soft, shade));
+}
+fn draw_speed_weather_panel(c Canvas&, sr Rect, pal Palette, shade f32, ts TypeScale, speed_mph i32, temp_f i32, speed_known bool, temp_known bool) {
+	draw_label(c, "SPEED & WEATHER", sr.x + sr.w * 0.5, sr.y + sr.h * 0.2, sr.w, ts.title_px, shade_color(pal.ink, shade));
+	var speed byte[>..] = [];
+	if speed_known { format(speed, speed_mph, " MPH"); } else { speed.append("-- MPH"); }
+	var temp byte[>..] = [];
+	if temp_known { format(temp, temp_f, " F"); } else { temp.append("--"); }
+	let speed_sub const byte[:] = if speed_known { "PHONE GPS" } else { "WAITING FOR GPS" };
+	let temp_sub const byte[:] = if temp_known { "OUTSIDE" } else { "NO WEATHER YET" };
+	let big f32 = min(ts.telemetry_px, sr.h * 0.3);
+	let gy f32 = sr.y + sr.h * 0.55;
+	let sy f32 = sr.y + sr.h * 0.8;
+	draw_label(c, speed[..], sr.x + sr.w * 0.28, gy, sr.w * 0.44, big, shade_color(pal.ink, shade));
+	draw_label(c, speed_sub, sr.x + sr.w * 0.28, sy, sr.w * 0.44, ts.meta_px, shade_color(pal.soft, shade));
+	draw_label(c, temp[..], sr.x + sr.w * 0.72, gy, sr.w * 0.44, big, shade_color(pal.acc, shade));
+	draw_label(c, temp_sub, sr.x + sr.w * 0.72, sy, sr.w * 0.44, ts.meta_px, shade_color(pal.soft, shade));
+}
+fn draw_roller(c Canvas&, x f32, y f32, h f32, shift f32, pal Palette) {
+	fill_round_rect(c, x, y, 18.0, h, 9.0, pal.panel2, pal.line2, 1.5);
+	var ty f32 = y + 10.0 + shift;
+	while ty < y + h - 8.0 {
+		draw_line(c, x + 3.0, ty, x + 15.0, ty, 0.8, pal.dim);
+		ty += 12.0;
+	}
+}
+fn draw_drum_3d(c Canvas&, stage Rect, pal Palette, ts TypeScale, roll_deg f32, speed_mph i32, temp_f i32, progress_permille i32, bearing_deg i32, speed_known bool, temp_known bool, playing bool, media_app const byte[:], media_title const byte[:], media_artist const byte[:], nav_line const byte[:], map_hint const byte[:]) {
+	let sw i32 = max(floor(stage.w) as i32, 0);
+	let sh i32 = max(floor(stage.h) as i32, 0);
+	var sc = new_canvas(sw, sh, pal.bg);
+	let local_stage = make_rect(0.0, 0.0, stage.w, stage.h);
+	fill_round_rect(sc, local_stage.x, local_stage.y, local_stage.w, local_stage.h, 27.0, shade_color(pal.bg, 0.7), pal.line2, 2.0);
+	let collar_h f32 = local_stage.h * 0.84;
+	let collar_y f32 = local_stage.y + (local_stage.h - collar_h) * 0.5;
+	let shift f32 = (sin(roll_deg) as f32) * 6.0;
+	draw_roller(sc, local_stage.x + 3.0, collar_y, collar_h, shift, pal);
+	draw_roller(sc, local_stage.x + local_stage.w - 21.0, collar_y, collar_h, shift, pal);
+	var faces DrumFace[>..] = [];
+	for i in 4 {
+		let face = drum_project_face(i as i32, roll_deg, local_stage.x + 24.0, local_stage.y + 10.0, local_stage.w - 48.0, local_stage.h - 20.0);
+		if face.visible { faces.push(face); }
+	}
+	sort(faces) { a, b => a.z_depth > b.z_depth };
+	let cx f32 = local_stage.w * 0.5;
+	var active i32 = 0;
+	var nearest f32 = 360.0;
+	for f in faces {
+		if abs(f.rel_deg) < nearest {
+			nearest = abs(f.rel_deg);
+			active = f.app_idx;
+		}
+		let fill = shade_color(pal.panel, f.shade);
+		let border u32 = if abs(f.rel_deg) < 22.0 { shade_color(pal.acc, f.shade) } else { shade_color(pal.line2, f.shade) };
+		let x f32 = cx - f.vis_w * 0.5;
+		let y f32 = f.y_center - f.vis_h * 0.5;
+		fill_round_rect(sc, x, y, f.vis_w, f.vis_h, clamp(f.vis_h * 0.10, 12.0, 27.0), fill, border, 2.0);
+		if f.vis_h >= 65.0 {
+			let sr = make_rect(x + 14.0, y + 14.0, f.vis_w - 28.0, f.vis_h - 28.0);
+			match f.app_idx {
+				0 => draw_map_graphic(sc, cx, sr.y + sr.h * 0.5, sr.w, sr.h, pal, f.shade, ts.title_px, nav_line, map_hint, bearing_deg),
+				1 => draw_media_content(sc, sr, pal, f.shade, ts, media_app, media_title, media_artist, playing, progress_permille),
+				2 => draw_apps_panel(sc, sr, pal, f.shade, ts),
+				_ => draw_speed_weather_panel(sc, sr, pal, f.shade, ts, speed_mph, temp_f, speed_known, temp_known),
+			}
+		} else {
+			let title const byte[:] = match f.app_idx {
+				0 => "AMNI-MAP",
+				1 => "MEDIA",
+				2 => "ALL APPS",
+				_ => "SPEED & WEATHER",
+			};
+			draw_label(sc, title, cx, f.y_center, f.vis_w - 20.0, min(ts.meta_px, max(f.vis_h * 0.6, 8.0)), shade_color(pal.ink, f.shade * 0.7));
+		}
+	}
+	let x0 = low_bound(local_stage.x + 2.0);
+	let x1 = high_bound(local_stage.x + local_stage.w - 5.0, sc.w);
+	let top = floor(local_stage.y) as i32;
+	let bottom = floor(local_stage.y + local_stage.h) as i32;
+	for row in 37 {
+		let cov f32 = 1.0 - (row as f32) / 37.0;
+		for ix in x0..x1 {
+			blend_px(sc, ix, top + (row as i32), pal.bg, cov);
+			blend_px(sc, ix, bottom - 1 - (row as i32), pal.bg, cov);
+		}
+	}
+	let dot_x f32 = local_stage.x + local_stage.w - 30.0;
+	let mid f32 = local_stage.y + local_stage.h * 0.5;
+	for i in 4 {
+		let tint u32 = if (i as i32) == active { pal.acc } else { pal.dim };
+		fill_circle_pod(sc, dot_x, mid + ((i as f32) - 1.5) * 18.0, 4.0, tint, tint, 0.0, false);
+	}
+	let left = floor(stage.x) as i32;
+	let upper = floor(stage.y) as i32;
+	for row in 0..sc.h {
+		let dy i32 = upper + row;
+		if dy < 0 || dy >= c.h { continue; }
+		for column in 0..sc.w {
+			let dx i32 = left + column;
+			if dx < 0 || dx >= c.w { continue; }
+			let from int = ((row as int) * (sc.w as int) + (column as int)) * 4;
+			let to int = ((dy as int) * (c.w as int) + (dx as int)) * 4;
+			c.px[to] = sc.px[from];
+			c.px[to + 1] = sc.px[from + 1];
+			c.px[to + 2] = sc.px[from + 2];
+			c.px[to + 3] = sc.px[from + 3];
+		}
+	}
+}
+fn cockpit_dp(w i32, h i32) f32 {
+	let div f32 = if w >= 1000 && w * 10 >= h * 14 { 375.0 } else { 485.0 };
+	clamp((min(w, h) as f32) / div, 0.35, 2.5)
+}
+fn scale_rect(r Rect, k f32) Rect {
+	make_rect(r.x * k, r.y * k, r.w * k, r.h * k)
+}
+fn scale_circle(src Circle, k f32) Circle {
+	var out = src;
+	out.cx *= k;
+	out.cy *= k;
+	out.r *= k;
+	out
+}
+fn draw_cockpit_full(w i32, h i32, preset_key const byte[:], layout_id i32, dock_mode i32, speed_mph i32, temp_f i32, active_btn i32, drum_roll_deg f32, speed_known bool, temp_known bool, playing bool, progress_permille i32, bearing_deg i32, time_txt const byte[:], media_app const byte[:], media_title const byte[:], media_artist const byte[:], nav_line const byte[:], map_hint const byte[:], swap_map_media bool, focus_mode bool, high_contrast bool, embed_map_live bool, embed_media_live bool, dock_mask i32, custom_acc u32) Canvas {
+	let dp f32 = cockpit_dp(w, h);
+	let lw f32 = (w as f32) / dp;
+	let lh f32 = (h as f32) / dp;
+	let pal = build_palette(preset_key, custom_acc, high_contrast);
+	let ts0 = car_type_scale(lw, lh, FONT_SCALE);
+	let plan = compute_cockpit_ex(lw, lh, ts0.min_hit_px, ts0.gutter_px, ts0.pad_px, layout_id, dock_mode, swap_map_media, focus_mode, dock_mask);
+	let ts = ts0 * dp;
+	var c = new_canvas(w, h, pal.bg);
+	if !focus_mode && plan.dock_rect.w > 1.0 && plan.dock_rect.h > 1.0 {
+		let dock = scale_rect(plan.dock_rect, dp);
+		fill_round_rect(c, dock.x, dock.y, dock.w, dock.h, if is_edgeless() { 0.0 } else { 20.0 * dp }, pal.panel, 0, 0.0);
+		let on u32 = if pal.light { 0xFFFFFFFF } else { 0xFF05070A };
+		for b in plan.buttons {
+			let br = scale_rect(b.rect, dp);
+			let active = b.id == active_btn;
+			let face u32 = if active { pal.acc } else if b.id == 4 { pal.panel2 } else { pal.panel };
+			let ink u32 = if active { on } else { pal.ink };
+			let icon_col u32 = if active { on } else if b.id == 4 { pal.acc } else { pal.soft };
+			if b.id == 4 {
+				let orb f32 = min(br.w, br.h) * 0.5;
+				fill_round_rect(c, br.x, br.y, br.w, br.h, orb, face, 0, 0.0);
+			} else {
+				fill_round_rect(c, br.x, br.y, br.w, br.h, 15.0 * dp, face, 0, 0.0);
+			}
+			if br.h >= 40.0 * dp && br.w >= 40.0 * dp {
+				let ir f32 = clamp(min(br.w, br.h) * 0.22, 7.0 * dp, 17.5 * dp);
+				draw_hud_icon(c, b.id, br.x + br.w * 0.5, br.y + br.h * 0.35, ir, icon_col);
+				draw_label(c, button_label(b.id), br.x + br.w * 0.5, br.y + br.h * 0.75, br.w - 8.0 * dp, min(ts.button_px * 0.78, br.h * 0.28), ink);
+			} else {
+				draw_label(c, button_label(b.id), br.x + br.w * 0.5, br.y + br.h * 0.5, br.w - 8.0 * dp, ts.button_px * 0.85, ink);
+			}
+		}
+	}
+	for layer in 2 {
+		for pod in plan.pods {
+			let primary = pod.kind == 0 || pod.kind == 1 || pod.kind == 6 || (pod.shape >= 4 && pod.shape <= 6);
+			if primary != (layer == 0) { continue; }
+			if !primary && focus_mode { continue; }
+			let stroke u32 = if pod.kind == 0 { pal.line } else { pal.line2 };
+			let pr = scale_rect(pod.rect, dp);
+			if pod.kind == 6 {
+				draw_drum_3d(c, pr, pal, ts, drum_roll_deg, speed_mph, temp_f, progress_permille, bearing_deg, speed_known, temp_known, playing, media_app, media_title, media_artist, nav_line, map_hint);
+				continue;
+			}
+			if !primary {
+				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, min(pr.w, pr.h) * 0.5, pal.panel2, pal.line2, 1.4 * dp);
+			} else if pod.shape == 1 {
+				let ticks = pod.kind == 0;
+				let ring = scale_circle(pod.circle, dp);
+				let ring_w f32 = if focus_mode { 1.2 * dp } else { 2.2 * dp };
+				fill_circle_pod(c, ring.cx, ring.cy, ring.r, pal.panel, stroke, ring_w, ticks);
+			} else if pod.shape == 2 {
+				let hex_w f32 = if focus_mode { 1.2 * dp } else { 2.0 * dp };
+				fill_hex_pod(c, pr.x, pr.y, pr.w, pr.h, pod.chamfer * dp, pal.panel, stroke, hex_w);
+			} else if pod.shape == 3 {
+				let body u32 = if pod.kind >= 2 { pal.panel2 } else { pal.panel };
+				let cap_w f32 = if focus_mode { 1.2 * dp } else { 1.6 * dp };
+				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, if is_edgeless() { 0.0 } else { pod.chamfer * dp }, body, stroke, if is_edgeless() { 1.0 * dp } else { cap_w });
+			} else if pod.shape >= 4 && pod.shape <= 6 {
+				let wing_w f32 = if focus_mode { 1.2 * dp } else { 2.0 * dp };
+				fill_crescent_pod(c, pr, pod.chamfer * dp, scale_circle(pod.cutout, dp), pal.panel, pal.line2, wing_w);
+			} else {
+				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, if is_edgeless() { 0.0 } else { 22.0 * dp }, pal.panel, 0, 0.0);
+			}
+			let safe = scale_rect(pod.safe_rect, dp);
+			if pod.kind == 0 {
+				if !embed_map_live {
+					draw_map_graphic(c, safe.x + safe.w * 0.5, safe.y + safe.h * 0.5, safe.w, safe.h, pal, 1.0, ts.title_px, nav_line, map_hint, bearing_deg);
+				}
+			} else if pod.kind == 1 {
+				if !embed_media_live {
+					draw_media_content(c, safe, pal, 1.0, ts, media_app, media_title, media_artist, playing, progress_permille);
+				}
+			} else if pod.kind == 2 {
+				let stacked = pod.shape == 4;
+				let area = if stacked { pr } else { safe };
+				draw_speed_content(c, area, pal, ts, speed_mph, speed_known, stacked);
+			} else if pod.kind == 3 {
+				draw_weather_content(c, safe, pal, ts, temp_f, temp_known);
+			} else if pod.kind == 4 {
+				draw_apps_content(c, safe, pal, ts);
+			} else if pod.kind == 5 {
+				draw_clock_content(c, safe, pal, ts, time_txt);
+			}
+		}
+	}
+	c
+}
+fn draw_cockpit_live(w i32, h i32, preset_key const byte[:], layout_id i32, dock_mode i32, speed_mph i32, temp_f i32, active_btn i32, drum_roll_deg f32, speed_known bool, temp_known bool, playing bool, progress_permille i32, bearing_deg i32, time_txt const byte[:], media_app const byte[:], media_title const byte[:], media_artist const byte[:], nav_line const byte[:], map_hint const byte[:]) Canvas {
+	draw_cockpit_full(w, h, preset_key, layout_id, dock_mode, speed_mph, temp_f, active_btn, drum_roll_deg, speed_known, temp_known, playing, progress_permille, bearing_deg, time_txt, media_app, media_title, media_artist, nav_line, map_hint, false, false, false, false, false, 207, 0)
+}
+fn draw_cockpit_at(w i32, h i32, preset_key const byte[:], layout_id i32, dock_mode i32, speed_mph i32, temp_f i32, active_btn i32, drum_roll_deg f32) Canvas {
+	draw_cockpit_live(w, h, preset_key, layout_id, dock_mode, speed_mph, temp_f, active_btn, drum_roll_deg, true, true, false, -1, -1, "", "", "", "", "", "")
+}
+fn draw_cockpit(w i32, h i32, preset_key const byte[:], layout_id i32, dock_mode i32, speed_mph i32, temp_f i32, active_btn i32) Canvas {
+	draw_cockpit_at(w, h, preset_key, layout_id, dock_mode, speed_mph, temp_f, active_btn, 0.0)
+}
+fn write_ppm(c Canvas&, path const byte[:]) {
+	var out byte[>..] = [];
+	format(out, "P6\n", c.w, " ", c.h, "\n255\n");
+	let count int = (c.w as int) * (c.h as int);
+	for i in count {
+		out.push(c.px[i * 4]);
+		out.push(c.px[i * 4 + 1]);
+		out.push(c.px[i * 4 + 2]);
+	}
+	write_file(path, out[..]);
+}
+fn render_preview(path const byte[:], w i32, h i32, preset_key const byte[:], layout_id i32, dock_mode i32, speed_mph i32, temp_f i32, active_btn i32, drum_roll_deg f32) {
+	var c = draw_cockpit_at(w, h, preset_key, layout_id, dock_mode, speed_mph, temp_f, active_btn, drum_roll_deg);
+	write_ppm(c, path);
+}
+fn check_font(name const byte[:]) {
+	var path byte[>..] = [];
+	path.append("/home/anmire/ai/amni-drive/app/src/main/");
+	path.append(name);
+	if !load_font_file(path[..]) { abort("font load failed"); }
+	if !(measure_ttf("AMNI-DRIVE", 20.0) > 0.0) { abort("font measure failed"); }
+}
+fn main() {
+	check_font("assets/fonts/AtkinsonHyperlegible-Regular.ttf");
+	check_font("res/font/archivo_bold.ttf");
+	check_font("res/font/archivo_regular.ttf");
+	check_font("res/font/source_serif_semibold.ttf");
+	check_font("assets/fonts/JetBrainsMono-Bold.ttf");
+	check_font("assets/fonts/AtkinsonHyperlegible-Bold.ttf");
+	set_font_scale(1.2);
+	if abs(FONT_SCALE - 1.2) > 0.001 { abort("font scale failed"); }
+	set_font_scale(1.0);
+	render_preview("/tmp/amni_he_preview/honda_800x480_twin_chrono.ppm", 800, 480, "amni_dark", 0, 0, 65, 72, 1, 0.0);
+	render_preview("/tmp/amni_he_preview/car_1280x720_solar_orbit.ppm", 1280, 720, "amni_dark", 1, 0, 68, 72, 1, 0.0);
+	render_preview("/tmp/amni_he_preview/car_1280x720_hex_light.ppm", 1280, 720, "amni_light", 4, 0, 45, 74, 2, 0.0);
+	render_preview("/tmp/amni_he_preview/portrait_720x1280_capsule.ppm", 720, 1280, "high_contrast", 1, 1, 55, 68, 1, 0.0);
+	render_preview("/tmp/amni_he_preview/car_1280x720_drum3d_rest.ppm", 1280, 720, "amni_dark", 10, 0, 68, 72, 5, 0.0);
+	render_preview("/tmp/amni_he_preview/car_1280x720_drum3d_swipe.ppm", 1280, 720, "amni_dark", 10, 0, 68, 72, 5, 21.0);
+	print("rendered 6 ttf+3d helium previews ok");
+}
+```

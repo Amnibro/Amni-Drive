@@ -315,6 +315,7 @@ thread_fn da_worker() {
 	var open_slots bool[4] = [false, false, false, false];
 	var pending i32[3] = [0, 0, 0];
 	var paused = false;
+	var delay_ms = 0;
 	var seq i32 = 1;
 	var ln byte[>..] = [];
 	var hdr byte[12];
@@ -339,8 +340,8 @@ thread_fn da_worker() {
 		var pending_mv bool[4] = [false, false, false, false];
 		var mv_x f32[4] = [0.0, 0.0, 0.0, 0.0];
 		var mv_y f32[4] = [0.0, 0.0, 0.0, 0.0];
-		for _ in 24 {
-			let cmd, ok = qpoll<AngelCmd>();
+		for attempt in 24 {
+			let cmd, ok = qget<AngelCmd>(if attempt == 0 { delay_ms } else { 0 });
 			if !ok { break; }
 			if cmd.kind < 0 { if fd >= 0 { let _ = net::close(fd); } return; }
 			if fd < 0 { continue; }
@@ -394,7 +395,7 @@ thread_fn da_worker() {
 			else if pending[flow.slot as int] == flow.seq { pending[flow.slot as int] = 0; }
 		}
 		if paused {
-			sleep_ms(200);
+			delay_ms = 75;
 			continue;
 		}
 		if fd >= 0 {
@@ -417,8 +418,8 @@ thread_fn da_worker() {
 					qput(AngelEv { kind: 3, slot: si as i32, w: fw, h: fh, seq: seq, ready: 1, disp_id: 0, ptr: mp, len: flen as i32 });
 				}
 			}
-			sleep_ms(if any_frame { 37 } else { 55 });
-		} else { sleep_ms(120); }
+			delay_ms = if any_frame { 12 } else if open_slots[0] || open_slots[1] || open_slots[2] { 17 } else { 75 };
+		} else { delay_ms = 120; }
 	}
 }
 fn da_hex(b const byte[:]) byte[>..] {
@@ -609,7 +610,8 @@ fn da_pump() bool {
 				if si == 0 { DA_FRAME_0.resize(need, 0); ffi::read(ev.ptr, DA_FRAME_0[..need]); }
 				else if si == 1 { DA_FRAME_1.resize(need, 0); ffi::read(ev.ptr, DA_FRAME_1[..need]); }
 				else { DA_FRAME_2.resize(need, 0); ffi::read(ev.ptr, DA_FRAME_2[..need]); }
-				DA_SLOT_W[si] = ev.w; DA_SLOT_H[si] = ev.h; DA_SLOT_SEQ[si] = ev.seq; DA_SLOT_DIRTY[si] = true; chg = true;
+				chg = true;
+				DA_SLOT_W[si] = ev.w; DA_SLOT_H[si] = ev.h; DA_SLOT_SEQ[si] = ev.seq; DA_SLOT_DIRTY[si] = true;
 			}
 			c_free(ev.ptr);
 			qput(AngelFlow { slot: ev.slot, seq: ev.seq });
