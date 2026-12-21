@@ -12,7 +12,10 @@ namespace map_gpu;
 let MAP_VS = "layout(location=0) in vec4 p;layout(location=1) in vec4 c;layout(location=2) in vec4 n;layout(set=1,binding=0) uniform Cam{vec4 eye;vec4 right;vec4 up;vec4 look;};layout(location=0) out vec4 v_col;layout(location=1) out vec4 v_w;layout(location=2) out vec4 v_n;layout(location=3) out float v_dist;void main(){v_col=c;v_n=n;if(p.w<-0.5){v_w=vec4(look.xyz+right.xyz*(p.x/right.w)+up.xyz*(p.y/up.w),-1.0);v_dist=0.0;gl_Position=vec4(p.xy,0.99997,1.0);return;}vec3 wp=p.xyz;float r2=wp.x*wp.x+wp.z*wp.z;wp.y-=r2*eye.w;vec3 q=wp-eye.xyz;float d=dot(q,look.xyz);v_w=vec4(wp,p.w);v_dist=max(0.0,d);gl_Position=vec4(dot(q,right.xyz)*right.w,dot(q,up.xyz)*up.w,d*1.00008-0.35,d);}";
 let MAP_FS = "layout(location=0) in vec4 v_col;layout(location=1) in vec4 v_w;layout(location=2) in vec4 v_n;layout(location=3) in float v_dist;layout(set=3,binding=0) uniform Sky{vec4 zen;vec4 mid;vec4 haze;vec4 sun_d;vec4 sun_c;};layout(location=0) out vec4 out_c;float h21(vec2 p){vec3 a=fract(vec3(p.xyx)*vec3(.1031,.103,.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}float n2(vec2 q){vec2 p=floor(q);vec2 f=fract(q);f=f*f*(3.-2.*f);return mix(mix(h21(p),h21(p+vec2(1.,0.)),f.x),mix(h21(p+vec2(0.,1.)),h21(p+1.),f.x),f.y);}void main(){float mat=v_w.w;if(mat<-0.5){vec3 r=normalize(v_w.xyz);float h=clamp(r.y,0.0,1.0);vec3 sky=mix(haze.rgb,mid.rgb,smoothstep(0.0,0.22,h));sky=mix(sky,zen.rgb,smoothstep(0.14,0.78,h));vec3 sd=normalize(sun_d.xyz);float ds=length(r-sd);sky+=sun_c.rgb*(0.35*exp(-ds*2.4)+0.85*exp(-ds*13.0)+smoothstep(0.055,0.032,ds)*0.95)*sun_d.w;vec2 uv=r.xz/(h+0.19);float cl=n2(uv*vec2(1.7,3.1)+vec2(sun_c.w*0.008,0.0))*0.62+n2(uv*vec2(4.3,7.7))*0.38;float ch=smoothstep(0.03,0.28,h)*(1.0-smoothstep(0.55,0.92,h));sky=mix(sky,mix(haze.rgb,vec3(1.0),0.32),smoothstep(0.52,0.85,cl)*ch*(zen.w>0.5?0.17:0.35));if(mid.w>0.03){float st=h21(floor(uv*175.0));sky+=vec3(0.85,0.93,1.0)*smoothstep(0.992,1.0,st)*mid.w*smoothstep(0.05,0.3,h);}out_c=vec4(sky,1.0);return;}vec3 rgb=v_col.rgb;vec3 sd=normalize(sun_d.xyz);vec3 nv=normalize(dot(v_n.xyz,v_n.xyz)>0.01?v_n.xyz:vec3(0.0,1.0,0.0));float ndl=max(0.0,dot(nv,sd));float hemi=0.5+0.5*nv.y;vec3 amb=mix(haze.rgb*0.55,zen.rgb*0.45+vec3(0.45),hemi);if(mat<0.5){float g=n2(v_w.xz*0.035)*0.5+n2(v_w.xz*0.14)*0.5;rgb*=0.94+0.11*g;}else if(mat<1.5){float w1=n2(v_w.xz*0.08+vec2(sun_c.w*0.15,sun_c.w*0.09));float w2=n2(v_w.xz*0.21-vec2(sun_c.w*0.11,sun_c.w*0.17));float rip=w1*0.55+w2*0.45;rgb=mix(rgb*0.88,mix(rgb,mid.rgb,0.35),rip*0.45);rgb+=sun_c.rgb*pow(max(0.0,rip),7.0)*(zen.w>0.5?0.15:0.32);}else if(mat<2.5){float gr=n2(v_w.xz*0.45);rgb*=0.95+0.09*gr;}else if(mat<3.5){float wall=1.0-abs(nv.y);float lit=0.45+0.55*ndl;rgb=rgb*mix(amb,sun_c.rgb,0.52)*lit;if(wall>0.5){float fy=fract(v_w.y*0.29);float fx=fract((v_w.x+v_w.z)*0.23);float win=step(0.24,fy)*step(fy,0.74)*step(0.22,fx)*step(fx,0.78);float flr=step(2.2,v_w.y);float rnd=h21(floor(vec2((v_w.x+v_w.z)*0.23,v_w.y*0.29)));vec3 wc=zen.w>0.5?mix(vec3(0.18,0.28,0.42),vec3(1.0,0.85,0.55),step(0.57,rnd)):mix(rgb*0.72,mid.rgb*0.95+vec3(0.18),0.55);rgb=mix(rgb,wc,win*flr*(zen.w>0.5?0.68:0.42));float ao=smoothstep(0.0,3.5,v_w.y);rgb*=0.72+0.28*ao;}else{rgb*=1.08;}}else if(mat<4.5){float lf=0.52+0.48*ndl+0.15*hemi;rgb*=lf;}else if(mat<5.5){rgb*=1.12;}else{float spec=pow(max(0.0,dot(nv,normalize(sd+vec3(0.0,0.75,0.4)))),23.0);float rim=pow(1.0-clamp(abs(nv.y),0.0,1.0),2.5);rgb=rgb*(0.52+0.58*ndl)+sun_c.rgb*spec*0.55+haze.rgb*rim*0.22;}float fog=1.0-exp(-v_dist*v_dist*haze.w);rgb=mix(rgb,haze.rgb,clamp(fog,0.0,0.94));out_c=vec4(rgb,v_col.a);}";
 let BLIT_VS = "layout(location=0) in vec2 pos;layout(location=1) in vec2 uv;layout(location=0) out vec2 v_uv;void main(){v_uv=uv;gl_Position=vec4(pos,0.0,1.0);}";
-let BLIT_FS = "layout(location=0) in vec2 v_uv;layout(set=2,binding=0) uniform sampler2D tex;layout(set=3,binding=0) uniform Clip{vec4 panel;};layout(location=0) out vec4 out_c;void main(){out_c=texture(tex,v_uv);if(panel.z>0.0){vec2 d=abs(v_uv-0.5)*panel.xy-0.5*panel.xy+panel.z;float a=clamp(panel.z+0.5-length(max(d,0.0)),0.0,1.0);out_c.a*=a;if(panel.w>0.0)out_c.rgb*=a;}}";
+let BLIT_FS = "layout(location=0) in vec2 v_uv;layout(set=2,binding=0) uniform sampler2D tex;layout(set=3,binding=0) uniform Clip{vec4 panel;vec4 button;vec4 press;};layout(location=0) out vec4 out_c;float bevel(vec2 p,vec2 h,float r){vec2 q=abs(p)-h+r;return min(max(q.x,q.y),0.)+length(max(q,0.))-r;}void main(){out_c=texture(tex,v_uv);if(press.x>0.){vec2 h=button.zw*.5;vec2 p=v_uv*panel.xy-button.xy-h;if(all(lessThan(abs(p),h+2.))){float s=min(h.x,h.y),r=s*press.w;float depth=press.x,lean=press.y;vec2 n=p/h;vec2 q=vec2(p.x,p.y-s*.075*depth)*(1.+depth*.055+lean*(n.y*.042+n.x*press.z*.037));float d=bevel(q,h,r);float mask=1.-smoothstep(-1.,.5,d);float outer=1.-smoothstep(-.5,1.,bevel(p,h,r));vec4 face=texture(tex,(q+button.xy+h)/panel.xy);float edge=1.-smoothstep(.5,max(2.,s*.125),abs(d));float shine=pow(max(0.,1.-abs(n.y+.53+press.z*n.x*.25)),3.);float light=.14*(1.-n.y)+.17*shine+edge*(.4-.5*n.y);vec3 lit=face.rgb*(1.-depth*.12)+vec3(.48,.81,1.)*light*depth*face.a;vec3 lip=out_c.rgb*mix(1.,.28,outer*depth);out_c.rgb=mix(lip,lit,mask);}}if(panel.z>0.){vec2 d=abs(v_uv-.5)*panel.xy-.5*panel.xy+panel.z;float a=clamp(panel.z+.5-length(max(d,0.)),0.,1.);out_c.a*=a;if(panel.w>0.)out_c.rgb*=a;}}";
+struct BlitUbo { panel float4, button float4, press float4 }
+var MG_BUTTON float4;
+var MG_PRESS float4;
 struct MapVtx { p float4, c float4, n float4 }
 struct BlitVtx { p float2, uv float2 }
 struct CamUbo { eye float4, right float4, up float4, look float4 }
@@ -43,6 +46,7 @@ var MG_WORLD_VERTS MapVtx[>..] = [];
 var MG_DYN_VERTS MapVtx[>..] = [];
 var MG_ALPHA_VERTS MapVtx[>..] = [];
 var MG_WORLD_COUNT = 0;
+var MG_WORLD_CAP = 0;
 var MG_BUILT_KEY i64 = -1;
 var MG_LAST_MAP = -1.0;
 var MG_LAST_CAM MapCam;
@@ -480,6 +484,11 @@ fn mg_rebuild_world(cam MapCam) {
 		}
 	}
 	MG_WORLD_COUNT = min(MG_WORLD_VERTS.len, MG_MAX_WORLD);
+	if MG_WORLD_COUNT > MG_WORLD_CAP {
+		if MG_WORLD_CAP > 0 { gfx::release(MG_BUF_WORLD); }
+		MG_WORLD_CAP = min(MG_MAX_WORLD, ((MG_WORLD_COUNT + 24999) / 25000) * 25000);
+		MG_BUF_WORLD = gfx::buffer(gfx::BUFFER_VERTEX as int, MG_WORLD_CAP * 48, []);
+	}
 	if MG_WORLD_COUNT > 0 { gfx::update_buffer(MG_BUF_WORLD, 0, bytes_of(MG_WORLD_VERTS)[..MG_WORLD_COUNT * 48]); }
 }
 fn mg_init(font_bytes const byte[:]) {
@@ -508,7 +517,7 @@ fn mg_init(font_bytes const byte[:]) {
 	MG_PIPE_BLIT = gfx::pipeline(bvs, bfs, gfx::PipelineDesc { blend: gfx::BLEND_ALPHA, .. });
 	MG_PIPE_HUD = gfx::pipeline(bvs, bfs, gfx::PipelineDesc { blend: gfx::BLEND_PREMULTIPLIED, .. });
 	MG_SAMP = gfx::sampler(gfx::LINEAR, gfx::CLAMP);
-	MG_BUF_WORLD = gfx::buffer(gfx::BUFFER_VERTEX as int, MG_MAX_WORLD * 48, []);
+	MG_WORLD_CAP = 0;
 	MG_BUF_DYN = gfx::buffer(gfx::BUFFER_VERTEX as int, MG_MAX_DYN * 48, []);
 	var qv BlitVtx[6] = [
 		BlitVtx { p: float2 { -1.0, 1.0 }, uv: float2 { 0.0, 0.0 } },
@@ -519,6 +528,13 @@ fn mg_init(font_bytes const byte[:]) {
 		BlitVtx { p: float2 { -1.0, -1.0 }, uv: float2 { 0.0, 1.0 } }
 	];
 	MG_BUF_BLIT = gfx::vertex_buffer(bytes_of(qv));
+}
+fn mg_trim() {
+	if MG_W > 0 { gfx::release(MG_MS); gfx::release(MG_DEP); MG_W = 0; MG_H = 0; }
+	if MG_OUT_W > 0 { gfx::release(MG_OUT); MG_OUT_W = 0; MG_OUT_H = 0; }
+	if MG_WORLD_CAP > 0 { gfx::release(MG_BUF_WORLD); MG_WORLD_CAP = 0; }
+	MG_WORLD_VERTS = []; MG_DYN_VERTS = []; MG_ALPHA_VERTS = [];
+	MG_WORLD_COUNT = 0; MG_BUILT_KEY = -1; MG_LAST_MAP = -1.0;
 }
 fn mg_ensure_targets(w i32, h i32, sub bool) {
 	if MG_W != w || MG_H != h {
@@ -569,7 +585,7 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 		mg_rebuild_world(cam);
 	}
 	let car = float4 { mg_geo_x(car_lon), mg_geo_z(car_lat), car_hdg, lane_off_m as! f32 };
-	if sub && !dirty && !resized && MG_LAST_MAP >= 0.0 && cam.time_s - MG_LAST_MAP < 0.14 && MG_LAST_ROUTE == rt_lats.len && abs(cam.lat - MG_LAST_CAM.lat) + abs(cam.lon - MG_LAST_CAM.lon) < 0.0000004 && abs(cam.bearing - MG_LAST_CAM.bearing) < 0.04 && abs(cam.pitch - MG_LAST_CAM.pitch) < 0.04 && abs(cam.pad_y - MG_LAST_CAM.pad_y) < 0.0004 && abs(cam.zoom - MG_LAST_CAM.zoom) < 0.001 && cam.globe_on == MG_LAST_CAM.globe_on && cam.theme_idx == MG_LAST_CAM.theme_idx && cam.ride_idx == MG_LAST_CAM.ride_idx && abs(car.x - MG_LAST_CAR.x) + abs(car.y - MG_LAST_CAR.y) < 0.07 && abs(car.z - MG_LAST_CAR.z) < 0.1 && car.w == MG_LAST_CAR.w {
+	if sub && !dirty && !resized && MG_LAST_MAP >= 0.0 && cam.time_s - MG_LAST_MAP < 0.45 && MG_LAST_ROUTE == rt_lats.len && abs(cam.lat - MG_LAST_CAM.lat) + abs(cam.lon - MG_LAST_CAM.lon) < 0.0000004 && abs(cam.bearing - MG_LAST_CAM.bearing) < 0.04 && abs(cam.pitch - MG_LAST_CAM.pitch) < 0.04 && abs(cam.pad_y - MG_LAST_CAM.pad_y) < 0.0004 && abs(cam.zoom - MG_LAST_CAM.zoom) < 0.001 && cam.globe_on == MG_LAST_CAM.globe_on && cam.theme_idx == MG_LAST_CAM.theme_idx && cam.ride_idx == MG_LAST_CAM.ride_idx && abs(car.x - MG_LAST_CAR.x) + abs(car.y - MG_LAST_CAR.y) < 0.07 && abs(car.z - MG_LAST_CAR.z) < 0.1 && car.w == MG_LAST_CAR.w {
 		mg_blit_tex(target, MG_OUT, vx, vy, vw, vh, radius, false); return;
 	}
 	MG_LAST_CAM = cam; MG_LAST_CAR = car; MG_LAST_MAP = if sub { cam.time_s } else { -1.0 }; MG_LAST_ROUTE = rt_lats.len;
@@ -733,7 +749,9 @@ fn mg_blit_tex(target gfx::Texture, src gfx::Texture, vx i32, vy i32, vw i32, vh
 		gfx::scissor(vx as int, vy as int, vw as int, vh as int);
 		gfx::bind(if premul { MG_PIPE_HUD } else { MG_PIPE_BLIT });
 		let clip = float4 { vw as f32, vh as f32, min(radius, min(vw, vh) as f32 * 0.5), if premul { 1.0 } else { 0.0 } };
-		gfx::uniforms(gfx::FRAGMENT as int, 0, clip);
+		let ubo = BlitUbo { clip, MG_BUTTON, MG_PRESS };
+		gfx::uniforms(gfx::FRAGMENT as int, 0, ubo);
+		MG_PRESS.x = 0.0;
 		gfx::bind_texture(gfx::FRAGMENT as int, 0, src, MG_SAMP);
 		gfx::bind_vertex_buffer(MG_BUF_BLIT);
 		gfx::draw(6);

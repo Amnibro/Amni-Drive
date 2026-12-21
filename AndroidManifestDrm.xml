@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.amni.drive.drm" android:versionCode="180" android:versionName="4.1.7">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.amni.drive.drm" android:versionCode="181" android:versionName="4.1.8">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
@@ -21,11 +21,7 @@
     <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
     <uses-feature android:name="android.hardware.usb.accessory" android:required="false"/>
     <application android:label="Amni-Drive DRM" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="true" android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar">
-        <activity android:name="org.libsdl.app.SDLActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="unspecified" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation|uiMode|density|touchscreen|locale|layoutDirection|fontScale|mcc|mnc|colorMode|grammaticalGender">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
-            </intent-filter>
+        <activity android:name="com.amni.drive.DriveActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="unspecified" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation|uiMode|density|touchscreen|locale|layoutDirection|fontScale|mcc|mnc|colorMode|grammaticalGender">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.CAR_DOCK"/>
@@ -36,6 +32,12 @@
             </intent-filter>
             <meta-data android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" android:resource="@xml/usb_accessory_filter"/>
         </activity>
+        <activity-alias android:name="org.libsdl.app.SDLActivity" android:targetActivity="com.amni.drive.DriveActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <service android:name="com.amni.drive.CarService" android:exported="false" android:foregroundServiceType="connectedDevice|location"/>
     </application>
 </manifest>

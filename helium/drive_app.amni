@@ -132,8 +132,8 @@ var DS_SLOT_TEX gfx::Texture[3];
 var DS_SLOT_TW i32[3] = [0, 0, 0];
 var DS_SLOT_TH i32[3] = [0, 0, 0];
 var DS_CAR_IP byte[>..] = [];
-var DS_CAR_CAP_BUF byte[>..] = [];
-var DS_CAR_CAP_LAST real = 0.0;
+var DS_CAR_CAP_BUF byte[>..][2];
+var DS_CAP_BUSY i32[2] = [0,0];
 var DS_CAR_CAP_SEQ i32 = 0;
 var DS_CAR_RT gfx::Texture;
 var DS_CAR_RTW i32 = 0;
@@ -453,6 +453,28 @@ fn ds_open_pkg_tile(pkg const byte[:], app_idx i32) {
 	ds_sync_flags();
 	ds_sync_media_labels();
 }
+var DS_USB_SERIAL i32 = 0;
+var DS_FGS_RETRY = 0.0;
+fn ds_car_power() {
+	let now = clock();
+	let busy = drive_car::DC_USB_HELD || drive_car::DC_VIDEO_LIVE || drive_car::DC_STATE >= 5 || now < DS_CAR_GRACE;
+	if busy != DS_CAR_WL_ON {
+		DS_CAR_WL_ON = busy;
+		android_hw::hw_set_wakelock(busy);
+		DS_FGS_RETRY = 0.0;
+		UI.dirty = true; DS.hud_dirty = true;
+	}
+	if busy != drive_car::DC_SVC_ON && now >= DS_FGS_RETRY {
+		drive_car::dc_set_fgs(busy); DS_FGS_RETRY = now + 2.0;
+	}
+}
+fn ds_usb_attach(serial i32) {
+	if serial == 0 || serial == DS_USB_SERIAL { return; }
+	DS_USB_SERIAL = serial; DS_CAR_GRACE = clock() + drive_car::DC_RETRY_WINDOW;
+	ds_car_power();
+	drive_car::dc_usb_attach();
+	DS_CAR_HIDE = true;
+}
 fn ds_phone_active(hide bool) bool {
 	let e = android_hw::sdl_jni();
 	if e == 0 || c_call<i32>(android_hw::japi(e, 19), e, 17 as i32) < 0 { return true; }
@@ -464,6 +486,7 @@ fn ds_phone_active(hide bool) bool {
 			let move = android_hw::jmid(e, ac, "moveTaskToBack", "(Z)Z", 33);
 			if android_hw::jgood(e, move) { active = !android_hw::jcall_bool(e, 39, act, move, 1, 0); let _ = android_hw::jgood(e, 1); }
 		} else {
+			ds_usb_attach(drive_car::dc_j_sfield_i32(e, ac, "usbSerial", "I"));
 			let name = str("mIsResumedCalled\0"); let sig = str("Z\0");
 			let fid = c_call<uint>(android_hw::japi(e, 144), e, ac, ffi::ptr(name[..]), ffi::ptr(sig[..]));
 			if android_hw::jgood(e, fid) {
@@ -748,6 +771,44 @@ fn ds_ensure_slots() {
 fn ds_in_rect(x f32, y f32, rx i32, ry i32, rw i32, rh i32) bool {
 	rw > 0 && rh > 0 && x >= (rx as f32) && x < ((rx + rw) as f32) && y >= (ry as f32) && y < ((ry + rh) as f32)
 }
+var DS_FX_LAYER i32 = 0;
+var DS_FX_SCREEN i32 = -1;
+var DS_FX_TILT f32 = 0.0;
+var DS_FX_RADIUS f32 = 0.0;
+var DS_FX_RELEASE = -1.0;
+fn ds_button_down(x f32, y f32, w f32, h f32, px f32, layer i32, radius f32) {
+	if w < 10.0 || h < 10.0 { return; }
+	map_gpu::MG_BUTTON = float4 { x, y, w, h };
+	DS_FX_TILT = clamp((px - x) * 2.0 / w - 1.0, -1.0, 1.0);
+	DS_FX_RADIUS = radius; DS_FX_LAYER = layer; DS_FX_RELEASE = -1.0; DS_FX_SCREEN = UI.screen;
+}
+fn ds_button_pass(layer i32, now real) {
+	map_gpu::MG_PRESS.x = 0.0;
+	if DS_FX_LAYER != layer { return; }
+	let t = if DS_FX_RELEASE < 0.0 { 0.0 } else { clamp((now - DS_FX_RELEASE) / 0.27, 0.0, 1.0) };
+	if t >= 1.0 || DS_FX_SCREEN != UI.screen { DS_FX_LAYER = 0; return; }
+	let spring = exp(-3.5 * t) * cos(8.5 * t);
+	let depth = (1.0 - t) * (1.0 - t) * (1.0 + t);
+	map_gpu::MG_PRESS = float4 { depth as! f32, spring as! f32, DS_FX_TILT, DS_FX_RADIUS };
+}
+fn ds_button_event(act i32, x f32, y f32) {
+	if act == 3 || (act == 1 && abs(x - DS.down_x) + abs(y - DS.down_y) > 14.0) { DS_FX_LAYER = 0; }
+	if act == 2 && DS_FX_LAYER > 0 { DS_FX_RELEASE = clock(); }
+	if act != 0 { return; }
+	DS_FX_LAYER = 0;
+	if DS.touch_target == 0 {
+		let i = ui_hit_at(x,y);
+		if i < 0 { return; }
+		let z = UI.hits[i];
+		if z.kind != 99 && z.kind != 79 && z.kind != 15 && z.arg >= 0 { ds_button_down(z.x,z.y,z.w,z.h,x,1,0.71); }
+	} else if DS.touch_target == 5 {
+		let lx = x - (UI.map_x as f32); let ly = y - (UI.map_y as f32);
+		let id = drive_hud::dh_hit(lx,ly);
+		for z in drive_hud::DH_HITS {
+			if z.id == id { ds_button_down(z.x,z.y,z.w,z.h,lx,2,if id <= 2 { 0.95 } else { 0.7 }); break; }
+		}
+	}
+}
 fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 	let kh = clamp((sh as f32) * 0.42, 240.0, 420.0) as i32;
 	let ky = max(0, sh - kh - UI.inset_bottom);
@@ -775,6 +836,7 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 			else { DS.touch_target = if DS.nav_engine == 1 && drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[2] > 0 { 3 } else { 4 }; }
 		}
 	}
+	ds_button_event(act,x,y);
 	if DS.touch_target == 1 {
 		let rx = ui_get_pref(16) as f32; let ry = ui_get_pref(17) as f32; let rw = max(1.0, ui_get_pref(18) as f32); let rh = max(1.0, ui_get_pref(19) as f32);
 		drive_apps::da_touch(0, a_act, (x - rx) / rw, (y - ry) / rh);
@@ -843,15 +905,19 @@ fn ds_step_motion(dt real, now_s real) {
 		if !drive_car::dc_poll(cev) { break; }
 		if was_live != drive_car::DC_VIDEO_LIVE {
 			if DS.touch_target != 0 { ds_pointer(3, DS.car_last_x, DS.car_last_y, DS.ui_w, DS.ui_h, 0.0, 0.0); }
-			DS.touch_target = 0; DS_CAR_CAP_LAST = -1.0; DS_CAR_HIDE = drive_car::DC_VIDEO_LIVE;
-			drive_car::DC_DONE_SEQ = DS_CAR_CAP_SEQ;
+			DS.touch_target = 0; DS_FX_LAYER = 0; DS_CAR_HIDE = drive_car::DC_VIDEO_LIVE;
 			DS.hud_dirty = true; UI.dirty = true;
 			if was_live {
-				DS_CAR_GRACE = clock() + 12.0;
+				DS_CAR_GRACE = clock() + drive_car::DC_RETRY_WINDOW;
 				if DS_PHONE_BG { android_hw::hw_pause_location(); android_hw::hw_set_compass(false); ds_save_all(); }
 			}
 		}
-		if cev.kind == 1 || cev.kind == 2 {
+		if cev.kind == 9 {
+			let slot = (cev.a & 1) as int;
+			if DS_CAP_BUSY[slot] == cev.a { DS_CAP_BUSY[slot] = 0; }
+		} else if cev.kind == 10 && cev.a < 0 {
+			DS_CAR_GRACE = 0.0;
+		} else if cev.kind == 1 || cev.kind == 2 {
 			if ui_get_pref(4) == 4 && ui_get_pref(5) == 3 { ds_rebuild_settings(); }
 		} else if cev.kind == 3 && DS.ui_w > 0 && DS.ui_h > 0 {
 			DS.touch_wake_s = now_s + 0.75;
@@ -872,6 +938,14 @@ fn ds_step_motion(dt real, now_s real) {
 				if (cev.a & 256) != 0 { DS.fix_brg = cev.brg; }
 			}
 		}
+	}
+	ds_car_power();
+	if DS_PHONE_BG && !drive_car::DC_VIDEO_LIVE {
+		if !DS_CAR_WL_ON {
+			for i in 2 { if DS_CAP_BUSY[i] == 0 && DS_CAR_CAP_BUF[i].len > 0 { DS_CAR_CAP_BUF[i] = []; } }
+			ds_trim_idle();
+		}
+		return;
 	}
 	let sens = android_hw::hw_poll_sensors(dt);
 	if DS.car_spd >= 3.2 {
@@ -986,13 +1060,6 @@ fn ds_step_motion(dt real, now_s real) {
 		if pok != DS_PERM_OK { DS_PERM_OK = pok; UI.dirty = true; if ui_get_pref(4) == 4 { ds_rebuild_settings(); } }
 		ui_set_text(20, drive_adb::DADB_STATUS[..]);
 	}
-	let car_busy = drive_car::DC_VIDEO_LIVE || drive_car::DC_STATE >= 5 || clock() < DS_CAR_GRACE;
-	if car_busy != DS_CAR_WL_ON {
-		DS_CAR_WL_ON = car_busy;
-		android_hw::hw_set_wakelock(DS_CAR_WL_ON);
-		drive_car::dc_set_fgs(DS_CAR_WL_ON);
-		UI.dirty = true; DS.hud_dirty = true;
-	}
 	ui_set_telemetry(mph, 72, 1, DS_PLAYING, 1, 0, 0);
 	let lflags i32 = (if DS.fix_time_ms > 0 || DS.demo_on != 0 { 2 } else { 0 }) | (if DS_PERM_OK { 8 } else { 0 }) | (if drive_apps::DA_READY { 16 } else { 0 }) | (if drive_adb::DADB_PAIRED { 32 } else { 0 });
 	ui_set_live(-1, 0, lflags);
@@ -1004,6 +1071,47 @@ fn ds_step_motion(dt real, now_s real) {
 			DS.hud_mph = mph; DS.hud_nav = DS.nav_active; DS.hud_load = DS.loading; DS.hud_step = DS.step_idx; DS.hud_dist_b = dist_b;
 			DS.hud_dirty = true;
 		}
+	}
+}
+var DS_UNCLAIMED = false;
+fn ds_phone_surface(hidden bool) {
+	if !android_hw::hw_is_android() || gfx::WIN == 0 || hidden == DS_UNCLAIMED { return; }
+	if hidden {
+		gfx::flush();
+		gfx::s_unclaim(gfx::DEV,gfx::WIN);
+		DS_UNCLAIMED = true;
+		let _ = gfx::create_screen(1,1);
+		gfx::flush();
+	} else if gfx::can_present() && gfx::s_claim(gfx::DEV,gfx::WIN) {
+		DS_UNCLAIMED = false;
+		let _ = gfx::sync_screen();
+		DS.hud_dirty = true; UI.dirty = true;
+	}
+}
+fn ds_trim_idle() {
+	if DS_UI_TW == 0 && DS_CAR_RTW == 0 { return; }
+	gfx::flush();
+	map_gpu::mg_trim();
+	if gfx::DTB != 0 { gfx::s_rmtb(gfx::DEV,gfx::DTB); gfx::DTB = 0; gfx::DTB_SZ = 0; }
+	if DS_UI_TW > 0 { gfx::release(DS_UI_TEX); DS_UI_TW = 0; DS_UI_TH = 0; }
+	if DS_HUD_TW > 0 { gfx::release(DS_HUD_TEX); DS_HUD_TW = 0; DS_HUD_TH = 0; }
+	if DS_KBD_TW > 0 { gfx::release(DS_KBD_TEX); DS_KBD_TW = 0; DS_KBD_TH = 0; }
+	if DS_CAR_RTW > 0 { gfx::release(DS_CAR_RT); DS_CAR_RTW = 0; DS_CAR_RTH = 0; }
+	for i in 3 {
+		if DS_SLOT_TW[i] > 0 { gfx::release(DS_SLOT_TEX[i]); DS_SLOT_TW[i] = 0; DS_SLOT_TH[i] = 0; }
+	}
+	DS_UI_CANVAS.px = []; DS_HUD_CANVAS.px = []; DS_KBD_CANVAS.px = [];
+	DS.ui_w = 0; DS.ui_h = 0; DS.hud_dirty = true; UI.dirty = true; DS_KBD_DIRTY = true; DS_FX_LAYER = 0;
+	gfx::flush(); gfx::flush();
+}
+fn ds_capture(sw i32, sh i32, fmt i32) {
+	let seq = DS_CAR_CAP_SEQ + 1;
+	let slot = (seq & 1) as int;
+	if DS_CAP_BUSY[slot] != 0 { return; }
+	let need = (sw as int) * (sh as int) * 4;
+	if DS_CAR_CAP_BUF[slot].len != need { DS_CAR_CAP_BUF[slot].resize(need, 0); }
+	if gfx::read_texture(DS_CAR_RT, gfx::Region{}, DS_CAR_CAP_BUF[slot][..]) && drive_car::dc_submit_rgba(DS_CAR_CAP_BUF[slot][..],sw,sh,fmt,seq) {
+		DS_CAP_BUSY[slot] = seq; DS_CAR_CAP_SEQ = seq;
 	}
 }
 fn main() {
@@ -1029,7 +1137,7 @@ fn main() {
 		ai += 1;
 	}
 	if headless { assert(gfx::open_headless(w, h)); }
-	else { android_hw::hw_pre_open(); assert(gfx::open("Amni-Drive", w, h, gfx::WINDOW_RESIZABLE as int)); }
+	else { android_hw::hw_pre_open(); assert(gfx::open("Amni-Drive", w, h, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int)); }
 	DS_UI_TW = 0; DS_UI_TH = 0; DS_HUD_TW = 0; DS_HUD_TH = 0; DS_KBD_TW = 0; DS_KBD_TH = 0; DS_CAR_RTW = 0; DS_CAR_RTH = 0;
 	for i in 3 { DS_SLOT_TW[i] = 0; DS_SLOT_TH[i] = 0; }
 	DS.ui_w = 0; DS.ui_h = 0; DS.hud_w = 0; DS.hud_h = 0; DS.hud_dirty = true; DS_KBD_DIRTY = true;
@@ -1043,6 +1151,9 @@ fn main() {
 	if DS_PREF.len == 0 { DS_PREF = gfx::pref_path("AmniScient", "AmniDrive"); }
 	if DS_PREF.len == 0 { DS_PREF.append("/home/anmire/.cache/amni-drive-pure"); }
 	make_dir(DS_PREF[..]);
+	drive_car::dc_init(DS_PREF[..], "com.amni.drive");
+	DS_UNCLAIMED = false;
+	if android_hw::hw_is_android() { let _ = ds_phone_active(false); }
 	let _ = ds_open(0, str(DS_PREF[..], "/drive.kv")[..], "");
 	DS.preset_idx = ds_load_int("preset", 0);
 	DS.layout_id = ds_load_int("layout", 11);
@@ -1071,7 +1182,6 @@ fn main() {
 	mvt::mvt_init(str(DS_PREF[..], "/tiles")[..]);
 	map_net::mn_init(DS_PREF[..]);
 	drive_apps::da_init(str(DS_PREF[..], "/angel")[..]);
-	drive_car::dc_init(DS_PREF[..], "com.amni.drive");
 	if DS_MEDIA_PKG.len == 0 || (drive_apps::APPS.len > 0 && drive_apps::da_find_pkg(DS_MEDIA_PKG[..]) < 0) {
 		DS_MEDIA_PKG.clear();
 		DS_MEDIA_PKG.append(drive_apps::da_default_media_pkg());
@@ -1113,15 +1223,16 @@ fn main() {
 			DS_PHONE_BG = !ds_phone_active(false);
 		}
 		let car_on = drive_car::DC_VIDEO_LIVE && drive_car::DC_VIDEO_W >= 320 && drive_car::DC_VIDEO_H >= 240;
-		if car_on && DS_PHONE_BG && was_bg { gfx::submit_paced(); gfx::check(); }
-		else if !gfx::frame() { break; }
+		if DS_UNCLAIMED || (car_on && DS_PHONE_BG && was_bg) { gfx::submit_paced(); gfx::check(); }
+		if !(car_on && DS_PHONE_BG && was_bg) && !gfx::frame() { break; }
 		fno += 1;
-		let in_bg = DS_PHONE_BG || gfx::in_background();
+		ds_phone_surface(DS_PHONE_BG || gfx::in_background());
+		let in_bg = DS_PHONE_BG || gfx::in_background() || DS_UNCLAIMED;
 		drive_apps::DA_PAUSED = (in_bg && !car_on) || (UI.screen != 0 && UI.screen != 5);
 		android_hw::hw_set_imu(!in_bg || car_on);
 		if !car_on && ((!was_bg && DS_PHONE_BG) || gfx::backgrounded()) { android_hw::hw_pause_location(); android_hw::hw_set_compass(false); ds_save_all(); }
-		if (was_bg && !DS_PHONE_BG) || gfx::foregrounded() { DS_CAR_HIDE = car_on; android_hw::hw_set_poll_ms(1000); DS.hud_dirty = true; UI.dirty = true; }
-		if car_on && DS_CAR_HIDE { DS_CAR_HIDE = false; if !in_bg { let _ = ds_phone_active(true); next_activity_poll = 0.0; } }
+		if (was_bg && !DS_PHONE_BG) || gfx::foregrounded() { DS_CAR_HIDE = DS_CAR_HIDE || car_on; android_hw::hw_set_poll_ms(1000); DS.hud_dirty = true; UI.dirty = true; }
+		if DS_CAR_HIDE && !in_bg { DS_CAR_HIDE = ds_phone_active(true); next_activity_poll = 0.0; }
 		if car_on && ui_get_pref(4) == 2 && DS.onboarded == 0 { dispatch_hit(16, 0); }
 		if fno == 2 && drive_apps::DA_NEEDS_SCAN {
 			drive_apps::da_scan_apps();
@@ -1143,7 +1254,7 @@ fn main() {
 		let usec = (time_ns() / 1000000000) as i64;
 		ds_update_clock(usec);
 		let fs = gfx::fingers();
-		if !car_on && fs.len == 2 && ui_get_pref(4) == 0 && DS.nav_engine == 0 {
+		if !in_bg && !car_on && fs.len == 2 && ui_get_pref(4) == 0 && DS.nav_engine == 0 {
 			m_down = false;
 			let d = sqrt(((fs[1].x - fs[0].x) * (fs[1].x - fs[0].x) + (fs[1].y - fs[0].y) * (fs[1].y - fs[0].y)) as real) as f32;
 			if pinch_d > 10.0 && d > 10.0 { DS.cam_zoom = clamp(DS.cam_zoom + log((d / pinch_d) as real) * 1.45, 11.0, 19.0); DS.hud_dirty = true; }
@@ -1152,7 +1263,7 @@ fn main() {
 		var touch_events = false;
 		for e in gfx::events() { if e.kind >= gfx::EVENT_FINGER_DOWN && e.kind <= gfx::EVENT_FINGER_UP { touch_events = true; break; } }
 		for e in gfx::events() {
-			if car_on { continue; }
+			if in_bg || car_on { continue; }
 			DS.touch_wake_s = now_s + 0.75;
 			if e.kind == gfx::EVENT_KEY && e.down && e.scancode == 270 {
 				if DS.kbd_open { DS.kbd_open = false; UI.dirty = true; }
@@ -1176,7 +1287,7 @@ fn main() {
 		ds_step_motion(dt, now_s);
 		ds_handle_actions();
 		if car_on != drive_car::DC_VIDEO_LIVE { m_down = false; continue; }
-		if in_bg && !car_on { sleep_ms(75); continue; }
+		if in_bg && !car_on { sleep_ms(if DS_CAR_WL_ON { 35 } else { 275 }); continue; }
 		let ui_dirty = UI.dirty || DS.ui_w != sw || DS.ui_h != sh;
 		if ui_dirty && sw >= 64 && sh >= 64 {
 			DS.ui_w = sw; DS.ui_h = sh;
@@ -1194,6 +1305,7 @@ fn main() {
 		let empty = gfx::Texture { 0 };
 		if gfx::begin_pass(gfx::PassDesc { color: [target, empty, empty, empty], clear_color: true, color_value: float4 { 0.04, 0.06, 0.1, 1.0 }, .. }) { gfx::end_pass(); }
 		if DS_UI_CANVAS.px.len >= (sw as int) * (sh as int) * 4 {
+			ds_button_pass(1,clock());
 			map_gpu::mg_blit_rgba(target, DS_UI_TEX, DS_UI_TW, DS_UI_TH, sw, sh, DS_UI_CANVAS.px[..], ui_dirty, 0, 0, sw, sh, false, 0.0);
 		}
 		let scr = ui_get_pref(4);
@@ -1232,6 +1344,7 @@ fn main() {
 					DS_HUD_CANVAS = drive_hud::dh_render(mw, mh, style_at(DS.map_theme).dark, ne_ui, DS.view_mode, DS.follow, mph, DS_WORDS[..], DS_SEARCH_Q[..], DS.loading, DS.nav_active, tdist[..], tinstr[..], eta[..], DS_HITS[..]);
 				}
 				if DS_HUD_CANVAS.px.len >= (mw as int) * (mh as int) * 4 {
+					ds_button_pass(2,clock());
 					map_gpu::mg_blit_rgba(target, DS_HUD_TEX, DS_HUD_TW, DS_HUD_TH, mw, mh, DS_HUD_CANVAS.px[..], hup, mx, my, mw, mh, true, UI.map_radius);
 				}
 			}
@@ -1257,15 +1370,7 @@ fn main() {
 			if !in_bg {
 				if gfx::begin_pass(gfx::PassDesc { color: [scr_tex, empty, empty, empty], clear_color: true, color_value: float4 { 0.02, 0.03, 0.05, 1.0 }, .. }) { gfx::end_pass(); }
 			}
-			let inflight = DS_CAR_CAP_SEQ - drive_car::DC_DONE_SEQ;
-			if inflight < 2 || now_s - DS_CAR_CAP_LAST >= 0.35 {
-				DS_CAR_CAP_LAST = now_s;
-				let need = (sw as int) * (sh as int) * 4;
-				if DS_CAR_CAP_BUF.len != need { DS_CAR_CAP_BUF.resize(need, 0); }
-				if gfx::read_texture(DS_CAR_RT, gfx::Region{}, DS_CAR_CAP_BUF[..]) && drive_car::dc_submit_rgba(DS_CAR_CAP_BUF[..], sw, sh, scr_fmt, DS_CAR_CAP_SEQ + 1) {
-					DS_CAR_CAP_SEQ += 1;
-				}
-			}
+			ds_capture(sw,sh,scr_fmt);
 		}
 		if frames > 0 && fno >= frames {
 			if shot.len > 0 { let _ = gfx::screenshot(shot[..]); }

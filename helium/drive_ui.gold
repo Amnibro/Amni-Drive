@@ -579,11 +579,19 @@ fn draw_ui_label(c Canvas&, text const byte[:], x f32, y f32, size f32, max_w f3
 	if tw > max_w && tw > 0.0 { px = scaled_sz * max(max_w, 1.0) / tw; }
 	draw_text_ttf(c, text, x, y, px, col, center);
 }
+fn draw_button_face(c Canvas&, x f32, y f32, w f32, h f32, s f32, fill u32, active bool) {
+	let r = 12.0 * s;
+	if active {
+		let lift = min(3.0 * s, h * 0.075);
+		fill_round_rect(c, x, y + lift, w, h - lift, r, lerp_color(fill, 0xFF050C17, 0.52), 0, 0.0);
+		fill_round_rect(c, x, y, w, h - lift, r, fill, lerp_color(fill, 0xFFFFFFFF, 0.35), max(1.0, s));
+	} else { fill_round_rect(c, x, y, w, h, r, fill, 0, 0.0); }
+}
 fn draw_icon_pill(c Canvas&, x f32, y f32, w f32, h f32, icon_kind i32, label const byte[:], active bool, pal Palette, hit_kind i32, hit_arg i32) {
 	let s f32 = ui_dp(c.w, c.h);
 	let fill u32 = if active { pal.acc } else { pal.panel2 };
 	let ink u32 = if active { pal.on_acc } else { pal.ink };
-	fill_round_rect(c, x, y, w, h, 12.0 * s, fill, 0, 0.0);
+	draw_button_face(c, x, y, w, h, s, fill, active);
 	let size f32 = min(14.5 * s, h * 0.45);
 	if icon_kind > 0 && label.len == 0 {
 		draw_hud_icon(c, icon_kind, x + w * 0.5, y + h * 0.5, min(min(w, h) * 0.25, 9.5 * s), ink);
@@ -631,7 +639,7 @@ fn draw_theme_btn(c Canvas&, x f32, y f32, w f32, h f32, pidx i32, active bool, 
 	let s f32 = ui_dp(c.w, c.h);
 	let fill u32 = if active { pal.acc } else { pal.panel2 };
 	let ink u32 = if active { pal.on_acc } else { pal.ink };
-	fill_round_rect(c, x, y, w, h, 12.0 * s, fill, 0, 0.0);
+	draw_button_face(c, x, y, w, h, s, fill, active);
 	draw_mini_theme_swatch(c, x + 6.0 * s, y + 5.0 * s, 26.0 * s, max(h - 10.0 * s, 14.0 * s), pidx, s);
 	let tx f32 = x + 32.0 * s + (w - 32.0 * s) * 0.5;
 	let max_w f32 = max(w - 38.0 * s, 10.0 * s);
@@ -2523,6 +2531,15 @@ fn dispatch_hit(kind i32, arg i32) {
 		_ => { return; },
 	}
 }
+fn ui_hit_at(x f32, y f32) int {
+	var i = UI.hits.len - 1;
+	while i >= 0 {
+		let z = UI.hits[i];
+		if z.kind != 40 && x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h { return i; }
+		i -= 1;
+	}
+	-1
+}
 fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
 	ui_ensure_cur();
 	let s f32 = ui_dp(w as i32, h as i32);
@@ -2583,16 +2600,12 @@ fn ui_touch(action i32, x f32, y f32, w f32, h f32) i32 {
 		let held_nav = UI.nav_hold >= 0.7;
 		UI.nav_hold = 0.0;
 		if UI.moved || action == 3 { return 1; }
-		var i = UI.hits.len - 1;
-		while i >= 0 {
+		let i = ui_hit_at(x,y);
+		if i >= 0 {
 			let z = UI.hits[i];
-			if z.kind != 40 && x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h {
-				if z.kind == 53 && held_nav {
-					emit_action(if UI.speed_mph > 0 || (UI.live_flags & 4) != 0 { 10 } else { 42 }, 0);
-				} else { dispatch_hit(z.kind, z.arg); }
-				return 1;
-			}
-			i -= 1;
+			if z.kind == 53 && held_nav { emit_action(if UI.speed_mph > 0 || (UI.live_flags & 4) != 0 { 10 } else { 42 }, 0); }
+			else { dispatch_hit(z.kind, z.arg); }
+			return 1;
 		}
 	}
 	0

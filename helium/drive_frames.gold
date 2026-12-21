@@ -1,0 +1,15 @@
+into drive_frames.amni
+```amni
+import ffi;
+namespace drive_frames;
+extern "libc.so.6?" {
+	fn compare_pixels(a uint, b uint, n uint) i32 = "memcmp";
+}
+fn refresh(dst byte[>..]&, src uint, n int) bool {
+	if src == 0 || n <= 0 { return false; }
+	if dst.len == n && compare_pixels(ffi::ptr(dst[..]),src,n as uint) == 0 { return false; }
+	if dst.len != n { dst.resize(n,0); }
+	ffi::read(src,dst[..]);
+	true
+}
+```

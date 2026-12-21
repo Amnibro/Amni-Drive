@@ -8,6 +8,7 @@ import drive_apps;
 import drive_car;
 import drive_app;
 import drive_ui;
+import map_gpu;
 extern "libc.so.6?" {
 	fn link_pair(d i32, t i32, p i32, sv uint) i32 = "socketpair";
 }
@@ -17,7 +18,7 @@ fn check_reader() {
 	var buf byte[16384];
 	for k in 21 {
 		assert(link_pair(1, 1, 0, ffi::ptr(bytes_of(sv))) == 0);
-		var io = drive_car::CarIo { kind: 1, fd: sv[0], gen: k as i32 + 1, alive: true, reading: false };
+		var io = drive_car::CarIo { kind: 1, fd: sv[0], gen: k as i32 + 1, alive: true, .. };
 		assert(drive_car::dc_io_read(io, buf[..], 7) == 0 && io.alive && io.reading);
 		let data = str("session ", k);
 		assert(net::send(sv[1] as int, data[..]) == data.len);
@@ -47,7 +48,11 @@ fn check_ownership() {
 	for i in 2 {
 		let fr, ok = qpoll<drive_car::CarFrame>();
 		assert(ok && fr.seq == i as i32);
-		drive_car::c_free(fr.ptr);
+		var px byte[4];
+		ffi::read(fr.ptr,px[..]);
+		assert(px[..] == "abcd");
+		drive_car::dc_return_frame(fr);
+		assert(drive_car::dc_poll(ev) && ev.kind == 9 && ev.a == fr.seq);
 	}
 	drive_car::dc_emit_state(0, 0, 0, "gone");
 	assert(drive_car::dc_poll(ev) && !drive_car::DC_VIDEO_LIVE);
@@ -61,20 +66,29 @@ fn check_frames() {
 	assert(ok && !dup && cmd.w == 880 && cmd.h == 757);
 	qput(drive_apps::AngelEv { kind: 2, w: cmd.w, h: cmd.h, disp_id: 17, slot: 0, .. });
 	assert(drive_apps::da_pump() && drive_apps::DA_SLOT_DISP[0] == 17);
+	var frame byte[>..] = [];
 	for j in 17 {
 		let seq = j as i32 + 1;
 		let w = if j == 7 { 752 } else { cmd.w };
 		let len = w * cmd.h * 4;
-		let p = drive_apps::c_malloc(len as uint);
-		assert(p != 0);
+		frame.resize(len as int,0);
+		let p = ffi::ptr(frame[..]);
 		let marker byte[1] = [seq as! byte];
-		ffi::write(p, marker[..]);
+		frame[0] = marker[0];
 		qput(drive_apps::AngelEv { kind: 3, slot: 0, seq: seq, ptr: p, len: len, w: w, h: cmd.h, .. });
 		assert(drive_apps::da_pump() == (j != 7));
 		let flow, ack = qpoll<drive_apps::AngelFlow>();
 		assert(ack && flow.seq == seq && flow.slot == 0);
 		if j != 7 { assert(drive_apps::DA_FRAME_0[0] == marker[0] && drive_apps::DA_SLOT_SEQ[0] == seq); }
 	}
+	drive_apps::DA_SLOT_DIRTY[0] = false;
+	qput(drive_apps::AngelEv { kind: 3, slot: 0, w: cmd.w, h: cmd.h, seq: 18, ptr: ffi::ptr(frame[..]), len: frame.len as i32, .. });
+	assert(!drive_apps::da_pump() && !drive_apps::DA_SLOT_DIRTY[0]);
+	let duplicate, received = qpoll<drive_apps::AngelFlow>(); assert(received && duplicate.seq == 18);
+	frame[frame.len-1] = 7;
+	qput(drive_apps::AngelEv { kind: 3, slot: 0, w: cmd.w, h: cmd.h, seq: 19, ptr: ffi::ptr(frame[..]), len: frame.len as i32, .. });
+	assert(drive_apps::da_pump() && drive_apps::DA_SLOT_DIRTY[0]);
+	let changed, delivered = qpoll<drive_apps::AngelFlow>(); assert(delivered && changed.seq == 19);
 	drive_apps::da_open(0, "com.spotify.music", 675, 665, 0);
 	assert(drive_apps::DA_SLOT_SEQ[0] == 0);
 	for state in [true, false] {
@@ -131,12 +145,46 @@ fn check_route() {
 	let first, last = ds_route_window();
 	assert(first == 0 && last == 21);
 }
+fn check_restart() {
+	assert(drive_car::dc_is_car_acc("Android","Android Auto"));
+	assert(!drive_car::dc_is_car_acc("Android","Audio") && !drive_car::dc_is_car_acc("USB","Car"));
+	assert(drive_car::dc_backoff(0) == 0.2 && drive_car::dc_backoff(2) == 0.8 && drive_car::dc_backoff(20) == 3.0);
+	ds_usb_attach(0);
+	let _, no = qpoll<drive_car::CarCmd>(); assert(!no);
+	ds_usb_attach(7); ds_usb_attach(7);
+	let start, yes = qpoll<drive_car::CarCmd>(); let _, dup = qpoll<drive_car::CarCmd>();
+	assert(yes && start.kind == 8 && !dup && DS_CAR_WL_ON && DS_CAR_HIDE);
+	var ev drive_car::CarEv;
+	DS_CAR_GRACE = 0.0;
+	for s in [1,0,1,-1] {
+		qput(drive_car::CarEv { kind: 10, a: s as i32, .. });
+		assert(drive_car::dc_poll(ev)); ds_car_power();
+		assert(DS_CAR_WL_ON == (s > 0));
+	}
+	var io = drive_car::CarIo { alive: true, .. };
+	assert(drive_car::dc_running(io)); drive_car::dc_disconnect();
+	assert(!drive_car::dc_running(io) && io.stopped);
+}
+fn check_press() {
+	ds_button_down(11.0,17.0,90.0,50.0,21.0,1,0.7);
+	ds_button_pass(1,clock());
+	assert(map_gpu::MG_PRESS.x == 1.0 && map_gpu::MG_PRESS.z < 0.0);
+	ds_button_event(2,21.0,20.0);
+	ds_button_pass(1,DS_FX_RELEASE + 0.12);
+	assert(map_gpu::MG_PRESS.x > 0.0 && map_gpu::MG_PRESS.x < 1.0 && map_gpu::MG_PRESS.y < 0.0);
+	ds_button_pass(1,DS_FX_RELEASE + 0.3);
+	assert(map_gpu::MG_PRESS.x == 0.0 && DS_FX_LAYER == 0);
+	ds_button_down(11.0,17.0,90.0,50.0,21.0,2,0.7); ds_button_event(3,0.0,0.0);
+	assert(DS_FX_LAYER == 0);
+}
 fn main() {
 	check_route();
 	check_picker();
 	check_reader();
 	check_ownership();
 	check_frames();
+	check_restart();
+	check_press();
 	print("Projection handoff checks passed");
 }
 ```

@@ -7,11 +7,8 @@ import crypto.rand;
 import drive_logic;
 import nav_engine;
 import drive_adb;
+import drive_frames;
 namespace drive_apps;
-extern "libc.so.6?" {
-	fn c_malloc(n uint) uint = "malloc";
-	fn c_free(p uint) = "free";
-}
 extern "libSDL3.so.0?" {
 	fn sdl_jni() uint = "SDL_GetAndroidJNIEnv";
 	fn sdl_act() uint = "SDL_GetAndroidActivity";
@@ -317,14 +314,15 @@ thread_fn da_worker() {
 	var seq i32 = 1;
 	var ln byte[>..] = [];
 	var hdr byte[12];
-	var fbuf byte[>..] = [];
+	var fbuf byte[>..][3];
+	var closing = false;
 	var last_probe = -10.0;
 	var last_spawn = -10.0;
 	var rev i32 = 0;
 	var upgrade = drive_adb::DADB_PAIRED;
 	loop {
 		let now = clock();
-		if fd < 0 && now - last_probe > 0.5 {
+		if !closing && !paused && fd < 0 && now - last_probe > 0.5 {
 			last_probe = now;
 			fd = da_connect(tok[..], rev);
 			if fd >= 0 && rev == 22 && upgrade { upgrade = false; let _ = net::close(fd); fd = -1; }
@@ -341,7 +339,7 @@ thread_fn da_worker() {
 		for attempt in 24 {
 			let cmd, ok = qget<AngelCmd>(if attempt == 0 { delay_ms } else { 0 });
 			if !ok { break; }
-			if cmd.kind < 0 { if fd >= 0 { let _ = net::close(fd); } return; }
+			if cmd.kind < 0 { if fd >= 0 { let _ = net::close(fd); fd = -1; } closing = true; break; }
 			if fd < 0 { continue; }
 			let si = clamp(cmd.slot, 0, 3) as int;
 			if cmd.kind == 2 && cmd.act == 2 { pending_mv[si] = true; mv_x[si] = cmd.x; mv_y[si] = cmd.y; continue; }
@@ -392,8 +390,10 @@ thread_fn da_worker() {
 			if flow.slot < 0 { paused = flow.seq != 0; }
 			else if pending[flow.slot as int] == flow.seq { pending[flow.slot as int] = 0; }
 		}
-		if paused {
-			delay_ms = 75;
+		if closing && pending[0] == 0 && pending[1] == 0 && pending[2] == 0 { return; }
+		if paused || closing {
+			for si in 3 { if pending[si] == 0 && fbuf[si].len > 0 { fbuf[si] = []; } }
+			delay_ms = 125;
 			continue;
 		}
 		if fd >= 0 {
@@ -407,13 +407,11 @@ thread_fn da_worker() {
 				let flen = da_u32_le(hdr[..], 8) as int;
 				if flen == 0 { continue; }
 				if fw < 1 || fh < 1 || fw > 1280 || fh > 1600 || flen != (fw as int) * (fh as int) * 4 { da_drop(fd, open_slots); break; }
-				fbuf.resize(flen, 0);
-				if !da_recv_exact(fd, fbuf[..]) { da_drop(fd, open_slots); break; }
-				let mp = c_malloc(flen as uint);
-				if mp != 0 {
-					ffi::write(mp, fbuf[..flen]);
-					seq += 1; any_frame = true; pending[si] = seq;
-					qput(AngelEv { kind: 3, slot: si as i32, w: fw, h: fh, seq: seq, ready: 1, disp_id: 0, ptr: mp, len: flen as i32 });
+				if fbuf[si].len != flen { fbuf[si].resize(flen,0); }
+				if !da_recv_exact(fd, fbuf[si][..]) { da_drop(fd, open_slots); break; }
+				seq += 1;
+				if qput(AngelEv { kind: 3, slot: si as i32, w: fw, h: fh, seq: seq, ready: 1, disp_id: 0, ptr: ffi::ptr(fbuf[si][..]), len: flen as i32 }) {
+					any_frame = true; pending[si] = seq;
 				}
 			}
 			delay_ms = if any_frame { 12 } else if open_slots[0] || open_slots[1] || open_slots[2] { 17 } else { 75 };
@@ -604,14 +602,11 @@ fn da_pump() bool {
 		} else if ev.kind == 3 {
 			let si = clamp(ev.slot, 0, 2) as int;
 			let need = (ev.w as int) * (ev.h as int) * 4;
-			if DA_READY && DA_SLOT_DISP[si] > 0 && ev.w == DA_REQ_W[si] && ev.h == DA_REQ_H[si] && (ev.len as int) == need {
-				if si == 0 { DA_FRAME_0.resize(need, 0); ffi::read(ev.ptr, DA_FRAME_0[..need]); }
-				else if si == 1 { DA_FRAME_1.resize(need, 0); ffi::read(ev.ptr, DA_FRAME_1[..need]); }
-				else { DA_FRAME_2.resize(need, 0); ffi::read(ev.ptr, DA_FRAME_2[..need]); }
-				chg = true;
-				DA_SLOT_W[si] = ev.w; DA_SLOT_H[si] = ev.h; DA_SLOT_SEQ[si] = ev.seq; DA_SLOT_DIRTY[si] = true;
+			if DA_READY && ev.ptr != 0 && DA_SLOT_DISP[si] > 0 && ev.w == DA_REQ_W[si] && ev.h == DA_REQ_H[si] && (ev.len as int) == need {
+				let fresh = if si == 0 { drive_frames::refresh(DA_FRAME_0,ev.ptr,need) } else if si == 1 { drive_frames::refresh(DA_FRAME_1,ev.ptr,need) } else { drive_frames::refresh(DA_FRAME_2,ev.ptr,need) };
+				if fresh || DA_SLOT_SEQ[si] == 0 || DA_SLOT_W[si] != ev.w || DA_SLOT_H[si] != ev.h { chg = true; DA_SLOT_DIRTY[si] = true; }
+				DA_SLOT_W[si] = ev.w; DA_SLOT_H[si] = ev.h; DA_SLOT_SEQ[si] = ev.seq;
 			}
-			c_free(ev.ptr);
 			qput(AngelFlow { slot: ev.slot, seq: ev.seq });
 		}
 	}
