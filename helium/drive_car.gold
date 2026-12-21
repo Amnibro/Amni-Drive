@@ -791,7 +791,7 @@ fn dc_enc_open(w i32, h i32, wm i32, hm i32, fps i32) CarEnc {
 		mf_i32(f, ffi::ptr(kw[..]), ew);
 		mf_i32(f, ffi::ptr(kh[..]), eh);
 		mf_i32(f, ffi::ptr(kb[..]), max(2400000, ew * eh * 2));
-		mf_i32(f, ffi::ptr(kf[..]), clamp(fps, 10, 30));
+		mf_i32(f, ffi::ptr(kf[..]), clamp(fps, 10, 60));
 		mf_i32(f, ffi::ptr(ki[..]), 1);
 		mf_i32(f, ffi::ptr(kc[..]), cf);
 		let r1 = mc_cfg(c, f, 0, 0, 1 as u32);
@@ -922,13 +922,13 @@ fn dc_parse_vspecs(vsp const byte[:], out CarVSpec[12]&, cnt i32&) {
 			let a4, _ = parse_int(ent[cs[3] + 1..cs[4]]);
 			let a5, _ = parse_int(ent[cs[4] + 1..]);
 			if a0 >= 320 && a1 >= 240 {
-				out[cnt as int] = CarVSpec { w: a0 as i32, h: a1 as i32, fps: clamp(a2 as i32, 10, 30), dpi: clamp(a3 as i32, 120, 480), wm: max(0, a4 as i32), hm: max(0, a5 as i32) };
+				out[cnt as int] = CarVSpec { w: a0 as i32, h: a1 as i32, fps: clamp(a2 as i32, 10, 60), dpi: clamp(a3 as i32, 120, 480), wm: max(0, a4 as i32), hm: max(0, a5 as i32) };
 				cnt += 1;
 			}
 		}
 	}
 }
-fn dc_pick_vspec(specs CarVSpec[12], cnt i32, mc const i32[:]) i32 {
+fn dc_pick_vspec(specs CarVSpec[12], cnt i32, mc const i32[:], limit i32) i32 {
 	if cnt <= 0 { return 0; }
 	var best i32 = -1;
 	var best_area i64 = -1;
@@ -938,12 +938,12 @@ fn dc_pick_vspec(specs CarVSpec[12], cnt i32, mc const i32[:]) i32 {
 		let idx = if has_list { mc[3 + (i as int)] } else { i as i32 };
 		if idx < 0 || idx >= cnt { continue; }
 		let s = specs[idx as int];
-		if max(s.w, s.h) <= 1920 && min(s.w, s.h) <= 1080 {
+		if s.fps <= limit && max(s.w, s.h) <= 1920 && min(s.w, s.h) <= 1080 {
 			let area = (max(1, s.w - s.wm) as i64) * (max(1, s.h - s.hm) as i64);
-			if area > best_area { best_area = area; best = idx; }
+			if area > best_area || (area == best_area && s.fps > specs[best as int].fps) { best_area = area; best = idx; }
 		}
 	}
-	if best >= 0 { best } else if has_list && mc[3] >= 0 && mc[3] < cnt { mc[3] } else { 0 }
+	if best >= 0 || limit < 60 { best } else if has_list && mc[3] >= 0 && mc[3] < cnt { mc[3] } else { 0 }
 }
 fn dc_tx_enc(e uint, io CarIo&, ssl CarSsl&, ch i32, control bool, msg_id i32, body const byte[:]) bool {
 	var plain byte[>..] = [];
@@ -1155,12 +1155,18 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 					var mc i32[18] = [0; 18];
 					aapx_parse_media_config(body, mc);
 					max_unacked = max(2, mc[1]);
-					let cidx = dc_pick_vspec(vspecs, vspec_cnt, mc[..]);
+					var cidx = dc_pick_vspec(vspecs, vspec_cnt, mc[..], 60);
 					if !vlive {
-						let sp = if vspec_cnt > 0 && cidx >= 0 && cidx < vspec_cnt { vspecs[cidx as int] } else { CarVSpec { w: 800, h: 480, fps: 15, dpi: 160, wm: 0, hm: 0 } };
-						frame_us = 1000000 / (sp.fps as u64);
-						enc = dc_enc_open(sp.w, sp.h, sp.wm, sp.hm, sp.fps);
+						var sp = if vspec_cnt > 0 && cidx >= 0 && cidx < vspec_cnt { vspecs[cidx as int] } else { CarVSpec { w: 800, h: 480, fps: 15, dpi: 160, wm: 0, hm: 0 } };
+						loop {
+							enc = dc_enc_open(sp.w, sp.h, sp.wm, sp.hm, sp.fps);
+							if enc.codec != 0 || sp.fps <= 30 { break; }
+							let slower = dc_pick_vspec(vspecs, vspec_cnt, mc[..], 30);
+							if slower < 0 { break; }
+							cidx = slower; sp = vspecs[cidx as int];
+						}
 						if enc.codec == 0 { io.alive = false; break; }
+						frame_us = 1000000 / (sp.fps as u64);
 						vis_w = max(320, enc.w - enc.wm);
 						vis_h = max(240, enc.h - enc.hm);
 						vlive = true;
@@ -1169,7 +1175,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 						var vf byte[>..] = []; aapx_pb_u32(vf, 2, 1); aapx_pb_u32(vf, 3, 0);
 						let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8007, vf[..]);
 						qput(CarEv { kind: 8, a: vis_w, b: vis_h, c: sp.fps, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
-						dc_emit_state(9, 1, 0, str("LIVE ", via, " ", vis_w, "x", vis_h, " (", enc.w, "x", enc.h, ")")[..]);
+						dc_emit_state(9, 1, 0, str("LIVE ", via, " ", vis_w, "x", vis_h, " (", enc.w, "x", enc.h, ") ", sp.fps, "fps")[..]);
 					}
 				} else if mid == 0x8004 {
 					let cnt = max(1, aapx_parse_varint_field(body, 2, 1));

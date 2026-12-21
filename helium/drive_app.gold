@@ -26,6 +26,9 @@ import map_net;
 import drive_hud;
 import drive_car;
 import drive_adb;
+extern "libSDL3.so.0?" {
+	fn ds_delay_ns(ns uint) = "SDL_DelayNS";
+}
 extern "libc.so?" {
 	fn c_localtime(t uint, tm uint) uint = "localtime_r";
 }
@@ -856,13 +859,12 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 	} else if DS.touch_target == 4 {
 		if act == 1 && (abs((x - DS.down_x) as real) + abs((y - DS.down_y) as real) > 10.0) { DS.map_moved = true; }
 		if act == 1 && DS.map_moved && (abs(dx as real) + abs(dy as real) > 0.5) {
-			DS.follow = false;
+			if DS.follow { DS.hud_dirty = true; DS.follow = false; }
 			let mw = max(240.0, ui_get_pref(14) as real);
 			let mpp = 40075016.686 * max(0.2, cos(DS.cam_lat * PI / 180.0)) / (pow(2.0, DS.cam_zoom) * mw) * 0.85;
 			let br = (DS.cam_brg as real) * PI / 180.0;
 			DS.cam_lat = clamp(DS.cam_lat + ((dy as real) * cos(br) + (dx as real) * sin(br)) * mpp / 111320.0, -85.0, 85.0);
 			DS.cam_lon += (-(dx as real) * cos(br) + (dy as real) * sin(br)) * mpp / max(1000.0, 111320.0 * cos(DS.cam_lat * PI / 180.0));
-			DS.hud_dirty = true;
 		}
 	} else {
 		let _ = ui_touch(act, x, y, sw as f32, sh as f32);
@@ -932,7 +934,7 @@ fn ds_step_motion(dt real, now_s real) {
 			if cev.a == 4 { if ui_get_pref(4) == 5 { drive_apps::da_key(0, 4); } else { dispatch_hit(10, 0); } }
 			else if cev.a == 85 || cev.a == 87 || cev.a == 88 || cev.a == 126 || cev.a == 127 { ds_media_cmd(cev.a); }
 		} else if cev.kind == 5 && ui_get_pref(4) == 0 {
-			DS.cam_zoom = clamp(DS.cam_zoom + (cev.b as real) * 0.45, 11.0, 19.0); DS.hud_dirty = true;
+			DS.cam_zoom = clamp(DS.cam_zoom + (cev.b as real) * 0.45, 11.0, 19.0);
 		} else if cev.kind == 7 {
 			if (cev.a & 16) != 0 && cev.lat >= -85.0 && cev.lat <= 85.0 && cev.lon >= -180.0 && cev.lon <= 180.0 {
 				DS.fix_lat = cev.lat; DS.fix_lon = cev.lon; DS.fix_time_ms = (time_ns() / 1000000) as i64; DS.fix_age = 0.0;
@@ -1116,6 +1118,10 @@ fn ds_capture(sw i32, sh i32, fmt i32) {
 		DS_CAP_BUSY[slot] = seq; DS_CAR_CAP_SEQ = seq;
 	}
 }
+fn ds_frame_deadline(prev uint, start uint, fps i32) uint {
+	let period = 1000000000 as uint / (clamp(fps,10,60) as uint);
+	if prev == 0 || prev + period <= start || prev > start + period { start + period } else { prev + period }
+}
 fn main() {
 	var headless = false; var shot byte[>..] = [];
 	var w = 1280; var h = 720; var frames = 0; var start_screen i32 = -1; var cli_step i32 = -1; var cli_tab i32 = -1;
@@ -1217,7 +1223,9 @@ fn main() {
 	var fno = 0;
 	var last_frame = gfx::time();
 	var next_activity_poll = 0.0;
+	var deadline uint = 0;
 	loop {
+		let frame_start = gfx::s_ns();
 		let frame_t0 = clock();
 		let was_bg = DS_PHONE_BG;
 		if android_hw::hw_is_android() && frame_t0 >= next_activity_poll {
@@ -1259,7 +1267,7 @@ fn main() {
 		if !in_bg && !car_on && fs.len == 2 && ui_get_pref(4) == 0 && DS.nav_engine == 0 {
 			m_down = false;
 			let d = sqrt(((fs[1].x - fs[0].x) * (fs[1].x - fs[0].x) + (fs[1].y - fs[0].y) * (fs[1].y - fs[0].y)) as real) as f32;
-			if pinch_d > 10.0 && d > 10.0 { DS.cam_zoom = clamp(DS.cam_zoom + log((d / pinch_d) as real) * 1.45, 11.0, 19.0); DS.hud_dirty = true; }
+			if pinch_d > 10.0 && d > 10.0 { DS.cam_zoom = clamp(DS.cam_zoom + log((d / pinch_d) as real) * 1.45, 11.0, 19.0); }
 			pinch_d = d;
 		} else { pinch_d = 0.0; }
 		var touch_events = false;
@@ -1272,7 +1280,7 @@ fn main() {
 				else if ui_get_pref(4) == 5 && drive_apps::DA_READY { drive_apps::da_key(0, 4); }
 				else if ui_get_pref(4) != 0 { dispatch_hit(10, 0); }
 			} else if e.kind == gfx::EVENT_MOUSE_WHEEL && ui_get_pref(4) == 0 {
-				DS.cam_zoom = clamp(DS.cam_zoom + (e.y as real) * 0.45, 11.0, 19.0); DS.hud_dirty = true;
+				DS.cam_zoom = clamp(DS.cam_zoom + (e.y as real) * 0.45, 11.0, 19.0);
 			} else if fs.len < 2 {
 				let down = e.kind == gfx::EVENT_FINGER_DOWN || (!touch_events && e.kind == gfx::EVENT_MOUSE_BUTTON && e.button == gfx::MOUSE_LEFT && e.down);
 				let up = e.kind == gfx::EVENT_FINGER_UP || (!touch_events && e.kind == gfx::EVENT_MOUSE_BUTTON && e.button == gfx::MOUSE_LEFT && !e.down);
@@ -1290,6 +1298,7 @@ fn main() {
 		ds_handle_actions();
 		if car_on != drive_car::DC_VIDEO_LIVE { m_down = false; continue; }
 		if in_bg && !car_on { sleep_ms(if DS_CAR_WL_ON { 35 } else { 275 }); continue; }
+		let media_changed = !drive_apps::DA_PAUSED && (drive_apps::DA_SLOT_DIRTY[0] || (DS.nav_engine == 1 && drive_apps::DA_SLOT_DIRTY[2]));
 		let ui_dirty = UI.dirty || DS.ui_w != sw || DS.ui_h != sh;
 		if ui_dirty && sw >= 64 && sh >= 64 {
 			DS.ui_w = sw; DS.ui_h = sh;
@@ -1379,10 +1388,12 @@ fn main() {
 			break;
 		}
 		if !headless {
-			let interactive = now_s < DS.touch_wake_s || m_down || fs.len > 0 || UI.dragging || UI.scrolling || abs(UI.roll_vel) > 0.5;
-			let target_ms = if car_on { 1000 / clamp(drive_car::DC_VIDEO_FPS as int, 10, 30) } else if interactive { 17 } else { 33 };
-			let spent_ms = floor((clock() - frame_t0) * 1000.0) as int;
-			if spent_ms < target_ms { sleep_ms(target_ms - spent_ms); }
+			let interactive = media_changed || now_s < DS.touch_wake_s || m_down || fs.len > 0 || UI.dragging || UI.scrolling || abs(UI.roll_vel) > 0.5;
+			if car_on || (!interactive && DS.car_spd < 0.8 && DS.demo_on == 0 && !DS.nav_active) {
+				deadline = ds_frame_deadline(deadline,frame_start,if car_on { drive_car::DC_VIDEO_FPS } else { 30 });
+				let now = gfx::s_ns();
+				if deadline > now { ds_delay_ns(deadline - now); }
+			} else { deadline = 0; }
 		}
 	}
 	gfx::flush();

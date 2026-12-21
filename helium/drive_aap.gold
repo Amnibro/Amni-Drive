@@ -1,1 +1,687 @@
-Module `drive_aap` implements the complete Android Auto Protocol (AAP) protobuf encoder and decoder in pure Helium: varint/bytes wire primitives (`aapx_pb_varint`, `aapx_pb_u32`, `aapx_pb_bytes`, `aapx_read_varint`, `aapx_skip`), status/channel/video/audio/media-config/touch/key/rotary/sensor parsers (`aapx_parse_discovery`, `aapx_parse_video_config`, `aapx_parse_audio_config`, `aapx_parse_media_config`, `aapx_parse_touch_report`, `aapx_parse_key_events`, `aapx_parse_rel_events`, `aapx_parse_sensor_event`), Wireless AA Bluetooth RFCOMM protobuf codecs (`aapx_waa_encode_wifi_start`, `aapx_waa_encode_wifi_ver`, `aapx_waa_parse_wifi_start`, `aapx_waa_parse_wifi_info`, `aapx_waa_parse_wifi_ver`), and 16-bit LE PCM audible signal detection (`aapx_has_audible_signal`).
+into drive_aap.amni
+```amni
+import std;
+fn aapx_pb_varint(o byte[>..]& , v u64) {
+	var n = v;
+	while true {
+		if (n & 0xFFFFFFFFFFFFFF80) == 0 {
+			o.push((n & 0x7F) as! byte);
+			break;
+		}
+		o.push(((n & 0x7F) | 0x80) as! byte);
+		n = n >> 7;
+	}
+}
+fn aapx_pb_u32(o byte[>..]& , field u32, v u32) {
+	aapx_pb_varint(o, ((field as u64) << 3));
+	aapx_pb_varint(o, v as u64);
+}
+fn aapx_pb_bytes(o byte[>..]& , field u32, d const byte[:]) {
+	aapx_pb_varint(o, (((field as u64) << 3) | 2));
+	aapx_pb_varint(o, d.len as u64);
+	o.append(d);
+}
+fn aapx_read_varint(b const byte[:], pos int&) u64 {
+	var out u64 = 0;
+	var shift u64 = 0;
+	while pos < b.len {
+		let c = b[pos] as u64;
+		pos += 1;
+		out = out | ((c & 0x7F) << shift);
+		if (c & 0x80) == 0 { break; }
+		shift += 7;
+		if shift >= 64 { break; }
+	}
+	out
+}
+fn aapx_skip(b const byte[:], pos int&, wire int) bool {
+	if wire == 0 { let _ = aapx_read_varint(b, pos); return pos <= b.len; }
+	if wire == 1 { pos += 8; return pos <= b.len; }
+	if wire == 2 {
+		let n = aapx_read_varint(b, pos) as int;
+		if n < 0 || pos + n > b.len { return false; }
+		pos += n;
+		return true;
+	}
+	if wire == 5 { pos += 4; return pos <= b.len; }
+	false
+}
+fn aapx_parse_varint_field(b const byte[:], target_field int, def_val i32) i32 {
+	var p = 0;
+	while p < b.len {
+		let tag = aapx_read_varint(b, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 0 {
+			let v = aapx_read_varint(b, p) as! i32;
+			if f == target_field { return v; }
+		} else if !aapx_skip(b, p, w) { break; }
+	}
+	def_val
+}
+fn aapx_parse_video_config(vc const byte[:], out i32[6]& ) {
+	var res_type i32 = 1;
+	var frame_rate i32 = 30;
+	var w_margin i32 = 0;
+	var h_margin i32 = 0;
+	var density i32 = 160;
+	var p = 0;
+	while p < vc.len {
+		let tag = aapx_read_varint(vc, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 0 {
+			let v = aapx_read_varint(vc, p) as! i32;
+			if f == 1 { res_type = v; }
+			else if f == 2 { frame_rate = if v == 1 { 60 } else { 30 }; }
+			else if f == 3 { w_margin = v; }
+			else if f == 4 { h_margin = v; }
+			else if f == 5 { density = v; }
+		} else if !aapx_skip(vc, p, w) { break; }
+	}
+	let rw i32 = if res_type == 2 { 1280 } else if res_type == 3 { 1920 } else if res_type == 4 { 2560 } else if res_type == 5 { 3840 } else if res_type == 6 { 720 } else if res_type == 7 { 1080 } else if res_type == 8 { 1440 } else if res_type == 9 { 2160 } else { 800 };
+	let rh i32 = if res_type == 2 { 720 } else if res_type == 3 { 1080 } else if res_type == 4 { 1440 } else if res_type == 5 { 2160 } else if res_type == 6 { 1280 } else if res_type == 7 { 1920 } else if res_type == 8 { 2560 } else if res_type == 9 { 3840 } else { 480 };
+	let dpi i32 = if density < 120 { 120 } else if density > 480 { 480 } else { density };
+	let max_wm i32 = if rw > 100 { rw - 100 } else { 0 };
+	let max_hm i32 = if rh > 100 { rh - 100 } else { 0 };
+	out[0] = rw;
+	out[1] = rh;
+	out[2] = frame_rate;
+	out[3] = dpi;
+	out[4] = if w_margin < 0 { 0 } else if w_margin > max_wm { max_wm } else { w_margin };
+	out[5] = if h_margin < 0 { 0 } else if h_margin > max_hm { max_hm } else { h_margin };
+}
+fn aapx_parse_audio_config(ac const byte[:], out i32[3]& ) {
+	var rate i32 = 48000;
+	var bits i32 = 16;
+	var ch i32 = 2;
+	var p = 0;
+	while p < ac.len {
+		let tag = aapx_read_varint(ac, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 0 {
+			let v = aapx_read_varint(ac, p) as! i32;
+			if f == 1 && v >= 8000 && v <= 96000 { rate = v; }
+			else if f == 2 && v >= 8 && v <= 32 { bits = v; }
+			else if f == 3 && v >= 1 && v <= 2 { ch = v; }
+		} else if !aapx_skip(ac, p, w) { break; }
+	}
+	out[0] = rate;
+	out[1] = bits;
+	out[2] = ch;
+}
+fn aapx_parse_media_config(body const byte[:], out i32[18]& ) {
+	out[0] = 2;
+	out[1] = 2;
+	out[2] = 0;
+	var cnt i32 = 0;
+	var p = 0;
+	while p < body.len {
+		let tag = aapx_read_varint(body, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 0 {
+			let v = aapx_read_varint(body, p) as! i32;
+			if f == 1 { out[0] = v; }
+			else if f == 2 { out[1] = v; }
+			else if f == 3 && cnt < 15 { out[3 + (cnt as int)] = v; cnt += 1; }
+		} else if w == 2 && f == 3 {
+			let len = aapx_read_varint(body, p) as int;
+			let end = if len >= 0 && p + len <= body.len { p + len } else { body.len };
+			while p < end {
+				let v = aapx_read_varint(body, p) as! i32;
+				if cnt < 15 { out[3 + (cnt as int)] = v; cnt += 1; }
+			}
+		} else if !aapx_skip(body, p, w) { break; }
+	}
+	out[2] = cnt;
+}
+fn aapx_parse_touch_report(body const byte[:], out i32[36]& ) i32 {
+	var tb_start = -1;
+	var tb_len = 0;
+	var p = 0;
+	while p < body.len {
+		let tag = aapx_read_varint(body, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 2 {
+			let n = aapx_read_varint(body, p) as int;
+			if n < 0 || p + n > body.len { break; }
+			if f == 3 { tb_start = p; tb_len = n; }
+			p += n;
+		} else if !aapx_skip(body, p, w) { break; }
+	}
+	if tb_start < 0 { return 0; }
+	let tb = body[tb_start..tb_start + tb_len];
+	var action i32 = -1;
+	var action_idx i32 = 0;
+	var ptrs i32 = 0;
+	var tp = 0;
+	while tp < tb.len {
+		let tag = aapx_read_varint(tb, tp) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 0 {
+			let v = aapx_read_varint(tb, tp) as! i32;
+			if f == 2 { action_idx = v; }
+			else if f == 3 { action = v; }
+		} else if w == 2 {
+			let n = aapx_read_varint(tb, tp) as int;
+			if n < 0 || tp + n > tb.len { break; }
+			let pb = tb[tp..tp + n];
+			tp += n;
+			if f == 1 && ptrs < 11 {
+				var px i32 = 0;
+				var py i32 = 0;
+				var pid i32 = 0;
+				var pp = 0;
+				while pp < pb.len {
+					let pt = aapx_read_varint(pb, pp) as int;
+					let pf = pt >> 3;
+					let pw = pt & 7;
+					if pw == 0 {
+						let pv = aapx_read_varint(pb, pp) as! i32;
+						if pf == 1 { px = pv; }
+						else if pf == 2 { py = pv; }
+						else if pf == 3 { pid = pv; }
+					} else if !aapx_skip(pb, pp, pw) { break; }
+				}
+				let base = 3 + (ptrs as int) * 3;
+				out[base] = px;
+				out[base + 1] = py;
+				out[base + 2] = pid;
+				ptrs += 1;
+			}
+		} else if !aapx_skip(tb, tp, w) { break; }
+	}
+	if action < 0 || ptrs == 0 { return 0; }
+	out[0] = action;
+	out[1] = action_idx;
+	out[2] = ptrs;
+	1
+}
+fn aapx_parse_key_events(body const byte[:], out i32[34]& ) i32 {
+	var cnt i32 = 0;
+	var p = 0;
+	while p < body.len {
+		let tag = aapx_read_varint(body, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 2 {
+			let n = aapx_read_varint(body, p) as int;
+			if n < 0 || p + n > body.len { break; }
+			let kb = body[p..p + n];
+			p += n;
+			if f == 4 {
+				var kp = 0;
+				while kp < kb.len {
+					let kt = aapx_read_varint(kb, kp) as int;
+					let kf = kt >> 3;
+					let kw = kt & 7;
+					if kw == 2 {
+						let kn = aapx_read_varint(kb, kp) as int;
+						if kn < 0 || kp + kn > kb.len { break; }
+						let ent = kb[kp..kp + kn];
+						kp += kn;
+						if kf == 1 && cnt < 16 {
+							var code i32 = -1;
+							var down i32 = 0;
+							var ep = 0;
+							while ep < ent.len {
+								let et = aapx_read_varint(ent, ep) as int;
+								let ef = et >> 3;
+								let ew = et & 7;
+								if ew == 0 {
+									let ev = aapx_read_varint(ent, ep) as! i32;
+									if ef == 1 { code = ev; }
+									else if ef == 2 { down = if ev != 0 { 1 } else { 0 }; }
+								} else if !aapx_skip(ent, ep, ew) { break; }
+							}
+							if code >= 0 {
+								out[(cnt as int) * 2] = code;
+								out[(cnt as int) * 2 + 1] = down;
+								cnt += 1;
+							}
+						}
+					} else if !aapx_skip(kb, kp, kw) { break; }
+				}
+			}
+		} else if !aapx_skip(body, p, w) { break; }
+	}
+	cnt
+}
+fn aapx_parse_rel_events(body const byte[:], out i32[34]& ) i32 {
+	var cnt i32 = 0;
+	var p = 0;
+	while p < body.len {
+		let tag = aapx_read_varint(body, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 2 {
+			let n = aapx_read_varint(body, p) as int;
+			if n < 0 || p + n > body.len { break; }
+			let rb = body[p..p + n];
+			p += n;
+			if f == 6 {
+				var rp = 0;
+				while rp < rb.len {
+					let rt = aapx_read_varint(rb, rp) as int;
+					let rf = rt >> 3;
+					let rw = rt & 7;
+					if rw == 2 {
+						let rn = aapx_read_varint(rb, rp) as int;
+						if rn < 0 || rp + rn > rb.len { break; }
+						let ent = rb[rp..rp + rn];
+						rp += rn;
+						if rf == 1 && cnt < 16 {
+							var code i32 = 0;
+							var delta i32 = 0;
+							var ep = 0;
+							while ep < ent.len {
+								let et = aapx_read_varint(ent, ep) as int;
+								let ef = et >> 3;
+								let ew = et & 7;
+								if ew == 0 {
+									let ev = aapx_read_varint(ent, ep) as! i32;
+									if ef == 1 { code = ev; }
+									else if ef == 2 { delta = ev; }
+								} else if !aapx_skip(ent, ep, ew) { break; }
+							}
+							if delta != 0 {
+								out[(cnt as int) * 2] = code;
+								out[(cnt as int) * 2 + 1] = delta;
+								cnt += 1;
+							}
+						}
+					} else if !aapx_skip(rb, rp, rw) { break; }
+				}
+			}
+		} else if !aapx_skip(body, p, w) { break; }
+	}
+	cnt
+}
+fn aapx_parse_sensor_event(body const byte[:], out i32[16]& ) i32 {
+	for i in 16 { out[i] = 0; }
+	var mask i32 = 0;
+	var p = 0;
+	while p < body.len {
+		let tag = aapx_read_varint(body, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 2 {
+			let n = aapx_read_varint(body, p) as int;
+			if n < 0 || p + n > body.len { break; }
+			let item = body[p..p + n];
+			p += n;
+			if f == 1 {
+				var has_lat = false;
+				var has_lon = false;
+				var lat i32 = 0;
+				var lon i32 = 0;
+				var acc i32 = -1;
+				var alt i32 = 0;
+				var has_alt = false;
+				var spd i32 = -1;
+				var brg i32 = 0;
+				var has_brg = false;
+				var lp = 0;
+				while lp < item.len {
+					let lt = aapx_read_varint(item, lp) as int;
+					let lf = lt >> 3;
+					let lw = lt & 7;
+					if lw == 0 {
+						let lv = aapx_read_varint(item, lp) as! i32;
+						if lf == 2 { lat = lv; has_lat = true; }
+						else if lf == 3 { lon = lv; has_lon = true; }
+						else if lf == 4 { acc = lv; }
+						else if lf == 5 { alt = lv; has_alt = true; }
+						else if lf == 6 { spd = lv; }
+						else if lf == 7 { brg = lv; has_brg = true; }
+					} else if !aapx_skip(item, lp, lw) { break; }
+				}
+				let lat_ok = has_lat && has_lon && lat >= -900000000 && lat <= 900000000 && lon >= -1800000000 && lon <= 1800000000 && (lat < -100 || lat > 100 || lon < -100 || lon > 100);
+				if lat_ok {
+					mask = mask | 16;
+					out[5] = lat;
+					out[6] = lon;
+					if acc > 0 { mask = mask | 32; out[7] = acc; }
+					if has_alt { mask = mask | 64; out[8] = alt; }
+					if spd >= 0 { mask = mask | 128 | 8; out[9] = spd; out[4] = spd; }
+					if has_brg { mask = mask | 256; out[10] = brg; }
+				}
+			} else {
+				var found = false;
+				var val i32 = 0;
+				var fp = 0;
+				while fp < item.len {
+					let ft = aapx_read_varint(item, fp) as int;
+					let ff = ft >> 3;
+					let fw = ft & 7;
+					if fw == 0 {
+						let fv = aapx_read_varint(item, fp) as! i32;
+						if ff == 1 { val = fv; found = true; break; }
+					} else if !aapx_skip(item, fp, fw) { break; }
+				}
+				if found {
+					if f == 10 { mask = mask | 1; out[1] = if val != 0 { 1 } else { 0 }; }
+					else if f == 7 { mask = mask | 2; out[2] = if val != 0 { 1 } else { 0 }; }
+					else if f == 13 { mask = mask | 4; out[3] = val; }
+					else if f == 3 { mask = mask | 8; out[4] = if val < 0 { 0 } else { val }; }
+				}
+			}
+		} else if !aapx_skip(body, p, w) { break; }
+	}
+	out[0] = mask;
+	mask
+}
+fn aapx_append_i32(o byte[>..]& , v i32) {
+	var n = v as int;
+	if n == 0 { o.push(48); return; }
+	if n < 0 { o.push(45); n = -n; }
+	var rev byte[>..] = [];
+	while n > 0 { rev.push((48 + (n % 10)) as! byte); n = n / 10; }
+	var j = rev.len - 1;
+	while j >= 0 { o.push(rev[j]); j -= 1; }
+}
+fn aapx_parse_discovery(body const byte[:]) byte[>..] {
+	var out byte[>..] = [];
+	var p = 0;
+	while p < body.len {
+		let tag = aapx_read_varint(body, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 2 {
+			let n = aapx_read_varint(body, p) as int;
+			if n < 0 || p + n > body.len { break; }
+			let emb = body[p..p + n];
+			p += n;
+			if f == 1 {
+				var id i32 = -1;
+				var kind const byte[:] = "unk";
+				var codec_type i32 = 0;
+				var audio_type i32 = 0;
+				var vspecs byte[>..] = [];
+				var aspecs byte[>..] = [];
+				var touch_w i32 = 0;
+				var touch_h i32 = 0;
+				var keys byte[>..] = [];
+				var sensors byte[>..] = [];
+				var bt_addr byte[>..] = [];
+				var bt_meth byte[>..] = [];
+				var sp = 0;
+				while sp < emb.len {
+					let st = aapx_read_varint(emb, sp) as int;
+					let sf = st >> 3;
+					let sw = st & 7;
+					if sw == 0 {
+						let sv = aapx_read_varint(emb, sp) as! i32;
+						if sf == 1 { id = sv; }
+					} else if sw == 2 {
+						let sn = aapx_read_varint(emb, sp) as int;
+						if sn < 0 || sp + sn > emb.len { break; }
+						let sub = emb[sp..sp + sn];
+						sp += sn;
+						if sf == 2 {
+							kind = "sensor";
+							var ep = 0;
+							while ep < sub.len {
+								let et = aapx_read_varint(sub, ep) as int;
+								if (et & 7) == 2 {
+									let en = aapx_read_varint(sub, ep) as int;
+									if en < 0 || ep + en > sub.len { break; }
+									if (et >> 3) == 1 {
+										let stype = aapx_parse_varint_field(sub[ep..ep + en], 1, -1);
+										if stype >= 0 {
+											if sensors.len > 0 { sensors.push(44); }
+											aapx_append_i32(sensors, stype);
+										}
+									}
+									ep += en;
+								} else if !aapx_skip(sub, ep, et & 7) { break; }
+							}
+						} else if sf == 3 {
+							kind = "av";
+							var mp = 0;
+							while mp < sub.len {
+								let mt = aapx_read_varint(sub, mp) as int;
+								let mf = mt >> 3;
+								let mw = mt & 7;
+								if mw == 0 {
+									let mv = aapx_read_varint(sub, mp) as! i32;
+									if mf == 1 { codec_type = mv; }
+									else if mf == 2 { audio_type = mv; }
+								} else if mw == 2 {
+									let mn = aapx_read_varint(sub, mp) as int;
+									if mn < 0 || mp + mn > sub.len { break; }
+									let item = sub[mp..mp + mn];
+									mp += mn;
+									if mf == 3 {
+										var ac i32[3] = [0; 3];
+										aapx_parse_audio_config(item, ac);
+										if aspecs.len > 0 { aspecs.push(59); }
+										aapx_append_i32(aspecs, ac[0]); aspecs.push(44); aapx_append_i32(aspecs, ac[1]); aspecs.push(44); aapx_append_i32(aspecs, ac[2]);
+									} else if mf == 4 {
+										var vc i32[6] = [0; 6];
+										aapx_parse_video_config(item, vc);
+										if vspecs.len > 0 { vspecs.push(59); }
+										aapx_append_i32(vspecs, vc[0]); vspecs.push(44); aapx_append_i32(vspecs, vc[1]); vspecs.push(44); aapx_append_i32(vspecs, vc[2]); vspecs.push(44); aapx_append_i32(vspecs, vc[3]); vspecs.push(44); aapx_append_i32(vspecs, vc[4]); vspecs.push(44); aapx_append_i32(vspecs, vc[5]);
+									}
+								} else if !aapx_skip(sub, mp, mw) { break; }
+							}
+						} else if sf == 4 {
+							kind = "input";
+							var fb_w i32 = 0;
+							var fb_h i32 = 0;
+							var ip = 0;
+							while ip < sub.len {
+								let it = aapx_read_varint(sub, ip) as int;
+								let inf = it >> 3;
+								let iw = it & 7;
+								if inf == 1 && iw == 0 {
+									if keys.len > 0 { keys.push(44); }
+									aapx_append_i32(keys, aapx_read_varint(sub, ip) as! i32);
+								} else if inf == 1 && iw == 2 {
+									let kn = aapx_read_varint(sub, ip) as int;
+									let ke = if kn >= 0 && ip + kn <= sub.len { ip + kn } else { sub.len };
+									while ip < ke {
+										if keys.len > 0 { keys.push(44); }
+										aapx_append_i32(keys, aapx_read_varint(sub, ip) as! i32);
+									}
+								} else if (inf == 2 || inf == 3) && iw == 2 {
+									let tn = aapx_read_varint(sub, ip) as int;
+									if tn < 0 || ip + tn > sub.len { break; }
+									let ts = sub[ip..ip + tn];
+									ip += tn;
+									var tw i32 = 0;
+									var th i32 = 0;
+									var sec i32 = 0;
+									var tp = 0;
+									while tp < ts.len {
+										let tt = aapx_read_varint(ts, tp) as int;
+										let tf = tt >> 3;
+										let twire = tt & 7;
+										if twire == 0 {
+											let tv = aapx_read_varint(ts, tp) as! i32;
+											if tf == 1 { tw = tv; }
+											else if tf == 2 { th = tv; }
+											else if tf == 4 { sec = tv; }
+										} else if !aapx_skip(ts, tp, twire) { break; }
+									}
+									if sec == 0 && tw > 0 && th > 0 {
+										if inf == 2 && touch_w == 0 { touch_w = tw; touch_h = th; }
+										else if inf == 3 && fb_w == 0 { fb_w = tw; fb_h = th; }
+									}
+								} else if !aapx_skip(sub, ip, iw) { break; }
+							}
+							if touch_w == 0 && fb_w > 0 { touch_w = fb_w; touch_h = fb_h; }
+						} else if sf == 5 {
+							kind = "avin";
+							var ap = 0;
+							while ap < sub.len {
+								let at = aapx_read_varint(sub, ap) as int;
+								let af = at >> 3;
+								let aw = at & 7;
+								if aw == 2 {
+									let an = aapx_read_varint(sub, ap) as int;
+									if an < 0 || ap + an > sub.len { break; }
+									if af == 2 {
+										var ac i32[3] = [0; 3];
+										aapx_parse_audio_config(sub[ap..ap + an], ac);
+										if aspecs.len > 0 { aspecs.push(59); }
+										aapx_append_i32(aspecs, ac[0]); aspecs.push(44); aapx_append_i32(aspecs, ac[1]); aspecs.push(44); aapx_append_i32(aspecs, ac[2]);
+									}
+									ap += an;
+								} else if !aapx_skip(sub, ap, aw) { break; }
+							}
+						} else if sf == 6 {
+							kind = "bt";
+							var bp = 0;
+							while bp < sub.len {
+								let bt = aapx_read_varint(sub, bp) as int;
+								let bf = bt >> 3;
+								let bw = bt & 7;
+								if bf == 1 && bw == 2 {
+									let bn = aapx_read_varint(sub, bp) as int;
+									if bn < 0 || bp + bn > sub.len { break; }
+									bt_addr.clear();
+									bt_addr.append(sub[bp..bp + bn]);
+									bp += bn;
+								} else if bf == 2 && bw == 0 {
+									if bt_meth.len > 0 { bt_meth.push(44); }
+									aapx_append_i32(bt_meth, aapx_read_varint(sub, bp) as! i32);
+								} else if bf == 2 && bw == 2 {
+									let bn = aapx_read_varint(sub, bp) as int;
+									let be = if bn >= 0 && bp + bn <= sub.len { bp + bn } else { sub.len };
+									while bp < be {
+										if bt_meth.len > 0 { bt_meth.push(44); }
+										aapx_append_i32(bt_meth, aapx_read_varint(sub, bp) as! i32);
+									}
+								} else if !aapx_skip(sub, bp, bw) { break; }
+							}
+						} else if sf == 8 {
+							kind = "nav";
+						} else if sf == 12 {
+							kind = "vendor";
+						}
+					} else if !aapx_skip(emb, sp, sw) { break; }
+				}
+				if id >= 0 {
+					if out.len > 0 { out.push(10); }
+					aapx_append_i32(out, id); out.push(9);
+					out.append(kind); out.push(9);
+					aapx_append_i32(out, codec_type); out.push(9);
+					aapx_append_i32(out, audio_type); out.push(9);
+					out.append(vspecs[..]); out.push(9);
+					out.append(aspecs[..]); out.push(9);
+					aapx_append_i32(out, touch_w); out.push(44); aapx_append_i32(out, touch_h); out.push(9);
+					out.append(keys[..]); out.push(9);
+					out.append(sensors[..]); out.push(9);
+					out.append(bt_addr[..]); out.push(9);
+					out.append(bt_meth[..]);
+				}
+			}
+		} else if !aapx_skip(body, p, w) { break; }
+	}
+	out
+}
+fn aapx_waa_encode_wifi_start(ip const byte[:], port i32, status i32, include_status i32) byte[>..] {
+	var o byte[>..] = [];
+	aapx_pb_bytes(o, 1, ip);
+	aapx_pb_u32(o, 2, port as u32);
+	if include_status != 0 { aapx_pb_u32(o, 3, status as u32); }
+	o
+}
+fn aapx_waa_encode_wifi_ver(maj i32, min i32, status i32) byte[>..] {
+	var o byte[>..] = [];
+	aapx_pb_u32(o, 1, maj as u32);
+	aapx_pb_u32(o, 2, min as u32);
+	aapx_pb_u32(o, 3, status as u32);
+	o
+}
+fn aapx_waa_parse_wifi_start(body const byte[:]) byte[>..] {
+	var ip byte[>..] = [];
+	var port i32 = 5277;
+	var p = 0;
+	while p < body.len {
+		let tag = aapx_read_varint(body, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if f == 1 && w == 2 {
+			let n = aapx_read_varint(body, p) as int;
+			if n < 0 || p + n > body.len { break; }
+			ip.clear();
+			ip.append(body[p..p + n]);
+			p += n;
+		} else if f == 2 && w == 0 {
+			let v = aapx_read_varint(body, p) as! i32;
+			if v >= 1 && v <= 65535 { port = v; }
+		} else if !aapx_skip(body, p, w) { break; }
+	}
+	var o byte[>..] = [];
+	o.append(ip[..]);
+	o.push(9);
+	aapx_append_i32(o, port);
+	o
+}
+fn aapx_waa_parse_wifi_info(body const byte[:]) byte[>..] {
+	var ssid byte[>..] = [];
+	var key byte[>..] = [];
+	var bssid byte[>..] = [];
+	var sec i32 = 5;
+	var ap_type i32 = 0;
+	var p = 0;
+	while p < body.len {
+		let tag = aapx_read_varint(body, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 2 && (f == 1 || f == 2 || f == 3) {
+			let n = aapx_read_varint(body, p) as int;
+			if n < 0 || p + n > body.len { break; }
+			if f == 1 { ssid.clear(); ssid.append(body[p..p + n]); }
+			else if f == 2 { key.clear(); key.append(body[p..p + n]); }
+			else { bssid.clear(); bssid.append(body[p..p + n]); }
+			p += n;
+		} else if w == 0 && (f == 4 || f == 5) {
+			let v = aapx_read_varint(body, p) as! i32;
+			if f == 4 { sec = v; } else { ap_type = v; }
+		} else if !aapx_skip(body, p, w) { break; }
+	}
+	var o byte[>..] = [];
+	o.append(ssid[..]); o.push(9);
+	o.append(key[..]); o.push(9);
+	o.append(bssid[..]); o.push(9);
+	aapx_append_i32(o, sec); o.push(9);
+	aapx_append_i32(o, ap_type);
+	o
+}
+fn aapx_waa_parse_wifi_ver(body const byte[:]) i32 {
+	var maj i32 = 1;
+	var min i32 = 7;
+	var p = 0;
+	while p < body.len {
+		let tag = aapx_read_varint(body, p) as int;
+		let f = tag >> 3;
+		let w = tag & 7;
+		if w == 0 && (f == 1 || f == 2) {
+			let v = aapx_read_varint(body, p) as! i32;
+			if f == 1 { maj = v; } else { min = v; }
+		} else if !aapx_skip(body, p, w) { break; }
+	}
+	((maj & 0xFFFF) << 16) | (min & 0xFFFF)
+}
+fn aapx_has_audible_signal(pcm const byte[:]) i32 {
+	var i = 0;
+	let lim = pcm.len - 1;
+	while i < lim {
+		let lo = pcm[i] as i32;
+		let hi = pcm[i + 1] as i32;
+		var s = (hi << 8) | lo;
+		if s >= 32768 { s = s - 65536; }
+		let mag = if s < 0 { -s } else { s };
+		if mag >= 96 { return 1; }
+		i += 8;
+	}
+	0
+}
+```

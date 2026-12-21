@@ -4,6 +4,7 @@ import ffi;
 import net.sock;
 import drive_apps;
 import drive_car;
+import drive_aap;
 import drive_app;
 import drive_ui;
 import map_gpu;
@@ -175,7 +176,34 @@ fn check_press() {
 	ds_button_down(11.0,17.0,90.0,50.0,21.0,2,0.7); ds_button_event(3,0.0,0.0);
 	assert(DS_FX_LAYER == 0);
 }
+fn check_rates() {
+	var config i32[6]; var caps drive_car::CarVSpec[12]; var count i32 = 0;
+	for code in [0,1,2,7] {
+		var data byte[>..] = [];
+		aapx_pb_u32(data,1,3);
+		if code > 0 { aapx_pb_u32(data,2,code as u32); }
+		aapx_pb_u32(data,4,360);
+		aapx_parse_video_config(data[..],config);
+		assert(config[0] == 1920 && config[1] - config[5] == 720 && config[2] == (if code == 1 { 60 } else { 30 }));
+	}
+	drive_car::dc_parse_vspecs("800,480,60,160,0,0;1920,1080,30,160,0,360;1920,1080,60,160,0,360",caps,count);
+	assert(count == 3 && caps[2].fps == 60);
+	var allow i32[5] = [2,4,0,1,2];
+	assert(drive_car::dc_pick_vspec(caps,count,allow[..],60) == 2);
+	assert(drive_car::dc_pick_vspec(caps,count,allow[..],30) == 1);
+	allow[2] = 1;
+	assert(drive_car::dc_pick_vspec(caps,count,allow[..],60) == 1);
+	allow[3] = 2;
+	assert(drive_car::dc_pick_vspec(caps,count,allow[..],30) < 0);
+	for rate in [30,60] {
+		var deadline uint = 0;
+		for i in rate { deadline = ds_frame_deadline(deadline,deadline + 100000,rate as i32); }
+		assert(deadline >= 1000099900 && deadline <= 1000100000);
+		assert(ds_frame_deadline(deadline,deadline+1000000000,rate as i32) > deadline+1000000000);
+	}
+}
 fn main() {
+	check_rates();
 	check_route();
 	check_picker();
 	check_reader();

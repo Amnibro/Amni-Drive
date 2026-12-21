@@ -59,6 +59,7 @@ fn aapx_parse_varint_field(b const byte[:], target_field int, def_val i32) i32 {
 }
 fn aapx_parse_video_config(vc const byte[:], out i32[6]& ) {
 	var res_type i32 = 1;
+	var frame_rate i32 = 30;
 	var w_margin i32 = 0;
 	var h_margin i32 = 0;
 	var density i32 = 160;
@@ -70,6 +71,7 @@ fn aapx_parse_video_config(vc const byte[:], out i32[6]& ) {
 		if w == 0 {
 			let v = aapx_read_varint(vc, p) as! i32;
 			if f == 1 { res_type = v; }
+			else if f == 2 { frame_rate = if v == 1 { 60 } else { 30 }; }
 			else if f == 3 { w_margin = v; }
 			else if f == 4 { h_margin = v; }
 			else if f == 5 { density = v; }
@@ -82,7 +84,7 @@ fn aapx_parse_video_config(vc const byte[:], out i32[6]& ) {
 	let max_hm i32 = if rh > 100 { rh - 100 } else { 0 };
 	out[0] = rw;
 	out[1] = rh;
-	out[2] = 30;
+	out[2] = frame_rate;
 	out[3] = dpi;
 	out[4] = if w_margin < 0 { 0 } else if w_margin > max_wm { max_wm } else { w_margin };
 	out[5] = if h_margin < 0 { 0 } else if h_margin > max_hm { max_hm } else { h_margin };
