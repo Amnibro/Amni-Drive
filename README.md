@@ -114,7 +114,15 @@ The map shows speed in MPH when a GPS fix is available. The globe switches camer
 
 Choose **Nearby** before navigation or **Stops** during a route. Pick gas, EV charging, food, coffee or restrooms, or type a place. Drive looks for places ahead near the route. The distances show progress along the route and the approximate distance off it. Selecting a stop recalculates the route through that stop to the original destination. **Google Maps** carries your search into the map pane when the app and live app connection are available. On the phone, the Maps link can also open externally.
 
-**Report** saves hazards, crashes, roadwork and closures on this device for up to two hours or until the app restarts. **My reports** lets you review or remove them. For permanent corrections, choose **Report → Map note**, select a missing feature or write a short description and check the pin. **Publish note** sends the coordinates and text to [OpenStreetMap Notes](https://wiki.openstreetmap.org/wiki/Notes) as a public anonymous report for mappers to review. Leave personal information out. Drive requires a recent location fix and disables reporting in preview mode.
+### Road reports
+
+Tap **Report** and choose **Hazard**, **Crash**, **Roadwork** or **Closure**. With **Set → Map → Community alerts** on (the default), Drive sends the category, a random report ID and a pin rounded to a 0.0005° grid to the Amni-Map gateway. This request omits your name, device ID and route. Drive requires a recent location fix and disables reporting during a preview drive.
+
+The active map checks for reports using the center of a 0.05° grid cell. While driving it checks about every 15 seconds. Network delays can slow delivery. The amber flag shows the nearest relevant report. With an Amni-Map route, Drive checks the road ahead along the route. Otherwise it uses heading while moving and distance while stopped. Tap the flag to vote **Still there** or **Gone**. A confirmation renews the report. When more drivers vote Gone than confirm it, the gateway clears it. Crashes expire after two hours, hazards and roadwork after four hours, and closures after twelve hours.
+
+**Report → My reports** shows your submissions for up to two hours or until the app restarts. **Shared** means the gateway acknowledged the report. **Unconfirmed** lets you retry for five minutes. **Hide here** removes your local copy. Switch off **Community alerts** to stop checking for alerts and keep new road reports on this device. Turning it on again leaves those private reports on the device.
+
+For permanent corrections, choose **Report → Map note**, select a missing feature or write a short description and check the pin. **Publish note** sends the coordinates and text to [OpenStreetMap Notes](https://wiki.openstreetmap.org/wiki/Notes) as a public anonymous report for mappers to review. Leave personal information out.
 
 Choose **Set → Dash → Clock position → Side rail** to put the time above Nav. If the dock is at the bottom, this selects the left rail. Choose **Dock position → Right rail** to move it across. Portrait, bottom dock, focus mode and full-screen apps use the top bar.
 

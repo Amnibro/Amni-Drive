@@ -1,0 +1,145 @@
+into check_reports.amni
+```amni
+import std;
+import os;
+import math;
+import net.http_client;
+import drive_reports;
+import drive_app;
+import drive_ui;
+import drive_hud;
+import map_net;
+fn check_display() {
+	for w in [235,480,800,1090] {
+		for engine in [0,2] {
+			let _ = drive_hud::dh_render(w as i32,370,true,engine as i32,2,true,48,"",true,"1 mi","Turn left","3 min",DS_HITS[..]);
+			var hit = false;
+			for h in drive_hud::DH_HITS {
+				if h.id == 57 { hit = true; }
+				assert(h.x >= 0.0 && h.y >= 0.0 && h.x+h.w <= w as f32+0.1 && h.y+h.h <= 370.1);
+				if h.id != 19 && h.id != 99 { assert(drive_hud::dh_hit(h.x+h.w*0.5,h.y+h.h*0.5) == h.id); }
+			}
+			if drive_hud::D.page == 0 { assert(hit); }
+		}
+	}
+}
+fn check_driver(feed drive_reports::Reply&,p drive_reports::Pin,action i32) drive_reports::Job {
+	DS.report_ready = true; DS.community = 1; DS.demo_on = 0;
+	DS.fix_time_ms = drive_reports::now_ms();
+	DS.fix_lat = p.lat-0.002; DS.fix_lon = p.lon; DS.car_lat = DS.fix_lat; DS.car_lon = DS.fix_lon;
+	DS.car_spd = 15.0; DS.car_hdg = 0.0;
+	DS.sending = false; DS_REPORTS.clear(); DS_HIDDEN.clear();
+	DS.report_seq = feed.job.seq; DS.next_read = DS.fix_time_ms+15000;
+	assert(qput(feed)); ds_report_tick(); ds_nearby();
+	assert(DS_FEED.len > 0 && DS_ALERT.id[..] == p.id[..] && drive_hud::D.alert[..] == "Roadwork");
+	assert(find(drive_hud::D.nearby[..],"ahead") >= 0);
+	DS.car_hdg = 180.0; ds_nearby(); assert(drive_hud::D.alert.len == 0);
+	DS.car_hdg = 0.0;
+	var route = map_net::RouteAlt { dur_s: 500.0, .. };
+	for j in 10 { route.lats.push(DS.fix_lat+j as real*0.001); route.lons.push(DS.fix_lon); }
+	DS_ALTS.clear(); DS_ALTS.push(copy(route)); ds_activate_route(false);
+	DS.along = 350.0; ds_nearby(); assert(DS_ALERT.kind == 0);
+	DS.along = 50.0; ds_nearby(); assert(DS_ALERT.kind == 42);
+	var side = p; side.lon += 0.005; assert(ds_report_distance(side) < 0.0);
+	DS.community = 0; ds_nearby(); assert(DS_ALERT.kind == 0);
+	DS.community = 1; DS.feed_ms -= 125000; ds_nearby(); assert(DS_ALERT.kind == 0);
+	DS.feed_ms = drive_reports::now_ms(); ds_nearby(); check_display();
+	ds_hud_action(57); assert(drive_hud::D.page == 12); check_display();
+	ds_hud_action(action);
+	let vote, ok = qget<drive_reports::Job>(0);
+	assert(ok && vote.op == (if action == 59 { drive_reports::GONE } else { drive_reports::THERE }) && vote.pin.id[..] == p.id[..]);
+	DS.nav_active = false;
+	vote
+}
+fn check_guards(p drive_reports::Pin,read drive_reports::Job) {
+	ui_init(0,11,0,1);
+	DS.report_ready = true; DS.fix_time_ms = drive_reports::now_ms();
+	DS.fix_lat = p.lat; DS.fix_lon = p.lon; DS.car_lat = p.lat; DS.car_lon = p.lon;
+	DS.demo_on = 1; ds_hud_action(42); ds_report_tick(); assert(DS_REPORTS.len == 0 && !DS.reading);
+	DS.demo_on = 0; DS.fix_time_ms -= 30000; ds_hud_action(42); ds_report_tick(); assert(DS_REPORTS.len == 0 && !DS.reading);
+	DS.fix_time_ms = drive_reports::now_ms(); UI.screen = 0;
+	DS.fix_error = 200.0; ds_hud_action(42); ds_report_tick(); assert(!DS.reading && DS_REPORTS.len == 0);
+	DS.fix_error = 5.0;
+	DS.community = 0; ds_hud_action(42); ds_report_tick(); assert(!DS.sending && !DS.reading && DS_REPORTS.len == 1);
+	DS.community = 1; DS_REPORTS.clear(); ds_hud_action(22); ds_hud_action(42);
+	let first, queued = qget<drive_reports::Job>(0);
+	assert(queued && first.op == drive_reports::POST && DS.sending && DS_REPORTS.len == 1);
+	ds_hud_action(42); assert(DS_REPORTS.len == 1);
+	var failed = drive_reports::Reply { job: first, .. }; ds_report_accept(failed);
+	assert(DS_REPORTS[0].state == -1 && drive_hud::D.retry);
+	check_display(); ds_hud_action(49);
+	let retry, again = qget<drive_reports::Job>(0);
+	assert(again && retry.pin.id[..] == first.pin.id[..]);
+	var sent = drive_reports::Reply { job: retry,ok: true, .. }; ds_report_accept(sent);
+	assert(DS_REPORTS[0].state == 2 && ds_report_seen(first.pin));
+	ds_hud_action(45); ds_hud_action(48); assert(ds_report_seen(first.pin)); ds_show(0,"");
+	UI.saver = true; ds_report_tick(); assert(!DS.reading);
+	UI.saver = false; ds_report_tick(); ds_report_tick();
+	let scan, started = qget<drive_reports::Job>(0);
+	assert(started && scan.op == drive_reports::READ);
+	let _, extra = qget<drive_reports::Job>(0); assert(!extra);
+	var offline = drive_reports::Reply { job: scan, .. }; ds_report_accept(offline);
+	assert(DS.backoff > 0 && DS.next_read > drive_reports::now_ms());
+	let now = drive_reports::now_ms();
+	var invalid = p; invalid.at = now-14400000;
+	assert(!drive_reports::alive(invalid,now));
+	let json = str("{\"reports\":[{\"id\":\"bad!\",\"kind\":\"hazard\",\"lat\":38.9,\"lon\":-77,\"at\":",now,",\"up\":1,\"down\":0},{\"id\":\"dup\",\"kind\":\"crash\",\"lat\":38.9,\"lon\":-77,\"at\":",now,",\"up\":1,\"down\":2}]}");
+	assert(drive_reports::decode(read,json[..]).pins.len == 0);
+	var feed = drive_reports::Reply { job: read,ok: true, .. }; feed.pins.push(p);
+	let gone = check_driver(feed,p,59);
+	var voted = drive_reports::Reply { job: gone,ok: true, .. }; ds_report_accept(voted); ds_nearby();
+	assert(DS_ALERT.kind == 0 && ds_report_seen(p));
+}
+fn main() {
+	let av = args();
+	var local = false; var live_read = false;
+	for arg in av { if arg[..] == "--local" { local = true; } else if arg[..] == "--live-read" { live_read = true; } }
+	let base = "http://127.0.0.1:8795";
+	let p = drive_reports::make_pin(42,38.90112,-77.01233);
+	assert(p.id.len == 24 && abs(p.lat-38.901) < 0.00001 && abs(p.lon+77.0125) < 0.00001);
+	let send = drive_reports::Job { op: drive_reports::POST,pin: p, .. };
+	let read = drive_reports::Job { op: drive_reports::READ,pin: drive_reports::Pin { lat: 38.9,lon: -77.0125, .. }, .. };
+	assert(!drive_reports::decode(send,"{}").ok);
+	assert(!drive_reports::decode(read,"{\"reports\":false}").ok);
+	assert(drive_reports::decode(read,"{\"reports\":[]}").ok);
+	qlimit<drive_reports::Job>(3); qlimit<drive_reports::Reply>(5);
+	if live_read {
+		let tid = thread_spawn(drive_reports::worker);
+		assert(qput(read));
+		let reply, ready = qget<drive_reports::Reply>(14000);
+		qput(drive_reports::Job { .. }); thread_wait(tid);
+		assert(ready && reply.ok);
+		print("Gateway read passed");
+	}
+	check_guards(p,read);
+	if local {
+		var reporter = net::http_client_new();
+		var driver = net::http_client_new();
+		DS.fix_lat = 38.90112; DS.fix_lon = -77.01233;
+		DS.fix_time_ms = drive_reports::now_ms(); DS_REPORTS.clear();
+		ds_hud_action(22); ds_hud_action(42);
+		let submit, queued = qget<drive_reports::Job>(0);
+		assert(queued && submit.op == drive_reports::POST);
+		var posted = drive_reports::exchange(reporter,base,submit);
+		assert(posted.ok); ds_report_accept(posted); assert(DS_REPORTS[0].state == 2);
+		var feed = drive_reports::exchange(driver,base,read);
+		assert(feed.ok && feed.pins.len > 0);
+		DS_FEED = feed.pins; DS.feed_ms = drive_reports::now_ms(); ds_nearby();
+		assert(DS_ALERT.id[..] != submit.pin.id[..]);
+		let confirm = check_driver(feed,submit.pin,58);
+		var yes = drive_reports::exchange(driver,base,confirm);
+		assert(yes.ok); ds_report_accept(yes); ds_nearby(); assert(ds_report_seen(submit.pin));
+		let vote = check_driver(feed,submit.pin,59);
+		assert(drive_reports::exchange(driver,base,vote).ok);
+		assert(drive_reports::exchange(reporter,base,vote).ok);
+		let tied = drive_reports::exchange(driver,base,read);
+		assert(tied.ok && tied.pins.len > 0);
+		assert(drive_reports::exchange(driver,base,vote).ok);
+		let after = drive_reports::exchange(driver,base,read);
+		assert(after.ok);
+		for r in after.pins { assert(r.id[..] != submit.pin.id[..]); }
+		print("Local gateway report delivery and removal passed");
+	}
+	print("Report checks passed");
+}
+```

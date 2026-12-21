@@ -1,0 +1,125 @@
+into drive_reports.amni
+```amni
+import std;
+import os;
+import math;
+import json;
+import crypto.rand;
+import net.http_client;
+import drive_logic;
+import drive_net;
+import map_net;
+namespace drive_reports;
+let READ i32 = 1;
+let POST i32 = 2;
+let THERE i32 = 3;
+let GONE i32 = 4;
+struct Pin { id byte[..24], kind i32, lat real, lon real, at int }
+struct Job { op i32, pin Pin, seq i32 }
+struct Reply { job Job, ok bool, pins Pin[..55] }
+fn now_ms() int { (time_ns()/1000000) as int }
+fn grid(v real) real { (floor(v*20.0)+0.5)/20.0 }
+fn rounded(v real) real { round(v*2000.0)/2000.0 }
+fn make_pin(kind i32,lat real,lon real) Pin {
+	var p = Pin { kind: kind,lat: rounded(lat),lon: rounded(lon),at: now_ms(), .. };
+	let rnd = crypto::random_bytes(12);
+	if rnd.len == 12 { p.id.append(map_net::mn_hex(rnd[..])[..]); }
+	p
+}
+fn valid_id(id const byte[:]) bool {
+	if id.len < 1 || id.len > 24 { return false; }
+	for b in id {
+		if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '-' || b == '_') { return false; }
+	}
+	true
+}
+fn category(k const byte[:],sub const byte[:]) i32 {
+	if k == "hazard" { return if sub == "roadwork" || sub == "construction" { 42 } else { 40 }; }
+	if k == "crash" { return 41; }
+	if k == "closure" { return 43; }
+	if k == "jam" { return 70; }
+	if k == "weather" { return 71; }
+	if k == "camera" { return 72; }
+	if k == "police" { return 73; }
+	0
+}
+fn alive(p Pin,now int) bool {
+	let minutes = match p.kind { 40 => 240, 41 => 120, 42 => 240, 43 => 720, 70 => 45, 71 => 180, 72 => 43200, 73 => 60, _ => 0 };
+	minutes > 0 && p.at > now-minutes*60000 && p.at <= now+90000
+}
+fn decode(job Job,body const byte[:]) Reply {
+	var result = Reply { job: job, .. };
+	if body.len == 0 || body.len > 350000 { return result; }
+	var doc = json::Doc {};
+	let root, err = json::parse(body,doc);
+	if root < 0 || err.len != 0 { return result; }
+	if job.op == POST { result.ok = job.pin.id.len > 0 && dnet_jstr(doc,root,"id") == job.pin.id[..]; return result; }
+	if job.op != READ {
+		let active, ok = json::as_bool(doc,json::member(doc,root,"alive"));
+		result.ok = ok && (job.op == GONE || active);
+		return result;
+	}
+	let arr = json::member(doc,root,"reports");
+	if json::kind(doc,arr) != json::K_ARR || json::count(doc,arr) > 900 { return result; }
+	let now = now_ms();
+	var scores real[55];
+	var item = doc.nodes[arr].first;
+	while item >= 0 {
+		let i = item; item = doc.nodes[i].next;
+		let id = dnet_jstr(doc,i,"id");
+		let kind = category(dnet_jstr(doc,i,"kind"),dnet_jstr(doc,i,"sub"));
+		if kind == 0 || !valid_id(id) { continue; }
+		let lat, a = json::as_f64(doc,json::member(doc,i,"lat"));
+		let lon, b = json::as_f64(doc,json::member(doc,i,"lon"));
+		let at, t = json::as_i64(doc,json::member(doc,i,"at"));
+		let up, u = json::as_i64(doc,json::member(doc,i,"up"));
+		let down, d = json::as_i64(doc,json::member(doc,i,"down"));
+		if !a || !b || !t || !u || !d || down < 0 || up < 1 || down > up || !(abs(lat) <= 90.0 && abs(lon) <= 180.0) { continue; }
+		var p = Pin { kind: kind,lat: lat,lon: lon,at: at, .. };
+		if !alive(p,now) { continue; }
+		let dist = dl_dist_m(job.pin.lat,job.pin.lon,lat,lon);
+		if dist > 4500.0 { continue; }
+		var j = result.pins.len;
+		for other in result.pins { if other.id[..] == id { j = -1; break; } }
+		if j < 0 || (j == 55 && dist >= scores[54]) { continue; }
+		p.id.append(id);
+		if j < 55 { result.pins.push(p); } else { j = 54; }
+		while j > 0 && scores[j-1] > dist { scores[j] = scores[j-1]; result.pins[j] = result.pins[j-1]; j -= 1; }
+		scores[j] = dist; result.pins[j] = p;
+	}
+	result.ok = true;
+	result
+}
+fn exchange(cl net::HttpClient&,base const byte[:],job Job) Reply {
+	let p = job.pin;
+	let fail = Reply { job: job, .. };
+	if !(abs(p.lat) <= 90.0 && abs(p.lon) <= 180.0) { return fail; }
+	if job.op == READ {
+		let url = str(base,"/reports?lat=",grid(p.lat),"&lon=",grid(p.lon));
+		let r = net::http_client_get(cl,url[..],7000);
+		if r.ok && r.status == 200 { return decode(job,r.body[..]); }
+		return fail;
+	}
+	if !valid_id(p.id[..]) || job.op < POST || job.op > GONE { return fail; }
+	let post = job.op == POST;
+	if post && (p.kind < 40 || p.kind > 43 || abs(now_ms()-p.at) > 300000) { return fail; }
+	let kind = match p.kind { 41 => "crash", 43 => "closure", _ => "hazard" };
+	let url = str(base,if post { "/reports" } else { "/reports/vote" });
+	var body = str("{\"id\":\"",p.id[..],"\",\"lat\":",p.lat,",\"lon\":",p.lon);
+	if post { body.append(str(",\"kind\":\"",kind,"\",\"sub\":\"",if p.kind == 42 { "roadwork" } else { "" },"\"}")[..]); }
+	else { body.append(if job.op == THERE { ",\"up\":true}" } else { ",\"up\":false}" }); }
+	let res = net::http_client_post(cl,url[..],"application/json",body[..],7000);
+	if res.ok && res.status == 200 { return decode(job,res.body[..]); }
+	fail
+}
+thread_fn worker() {
+	var cl = net::http_client_new();
+	cl.user_agent.clear(); cl.user_agent.append("Amni-Drive/4.1.14 (https://amni-scient.com)");
+	cl.max_redirects = 0;
+	loop {
+		let job = qget<Job>();
+		if job.op <= 0 { break; }
+		qput(exchange(cl,map_net::MN_GW,job));
+	}
+}
+```

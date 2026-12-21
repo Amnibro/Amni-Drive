@@ -25,6 +25,7 @@ import route_engine;
 import hours_and_nodes;
 import map_net;
 import drive_hud;
+import drive_reports;
 import drive_car;
 import drive_adb;
 import drive_status;
@@ -51,6 +52,15 @@ struct DriveState {
 	note_lat real = 0.0,
 	note_lon real = 0.0,
 	report_idx int = -1,
+	community i32 = 1,
+	report_ready bool = false,
+	reading bool = false,
+	sending bool = false,
+	report_seq i32 = 0,
+	next_read int = 0,
+	feed_ms int = 0,
+	backoff int = 0,
+	hidden_idx int = 0,
 	hud_down i32 = 0,
 	clock_rail i32 = 0,
 	clock_delay i32 = 0,
@@ -85,6 +95,7 @@ struct DriveState {
 	fix_brg f32 = 325.0,
 	fix_time_ms i64 = 0,
 	fix_age real = 0.0,
+	fix_error real = 0.0,
 	o_lat real = 0.0,
 	o_lon real = 0.0,
 	still_s real = 0.0,
@@ -224,6 +235,7 @@ fn ds_load_flt(key const byte[:], def real) real {
 	if ok { v } else { def }
 }
 fn ds_save_all() {
+	let _ = ds_set(0, "community", str(DS.community)[..], 0);
 	let _ = ds_set(0, "preset", str(DS.preset_idx)[..], 0);
 	let _ = ds_set(0, "layout", str(DS.layout_id)[..], 0);
 	let _ = ds_set(0, "dock", str(DS.dock_mode)[..], 0);
@@ -308,8 +320,12 @@ fn ds_activate_route(demo bool) {
 	}
 	DS.hud_dirty = true;
 }
-struct RoadReport { kind i32, lat real, lon real, at real }
+struct RoadReport { pin drive_reports::Pin,state i32 }
 var DS_REPORTS RoadReport[>..] = [];
+var DS_FEED drive_reports::Pin[..55] = [];
+var DS_HIDDEN drive_reports::Pin[..127] = [];
+var DS_ALERT = drive_reports::Pin { .. };
+var DS_REVIEW = drive_reports::Pin { .. };
 fn ds_show(page i32, msg const byte[:]) {
 	drive_hud::D.page = page; drive_hud::D.first = 0;
 	drive_hud::D.message.clear(); drive_hud::D.message.append(msg[..min(msg.len,127)]);
@@ -462,6 +478,7 @@ fn ds_rebuild_settings() {
 		}
 		r.append(str("T\tPreview drive\tSimulate route motion while parked\t", DS.demo_on, "\n")[..]);
 		r.append(str("I\t3-word location\t///", DS_WORDS[..], "\t\n")[..]);
+		r.append(str("T\tCommunity alerts\tCheck the area and share reports with other drivers\t",DS.community,"\n")[..]);
 	} else if tab == 2 {
 		r.append("H\tMEDIA & LIVE APPS\n");
 		r.append(str("I\tLive app engine\t", if drive_apps::DA_READY { "Connected to phone" } else { "Use Pair on phone under Advanced" }, "\t", if drive_apps::DA_READY { 1 } else { 0 }, "\n")[..]);
@@ -502,8 +519,8 @@ fn ds_rebuild_settings() {
 			r.append("B\tReset key\tRestore built-in projection key\tRESET\n");
 		}
 	} else {
-		r.append("H\tAMNI-DRIVE 4.1.13\n");
-		r.append("I\tRoad reports\tPrivate to this drive. Cleared after 2 hours or when the app restarts.\t\n");
+		r.append("H\tAMNI-DRIVE 4.1.14\n");
+		r.append("I\tRoad reports\tCommunity alerts use a broad area. Reports share a rounded pin.\t\n");
 		r.append("B\tOpenStreetMap contributors\tMap data and license\tOPEN\n");
 		r.append("B\tAmni-Drive updates\tAmni-Scient downloads\tOPEN\n");
 	}
@@ -542,7 +559,11 @@ fn ds_handle_settings_row(arg i32) {
 			if row == 3 { DS.map_theme = clamp(opt,0,12); } else { DS.ride_idx = clamp(opt,0,10); }
 			DS.picker = 0; DS.hud_dirty = true;
 		}
-		else if row == 5 { DS.demo_on = if DS.demo_on != 0 { 0 } else { 1 }; }
+		else if row == 5 { DS.demo_on = if DS.demo_on != 0 { 0 } else { 1 }; ds_nearby(); }
+		else if row == 7 {
+			DS.community = 1-DS.community; DS.report_seq += 1; DS.reading = false; DS.next_read = 0; DS.backoff = 0;
+			DS_FEED.clear(); ds_cancel_search(); ds_nearby();
+		}
 	} else if tab == 2 {
 		if row == 2 {
 			var idx i32 = 0;
@@ -747,35 +768,129 @@ fn ds_handle_kbd_event() {
 }
 fn ds_coord(v real) byte[>..] { str(round(v*100000.0)/100000.0) }
 fn ds_fix_ok() bool {
-	DS.demo_on == 0 && DS.fix_time_ms > 0 && abs((time_ns()/1000000) as i64-DS.fix_time_ms) <= 17000
+	DS.demo_on == 0 && DS.fix_age <= 17.0 && DS.fix_error <= 100.0 && DS.spike_streak == 0 && DS.fix_time_ms > 0 && abs((time_ns()/1000000) as i64-DS.fix_time_ms) <= 17000
+}
+fn ds_reports_live() bool { DS.report_ready && DS.community == 1 }
+fn ds_report_state(state i32) const byte[:] {
+	match state { 1 => "Sending...", 2 => "Shared", -1 => "Unconfirmed", _ => "On this device" }
+}
+fn ds_report_hide(p drive_reports::Pin) {
+	if DS_HIDDEN.len < 127 { DS_HIDDEN.push(p); }
+	else { DS_HIDDEN[DS.hidden_idx] = p; DS.hidden_idx = (DS.hidden_idx+1)%127; }
+}
+fn ds_report_seen(p drive_reports::Pin) bool {
+	for h in DS_HIDDEN { if h.id[..] == p.id[..] { return true; } }
+	for r in DS_REPORTS { if r.pin.id[..] == p.id[..] { return true; } }
+	false
+}
+fn ds_report_distance(p drive_reports::Pin) real {
+	let d = dl_dist_m(DS.car_lat,DS.car_lon,p.lat,p.lon);
+	if d > 1700.0 { return -1.0; }
+	if DS.nav_engine == 0 && DS.nav_active && DS.track_id > 0 && DS_RT_CUM.len > 1 {
+		let lo = track_idx(DS_RT_CUM[..],DS.track_total,DS.along-1750.0) as i32;
+		let hi = track_idx(DS_RT_CUM[..],DS.track_total,DS.along+1750.0) as i32;
+		let snap = track_nearest_id(DS.track_id,p.lat,p.lon,lo,hi,0.0,0);
+		let delta = snap.along-DS.along;
+		return if snap.off >= 0.0 && snap.off < 100.0 && delta >= 0.0 && delta <= 1700.0 { delta } else { -1.0 };
+	}
+	if DS.car_spd < 2.5 { return if d < 805.0 { d } else { -1.0 }; }
+	let angle = abs(angle_delta(DS.car_hdg,bearing_deg(DS.car_lat,DS.car_lon,p.lat,p.lon)));
+	if angle < 45.0 || (d < 100.0 && angle < 90.0) { d } else { -1.0 }
 }
 fn ds_nearby() {
-	let stamp = clock();
-	var best = 805.0; var kind i32 = 0;
-	for i in DS_REPORTS.len {
-		let r = DS_REPORTS[i];
-		if r.at <= 0.0 { continue; }
-		if stamp-r.at >= 7200.0 { DS_REPORTS[i] = RoadReport { .. }; continue; }
-		if !ds_fix_ok() { continue; }
-		let d = dl_dist_m(DS.car_lat,DS.car_lon,r.lat,r.lon);
-		if d < best { best = d; kind = r.kind; }
+	let now = drive_reports::now_ms();
+	let valid = ds_fix_ok();
+	var label byte[..79] = [];
+	var title byte[..47] = [];
+	var best = 1701.0;
+	DS_ALERT = drive_reports::Pin { .. };
+	if ds_reports_live() && valid && now-DS.feed_ms < 120000 {
+		for p in DS_FEED {
+			if !drive_reports::alive(p,now) || ds_report_seen(p) { continue; }
+			let dist = ds_report_distance(p);
+			if dist < 0.0 || dist >= best { continue; }
+			best = dist; DS_ALERT = p;
+		}
 	}
-	if kind == 0 && drive_hud::D.nearby.len == 0 { return; }
-	let label = if kind == 0 { str("") } else { str(drive_hud::dh_choice(kind),"  ",if best < 25.0 { str("here") } else { dist_text(best) }) };
-	if label[..] != drive_hud::D.nearby[..] {
-		drive_hud::D.nearby.clear(); drive_hud::D.nearby.append(label[..]); DS.hud_dirty = true;
+	if DS_ALERT.kind > 0 {
+		title.append(drive_hud::dh_choice(DS_ALERT.kind));
+		if best < 35.0 { label.append("Here"); }
+		else {
+			label.append(dist_text(best)[..]);
+			label.append(if (DS.nav_engine == 0 && DS.nav_active) || DS.car_spd >= 2.5 { " ahead" } else { " nearby" });
+		}
+	} else if valid {
+		best = 805.0;
+		for r in DS_REPORTS {
+			if r.pin.kind == 0 || now-r.pin.at >= 7200000 || (r.state == 2 && now-r.pin.at > 10000) { continue; }
+			let d = dl_dist_m(DS.car_lat,DS.car_lon,r.pin.lat,r.pin.lon);
+			if d >= best { continue; }
+			best = d;
+			label.clear(); label.append(str(drive_hud::dh_choice(r.pin.kind),"  /  ",ds_report_state(r.state))[..]);
+		}
+	}
+	if label[..] != drive_hud::D.nearby[..] || title[..] != drive_hud::D.alert[..] {
+		drive_hud::D.nearby = label; drive_hud::D.alert = title; DS.hud_dirty = true;
 	}
 }
 fn ds_report_list() {
-	drive_hud::D.pin.clear();
+	drive_hud::D.pin.clear(); drive_hud::D.retry = false;
 	for i in DS_REPORTS.len {
 		DS.report_idx = (DS.report_idx+1) % DS_REPORTS.len;
 		let r = DS_REPORTS[DS.report_idx];
-		if r.at <= 0.0 || clock()-r.at >= 7200.0 { continue; }
-		drive_hud::D.pin.append(str(ds_coord(r.lat)[..],", ",ds_coord(r.lon)[..],"  /  ",floor((clock()-r.at)/60.0) as int," min ago")[..]);
-		ds_show(8,drive_hud::dh_choice(r.kind)); return;
+		let age = drive_reports::now_ms()-r.pin.at;
+		if r.pin.kind == 0 || age >= 7200000 { continue; }
+		drive_hud::D.pin.append(str(ds_coord(r.pin.lat)[..],", ",ds_coord(r.pin.lon)[..],"  /  ",age/60000," min ago")[..]);
+		drive_hud::D.retry = ds_reports_live() && r.state < 0 && age < 300000;
+		ds_show(8,str(drive_hud::dh_choice(r.pin.kind),"  /  ",ds_report_state(r.state))[..]); return;
 	}
-	ds_show(8,"No local reports");
+	ds_show(8,"No reports this drive");
+}
+fn ds_report_queue(op i32,p drive_reports::Pin) bool {
+	if !ds_reports_live() || !ds_fix_ok() || DS.sending || !drive_reports::valid_id(p.id[..]) { return false; }
+	DS.sending = qput(drive_reports::Job { op: op,pin: p,seq: DS.report_seq });
+	DS.sending
+}
+fn ds_report_send(slot int) {
+	let p = DS_REPORTS[slot].pin;
+	DS_REPORTS[slot].state = if ds_report_queue(drive_reports::POST,p) { 1 } else { -1 };
+	ds_show(0,""); ds_nearby();
+}
+fn ds_report_accept(res drive_reports::Reply&) {
+	let job = res.job;
+	let now = drive_reports::now_ms();
+	if job.op == drive_reports::READ {
+		if job.seq != DS.report_seq { return; }
+		DS.reading = false;
+		if res.ok && ds_reports_live() {
+			DS_FEED = res.pins; DS.feed_ms = now; DS.backoff = 0;
+		} else { DS.backoff = min(120,max(20,DS.backoff*2)); }
+		DS.next_read = now+1000*max(DS.backoff,if DS.car_spd > 2.5 || DS.nav_active { 15 } else { 45 });
+	} else {
+		DS.sending = false;
+		if job.op == drive_reports::POST {
+			for r,i in DS_REPORTS {
+				if r.pin.id[..] != job.pin.id[..] { continue; }
+				DS_REPORTS[i].state = if res.ok { 2 } else { -1 };
+				if drive_hud::D.page == 8 && DS.report_idx == i { DS.report_idx -= 1; ds_report_list(); }
+			}
+		} else if res.ok { ds_report_hide(job.pin); }
+		else if drive_hud::D.page == 0 && ds_reports_live() { ds_show(11,"Vote not sent. Tap the alert to retry."); }
+	}
+}
+fn ds_report_tick() {
+	if !DS.report_ready { return; }
+	loop {
+		var res, ok = qget<drive_reports::Reply>(0);
+		if !ok { break; }
+		ds_report_accept(res);
+	}
+	if !ds_reports_live() || DS.reading || !ds_fix_ok() || UI.saver || UI.screen != 0 { return; }
+	let now = drive_reports::now_ms();
+	if DS.car_spd >= 2.5 && DS.backoff == 0 && DS.feed_ms > 0 { DS.next_read = min(DS.next_read,DS.feed_ms+15000); }
+	if now < DS.next_read { return; }
+	let p = drive_reports::Pin { lat: DS.fix_lat,lon: DS.fix_lon, .. };
+	DS.reading = qput(drive_reports::Job { op: drive_reports::READ,pin: p,seq: DS.report_seq });
 }
 fn ds_review(txt const byte[:]) {
 	let note = trim(txt);
@@ -786,9 +901,36 @@ fn ds_review(txt const byte[:]) {
 	ds_show(7,"Publish this text and pin anonymously?");
 }
 fn ds_report_action(hid i32) {
+	if hid == 57 {
+		if DS_ALERT.kind == 0 || !ds_reports_live() || DS.sending { return; }
+		DS_REVIEW = DS_ALERT;
+		let age = max(0,drive_reports::now_ms()-DS_REVIEW.at)/60000;
+		drive_hud::D.pin.clear();
+		if age == 0 { drive_hud::D.pin.append("Reported just now"); }
+		else { drive_hud::D.pin.append(str("Last reported ",age," min ago")[..]); }
+		ds_show(12,str(drive_hud::dh_choice(DS_REVIEW.kind),"  /  ",drive_hud::D.nearby[..])[..]); return;
+	}
+	if hid == 58 || hid == 59 {
+		if drive_hud::D.page != 12 { return; }
+		let now = drive_reports::now_ms();
+		var current = false;
+		for p in DS_FEED { if p.id[..] == DS_REVIEW.id[..] && drive_reports::alive(p,now) { current = true; } }
+		if !current || ds_report_seen(DS_REVIEW) || now-DS.feed_ms >= 120000 || !ds_fix_ok() || dl_dist_m(DS.fix_lat,DS.fix_lon,DS_REVIEW.lat,DS_REVIEW.lon) > 1800.0 { ds_show(11,"Report no longer nearby"); return; }
+		if ds_report_queue(if hid == 58 { drive_reports::THERE } else { drive_reports::GONE },DS_REVIEW) { ds_show(0,""); }
+		else { ds_show(11,"Vote not sent. Try again."); }
+		return;
+	}
+	if hid == 49 {
+		if drive_hud::D.page != 8 || DS.report_idx < 0 || DS.report_idx >= DS_REPORTS.len { return; }
+		let r = DS_REPORTS[DS.report_idx];
+		if !ds_fix_ok() || !ds_reports_live() || r.state != -1 || drive_reports::now_ms()-r.pin.at >= 300000 { ds_show(11,"Unable to resend this report"); return; }
+		ds_report_send(DS.report_idx); return;
+	}
 	if hid == 45 || hid == 47 || hid == 48 {
 		if hid == 45 { DS.report_idx = -1; }
-		if hid == 48 && DS.report_idx >= 0 && DS.report_idx < DS_REPORTS.len { DS_REPORTS[DS.report_idx] = RoadReport { .. }; ds_nearby(); }
+		if hid == 48 && DS.report_idx >= 0 && DS.report_idx < DS_REPORTS.len {
+			ds_report_hide(DS_REPORTS[DS.report_idx].pin); DS_REPORTS[DS.report_idx] = RoadReport { .. }; ds_nearby();
+		}
 		ds_report_list(); return;
 	}
 	if hid == 54 {
@@ -798,7 +940,7 @@ fn ds_report_action(hid i32) {
 		ds_show(9,"Publishing note..."); return;
 	}
 	if hid == 55 { ds_open_kbd(8,drive_hud::D.note[..],"Permanent map correction (95 characters max)"); return; }
-	if !ds_fix_ok() { ds_show(11,if DS.demo_on != 0 { "Leave preview drive to report" } else { "Waiting for GPS. Check location access." }); return; }
+	if !ds_fix_ok() { ds_show(11,if DS.demo_on != 0 { "Leave preview drive to report" } else { if DS.fix_error > 100.0 { "Waiting for more accurate GPS" } else { "Waiting for GPS. Check location access." } }); return; }
 	if hid == 44 { ds_show(if DS.posting == 0 { 5 } else { 9 },"Publishing note..."); return; }
 	if hid >= 50 && hid <= 53 {
 		DS.note_lat = DS.fix_lat; DS.note_lon = DS.fix_lon;
@@ -807,13 +949,19 @@ fn ds_report_action(hid i32) {
 		return;
 	}
 	if hid >= 40 && hid <= 43 {
-		let report = RoadReport { kind: hid,lat: DS.fix_lat,lon: DS.fix_lon,at: clock() };
+		let now = drive_reports::now_ms();
 		var slot = DS_REPORTS.len;
 		for r,i in DS_REPORTS {
-			if r.at <= 0.0 || clock()-r.at >= 7200.0 || (r.kind == hid && dl_dist_m(r.lat,r.lon,report.lat,report.lon) < 75.0) { slot = i; break; }
+			if r.pin.kind == 0 || now-r.pin.at >= 7200000 { slot = i; continue; }
+			if r.state == -1 && now-r.pin.at >= 300000 { continue; }
+			if r.pin.kind == hid && dl_dist_m(r.pin.lat,r.pin.lon,DS.fix_lat,DS.fix_lon) < 75.0 && (r.state != 0 || !ds_reports_live()) {
+				DS.report_idx = i-1; ds_report_list(); return;
+			}
 		}
+		let report = RoadReport { pin: drive_reports::make_pin(hid,DS.fix_lat,DS.fix_lon),state: 0 };
 		if slot < DS_REPORTS.len { DS_REPORTS[slot] = report; } else { DS_REPORTS.push(report); }
-		ds_show(0,""); ds_nearby();
+		if ds_reports_live() { ds_report_send(slot); }
+		else { ds_show(0,""); ds_nearby(); }
 	}
 }
 fn ds_hud_action(hid i32) {
@@ -848,14 +996,14 @@ fn ds_hud_action(hid i32) {
 	} else if hid == 9 {
 		ds_clear_route();
 	} else if hid == 19 { ds_cancel_search(); }
-	else if hid == 21 || hid == 22 { ds_show(if hid == 21 { 1 } else { 2 },""); }
+	else if hid == 21 || hid == 22 { drive_hud::D.sharing = ds_reports_live(); ds_show(if hid == 21 { 1 } else { 2 },""); }
 	else if hid == 23 || hid == 35 {
 		if hid == 35 { drive_hud::D.via = DS.nav_active; DS_SEARCH_Q.clear(); }
 		ds_open_kbd(4,DS_SEARCH_Q[..],if drive_hud::D.via { "Search along route" } else { "Where to?" });
 	} else if hid == 24 { ds_google(DS_SEARCH_Q[..],false); }
 	else if hid == 25 { drive_hud::D.first = if drive_hud::D.first+4 < DS_HITS.len { drive_hud::D.first+4 } else { 0 }; DS.hud_dirty = true; }
 	else if hid >= 30 && hid <= 34 { drive_hud::D.via = DS.nav_active; ds_find(drive_hud::dh_choice(hid),false,hid-29); }
-	else if hid >= 40 && hid <= 55 { ds_report_action(hid); }
+	else if hid >= 40 && hid <= 59 { ds_report_action(hid); }
 	else if hid >= 10 && hid < 19 {
 		let idx = (drive_hud::D.first+hid-10) as int;
 		if idx < DS_HITS.len {
@@ -1189,7 +1337,7 @@ fn ds_step_motion(dt real, now_s real) {
 			DS.clock_since = -1.0; DS.cam_zoom = clamp(DS.cam_zoom + (cev.b as real) * 0.45, 11.0, 19.0);
 		} else if cev.kind == 7 {
 			if (cev.a & 16) != 0 && cev.lat >= -85.0 && cev.lat <= 85.0 && cev.lon >= -180.0 && cev.lon <= 180.0 {
-				DS.fix_lat = cev.lat; DS.fix_lon = cev.lon; DS.fix_time_ms = (time_ns() / 1000000) as i64; DS.fix_age = 0.0;
+				DS.fix_lat = cev.lat; DS.fix_lon = cev.lon; DS.fix_error = 0.0; DS.spike_streak = 0; DS.fix_time_ms = (time_ns() / 1000000) as i64; DS.fix_age = 0.0;
 				if (cev.a & 8) != 0 { DS.fix_spd = max(0.0, cev.spd); }
 				if (cev.a & 256) != 0 { DS.fix_brg = cev.brg; }
 			}
@@ -1244,6 +1392,7 @@ fn ds_step_motion(dt real, now_s real) {
 		DS.fix_age += dt;
 		let fx = android_hw::hw_poll_location(now_s);
 		if fx.valid != 0 && fx.time_ms > DS.fix_time_ms {
+			DS.fix_error = fx.acc;
 			if DS.fix_time_ms == 0 {
 				DS.spike_streak = 0;
 				DS.fix_time_ms = fx.time_ms; DS.fix_age = 0.0;
@@ -1323,7 +1472,8 @@ fn ds_step_motion(dt real, now_s real) {
 	ui_set_live(-1, 0, lflags);
 	if now_s - DS.hud_last_s > 0.5 {
 		DS.hud_last_s = now_s;
-		if DS_REPORTS.len > 0 { ds_nearby(); }
+		ds_report_tick();
+		if DS_REPORTS.len > 0 || DS_FEED.len > 0 || drive_hud::D.nearby.len > 0 { ds_nearby(); }
 		if DS.nav_engine == 0 || drive_apps::DA_SLOT_SEQ[2] > 0 || UI.screen != 0 || UI.saver || UI.alerts_open { DS.maps_start = 0.0; }
 		else if DS.maps_start <= 0.0 { DS.maps_start = clock(); }
 		else if clock()-DS.maps_start > 12.0 {
@@ -1426,6 +1576,12 @@ fn main() {
 	if android_hw::hw_is_android() { let _ = ds_phone_active(false); }
 	let _ = ds_open(0, str(DS_PREF[..], "/drive.kv")[..], "");
 	DS.preset_idx = ds_load_int("preset", 0);
+	DS.community = clamp(ds_load_int("community",1),0,1);
+	DS.report_ready = !headless;
+	if start && !headless {
+		qlimit<drive_reports::Job>(3); qlimit<drive_reports::Reply>(5);
+		let _ = thread_spawn(drive_reports::worker);
+	}
 	DS.layout_id = ds_load_int("layout", 11);
 	DS.dock_mode = ds_load_int("dock", 1);
 	DS.clock_rail = clamp(ds_load_int("clock_rail",0),0,1);

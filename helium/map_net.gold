@@ -390,7 +390,7 @@ fn mn_exec_req(cl net::HttpClient&, req NetReq) NetRes {
 }
 thread_fn mn_worker() {
 	var cl = net::http_client_new();
-	cl.user_agent.clear(); cl.user_agent.append("Amni-Drive/4.1.13 (https://amni-scient.com)");
+	cl.user_agent.clear(); cl.user_agent.append("Amni-Drive/4.1.14 (https://amni-scient.com)");
 	loop {
 		let req = qget<NetReq>();
 		if req.kind <= 0 { break; }
