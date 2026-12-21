@@ -18,6 +18,7 @@ struct SkyUbo { zen float4, mid float4, haze float4, sun_d float4, sun_c float4 
 struct MapCam { lat real, lon real, zoom real, pitch real, bearing real, pad_y real, globe_on i32, theme_idx i32, ride_idx i32, time_s real }
 struct LabelBox { x f32, y f32, w f32, h f32 }
 var MG_READY = false;
+var MG_OPEN_GEN = -1;
 var MG_PIPE_3D gfx::Pipeline;
 var MG_PIPE_ALPHA gfx::Pipeline;
 var MG_PIPE_BLIT gfx::Pipeline;
@@ -476,9 +477,12 @@ fn mg_rebuild_world(cam MapCam) {
 	if MG_WORLD_COUNT > 0 { gfx::update_buffer(MG_BUF_WORLD, 0, bytes_of(MG_WORLD_VERTS)[..MG_WORLD_COUNT * 48]); }
 }
 fn mg_init(font_bytes const byte[:]) {
-	if MG_READY { return; }
+	if MG_READY && MG_OPEN_GEN == gfx::open_count() { return; }
+	let first_init = !MG_READY;
 	MG_READY = true;
-	if font_bytes.len > 0 {
+	MG_OPEN_GEN = gfx::open_count();
+	MG_W = 0; MG_H = 0; MG_OUT_W = 0; MG_OUT_H = 0; MG_HUD_W = 0; MG_HUD_H = 0; MG_BUILT_KEY = -1; MG_WORLD_COUNT = 0;
+	if first_init && font_bytes.len > 0 {
 		var fd byte[>..] = []; fd.append(font_bytes);
 		TT = ttf::Info { fd };
 		TT.fo = ttf::font_offset(TT.d[..], 0);
@@ -652,8 +656,8 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	MG_LBL_UI.clear();
 	var boxes LabelBox[>..] = [];
 	let lbl_col byte[4] = [((st.label >> 16) & 255) as! byte, ((st.label >> 8) & 255) as! byte, (st.label & 255) as! byte, 245 as! byte];
-	let px_city f32 = clamp((vw as f32) * 0.019, 14.0, 24.0);
-	let px_road f32 = clamp((vw as f32) * 0.014, 11.0, 17.0);
+	let px_city f32 = clamp((vw as f32) * 0.024, 17.0, 30.0);
+	let px_road f32 = clamp((vw as f32) * 0.019, 14.0, 23.0);
 	for dy in -1..2 {
 		for dx in -1..2 {
 			let ti = mvt::mvt_find(tz, cx + (dx as i32), cy + (dy as i32));

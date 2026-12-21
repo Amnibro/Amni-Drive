@@ -731,7 +731,8 @@ fn draw_drum_3d(c Canvas&, stage Rect, pal Palette, ts TypeScale, roll_deg f32, 
 	}
 }
 fn cockpit_dp(w i32, h i32) f32 {
-	clamp((min(w, h) as f32) / 500.0, 0.35, 2.5)
+	let div f32 = if w >= 1000 && w * 10 >= h * 14 { 375.0 } else { 485.0 };
+	clamp((min(w, h) as f32) / div, 0.35, 2.5)
 }
 fn scale_rect(r Rect, k f32) Rect {
 	make_rect(r.x * k, r.y * k, r.w * k, r.h * k)
@@ -764,16 +765,16 @@ fn draw_cockpit_full(w i32, h i32, preset_key const byte[:], layout_id i32, dock
 			let icon_col u32 = if active { on } else if b.id == 4 { pal.acc } else { pal.soft };
 			if b.id == 4 {
 				let orb f32 = min(br.w, br.h) * 0.5;
-				fill_round_rect(c, br.x, br.y, br.w, br.h, orb, face, if active { pal.acc } else { pal.line }, if active { 0.0 } else { 1.4 * dp });
+				fill_round_rect(c, br.x, br.y, br.w, br.h, orb, face, 0, 0.0);
 			} else {
-				fill_round_rect(c, br.x, br.y, br.w, br.h, 14.0 * dp, face, 0, 0.0);
+				fill_round_rect(c, br.x, br.y, br.w, br.h, 15.0 * dp, face, 0, 0.0);
 			}
-			if br.h >= 42.0 * dp && br.w >= 40.0 * dp {
-				let ir f32 = clamp(min(br.w, br.h) * 0.18, 5.0 * dp, 13.5 * dp);
-				draw_hud_icon(c, b.id, br.x + br.w * 0.5, br.y + br.h * 0.34, ir, icon_col);
-				draw_label(c, button_label(b.id), br.x + br.w * 0.5, br.y + br.h * 0.74, br.w - 8.0 * dp, min(ts.button_px * 0.70, br.h * 0.25), ink);
+			if br.h >= 40.0 * dp && br.w >= 40.0 * dp {
+				let ir f32 = clamp(min(br.w, br.h) * 0.22, 7.0 * dp, 17.5 * dp);
+				draw_hud_icon(c, b.id, br.x + br.w * 0.5, br.y + br.h * 0.35, ir, icon_col);
+				draw_label(c, button_label(b.id), br.x + br.w * 0.5, br.y + br.h * 0.75, br.w - 8.0 * dp, min(ts.button_px * 0.78, br.h * 0.28), ink);
 			} else {
-				draw_label(c, button_label(b.id), br.x + br.w * 0.5, br.y + br.h * 0.5, br.w - 8.0 * dp, ts.button_px * 0.82, ink);
+				draw_label(c, button_label(b.id), br.x + br.w * 0.5, br.y + br.h * 0.5, br.w - 8.0 * dp, ts.button_px * 0.85, ink);
 			}
 		}
 	}
@@ -806,8 +807,7 @@ fn draw_cockpit_full(w i32, h i32, preset_key const byte[:], layout_id i32, dock
 				let wing_w f32 = if focus_mode { 1.2 * dp } else { 2.0 * dp };
 				fill_crescent_pod(c, pr, pod.chamfer * dp, scale_circle(pod.cutout, dp), pal.panel, pal.line2, wing_w);
 			} else {
-				let rect_w f32 = if focus_mode || is_edgeless() { 0.0 } else { 0.8 * dp };
-				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, if is_edgeless() { 0.0 } else { 22.0 * dp }, pal.panel, if is_edgeless() { 0 } else { pal.line }, rect_w);
+				fill_round_rect(c, pr.x, pr.y, pr.w, pr.h, if is_edgeless() { 0.0 } else { 22.0 * dp }, pal.panel, 0, 0.0);
 			}
 			let safe = scale_rect(pod.safe_rect, dp);
 			if pod.kind == 0 {

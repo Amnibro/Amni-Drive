@@ -3,25 +3,62 @@ import os;
 import math;
 import ffi;
 import base64;
+import crypto.hash;
+import crypto.aead;
+import crypto.c25519;
+import crypto.rand;
 import net.sock;
+import net.tls;
 import android_hw;
 namespace drive_adb;
+extern "libc.so?" {
+	fn u_sock(d i32, t i32, p i32) i32 = "socket";
+	fn u_sopt(fd i32, lv i32, o i32, v uint, l u32) i32 = "setsockopt";
+	fn u_bind(fd i32, a uint, l u32) i32 = "bind";
+	fn u_sendto(fd i32, b uint, n uint, f i32, a uint, al u32) int = "sendto";
+	fn u_recv(fd i32, b uint, n uint, f i32) int = "recv";
+	fn u_close(fd i32) i32 = "close";
+}
 let A_CNXN u32 = 0x4E584E43;
 let A_AUTH u32 = 0x48545541;
 let A_OPEN u32 = 0x4E45504F;
 let A_OKAY u32 = 0x59414B4F;
 let A_CLSE u32 = 0x45534C43;
 let A_WRTE u32 = 0x45545257;
+let A_STLS u32 = 0x534C5453;
 let A_VER u32 = 0x01000001;
+let A_SVER u32 = 0x01000000;
 let A_MAX u32 = 1048576;
+struct PairJob { code byte[..63] }
+var DADB_VM uint = 0;
+var DADB_ACT uint = 0;
+var DADB_CDIR byte[>..] = [];
+var DADB_EDIR byte[>..] = [];
+var DADB_PKG byte[>..] = [];
+var DADB_TOK byte[>..] = [];
+var DADB_STATUS byte[>..] = [];
+var DADB_PAIRED = false;
+var DADB_FORCE = false;
+var DADB_WORKER_ON = false;
+fn set_status(s const byte[:]) { DADB_STATUS.clear(); DADB_STATUS.append(s); }
 fn put_le32(o byte[>..]&, v u32) {
 	o.push((v & 0xFF) as! byte);
 	o.push(((v >> 8) & 0xFF) as! byte);
 	o.push(((v >> 16) & 0xFF) as! byte);
 	o.push(((v >> 24) & 0xFF) as! byte);
 }
+fn put_be32(o byte[>..]&, v u32) {
+	o.push(((v >> 24) & 0xFF) as! byte);
+	o.push(((v >> 16) & 0xFF) as! byte);
+	o.push(((v >> 8) & 0xFF) as! byte);
+	o.push((v & 0xFF) as! byte);
+}
 fn get_le32(b const byte[:], off int) u32 {
 	(b[off] as u32) | ((b[off + 1] as u32) << 8) | ((b[off + 2] as u32) << 16) | ((b[off + 3] as u32) << 24)
+}
+fn get_be16(b const byte[:], off int) int { ((b[off] as int) << 8) | (b[off + 1] as int) }
+fn get_be32(b const byte[:], off int) u32 {
+	((b[off] as u32) << 24) | ((b[off + 1] as u32) << 16) | ((b[off + 2] as u32) << 8) | (b[off + 3] as u32)
 }
 fn csum(d const byte[:]) u32 {
 	var s u32 = 0;
@@ -38,6 +75,42 @@ fn encode_pkt(cmd u32, a0 u32, a1 u32, d const byte[:]) byte[>..] {
 	put_le32(o, cmd ^ 0xFFFFFFFF);
 	if d.len > 0 { o.append(d); }
 	o
+}
+fn der_tlv(tag byte, body const byte[:]) byte[>..] {
+	var o byte[>..] = [tag];
+	let n = body.len;
+	if n < 128 { o.push(n as! byte); }
+	else if n < 256 { o.push(0x81); o.push(n as! byte); }
+	else { o.push(0x82); o.push(((n >> 8) & 255) as! byte); o.push((n & 255) as! byte); }
+	o.append(body);
+	o
+}
+fn build_tbs_cert(spki const byte[:]) byte[>..] {
+	var body byte[>..] = [0xa0, 0x03, 0x02, 0x01, 0x02, 0x02, 0x01, 0x07];
+	let alg byte[15] = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b, 0x05, 0x00];
+	var atv byte[>..] = [0x06, 0x03, 0x55, 0x04, 0x03];
+	atv.append(der_tlv(0x0C, "amni-drive")[..]);
+	let nm = der_tlv(0x30, der_tlv(0x31, der_tlv(0x30, atv[..])[..])[..]);
+	var vb byte[>..] = [];
+	vb.append(der_tlv(0x17, "240101000000Z")[..]);
+	vb.append(der_tlv(0x17, "491231235959Z")[..]);
+	let val = der_tlv(0x30, vb[..]);
+	body.append(alg[..]);
+	body.append(nm[..]);
+	body.append(val[..]);
+	body.append(nm[..]);
+	body.append(spki);
+	der_tlv(0x30, body[..])
+}
+fn wrap_signed_cert(tbs const byte[:], sig const byte[:]) byte[>..] {
+	let alg byte[15] = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b, 0x05, 0x00];
+	var bs byte[>..] = [0x00];
+	bs.append(sig);
+	var body byte[>..] = [];
+	body.append(tbs);
+	body.append(alg[..]);
+	body.append(der_tlv(0x03, bs[..])[..]);
+	der_tlv(0x30, body[..])
 }
 fn bn_ge(a const u32[64]&, b const u32[64]&) bool {
 	var i = 63;
@@ -106,13 +179,118 @@ fn pad_token(tok const byte[:]) byte[>..] {
 	o.append(tok);
 	o
 }
-fn vm_api(vm uint, idx int) uint { android_hw::rdptr(android_hw::rdptr(vm) + (idx * 8) as uint) }
+fn unpack_pos(b const byte[:], r crypto::Ep&) bool {
+	if !crypto::unpackneg(b, r) { return false; }
+	r.x = crypto::fz(crypto::GF0, r.x);
+	r.t = crypto::fz(crypto::GF0, r.t);
+	true
+}
+fn lp_sha(tr byte[>..]&, d const byte[:]) {
+	let n = d.len as u64;
+	for i in 8 { tr.push(((n >> ((i * 8) as u64)) & 255) as! byte); }
+	tr.append(d);
+}
+fn spake_prep_pw(pw const byte[:], ph byte[>..]&) byte[>..] {
+	ph = crypto::sha512(pw);
+	var sc = crypto::reduce64(ph[..]);
+	var ord u32[32] = [0xED, 0xD3, 0xF5, 0x5C, 0x1A, 0x63, 0x12, 0x58, 0xD6, 0x9C, 0xF7, 0xA2, 0xDE, 0xF9, 0xDE, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10];
+	for bit in 3 {
+		if ((sc[0] as int) & (1 << bit)) != 0 {
+			var c u32 = 0;
+			for j in 32 { let s = (sc[j] as u32) + ord[j] + c; sc[j] = (s & 255) as! byte; c = s >> 8; }
+		}
+		var dc u32 = 0;
+		for j in 32 { let d = (ord[j] << 1) | dc; ord[j] = d & 255; dc = d >> 8; }
+	}
+	sc
+}
+fn spake_exchange(t net::Tls&, code_s const byte[:], ekm const byte[:], pubk const byte[:]) bool {
+	if ekm.len != 64 || code_s.len == 0 { return false; }
+	var pw byte[>..] = [];
+	pw.append(code_s);
+	pw.append(ekm);
+	var m_b byte[>..] = []; var n_b byte[>..] = [];
+	let _ = hex_decode("5ada7e4bf6ddd9adb6626d32131c6b5c51a1e347a3478f53cfcf441b88eed12e", m_b);
+	let _ = hex_decode("10e3df0ae37d8e7a99b5fe74b44672103dbddcbd06af680d71329a11693bc778", n_b);
+	var ptM = crypto::Ep{}; var negN = crypto::Ep{};
+	if !unpack_pos(m_b[..], ptM) || !crypto::unpackneg(n_b[..], negN) { return false; }
+	var ph byte[>..] = [];
+	let w = spake_prep_pw(pw[..], ph);
+	var xa = crypto::reduce64(crypto::random_bytes(64)[..]);
+	var cry u32 = 0;
+	for i in 32 { let v = xa[i] as u32; xa[i] = ((v << 3) | cry) as! byte; cry = v >> 5; }
+	var pa = crypto::epbase(xa[..]);
+	crypto::epadd(pa, crypto::epmul(ptM, w[..]));
+	let my_msg = crypto::eppack(pa);
+	var tx0 byte[>..] = [1, 0];
+	put_be32(tx0, my_msg.len as u32);
+	tx0.append(my_msg[..]);
+	if !net::tls_write(t, tx0[..]) { return false; }
+	var rx byte[>..] = [];
+	let t0 = clock();
+	while rx.len < 38 && clock() - t0 < 7.0 {
+		let st = net::tls_pump(t);
+		let n = net::tls_read(t, rx);
+		if n <= 0 {
+			if st == net::TLS_ERR || st == net::TLS_CLOSED { break; }
+			sleep_ms(15);
+		}
+	}
+	if rx.len < 38 || rx[0] != 1 || rx[1] != 0 || get_be32(rx[..], 2) != 32 { return false; }
+	let peer_msg = rx[6..38];
+	var qa = crypto::Ep{};
+	if !unpack_pos(peer_msg, qa) { return false; }
+	crypto::epadd(qa, crypto::epmul(negN, w[..]));
+	let dh = crypto::eppack(crypto::epmul(qa, xa[..]));
+	var tr byte[>..] = [];
+	lp_sha(tr, "adb pair client\0");
+	lp_sha(tr, "adb pair server\0");
+	lp_sha(tr, my_msg[..]);
+	lp_sha(tr, peer_msg);
+	lp_sha(tr, dh[..]);
+	lp_sha(tr, ph[..]);
+	let sk = crypto::sha512(tr[..]);
+	let gkey, gok = crypto::hkdf(crypto::SHA256, sk[..], "", "adb pairing_auth aes-128-gcm key", 16);
+	if !gok || gkey.len != 16 { return false; }
+	var pinfo byte[>..] = [];
+	pinfo.resize(8192, 0);
+	let pn = min(pubk.len, 8191);
+	for i in pn { pinfo[1 + i] = pubk[i]; }
+	var iv0 byte[12] = [0; 12];
+	let ct, cok = crypto::aead_seal(crypto::AES_GCM, gkey[..], iv0[..], "", pinfo[..]);
+	if !cok { return false; }
+	var tx1 byte[>..] = [1, 1];
+	put_be32(tx1, ct.len as u32);
+	tx1.append(ct[..]);
+	if !net::tls_write(t, tx1[..]) { return false; }
+	var rx2 byte[>..] = [];
+	if rx.len > 38 { rx2.append(rx[38..]); }
+	let t1 = clock();
+	while clock() - t1 < 7.0 {
+		if rx2.len >= 6 {
+			let plen = get_be32(rx2[..], 2) as int;
+			if plen < 16 || plen > 16384 { return false; }
+			if rx2.len >= 6 + plen {
+				if rx2[0] != 1 || rx2[1] != 1 { return false; }
+				let pt, pok = crypto::aead_open(crypto::AES_GCM, gkey[..], iv0[..], "", rx2[6..6 + plen]);
+				return pok && pt.len == 8192;
+			}
+		}
+		let st2 = net::tls_pump(t);
+		let n = net::tls_read(t, rx2);
+		if n <= 0 {
+			if st2 == net::TLS_ERR || st2 == net::TLS_CLOSED { break; }
+			sleep_ms(15);
+		}
+	}
+	false
+}
 fn attach_env(vm uint) uint {
 	if vm == 0 { return 0; }
 	var e uint[1] = [0];
-	if c_call<i32>(vm_api(vm, 4), vm, ffi::ptr(bytes_of(e)), 0 as uint) == 0 { e[0] } else { 0 }
+	if c_call<i32>(android_hw::japi(vm, 4), vm, ffi::ptr(bytes_of(e)), 0 as uint) == 0 { e[0] } else { 0 }
 }
-fn detach_env(vm uint) { if vm != 0 { let _ = c_call<i32>(vm_api(vm, 5), vm); } }
+fn detach_env(vm uint) { if vm != 0 { let _ = c_call<i32>(android_hw::japi(vm, 5), vm); } }
 fn j_new_bytes(e uint, b const byte[:]) uint {
 	let a = c_call<uint>(android_hw::japi(e, 176), e, b.len as i32);
 	if !android_hw::jgood(e, a) { return 0; }
@@ -150,62 +328,137 @@ fn native_lib_dir(e uint, act uint, out byte[>..]&) {
 	}
 	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 }
-fn ensure_key(e uint, cdir const byte[:], edir const byte[:], kder byte[>..]&, pubk byte[>..]&) bool {
-	kder.clear(); pubk.clear();
-	if edir.len > 0 && read_file(str(edir, "/self_adb_k.der")[..], kder) && read_file(str(edir, "/self_adb_p.txt")[..], pubk) && kder.len > 256 && pubk.len > 256 { return true; }
-	kder.clear(); pubk.clear();
-	if cdir.len > 0 && read_file(str(cdir, "/self_adb_k.der")[..], kder) && read_file(str(cdir, "/self_adb_p.txt")[..], pubk) && kder.len > 256 && pubk.len > 256 {
-		if edir.len > 0 {
-			make_dir(edir);
-			let _ = write_file_atomic(str(edir, "/self_adb_k.der")[..], kder[..]);
-			let _ = write_file_atomic(str(edir, "/self_adb_p.txt")[..], pubk[..]);
+fn save_cred_dir(d const byte[:], kder const byte[:], pubk const byte[:], cder const byte[:], mbe const byte[:], dbe const byte[:]) {
+	if d.len == 0 { return; }
+	make_dir(d);
+	let _ = write_file_atomic(str(d, "/self_adb_k.der")[..], kder);
+	let _ = write_file_atomic(str(d, "/self_adb_p.txt")[..], pubk);
+	let _ = write_file_atomic(str(d, "/self_adb_c.der")[..], cder);
+	let _ = write_file_atomic(str(d, "/self_adb_n.bin")[..], mbe);
+	let _ = write_file_atomic(str(d, "/self_adb_d.bin")[..], dbe);
+}
+fn load_cred_dir(d const byte[:], kder byte[>..]&, pubk byte[>..]&, cder byte[>..]&, mbe byte[>..]&, dbe byte[>..]&) bool {
+	if d.len == 0 { return false; }
+	kder.clear(); pubk.clear(); cder.clear(); mbe.clear(); dbe.clear();
+	read_file(str(d, "/self_adb_k.der")[..], kder) && read_file(str(d, "/self_adb_p.txt")[..], pubk) && read_file(str(d, "/self_adb_c.der")[..], cder) && read_file(str(d, "/self_adb_n.bin")[..], mbe) && read_file(str(d, "/self_adb_d.bin")[..], dbe) && kder.len > 256 && pubk.len > 256 && cder.len > 256 && mbe.len >= 256 && dbe.len >= 128
+}
+fn ensure_key(e uint, cdir const byte[:], edir const byte[:], kder byte[>..]&, pubk byte[>..]&, cder byte[>..]&, mbe byte[>..]&, dbe byte[>..]&) bool {
+	if load_cred_dir(edir, kder, pubk, cder, mbe, dbe) { return true; }
+	if load_cred_dir(cdir, kder, pubk, cder, mbe, dbe) { save_cred_dir(edir, kder[..], pubk[..], cder[..], mbe[..], dbe[..]); return true; }
+	kder.clear(); pubk.clear(); cder.clear(); mbe.clear(); dbe.clear();
+	if e == 0 || c_call<i32>(android_hw::japi(e, 19), e, 48 as i32) < 0 { return false; }
+	var prv uint = 0; var pub uint = 0;
+	var old_k byte[>..] = [];
+	if (edir.len > 0 && read_file(str(edir, "/self_adb_k.der")[..], old_k) && old_k.len > 256) || (cdir.len > 0 && read_file(str(cdir, "/self_adb_k.der")[..], old_k) && old_k.len > 256) {
+		let jk = j_new_bytes(e, old_k[..]);
+		let c_sp = android_hw::jcls(e, "java/security/spec/PKCS8EncodedKeySpec");
+		let m_sp = android_hw::jmid(e, c_sp, "<init>", "([B)V", 33);
+		let sp = if jk != 0 && android_hw::jgood(e, m_sp) { android_hw::jcall_obj(e, 30, c_sp, m_sp, jk, 0, 0, 0) } else { 0 };
+		let c_kf = android_hw::jcls(e, "java/security/KeyFactory");
+		let m_kfi = android_hw::jmid(e, c_kf, "getInstance", "(Ljava/lang/String;)Ljava/security/KeyFactory;", 113);
+		let m_gp = android_hw::jmid(e, c_kf, "generatePrivate", "(Ljava/security/spec/KeySpec;)Ljava/security/PrivateKey;", 33);
+		let m_gu = android_hw::jmid(e, c_kf, "generatePublic", "(Ljava/security/spec/KeySpec;)Ljava/security/PublicKey;", 33);
+		let s_rsa = android_hw::jstr(e, "RSA");
+		let kf = if android_hw::jgood(e, m_kfi) && android_hw::jgood(e, s_rsa) { android_hw::jcall_obj(e, 116, c_kf, m_kfi, s_rsa, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, kf) && android_hw::jgood(e, sp) && android_hw::jgood(e, m_gp) {
+			let p0 = android_hw::jcall_obj(e, 36, kf, m_gp, sp, 0, 0, 0);
+			if android_hw::jgood(e, p0) {
+				let c_rc = android_hw::jcls(e, "java/security/interfaces/RSAPrivateCrtKey");
+				let m_gm = android_hw::jmid(e, c_rc, "getModulus", "()Ljava/math/BigInteger;", 33);
+				let m_ge = android_hw::jmid(e, c_rc, "getPublicExponent", "()Ljava/math/BigInteger;", 33);
+				let jm = if android_hw::jgood(e, m_gm) { android_hw::jcall_obj(e, 36, p0, m_gm, 0, 0, 0, 0) } else { 0 };
+				let je = if android_hw::jgood(e, m_ge) { android_hw::jcall_obj(e, 36, p0, m_ge, 0, 0, 0, 0) } else { 0 };
+				let c_rps = android_hw::jcls(e, "java/security/spec/RSAPublicKeySpec");
+				let m_rps = android_hw::jmid(e, c_rps, "<init>", "(Ljava/math/BigInteger;Ljava/math/BigInteger;)V", 33);
+				let ps = if android_hw::jgood(e, jm) && android_hw::jgood(e, je) && android_hw::jgood(e, m_rps) { android_hw::jcall_obj(e, 30, c_rps, m_rps, jm, je, 0, 0) } else { 0 };
+				let u0 = if android_hw::jgood(e, ps) && android_hw::jgood(e, m_gu) { android_hw::jcall_obj(e, 36, kf, m_gu, ps, 0, 0, 0) } else { 0 };
+				if android_hw::jgood(e, u0) { prv = p0; pub = u0; }
+			}
 		}
-		return true;
 	}
-	kder.clear(); pubk.clear();
-	if e == 0 || c_call<i32>(android_hw::japi(e, 19), e, 32 as i32) < 0 { return false; }
-	let c_kpg = android_hw::jcls(e, "java/security/KeyPairGenerator");
-	let m_gi = android_hw::jmid(e, c_kpg, "getInstance", "(Ljava/lang/String;)Ljava/security/KeyPairGenerator;", 113);
-	let s_rsa = android_hw::jstr(e, "RSA");
-	let kpg = if android_hw::jgood(e, m_gi) && android_hw::jgood(e, s_rsa) { android_hw::jcall_obj(e, 116, c_kpg, m_gi, s_rsa, 0, 0, 0) } else { 0 };
-	if android_hw::jgood(e, kpg) {
-		let m_in = android_hw::jmid(e, c_kpg, "initialize", "(I)V", 33);
-		let m_gk = android_hw::jmid(e, c_kpg, "generateKeyPair", "()Ljava/security/KeyPair;", 33);
-		if android_hw::jgood(e, m_in) { android_hw::jcall_void(e, 63, kpg, m_in, 2048, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
-		let kp = if android_hw::jgood(e, m_gk) { android_hw::jcall_obj(e, 36, kpg, m_gk, 0, 0, 0, 0) } else { 0 };
-		if android_hw::jgood(e, kp) {
-			let c_kp = android_hw::jobj_cls(e, kp);
-			let m_prv = android_hw::jmid(e, c_kp, "getPrivate", "()Ljava/security/PrivateKey;", 33);
-			let m_pub = android_hw::jmid(e, c_kp, "getPublic", "()Ljava/security/PublicKey;", 33);
-			let prv = if android_hw::jgood(e, m_prv) { android_hw::jcall_obj(e, 36, kp, m_prv, 0, 0, 0, 0) } else { 0 };
-			let pub = if android_hw::jgood(e, m_pub) { android_hw::jcall_obj(e, 36, kp, m_pub, 0, 0, 0, 0) } else { 0 };
-			if android_hw::jgood(e, prv) && android_hw::jgood(e, pub) {
-				let c_prv = android_hw::jobj_cls(e, prv);
-				let m_enc = android_hw::jmid(e, c_prv, "getEncoded", "()[B", 33);
-				let jder = if android_hw::jgood(e, m_enc) { android_hw::jcall_obj(e, 36, prv, m_enc, 0, 0, 0, 0) } else { 0 };
-				if android_hw::jgood(e, jder) { j_get_bytes(e, jder, kder); }
-				let c_rpk = android_hw::jcls(e, "java/security/interfaces/RSAPublicKey");
-				let m_mod = android_hw::jmid(e, c_rpk, "getModulus", "()Ljava/math/BigInteger;", 33);
-				let m_exp = android_hw::jmid(e, c_rpk, "getPublicExponent", "()Ljava/math/BigInteger;", 33);
-				let jmod = if android_hw::jgood(e, m_mod) { android_hw::jcall_obj(e, 36, pub, m_mod, 0, 0, 0, 0) } else { 0 };
-				let jexp = if android_hw::jgood(e, m_exp) { android_hw::jcall_obj(e, 36, pub, m_exp, 0, 0, 0, 0) } else { 0 };
-				if android_hw::jgood(e, jmod) && android_hw::jgood(e, jexp) {
-					let c_bi = android_hw::jcls(e, "java/math/BigInteger");
-					let m_ba = android_hw::jmid(e, c_bi, "toByteArray", "()[B", 33);
-					let m_iv = android_hw::jmid(e, c_bi, "intValue", "()I", 33);
-					let jmb = if android_hw::jgood(e, m_ba) { android_hw::jcall_obj(e, 36, jmod, m_ba, 0, 0, 0, 0) } else { 0 };
-					let ev = if android_hw::jgood(e, m_iv) { android_hw::jcall_i32(e, 51, jexp, m_iv, 0, 0) } else { 65537 };
-					var mbe byte[>..] = [];
-					if android_hw::jgood(e, jmb) { j_get_bytes(e, jmb, mbe); }
-					if mbe.len > 0 { pubk = encode_pubkey(mbe[..], ev as u32, "amni-drive@android"); }
+	if prv == 0 || pub == 0 {
+		let c_kpg = android_hw::jcls(e, "java/security/KeyPairGenerator");
+		let m_gi = android_hw::jmid(e, c_kpg, "getInstance", "(Ljava/lang/String;)Ljava/security/KeyPairGenerator;", 113);
+		let s_rsa = android_hw::jstr(e, "RSA");
+		let kpg = if android_hw::jgood(e, m_gi) && android_hw::jgood(e, s_rsa) { android_hw::jcall_obj(e, 116, c_kpg, m_gi, s_rsa, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, kpg) {
+			let m_in = android_hw::jmid(e, c_kpg, "initialize", "(I)V", 33);
+			let m_gk = android_hw::jmid(e, c_kpg, "generateKeyPair", "()Ljava/security/KeyPair;", 33);
+			if android_hw::jgood(e, m_in) { android_hw::jcall_void(e, 63, kpg, m_in, 2048, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+			let kp = if android_hw::jgood(e, m_gk) { android_hw::jcall_obj(e, 36, kpg, m_gk, 0, 0, 0, 0) } else { 0 };
+			if android_hw::jgood(e, kp) {
+				let c_kp = android_hw::jobj_cls(e, kp);
+				let m_prv = android_hw::jmid(e, c_kp, "getPrivate", "()Ljava/security/PrivateKey;", 33);
+				let m_pub = android_hw::jmid(e, c_kp, "getPublic", "()Ljava/security/PublicKey;", 33);
+				prv = if android_hw::jgood(e, m_prv) { android_hw::jcall_obj(e, 36, kp, m_prv, 0, 0, 0, 0) } else { 0 };
+				pub = if android_hw::jgood(e, m_pub) { android_hw::jcall_obj(e, 36, kp, m_pub, 0, 0, 0, 0) } else { 0 };
+			}
+		}
+	}
+	if android_hw::jgood(e, prv) && android_hw::jgood(e, pub) {
+		let c_prv = android_hw::jobj_cls(e, prv);
+		let m_enc = android_hw::jmid(e, c_prv, "getEncoded", "()[B", 33);
+		let jder = if android_hw::jgood(e, m_enc) { android_hw::jcall_obj(e, 36, prv, m_enc, 0, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, jder) { j_get_bytes(e, jder, kder); }
+		let c_pub = android_hw::jobj_cls(e, pub);
+		let m_penc = android_hw::jmid(e, c_pub, "getEncoded", "()[B", 33);
+		let jspki = if android_hw::jgood(e, m_penc) { android_hw::jcall_obj(e, 36, pub, m_penc, 0, 0, 0, 0) } else { 0 };
+		var spki byte[>..] = [];
+		if android_hw::jgood(e, jspki) { j_get_bytes(e, jspki, spki); }
+		let c_rpk = android_hw::jcls(e, "java/security/interfaces/RSAPublicKey");
+		let m_mod = android_hw::jmid(e, c_rpk, "getModulus", "()Ljava/math/BigInteger;", 33);
+		let m_exp = android_hw::jmid(e, c_rpk, "getPublicExponent", "()Ljava/math/BigInteger;", 33);
+		let jmod = if android_hw::jgood(e, m_mod) { android_hw::jcall_obj(e, 36, pub, m_mod, 0, 0, 0, 0) } else { 0 };
+		let jexp = if android_hw::jgood(e, m_exp) { android_hw::jcall_obj(e, 36, pub, m_exp, 0, 0, 0, 0) } else { 0 };
+		let c_rsk = android_hw::jcls(e, "java/security/interfaces/RSAPrivateKey");
+		let m_pe = android_hw::jmid(e, c_rsk, "getPrivateExponent", "()Ljava/math/BigInteger;", 33);
+		let jpe = if android_hw::jgood(e, m_pe) { android_hw::jcall_obj(e, 36, prv, m_pe, 0, 0, 0, 0) } else { 0 };
+		let c_bi = android_hw::jcls(e, "java/math/BigInteger");
+		let m_ba = android_hw::jmid(e, c_bi, "toByteArray", "()[B", 33);
+		let m_iv = android_hw::jmid(e, c_bi, "intValue", "()I", 33);
+		if android_hw::jgood(e, jmod) && android_hw::jgood(e, jexp) && android_hw::jgood(e, jpe) {
+			let jmb = if android_hw::jgood(e, m_ba) { android_hw::jcall_obj(e, 36, jmod, m_ba, 0, 0, 0, 0) } else { 0 };
+			let jdb = if android_hw::jgood(e, m_ba) { android_hw::jcall_obj(e, 36, jpe, m_ba, 0, 0, 0, 0) } else { 0 };
+			let ev = if android_hw::jgood(e, m_iv) { android_hw::jcall_i32(e, 51, jexp, m_iv, 0, 0) } else { 65537 };
+			var raw_m byte[>..] = []; var raw_d byte[>..] = [];
+			if android_hw::jgood(e, jmb) { j_get_bytes(e, jmb, raw_m); }
+			if android_hw::jgood(e, jdb) { j_get_bytes(e, jdb, raw_d); }
+			var mo = 0; while mo < raw_m.len && raw_m[mo] == 0 { mo += 1; }
+			var do0 = 0; while do0 < raw_d.len && raw_d[do0] == 0 { do0 += 1; }
+			if raw_m.len > mo { mbe.append(raw_m[mo..]); }
+			if raw_d.len > do0 { dbe.append(raw_d[do0..]); }
+			if mbe.len > 0 { pubk = encode_pubkey(mbe[..], ev as u32, "amni-drive@android"); }
+		}
+		if spki.len > 0 {
+			let tbs = build_tbs_cert(spki[..]);
+			let c_sg = android_hw::jcls(e, "java/security/Signature");
+			let m_sgi = android_hw::jmid(e, c_sg, "getInstance", "(Ljava/lang/String;)Ljava/security/Signature;", 113);
+			let s_sa = android_hw::jstr(e, "SHA256withRSA");
+			let sg = if android_hw::jgood(e, m_sgi) && android_hw::jgood(e, s_sa) { android_hw::jcall_obj(e, 116, c_sg, m_sgi, s_sa, 0, 0, 0) } else { 0 };
+			if android_hw::jgood(e, sg) {
+				let m_is = android_hw::jmid(e, c_sg, "initSign", "(Ljava/security/PrivateKey;)V", 33);
+				let m_up = android_hw::jmid(e, c_sg, "update", "([B)V", 33);
+				let m_sn = android_hw::jmid(e, c_sg, "sign", "()[B", 33);
+				let jtbs = j_new_bytes(e, tbs[..]);
+				if jtbs != 0 && android_hw::jgood(e, m_is) && android_hw::jgood(e, m_up) && android_hw::jgood(e, m_sn) {
+					android_hw::jcall_void(e, 63, sg, m_is, prv, 0, 0, 0);
+					if android_hw::jgood(e, 1) {
+						android_hw::jcall_void(e, 63, sg, m_up, jtbs, 0, 0, 0);
+						if android_hw::jgood(e, 1) {
+							let jsig = android_hw::jcall_obj(e, 36, sg, m_sn, 0, 0, 0, 0);
+							var csig byte[>..] = [];
+							if android_hw::jgood(e, jsig) { j_get_bytes(e, jsig, csig); }
+							if csig.len == 256 { cder = wrap_signed_cert(tbs[..], csig[..]); }
+						}
+					}
 				}
 			}
 		}
 	}
 	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
-	if kder.len > 256 && pubk.len > 256 {
-		if cdir.len > 0 { make_dir(cdir); let _ = write_file_atomic(str(cdir, "/self_adb_k.der")[..], kder[..]); let _ = write_file_atomic(str(cdir, "/self_adb_p.txt")[..], pubk[..]); }
-		if edir.len > 0 { make_dir(edir); let _ = write_file_atomic(str(edir, "/self_adb_k.der")[..], kder[..]); let _ = write_file_atomic(str(edir, "/self_adb_p.txt")[..], pubk[..]); }
+	if kder.len > 256 && pubk.len > 256 && cder.len > 256 && mbe.len >= 256 && dbe.len >= 128 {
+		save_cred_dir(cdir, kder[..], pubk[..], cder[..], mbe[..], dbe[..]);
+		save_cred_dir(edir, kder[..], pubk[..], cder[..], mbe[..], dbe[..]);
 		return true;
 	}
 	false
@@ -244,6 +497,124 @@ fn sign_token(e uint, kder const byte[:], tok20 const byte[:], sig_out byte[>..]
 	}
 	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 	sig_out.len == 256
+}
+fn tcp_probe(port int) bool {
+	if port < 1024 || port > 65535 { return false; }
+	let fd = net::connect_raw(0x7F000001, port);
+	if fd < 0 { return false; }
+	let ok = net::wait_one(fd, 4, 250) > 0 && net::connected(fd) == 0;
+	let _ = net::close(fd);
+	ok
+}
+fn dns_skip_name(pkt const byte[:], off0 int) int {
+	var off = off0;
+	for _ in 64 {
+		if off >= pkt.len { return pkt.len + 1; }
+		let b = pkt[off] as int;
+		if b == 0 { return off + 1; }
+		if (b & 0xC0) == 0xC0 { return off + 2; }
+		off += 1 + b;
+	}
+	pkt.len + 1
+}
+fn mdns_query_pkt(svc const byte[:], unicast bool) byte[>..] {
+	var q byte[>..] = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+	q.push(svc.len as! byte);
+	q.append(svc);
+	q.push(4); q.append("_tcp");
+	q.push(5); q.append("local");
+	q.push(0);
+	q.push(0); q.push(12);
+	q.push(if unicast { 0x80 } else { 0 }); q.push(1);
+	q
+}
+fn mdns_parse_srv(pkt const byte[:], svc const byte[:]) int {
+	if pkt.len < 16 || find(pkt, svc) < 0 { return -1; }
+	let qd = get_be16(pkt, 4);
+	let rrs = get_be16(pkt, 6) + get_be16(pkt, 8) + get_be16(pkt, 10);
+	var off = 12;
+	for _ in qd { off = dns_skip_name(pkt, off) + 4; }
+	for _ in rrs {
+		off = dns_skip_name(pkt, off);
+		if off + 10 > pkt.len { break; }
+		let rtype = get_be16(pkt, off);
+		let rdlen = get_be16(pkt, off + 8);
+		off += 10;
+		if rdlen < 0 || off + rdlen > pkt.len { break; }
+		if rtype == 33 && rdlen >= 7 {
+			let port = get_be16(pkt, off + 4);
+			if tcp_probe(port) { return port; }
+		}
+		off += rdlen;
+	}
+	-1
+}
+fn mdns_find_port(e uint, act uint, svc const byte[:], wait_ms int) int {
+	var mlock uint = 0;
+	if e != 0 && act != 0 && c_call<i32>(android_hw::japi(e, 19), e, 16 as i32) >= 0 {
+		let ac = android_hw::jobj_cls(e, act);
+		let m_ss = android_hw::jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+		let sw = android_hw::jstr(e, "wifi");
+		let wm = if android_hw::jgood(e, m_ss) && android_hw::jgood(e, sw) { android_hw::jcall_obj(e, 36, act, m_ss, sw, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, wm) {
+			let cwm = android_hw::jobj_cls(e, wm);
+			let m_cm = android_hw::jmid(e, cwm, "createMulticastLock", "(Ljava/lang/String;)Landroid/net/wifi/WifiManager$MulticastLock;", 33);
+			let st = android_hw::jstr(e, "amni_mdns");
+			let ml = if android_hw::jgood(e, m_cm) && android_hw::jgood(e, st) { android_hw::jcall_obj(e, 36, wm, m_cm, st, 0, 0, 0) } else { 0 };
+			if android_hw::jgood(e, ml) {
+				let cml = android_hw::jobj_cls(e, ml);
+				let m_aq = android_hw::jmid(e, cml, "acquire", "()V", 33);
+				if android_hw::jgood(e, m_aq) { android_hw::jcall_void(e, 63, ml, m_aq, 0, 0, 0, 0); if android_hw::jgood(e, 1) { mlock = c_call<uint>(android_hw::japi(e, 21), e, ml); } }
+			}
+		}
+		c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+	}
+	let ufd = u_sock(2, 2, 0);
+	let mfd = u_sock(2, 2, 0);
+	var found = -1;
+	if ufd >= 0 && mfd >= 0 {
+		var one i32[1] = [1];
+		let _ = u_sopt(mfd, 1, 2, ffi::ptr(bytes_of(one)), 4);
+		let _ = u_sopt(mfd, 1, 15, ffi::ptr(bytes_of(one)), 4);
+		var bind_sa byte[16] = [2, 0, 0x14, 0xE9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+		let _ = u_bind(mfd, ffi::ptr(bind_sa[..]), 16);
+		var mreq byte[8] = [224, 0, 0, 251, 0, 0, 0, 0];
+		let _ = u_sopt(mfd, 0, 35, ffi::ptr(mreq[..]), 8);
+		var dst_sa byte[16] = [2, 0, 0x14, 0xE9, 224, 0, 0, 251, 0, 0, 0, 0, 0, 0, 0, 0];
+		let qu = mdns_query_pkt(svc, true);
+		let qm = mdns_query_pkt(svc, false);
+		let t0 = clock();
+		let lim = (wait_ms as real) * 0.001;
+		var last_tx = -2.0;
+		var rbuf byte[2048];
+		while clock() - t0 < lim && found < 0 {
+			if clock() - last_tx >= 0.45 {
+				last_tx = clock();
+				let _ = u_sendto(ufd, ffi::ptr(qu[..]), qu.len as uint, 0, ffi::ptr(dst_sa[..]), 16);
+				let _ = u_sendto(mfd, ffi::ptr(qm[..]), qm.len as uint, 0, ffi::ptr(dst_sa[..]), 16);
+			}
+			if net::wait_one(ufd as int, 1, 60) > 0 {
+				let n = u_recv(ufd, ffi::ptr(rbuf[..]), 2048, 0);
+				if n > 0 { found = mdns_parse_srv(rbuf[..n], svc); }
+			}
+			if found < 0 && net::wait_one(mfd as int, 1, 60) > 0 {
+				let n = u_recv(mfd, ffi::ptr(rbuf[..]), 2048, 0);
+				if n > 0 { found = mdns_parse_srv(rbuf[..n], svc); }
+			}
+		}
+	}
+	if ufd >= 0 { let _ = u_close(ufd); }
+	if mfd >= 0 { let _ = u_close(mfd); }
+	if mlock != 0 && e != 0 {
+		if c_call<i32>(android_hw::japi(e, 19), e, 8 as i32) >= 0 {
+			let cml = android_hw::jobj_cls(e, mlock);
+			let m_rl = android_hw::jmid(e, cml, "release", "()V", 33);
+			if android_hw::jgood(e, m_rl) { android_hw::jcall_void(e, 63, mlock, m_rl, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+			c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+		}
+		c_call(android_hw::japi(e, 22), e, mlock);
+	}
+	found
 }
 fn send_all(fd int, d const byte[:]) bool {
 	var o = 0;
@@ -284,52 +655,322 @@ fn read_pkt(fd int, cmd u32&, a0 u32&, a1 u32&, body byte[>..]&, tms int) bool {
 	}
 	true
 }
-fn dadb_try_spawn(vm uint, act_ref uint, cdir const byte[:], edir const byte[:], tok const byte[:]) bool {
-	if vm == 0 || act_ref == 0 || tok.len < 16 { return false; }
-	let fd = net::connect_raw(0x7F000001, 5555);
+fn tls_read_exact(t net::Tls&, rx byte[>..]&, need int, tms int) bool {
+	let t0 = clock();
+	let lim = (tms as real) * 0.001;
+	while rx.len < need && clock() - t0 < lim {
+		let st = net::tls_pump(t);
+		let n = net::tls_read(t, rx);
+		if n <= 0 {
+			if st == net::TLS_ERR || st == net::TLS_CLOSED { return false; }
+			sleep_ms(12);
+		}
+	}
+	rx.len >= need
+}
+fn tls_read_pkt(t net::Tls&, rx byte[>..]&, cmd u32&, a0 u32&, a1 u32&, body byte[>..]&, tms int) bool {
+	body.clear();
+	if !tls_read_exact(t, rx, 24, tms) { return false; }
+	cmd = get_le32(rx[..], 0);
+	if (cmd ^ 0xFFFFFFFF) != get_le32(rx[..], 20) { return false; }
+	a0 = get_le32(rx[..], 4);
+	a1 = get_le32(rx[..], 8);
+	let ln = get_le32(rx[..], 12) as int;
+	if ln < 0 || ln > 262144 { return false; }
+	if !tls_read_exact(t, rx, 24 + ln, tms) { return false; }
+	if ln > 0 { body.append(rx[24..24 + ln]); }
+	var rem byte[>..] = [];
+	if 24 + ln < rx.len { rem.append(rx[24 + ln..]); }
+	rx = rem;
+	true
+}
+fn try_tls_spawn(e uint, act uint, cdir const byte[:], nlib const byte[:], tok const byte[:], cder const byte[:], mbe const byte[:], dbe const byte[:]) bool {
+	var port = -1;
+	var pbuf byte[>..] = [];
+	if cdir.len > 0 && read_file(str(cdir, "/last_tls_port.txt")[..], pbuf) {
+		let pv, ok = parse_int(trim(pbuf[..]));
+		if ok && tcp_probe(pv) { port = pv; }
+	}
+	if port < 0 { port = mdns_find_port(e, act, "_adb-tls-connect", 1800); }
+	if port < 0 { return false; }
+	if cdir.len > 0 { let _ = write_file_atomic(str(cdir, "/last_tls_port.txt")[..], str(port)[..]); }
+	let fd = net::connect_raw(0x7F000001, port);
 	if fd < 0 { return false; }
 	if net::wait_one(fd, 4, 400) <= 0 || net::connected(fd) != 0 { let _ = net::close(fd); return false; }
 	let _ = net::nodelay(fd, true);
-	let e = attach_env(vm);
-	if e == 0 { let _ = net::close(fd); return false; }
-	var nlib byte[>..] = [];
-	native_lib_dir(e, act_ref, nlib);
-	var kder byte[>..] = []; var pubk byte[>..] = [];
+	if !send_all(fd, encode_pkt(A_CNXN, A_VER, A_MAX, "host::\0")[..]) { let _ = net::close(fd); return false; }
+	var cmd u32 = 0; var a0 u32 = 0; var a1 u32 = 0; var body byte[>..] = [];
+	if !read_pkt(fd, cmd, a0, a1, body, 2500) { let _ = net::close(fd); return false; }
+	if cmd != A_STLS { let _ = net::close(fd); return false; }
+	if !send_all(fd, encode_pkt(A_STLS, A_SVER, 0, "")[..]) { let _ = net::close(fd); return false; }
+	var t = net::tls_adopt(fd, "127.0.0.1", "");
+	t.insecure = true;
+	net::tls_use_client_rsa(t, cder, mbe, dbe);
+	let t0 = clock();
+	while net::tls_state(t) == net::TLS_HANDSHAKE && clock() - t0 < 5.0 {
+		let _ = net::tls_pump(t);
+		sleep_ms(10);
+	}
+	if net::tls_state(t) != net::TLS_OPEN { net::tls_close(t); return false; }
+	var rx byte[>..] = [];
 	var ok_run = false;
-	if nlib.len > 0 && ensure_key(e, cdir, edir, kder, pubk) {
-		if send_all(fd, encode_pkt(A_CNXN, A_VER, A_MAX, "host::\0")[..]) {
-			var cnxn = false;
-			var sent_sig = false;
-			var cmd u32 = 0; var a0 u32 = 0; var a1 u32 = 0; var body byte[>..] = [];
-			for _ in 5 {
-				let wait_ms = if sent_sig { 20000 } else { 4000 };
-				if !read_pkt(fd, cmd, a0, a1, body, wait_ms) { break; }
-				if cmd == A_CNXN { cnxn = true; break; }
-				if cmd == A_AUTH && a0 == 1 {
-					if !sent_sig {
-						var sig byte[>..] = [];
-						if !sign_token(e, kder[..], body[..], sig) || !send_all(fd, encode_pkt(A_AUTH, 2, 0, sig[..])[..]) { break; }
-						sent_sig = true;
-					} else {
-						if !send_all(fd, encode_pkt(A_AUTH, 3, 0, pubk[..])[..]) { break; }
-					}
-				} else { break; }
+	if tls_read_pkt(t, rx, cmd, a0, a1, body, 3500) && cmd == A_CNXN {
+		DADB_PAIRED = true;
+		let sh = str("shell:sh -c 'killall libamni_angel.so 2>/dev/null || true; (setsid \"", nlib, "/libamni_angel.so\" ", tok, " </dev/null >/data/local/tmp/amni_angel.log 2>&1 &); sleep 0.3'\0");
+		if net::tls_write(t, encode_pkt(A_OPEN, 7, 0, sh[..])[..]) {
+			let t1 = clock();
+			var rid u32 = 0;
+			while clock() - t1 < 3.0 && tls_read_pkt(t, rx, cmd, a0, a1, body, 1200) {
+				if cmd == A_OKAY && a1 == 7 { rid = a0; ok_run = true; }
+				else if cmd == A_WRTE && a1 == 7 { rid = a0; ok_run = true; let _ = net::tls_write(t, encode_pkt(A_OKAY, 7, rid, "")[..]); let _ = net::tls_pump(t); }
+				else if cmd == A_CLSE && a1 == 7 { ok_run = true; if rid != 0 { let _ = net::tls_write(t, encode_pkt(A_CLSE, 7, rid, "")[..]); let _ = net::tls_pump(t); } break; }
 			}
-			if cnxn {
-				let sh = str("shell:sh -c 'killall libamni_angel.so 2>/dev/null || true; (setsid \"", nlib[..], "/libamni_angel.so\" ", tok, " </dev/null >/data/local/tmp/amni_angel.log 2>&1 &); sleep 0.3'\0");
-				if send_all(fd, encode_pkt(A_OPEN, 7, 0, sh[..])[..]) {
-					let t0 = clock();
-					var rid u32 = 0;
-					while clock() - t0 < 3.0 && read_pkt(fd, cmd, a0, a1, body, 1500) {
-						if cmd == A_OKAY && a1 == 7 { rid = a0; ok_run = true; }
-						else if cmd == A_WRTE && a1 == 7 { rid = a0; ok_run = true; let _ = send_all(fd, encode_pkt(A_OKAY, 7, rid, "")[..]); }
-						else if cmd == A_CLSE && a1 == 7 { ok_run = true; if rid != 0 { let _ = send_all(fd, encode_pkt(A_CLSE, 7, rid, "")[..]); } break; }
+		}
+		if !tcp_probe(5555) {
+			let _ = net::tls_write(t, encode_pkt(A_OPEN, 9, 0, "tcpip:5555\0")[..]);
+			let _ = net::tls_pump(t);
+			sleep_ms(120);
+		}
+	}
+	net::tls_close(t);
+	if ok_run { set_status("Live apps active — no computer needed"); sleep_ms(350); }
+	ok_run
+}
+fn parse_code_and_port(raw const byte[:], code_out byte[>..]&) int {
+	code_out.clear();
+	var runs byte[>..][>..] = [];
+	var cur byte[>..] = [];
+	for c in raw {
+		if c >= '0' && c <= '9' { cur.push(c); }
+		else if cur.len > 0 { runs.push(copy(cur)); cur.clear(); }
+	}
+	if cur.len > 0 { runs.push(copy(cur)); }
+	var port = -1;
+	for r in runs {
+		if r.len == 6 && code_out.len == 0 { code_out.append(r[..]); }
+		else {
+			let pv, ok = parse_int(r[..]);
+			if ok && pv >= 1024 && pv <= 65535 { port = pv; }
+		}
+	}
+	if code_out.len == 0 && runs.len > 0 { code_out.append(runs[0][..]); }
+	port
+}
+fn dadb_post_pair_notif(e uint, act uint, pkg const byte[:], msg const byte[:], with_input bool) {
+	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 48 as i32) < 0 { return; }
+	let c_ver = android_hw::jcls(e, "android/os/Build$VERSION");
+	let fn_s = str("SDK_INT\0"); let fs_s = str("I\0");
+	let fid = if android_hw::jgood(e, c_ver) { c_call<uint>(android_hw::japi(e, 144), e, c_ver, ffi::ptr(fn_s[..]), ffi::ptr(fs_s[..])) } else { 0 };
+	let sdk = if android_hw::jgood(e, fid) { c_call<i32>(android_hw::japi(e, 151), e, c_ver, fid) } else { 26 };
+	let ac = android_hw::jobj_cls(e, act);
+	let m_ss = android_hw::jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+	let snm = android_hw::jstr(e, "notification");
+	let nm = if android_hw::jgood(e, m_ss) && android_hw::jgood(e, snm) { android_hw::jcall_obj(e, 36, act, m_ss, snm, 0, 0, 0) } else { 0 };
+	let ch_id = android_hw::jstr(e, "amni_setup");
+	if sdk >= 26 && android_hw::jgood(e, nm) {
+		let c_nc = android_hw::jcls(e, "android/app/NotificationChannel");
+		let m_nc = android_hw::jmid(e, c_nc, "<init>", "(Ljava/lang/String;Ljava/lang/CharSequence;I)V", 33);
+		let ch_nm = android_hw::jstr(e, "Amni-Drive Setup");
+		let ch = if android_hw::jgood(e, m_nc) && android_hw::jgood(e, ch_id) && android_hw::jgood(e, ch_nm) { android_hw::jcall_obj(e, 30, c_nc, m_nc, ch_id, ch_nm, 4, 0) } else { 0 };
+		let c_nm = android_hw::jobj_cls(e, nm);
+		let m_cn = android_hw::jmid(e, c_nm, "createNotificationChannel", "(Landroid/app/NotificationChannel;)V", 33);
+		if android_hw::jgood(e, ch) && android_hw::jgood(e, m_cn) { android_hw::jcall_void(e, 63, nm, m_cn, ch, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+	}
+	let c_nb = android_hw::jcls(e, "android/app/Notification$Builder");
+	let nb = if sdk >= 26 {
+		let m2 = android_hw::jmid(e, c_nb, "<init>", "(Landroid/content/Context;Ljava/lang/String;)V", 33);
+		if android_hw::jgood(e, m2) && android_hw::jgood(e, ch_id) { android_hw::jcall_obj(e, 30, c_nb, m2, act, ch_id, 0, 0) } else { 0 }
+	} else {
+		let m1 = android_hw::jmid(e, c_nb, "<init>", "(Landroid/content/Context;)V", 33);
+		if android_hw::jgood(e, m1) { android_hw::jcall_obj(e, 30, c_nb, m1, act, 0, 0, 0) } else { 0 }
+	};
+	if android_hw::jgood(e, nb) && android_hw::jgood(e, nm) {
+		let m_t = android_hw::jmid(e, c_nb, "setContentTitle", "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;", 33);
+		let m_x = android_hw::jmid(e, c_nb, "setContentText", "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;", 33);
+		let m_i = android_hw::jmid(e, c_nb, "setSmallIcon", "(I)Landroid/app/Notification$Builder;", 33);
+		let m_a = android_hw::jmid(e, c_nb, "setAutoCancel", "(Z)Landroid/app/Notification$Builder;", 33);
+		let st = android_hw::jstr(e, "Amni-Drive Phone Setup");
+		let sx = android_hw::jstr(e, msg);
+		if android_hw::jgood(e, m_t) && android_hw::jgood(e, st) { let _ = android_hw::jcall_obj(e, 36, nb, m_t, st, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		if android_hw::jgood(e, m_x) && android_hw::jgood(e, sx) { let _ = android_hw::jcall_obj(e, 36, nb, m_x, sx, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		if android_hw::jgood(e, m_i) { let _ = android_hw::jcall_obj(e, 36, nb, m_i, 17301583, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		if android_hw::jgood(e, m_a) { let _ = android_hw::jcall_obj(e, 36, nb, m_a, 1, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		if with_input {
+			let c_int = android_hw::jcls(e, "android/content/Intent");
+			let m_ic = android_hw::jmid(e, c_int, "<init>", "(Ljava/lang/String;)V", 33);
+			let sa = android_hw::jstr(e, "PAIR");
+			let intent = if android_hw::jgood(e, m_ic) && android_hw::jgood(e, sa) { android_hw::jcall_obj(e, 30, c_int, m_ic, sa, 0, 0, 0) } else { 0 };
+			if android_hw::jgood(e, intent) {
+				let m_scn = android_hw::jmid(e, c_int, "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", 33);
+				let sp = android_hw::jstr(e, if pkg.len > 0 { pkg } else { "com.amni.drive" });
+				let sc = android_hw::jstr(e, "com.amni.drive.CarService");
+				if android_hw::jgood(e, m_scn) && android_hw::jgood(e, sp) && android_hw::jgood(e, sc) { let _ = android_hw::jcall_obj(e, 36, intent, m_scn, sp, sc, 0, 0); let _ = android_hw::jgood(e, 1); }
+				let c_pi = android_hw::jcls(e, "android/app/PendingIntent");
+				let m_gs = android_hw::jmid(e, c_pi, "getService", "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;", 113);
+				let pflags = if sdk >= 31 { 0x0A000000 } else { 0x08000000 };
+				let pi = if android_hw::jgood(e, m_gs) { android_hw::jcall_obj(e, 116, c_pi, m_gs, act, 7734, intent, pflags as uint) } else { 0 };
+				let c_rib = android_hw::jcls(e, "android/app/RemoteInput$Builder");
+				let m_ri = android_hw::jmid(e, c_rib, "<init>", "(Ljava/lang/String;)V", 33);
+				let rk = android_hw::jstr(e, "pair_code");
+				let rib = if android_hw::jgood(e, m_ri) && android_hw::jgood(e, rk) { android_hw::jcall_obj(e, 30, c_rib, m_ri, rk, 0, 0, 0) } else { 0 };
+				if android_hw::jgood(e, rib) && android_hw::jgood(e, pi) {
+					let m_rl = android_hw::jmid(e, c_rib, "setLabel", "(Ljava/lang/CharSequence;)Landroid/app/RemoteInput$Builder;", 33);
+					let m_rb = android_hw::jmid(e, c_rib, "build", "()Landroid/app/RemoteInput;", 33);
+					let rl = android_hw::jstr(e, "6-digit pairing code");
+					if android_hw::jgood(e, m_rl) && android_hw::jgood(e, rl) { let _ = android_hw::jcall_obj(e, 36, rib, m_rl, rl, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+					let ri = if android_hw::jgood(e, m_rb) { android_hw::jcall_obj(e, 36, rib, m_rb, 0, 0, 0, 0) } else { 0 };
+					let c_ab = android_hw::jcls(e, "android/app/Notification$Action$Builder");
+					let m_ab = android_hw::jmid(e, c_ab, "<init>", "(ILjava/lang/CharSequence;Landroid/app/PendingIntent;)V", 33);
+					let al = android_hw::jstr(e, "Enter 6-digit code");
+					let ab = if android_hw::jgood(e, ri) && android_hw::jgood(e, m_ab) && android_hw::jgood(e, al) { android_hw::jcall_obj(e, 30, c_ab, m_ab, 17301583, al, pi, 0) } else { 0 };
+					if android_hw::jgood(e, ab) {
+						let m_ari = android_hw::jmid(e, c_ab, "addRemoteInput", "(Landroid/app/RemoteInput;)Landroid/app/Notification$Action$Builder;", 33);
+						let m_abd = android_hw::jmid(e, c_ab, "build", "()Landroid/app/Notification$Action;", 33);
+						if android_hw::jgood(e, m_ari) { let _ = android_hw::jcall_obj(e, 36, ab, m_ari, ri, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+						let act_obj = if android_hw::jgood(e, m_abd) { android_hw::jcall_obj(e, 36, ab, m_abd, 0, 0, 0, 0) } else { 0 };
+						let m_aa = android_hw::jmid(e, c_nb, "addAction", "(Landroid/app/Notification$Action;)Landroid/app/Notification$Builder;", 33);
+						if android_hw::jgood(e, act_obj) && android_hw::jgood(e, m_aa) { let _ = android_hw::jcall_obj(e, 36, nb, m_aa, act_obj, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
 					}
 				}
 			}
 		}
+		let m_bd = android_hw::jmid(e, c_nb, "build", "()Landroid/app/Notification;", 33);
+		let notif = if android_hw::jgood(e, m_bd) { android_hw::jcall_obj(e, 36, nb, m_bd, 0, 0, 0, 0) } else { 0 };
+		let c_nm = android_hw::jobj_cls(e, nm);
+		let m_nt = android_hw::jmid(e, c_nm, "notify", "(ILandroid/app/Notification;)V", 33);
+		if android_hw::jgood(e, notif) && android_hw::jgood(e, m_nt) { android_hw::jcall_void(e, 63, nm, m_nt, 7734, notif, 0, 0); let _ = android_hw::jgood(e, 1); }
 	}
-	let _ = net::close(fd);
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+}
+thread_fn pair_worker() {
+	loop {
+		let job = qget<PairJob>();
+		let e = attach_env(DADB_VM);
+		if e == 0 { continue; }
+		var code6 byte[>..] = [];
+		var port = parse_code_and_port(job.code[..], code6);
+		set_status("Pairing on phone...");
+		var kder byte[>..] = []; var pubk byte[>..] = []; var cder byte[>..] = []; var mbe byte[>..] = []; var dbe byte[>..] = [];
+		var ok_pair = false;
+		if code6.len > 0 && ensure_key(e, DADB_CDIR[..], DADB_EDIR[..], kder, pubk, cder, mbe, dbe) {
+			if port < 0 { port = mdns_find_port(e, DADB_ACT, "_adb-tls-pairing", 10000); }
+			if port > 0 {
+				let fd = net::connect_raw(0x7F000001, port);
+				if fd >= 0 && net::wait_one(fd, 4, 1500) > 0 && net::connected(fd) == 0 {
+					let _ = net::nodelay(fd, true);
+					var t = net::tls_adopt(fd, "127.0.0.1", "");
+					t.insecure = true;
+					net::tls_use_client_rsa(t, cder[..], mbe[..], dbe[..]);
+					let t0 = clock();
+					while net::tls_state(t) == net::TLS_HANDSHAKE && clock() - t0 < 5.0 {
+						let _ = net::tls_pump(t);
+						sleep_ms(10);
+					}
+					if net::tls_state(t) == net::TLS_OPEN {
+						let ekm = net::tls_export(t, "adb-label\0", "", 64);
+						ok_pair = spake_exchange(t, code6[..], ekm[..], pubk[..]);
+					}
+					net::tls_close(t);
+				} else if fd >= 0 { let _ = net::close(fd); }
+			}
+		}
+		if ok_pair {
+			DADB_PAIRED = true;
+			DADB_FORCE = true;
+			if DADB_CDIR.len > 0 { let _ = write_file_atomic(str(DADB_CDIR[..], "/paired_ok")[..], "1"); }
+			if DADB_EDIR.len > 0 { let _ = write_file_atomic(str(DADB_EDIR[..], "/paired_ok")[..], "1"); }
+			set_status("Paired on phone! Starting live apps...");
+			dadb_post_pair_notif(e, DADB_ACT, DADB_PKG[..], "Paired! Return to Amni-Drive — live apps are starting.", false);
+		} else {
+			set_status(if port < 0 { "Keep Wireless Debugging's 6-digit dialog open and try again" } else { "Code rejected — get a fresh 6-digit code and try again" });
+			dadb_post_pair_notif(e, DADB_ACT, DADB_PKG[..], DADB_STATUS[..], true);
+		}
+		detach_env(DADB_VM);
+	}
+}
+fn dadb_configure(vm uint, act_ref uint, cdir const byte[:], edir const byte[:], pkg const byte[:], tok const byte[:]) {
+	DADB_VM = vm;
+	DADB_ACT = act_ref;
+	DADB_CDIR.clear(); DADB_CDIR.append(cdir);
+	DADB_EDIR.clear(); DADB_EDIR.append(edir);
+	DADB_PKG.clear(); DADB_PKG.append(pkg);
+	DADB_TOK.clear(); DADB_TOK.append(tok);
+	var tmp byte[>..] = [];
+	DADB_PAIRED = (edir.len > 0 && read_file(str(edir, "/paired_ok")[..], tmp)) || (cdir.len > 0 && read_file(str(cdir, "/paired_ok")[..], tmp));
+	set_status(if DADB_PAIRED { "Paired on phone — waiting for local port" } else { "No computer needed — pair once with Wireless Debugging" });
+	if !DADB_WORKER_ON && vm != 0 {
+		DADB_WORKER_ON = true;
+		let _ = thread_spawn(pair_worker);
+	}
+}
+fn dadb_begin_phone_pair() {
+	if DADB_VM == 0 || DADB_ACT == 0 { return; }
+	let e = attach_env(DADB_VM);
+	if e != 0 {
+		dadb_post_pair_notif(e, DADB_ACT, DADB_PKG[..], "Tap 'Pair device with pairing code', then enter the 6 digits here", true);
+		detach_env(DADB_VM);
+	}
+	set_status("Tap 'Pair device with pairing code', then enter code in notification");
+	android_hw::hw_open_wireless_dbg();
+}
+fn dadb_submit_code(raw const byte[:]) {
+	if raw.len == 0 { return; }
+	var j = PairJob { code: [] };
+	j.code.append(raw[..min(raw.len, 63)]);
+	qput(j);
+}
+fn dadb_request_activate() { DADB_FORCE = true; set_status("Checking on-phone live app service..."); }
+fn dadb_try_spawn(vm uint, act_ref uint, cdir const byte[:], edir const byte[:], tok const byte[:]) bool {
+	if vm == 0 || act_ref == 0 || tok.len < 16 { return false; }
+	DADB_FORCE = false;
+	let e = attach_env(vm);
+	if e == 0 { return false; }
+	var nlib byte[>..] = [];
+	native_lib_dir(e, act_ref, nlib);
+	var kder byte[>..] = []; var pubk byte[>..] = []; var cder byte[>..] = []; var mbe byte[>..] = []; var dbe byte[>..] = [];
+	var ok_run = false;
+	if nlib.len > 0 && ensure_key(e, cdir, edir, kder, pubk, cder, mbe, dbe) {
+		let fd = net::connect_raw(0x7F000001, 5555);
+		if fd >= 0 && net::wait_one(fd, 4, 350) > 0 && net::connected(fd) == 0 {
+			let _ = net::nodelay(fd, true);
+			if send_all(fd, encode_pkt(A_CNXN, A_VER, A_MAX, "host::\0")[..]) {
+				var cnxn = false;
+				var sent_sig = false;
+				var cmd u32 = 0; var a0 u32 = 0; var a1 u32 = 0; var body byte[>..] = [];
+				for _ in 5 {
+					let wait_ms = if sent_sig { 20000 } else { 3500 };
+					if !read_pkt(fd, cmd, a0, a1, body, wait_ms) { break; }
+					if cmd == A_CNXN { cnxn = true; break; }
+					if cmd == A_AUTH && a0 == 1 {
+						if !sent_sig {
+							var sig byte[>..] = [];
+							if !sign_token(e, kder[..], body[..], sig) || !send_all(fd, encode_pkt(A_AUTH, 2, 0, sig[..])[..]) { break; }
+							sent_sig = true;
+						} else {
+							set_status("Check 'Always allow' and tap Allow on your phone prompt");
+							if !send_all(fd, encode_pkt(A_AUTH, 3, 0, pubk[..])[..]) { break; }
+						}
+					} else { break; }
+				}
+				if cnxn {
+					DADB_PAIRED = true;
+					let sh = str("shell:sh -c 'killall libamni_angel.so 2>/dev/null || true; (setsid \"", nlib[..], "/libamni_angel.so\" ", tok, " </dev/null >/data/local/tmp/amni_angel.log 2>&1 &); sleep 0.3'\0");
+					if send_all(fd, encode_pkt(A_OPEN, 7, 0, sh[..])[..]) {
+						let t0 = clock();
+						var rid u32 = 0;
+						while clock() - t0 < 3.0 && read_pkt(fd, cmd, a0, a1, body, 1500) {
+							if cmd == A_OKAY && a1 == 7 { rid = a0; ok_run = true; }
+							else if cmd == A_WRTE && a1 == 7 { rid = a0; ok_run = true; let _ = send_all(fd, encode_pkt(A_OKAY, 7, rid, "")[..]); }
+							else if cmd == A_CLSE && a1 == 7 { ok_run = true; if rid != 0 { let _ = send_all(fd, encode_pkt(A_CLSE, 7, rid, "")[..]); } break; }
+						}
+					}
+				}
+			}
+			let _ = net::close(fd);
+		} else if fd >= 0 { let _ = net::close(fd); }
+		if !ok_run { ok_run = try_tls_spawn(e, act_ref, cdir, nlib[..], tok, cder[..], mbe[..], dbe[..]); }
+		else { set_status("Live apps active — no computer needed"); }
+	}
 	detach_env(vm);
 	if ok_run { sleep_ms(350); }
 	ok_run

@@ -9,6 +9,7 @@ import net.http_client;
 import android_hw;
 import aap;
 import drive_aap;
+import drive_adb;
 namespace drive_car;
 extern "libc.so?" {
 	fn c_read(fd i32, buf uint, n uint) int = "read";
@@ -1595,6 +1596,7 @@ thread_fn dc_worker() {
 fn dc_car_svc_on_start(e uint, cls uint, svc uint, intent uint) i32 {
 	if e == 0 || svc == 0 || c_call<i32>(android_hw::japi(e, 19), e, 48 as i32) < 0 { return 2; }
 	var stop_req = false;
+	var pair_req = false;
 	if intent != 0 {
 		let ci = android_hw::jobj_cls(e, intent);
 		let m_ga = android_hw::jmid(e, ci, "getAction", "()Ljava/lang/String;", 33);
@@ -1603,7 +1605,29 @@ fn dc_car_svc_on_start(e uint, cls uint, svc uint, intent uint) i32 {
 			var act_s byte[>..] = [];
 			dc_j_str_get(e, ja, act_s);
 			stop_req = act_s[..] == "STOP";
+			pair_req = act_s[..] == "PAIR";
 		}
+	}
+	if pair_req {
+		let c_ri = android_hw::jcls(e, "android/app/RemoteInput");
+		let m_gr = android_hw::jmid(e, c_ri, "getResultsFromIntent", "(Landroid/content/Intent;)Landroid/os/Bundle;", 113);
+		let bdl = if android_hw::jgood(e, m_gr) { android_hw::jcall_obj(e, 116, c_ri, m_gr, intent, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, bdl) {
+			let c_b = android_hw::jobj_cls(e, bdl);
+			let m_gc = android_hw::jmid(e, c_b, "getCharSequence", "(Ljava/lang/String;)Ljava/lang/CharSequence;", 33);
+			let rk = android_hw::jstr(e, "pair_code");
+			let cs_o = if android_hw::jgood(e, m_gc) && android_hw::jgood(e, rk) { android_hw::jcall_obj(e, 36, bdl, m_gc, rk, 0, 0, 0) } else { 0 };
+			if android_hw::jgood(e, cs_o) {
+				let c_o = android_hw::jobj_cls(e, cs_o);
+				let m_ts = android_hw::jmid(e, c_o, "toString", "()Ljava/lang/String;", 33);
+				let js = if android_hw::jgood(e, m_ts) { android_hw::jcall_obj(e, 36, cs_o, m_ts, 0, 0, 0, 0) } else { 0 };
+				var code_b byte[>..] = [];
+				if android_hw::jgood(e, js) { dc_j_str_get(e, js, code_b); }
+				if code_b.len > 0 { drive_adb::dadb_submit_code(code_b[..]); }
+			}
+		}
+		c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+		return 2;
 	}
 	let cs = android_hw::jobj_cls(e, svc);
 	if stop_req {
@@ -1738,8 +1762,12 @@ fn dc_init(pref_dir const byte[:], pkg const byte[:]) {
 	if e == 0 || act == 0 { return; }
 	dc_register_service(e, act);
 	var real_pkg byte[>..] = [];
+	var ctx_ref uint = 0;
 	if c_call<i32>(android_hw::japi(e, 19), e, 8 as i32) >= 0 {
 		let ac = android_hw::jobj_cls(e, act);
+		let m_ac = android_hw::jmid(e, ac, "getApplicationContext", "()Landroid/content/Context;", 33);
+		let appc = if android_hw::jgood(e, m_ac) { android_hw::jcall_obj(e, 36, act, m_ac, 0, 0, 0, 0) } else { 0 };
+		if android_hw::jgood(e, appc) { ctx_ref = dc_j_gref(e, appc); }
 		let m_pn = android_hw::jmid(e, ac, "getPackageName", "()Ljava/lang/String;", 33);
 		let jpn = if android_hw::jgood(e, m_pn) { android_hw::jcall_obj(e, 36, act, m_pn, 0, 0, 0, 0) } else { 0 };
 		if android_hw::jgood(e, jpn) { dc_j_str_get(e, jpn, real_pkg); }
@@ -1749,8 +1777,8 @@ fn dc_init(pref_dir const byte[:], pkg const byte[:]) {
 	var vm_arr uint[1] = [0];
 	let _ = c_call<i32>(android_hw::japi(e, 219), e, ffi::ptr(bytes_of(vm_arr)));
 	DC_VM = vm_arr[0];
-	DC_ACT_REF = dc_j_gref(e, act);
-	let bt_ref = dc_j_gref(e, act);
+	DC_ACT_REF = if ctx_ref != 0 { ctx_ref } else { dc_j_gref(e, act) };
+	let bt_ref = if ctx_ref != 0 { dc_j_gref(e, ctx_ref) } else { dc_j_gref(e, act) };
 	let p12 = embed_file("assets/amni_aa_host.p12");
 	let p12_p = if p12.len > 0 { c_malloc(p12.len as uint) } else { 0 };
 	if p12_p != 0 { ffi::write(p12_p, p12); }

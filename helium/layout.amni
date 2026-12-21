@@ -80,11 +80,11 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 	if focus_mode {
 		stage = make_rect(pad_px, pad_px, screen_w - 2.0 * pad_px, screen_h - 2.0 * pad_px);
 	} else if dock_bottom {
-		let dock_h f32 = min(max(min_hit + 8.0, 66.0), screen_h * 0.15);
+		let dock_h f32 = min(max(min_hit + 12.0, 72.0), screen_h * 0.175);
 		dock = make_rect(pad_px, screen_h - dock_h - pad_px, screen_w - 2.0 * pad_px, dock_h);
 		stage = make_rect(pad_px, pad_px, screen_w - 2.0 * pad_px, screen_h - dock_h - 2.0 * pad_px - gutter);
 	} else {
-		let dock_w f32 = min(max(min_hit + 12.0, 74.0), screen_w * 0.12);
+		let dock_w f32 = min(max(min_hit + 15.0, 82.0), screen_w * 0.135);
 		if dock_mode == 2 {
 			dock = make_rect(screen_w - dock_w - pad_px, pad_px, dock_w, screen_h - 2.0 * pad_px);
 			stage = make_rect(pad_px, pad_px, screen_w - dock_w - 2.0 * pad_px - gutter, screen_h - 2.0 * pad_px);
@@ -259,11 +259,11 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 		cockpit_add_pod(plan, 0, 0, sx, sy, sw, sh);
 		if !focus_mode { cockpit_add_chips(plan, sx + sw - 8.0, sy + 8.0, g); }
 	} else if layout_id == 11 {
-		let f f32 = if portrait { 0.61 } else { 0.70 };
+		let f f32 = if portrait { 0.57 } else { 0.59 };
 		let lf f32 = if swap_map_media { 1.0 - f } else { f };
 		cockpit_split(plan, 0, k_left, k_right, lf, sx, sy, sw, sh, g, portrait);
 	} else if layout_id == 12 {
-		let f f32 = if portrait { 0.59 } else { 0.70 };
+		let f f32 = if portrait { 0.57 } else { 0.59 };
 		let lf f32 = if swap_map_media { 1.0 - f } else { f };
 		cockpit_split(plan, 0, k_right, k_left, lf, sx, sy, sw, sh, g, portrait);
 	} else {

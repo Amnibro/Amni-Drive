@@ -31,6 +31,7 @@ var HW_ANDROID = false;
 var HW_Q uint = 0;
 var HW_S_LIN uint = 0;
 var HW_S_ROT uint = 0;
+var HW_LIN_ON = false;
 var HW_COMP_ON = false;
 var HW_IMU_EMA real = 0.0;
 var HW_IMU_PEAK real = 0.0;
@@ -140,17 +141,28 @@ fn hw_init_sensors() {
 	HW_S_ROT = as_def(mgr, 11);
 	if HW_S_ROT == 0 { HW_S_ROT = as_def(mgr, 20); }
 	if HW_S_LIN != 0 {
-		if as_reg(HW_Q, HW_S_LIN, 50000, 200000) < 0 { as_en(HW_Q, HW_S_LIN); as_rate(HW_Q, HW_S_LIN, 50000); }
+		if as_reg(HW_Q, HW_S_LIN, 125000, 250000) < 0 { as_en(HW_Q, HW_S_LIN); as_rate(HW_Q, HW_S_LIN, 125000); }
+		HW_LIN_ON = true;
 	}
 	if HW_S_ROT != 0 {
-		if as_reg(HW_Q, HW_S_ROT, 50000, 100000) < 0 { as_en(HW_Q, HW_S_ROT); as_rate(HW_Q, HW_S_ROT, 50000); }
+		if as_reg(HW_Q, HW_S_ROT, 125000, 250000) < 0 { as_en(HW_Q, HW_S_ROT); as_rate(HW_Q, HW_S_ROT, 125000); }
 		HW_COMP_ON = true;
+	}
+}
+fn hw_set_imu(on bool) {
+	if !HW_ANDROID || HW_Q == 0 || HW_S_LIN == 0 || on == HW_LIN_ON { return; }
+	if on {
+		if as_reg(HW_Q, HW_S_LIN, 125000, 250000) < 0 { as_en(HW_Q, HW_S_LIN); as_rate(HW_Q, HW_S_LIN, 125000); }
+		HW_LIN_ON = true;
+	} else {
+		as_dis(HW_Q, HW_S_LIN);
+		HW_LIN_ON = false;
 	}
 }
 fn hw_set_compass(on bool) {
 	if !HW_ANDROID || HW_Q == 0 || HW_S_ROT == 0 || on == HW_COMP_ON { return; }
 	if on {
-		if as_reg(HW_Q, HW_S_ROT, 50000, 100000) < 0 { as_en(HW_Q, HW_S_ROT); as_rate(HW_Q, HW_S_ROT, 50000); }
+		if as_reg(HW_Q, HW_S_ROT, 125000, 250000) < 0 { as_en(HW_Q, HW_S_ROT); as_rate(HW_Q, HW_S_ROT, 125000); }
 		HW_COMP_ON = true;
 	} else {
 		as_dis(HW_Q, HW_S_ROT);
@@ -192,17 +204,19 @@ fn hw_poll_sensors(dt real) HwSensors {
 	}
 	HwSensors { imu_mps2: HW_IMU_EMA, imu_peak: HW_IMU_PEAK, compass_deg: HW_COMP_DEG, has_imu: if HW_HAS_IMU { 1 } else { 0 }, has_compass: if HW_HAS_COMP { 1 } else { 0 }, compass_on: if HW_COMP_ON { 1 } else { 0 } }
 }
-fn hw_has_loc_perm() bool {
+fn hw_has_perm_name(perm_name const byte[:]) bool {
 	if !HW_ANDROID { return true; }
 	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 16 as i32) < 0 { return false; }
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 17 as i32) < 0 { return false; }
 	let c = jobj_cls(e, act);
 	let m = jmid(e, c, "checkSelfPermission", "(Ljava/lang/String;)I", 33);
-	let p = jstr(e, "android.permission.ACCESS_FINE_LOCATION");
+	let p = jstr(e, perm_name);
 	let ok = jgood(e, m) && jgood(e, p) && jcall_i32(e, 51, act, m, p, 0) == 0;
 	c_call<uint>(japi(e, 20), e, 0 as uint);
 	ok
 }
+fn hw_has_loc_perm() bool { hw_has_perm_name("android.permission.ACCESS_FINE_LOCATION") }
+fn hw_has_mic_perm() bool { hw_has_perm_name("android.permission.RECORD_AUDIO") }
 fn hw_request_loc_perm() {
 	if !HW_ANDROID || HW_PERM_ASKED || hw_has_loc_perm() { return; }
 	HW_PERM_ASKED = true;
@@ -410,7 +424,7 @@ fn hw_media_key(kc i32) bool {
 fn hw_is_music_active() bool {
 	if !HW_ANDROID { return false; }
 	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 16 as i32) < 0 { return false; }
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 17 as i32) < 0 { return false; }
 	var on = false;
 	let ac = jobj_cls(e, act);
 	let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
@@ -464,8 +478,65 @@ fn hw_pre_open() {
 	hw_set_hint("SDL_ANDROID_TRAP_BACK_BUTTON", "1");
 	hw_set_hint("SDL_ANDROID_ALLOW_RECREATE_ACTIVITY", "1");
 }
+fn hw_req_perm_name(name const byte[:]) {
+	let p = str(name, "\0");
+	let _ = sdl_req_perm(ffi::ptr(p[..]), 0, 0);
+}
+fn hw_request_setup_perms() {
+	if !HW_ANDROID { return; }
+	hw_req_perm_name("android.permission.ACCESS_FINE_LOCATION");
+	hw_req_perm_name("android.permission.ACCESS_COARSE_LOCATION");
+	hw_req_perm_name("android.permission.RECORD_AUDIO");
+	hw_req_perm_name("android.permission.BLUETOOTH_CONNECT");
+	hw_req_perm_name("android.permission.POST_NOTIFICATIONS");
+}
+fn hw_start_settings_action(act_name const byte[:], uri_str const byte[:]) bool {
+	if !HW_ANDROID { return false; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return false; }
+	var ok = false;
+	let c_int = jcls(e, "android/content/Intent");
+	let m_ic = jmid(e, c_int, "<init>", "(Ljava/lang/String;)V", 33);
+	let ja = jstr(e, act_name);
+	let intent = if jgood(e, m_ic) && jgood(e, ja) { jcall_obj(e, 30, c_int, m_ic, ja, 0, 0, 0) } else { 0 };
+	if jgood(e, intent) {
+		if uri_str.len > 0 {
+			let c_uri = jcls(e, "android/net/Uri");
+			let m_up = jmid(e, c_uri, "parse", "(Ljava/lang/String;)Landroid/net/Uri;", 113);
+			let ju = jstr(e, uri_str);
+			let uo = if jgood(e, m_up) && jgood(e, ju) { jcall_obj(e, 116, c_uri, m_up, ju, 0, 0, 0) } else { 0 };
+			let m_sd = jmid(e, c_int, "setData", "(Landroid/net/Uri;)Landroid/content/Intent;", 33);
+			if jgood(e, uo) && jgood(e, m_sd) { let _ = jcall_obj(e, 36, intent, m_sd, uo, 0, 0, 0); let _ = jgood(e, 1); }
+		}
+		let m_fl = jmid(e, c_int, "addFlags", "(I)Landroid/content/Intent;", 33);
+		if jgood(e, m_fl) { let _ = jcall_obj(e, 36, intent, m_fl, 0x10000000, 0, 0, 0); let _ = jgood(e, 1); }
+		let ac = jobj_cls(e, act);
+		let m_sa = jmid(e, ac, "startActivity", "(Landroid/content/Intent;)V", 33);
+		if jgood(e, m_sa) { jcall_void(e, 63, act, m_sa, intent, 0, 0, 0); ok = jgood(e, 1); }
+	}
+	c_call<uint>(japi(e, 20), e, 0 as uint);
+	ok
+}
+fn hw_open_aa_info() {
+	if !hw_start_settings_action("android.settings.APPLICATION_DETAILS_SETTINGS", "package:com.google.android.projection.gearhead") {
+		let _ = hw_start_settings_action("android.settings.SETTINGS", "");
+	}
+}
+fn hw_open_wireless_dbg() {
+	if !hw_start_settings_action("android.settings.APPLICATION_DEVELOPMENT_SETTINGS", "") {
+		let _ = hw_start_settings_action("android.settings.SETTINGS", "");
+	}
+}
+fn hw_open_bt_settings() {
+	if !hw_start_settings_action("android.settings.BLUETOOTH_SETTINGS", "") {
+		let _ = hw_start_settings_action("android.settings.SETTINGS", "");
+	}
+}
 fn hw_init(pkg const byte[:]) {
-	if HW_INITED { return; }
+	if HW_INITED {
+		if HW_ANDROID { hw_pre_open(); hw_init_sensors(); HW_LAST_POLL_MS = 0; hw_set_poll_ms(1000); }
+		return;
+	}
 	HW_INITED = true;
 	HW_PKG.clear(); HW_PKG.append(pkg);
 	HW_ANDROID = hw_is_android();

@@ -41,7 +41,8 @@ struct Slot {
 	ir uint = 0,
 	vd_ref uint = 0,
 	down_ms i64 = 0,
-	empty_frames i32 = 0
+	empty_frames i32 = 0,
+	framed bool = false
 }
 var ENV uint = 0;
 var CTX uint = 0;
@@ -206,11 +207,12 @@ fn close_slot(si int) {
 	SLOTS[si].disp_id = -1;
 	SLOTS[si].pkg.clear();
 	SLOTS[si].empty_frames = 0;
+	SLOTS[si].framed = false;
 }
 fn create_vd_for(si int, w i32, h i32, dpi i32, secure i32) i32 {
 	close_slot(si);
 	var ir uint[1] = [0];
-	let r_ir = ir_new(w, h, 1, 3, ffi::ptr(bytes_of(ir)));
+	let r_ir = ir_new(w, h, 1, 2, ffi::ptr(bytes_of(ir)));
 	if r_ir != 0 || ir[0] == 0 { return -1; }
 	var win uint[1] = [0];
 	let r_w = ir_win(ir[0], ffi::ptr(bytes_of(win)));
@@ -262,6 +264,7 @@ fn create_vd_for(si int, w i32, h i32, dpi i32, secure i32) i32 {
 	SLOTS[si].active = true;
 	SLOTS[si].w = w; SLOTS[si].h = h; SLOTS[si].dpi = dpi; SLOTS[si].secure = secure;
 	SLOTS[si].disp_id = disp_id; SLOTS[si].ir = ir[0]; SLOTS[si].vd_ref = vd_g;
+	SLOTS[si].empty_frames = 0; SLOTS[si].framed = false;
 	disp_id
 }
 fn run_cmd_start(disp_id i32, comp const byte[:], pkg const byte[:], uri const byte[:]) {
@@ -500,9 +503,10 @@ fn handle_client(srv int, fd int) int {
 				let _ = create_vd_for(si, rw, rh, rd, se as i32);
 			}
 			if SLOTS[si].disp_id > 0 {
-				if SLOTS[si].pkg[..] != pkg || fo != 0 || SLOTS[si].empty_frames >= 45 {
+				if SLOTS[si].pkg[..] != pkg || fo != 0 || (!SLOTS[si].framed && SLOTS[si].empty_frames >= 45) {
 					SLOTS[si].pkg.clear(); SLOTS[si].pkg.append(pkg[..min(pkg.len, 127)]);
 					SLOTS[si].empty_frames = 0;
+					SLOTS[si].framed = false;
 					launch_on_display(SLOTS[si].disp_id, pkg, "");
 				}
 				let _ = send_all(fd, str("OK ", SLOTS[si].disp_id, "\n")[..]);
@@ -517,10 +521,11 @@ fn handle_client(srv int, fd int) int {
 			hdr.clear();
 			if grab_frame(si, FRAME_BUF) {
 				SLOTS[si].empty_frames = 0;
+				SLOTS[si].framed = true;
 				put_u32_le(hdr, SLOTS[si].w as u32); put_u32_le(hdr, SLOTS[si].h as u32); put_u32_le(hdr, FRAME_BUF.len as u32);
 				if !send_all(fd, hdr[..]) || !send_all(fd, FRAME_BUF[..]) { break; }
 			} else {
-				SLOTS[si].empty_frames += 1;
+				if !SLOTS[si].framed { SLOTS[si].empty_frames += 1; }
 				put_u32_le(hdr, 0); put_u32_le(hdr, 0); put_u32_le(hdr, 0);
 				if !send_all(fd, hdr[..]) { break; }
 			}

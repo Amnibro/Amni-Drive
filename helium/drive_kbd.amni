@@ -28,8 +28,8 @@ fn kbd_ensure() {
 	}
 }
 fn kbd_dp(w i32, h i32) f32 {
-	let v f32 = min(w, h) as f32 / 340.0;
-	clamp(v, 0.85, 2.2)
+	let div f32 = if w >= 1000 && w * 10 >= h * 14 { 285.0 } else { 340.0 };
+	clamp((min(w, h) as f32) / div, 0.85, 2.35)
 }
 fn kbd_palette() Palette {
 	let all = presets();
@@ -113,8 +113,8 @@ fn kbd_draw_key(c Canvas&, pal Palette, x f32, y f32, w f32, h f32, s f32, label
 	let fill u32 = if pressed || accent { pal.acc } else if alt { pal.panel } else { pal.panel2 };
 	let border u32 = if pressed || accent { pal.acc } else { pal.line };
 	let ink u32 = if pressed || accent { pal.on_acc } else { pal.ink };
-	let r f32 = clamp(min(w, h) * 0.20, 5.0 * s, 12.0 * s);
-	fill_round_rect(c, x, y, w, h, r, fill, border, 1.4 * s);
+	let r f32 = clamp(min(w, h) * 0.22, 7.0 * s, 13.0 * s);
+	fill_round_rect(c, x, y, w, h, r, fill, 0, 0.0);
 	let sz f32 = if label.len == 1 { clamp(h * 0.59, 19.0 * s, min(h * 0.70, w * 0.57)) } else { clamp(h * 0.43, 14.0 * s, 23.0 * s) };
 	kbd_label(c, label, x + w * 0.5, y + h * 0.5, sz, max(w - 8.0 * s, 8.0 * s), ink, true);
 }
