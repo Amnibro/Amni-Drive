@@ -110,6 +110,10 @@ The renderer, 13 cockpit layouts, 39 themes, typography scaling, 3D dash roller 
 
 The dashboard and full-screen app view show the phone's local time, GPS fix, network, battery and charging status. During projection the status bar also identifies the USB or wireless connection. The clock follows Android's 12-hour or 24-hour setting.
 
+Choose **Set → Dash → Clock position → Side rail** to put the time above Nav. If the dock is at the bottom, this selects the left rail. Choose **Dock position → Right rail** to move it across. Portrait, bottom dock, focus mode and full-screen apps use the top bar.
+
+Tap the time or choose **Set → Dash → Show clock now** for the full-screen clock. Tap anywhere to return to the same screen. **Clock screensaver** defaults to **Manual**. The 1, 3 and 5 minute timers start on the idle Amni-Map dashboard while stopped. Projection also requires a current GPS fix for automatic start. Motion or route guidance closes an automatic clock. Calls close either clock.
+
 Tap the bell to see active, dismissible notifications grouped into messages, calls, reminders and other alerts. Drive skips group summaries, ongoing services and playback controls. It uses categories and counts without displaying sender names or reading message bodies. Do Not Disturb suppresses new alert banners. **Done** returns to the previous view without clearing any phone notifications.
 
 Amni-Drive projects its own dashboard directly to a compatible Android Auto receiver and accepts input from the car. The stock Android Auto launcher uses a [separate app integration](https://developer.android.com/training/cars/apps/auto). This build does not add a launcher icon there.

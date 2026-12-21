@@ -9,6 +9,7 @@ import drive_car;
 import drive_aap;
 import drive_app;
 import drive_ui;
+import layout;
 import drive_status;
 import map_gpu;
 extern "libc.so.6?" {
@@ -246,8 +247,56 @@ fn check_status() {
 	}
 	UI.link_mode = 0; ui_set_insets(0,0);
 }
+fn check_clock() {
+	let mask = 143 | 2048 | DOCK_CLOCK;
+	ui_init(0,11,0,1);
+	ds_update_clock(1734872400);
+	assert(UI.date_txt.len > 0 && UI.hour >= 0 && UI.hour < 24 && UI.minute < 60);
+	ui_set_flags(0,0,mask,0,0,0);
+	for side in [0,2] {
+		let mode = side as i32;
+		ui_set_prefs(0,11,mode);
+		let plan = compute_cockpit_ex(1120.0,445.0,55.0,11.0,11.0,11,mode,false,false,mask);
+		assert(validate_cockpit(plan) == 0 && plan.clock_rect.h > 0.0 && plan.buttons.len == 6);
+		let _ = ui_render_rgba(1920,720);
+		assert(has_hit(53) && has_hit(84) && has_hit(37) && has_hit(89) && has_hit(91));
+		for z in UI.hits { if z.kind == 91 { assert((z.x > 950.0) == (mode == 2)); } }
+		assert(tap_kind(89,1920.0,720.0) && UI.alerts_open);
+		let _ = ui_render_rgba(1920,720);
+		assert(tap_kind(89,1920.0,720.0) && !UI.alerts_open);
+		let _ = ui_render_rgba(1920,720);
+		assert(tap_kind(91,1920.0,720.0) && UI.saver);
+		let _ = ui_render_rgba(1920,720);
+		assert(UI.hits.len == 0 && UI.map_w == 0 && UI.media_w == 0 && ui_tick(10.0) == 0);
+		ds_pointer(0,90.0,375.0,1920,720,0.0,0.0);
+		ds_pointer(2,90.0,375.0,1920,720,0.0,0.0);
+		assert(!UI.saver && UI.screen == 0 && DS.touch_target == 0);
+	}
+	let _ = ui_render_rgba(480,980);
+	assert(has_hit(91) && !rail_clock(480.0,980.0,2,false,mask));
+	assert(!rail_clock(800.0,480.0,1,false,mask) && !rail_clock(800.0,480.0,0,true,mask));
+	UI.screen = 5;
+	let _ = ui_render_rgba(800,480);
+	assert(tap_kind(91,800.0,480.0) && UI.saver);
+	let _ = ui_render_rgba(800,480);
+	assert(UI.tile_w == 0);
+	ds_wake_clock();
+	assert(UI.screen == 5);
+	UI.screen = 0;
+	ds_idle_clock(0.0,false); ds_idle_clock(500.0,false); assert(!UI.saver);
+	DS.clock_delay = 1; DS.nav_active = true;
+	ds_idle_clock(0.0,false); ds_idle_clock(70.0,false); assert(!UI.saver);
+	DS.nav_active = false;
+	ds_idle_clock(75.0,false); ds_idle_clock(120.0,true); ds_idle_clock(135.0,false); assert(!UI.saver);
+	ds_idle_clock(195.0,false); assert(UI.saver && DS.clock_auto);
+	DS.car_spd = 3.0; ds_idle_clock(197.0,false); assert(!UI.saver);
+	DS.car_spd = 0.0; DS.clock_delay = 0;
+	UI.call_state = 1; dispatch_hit(91,0); assert(!UI.saver);
+	UI.call_state = 0; ui_init(0,11,1,1);
+}
 fn main() {
 	check_status();
+	check_clock();
 	check_rates();
 	check_route();
 	check_picker();

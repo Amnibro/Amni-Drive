@@ -742,8 +742,9 @@ fn draw_drum_3d(c Canvas&, stage Rect, pal Palette, ts TypeScale, roll_deg f32, 
 		}
 	}
 }
-fn cockpit_dp(w i32, h i32) f32 {
-	let div f32 = if w >= 1000 && w * 10 >= h * 14 { 375.0 } else { 485.0 };
+fn cockpit_dp(w i32, h i32, mode i32, focus bool, mask i32) f32 {
+	let rail = rail_clock(w as f32,h as f32,mode,focus,mask);
+	let div f32 = if w >= 1000 && w * 10 >= h * 14 { if rail { 445.0 } else { 375.0 } } else { 485.0 };
 	clamp((min(w, h) as f32) / div, 0.35, 2.5)
 }
 fn scale_rect(r Rect, k f32) Rect {
@@ -757,7 +758,7 @@ fn scale_circle(src Circle, k f32) Circle {
 	out
 }
 fn draw_cockpit_full(w i32, h i32, preset_key const byte[:], layout_id i32, dock_mode i32, speed_mph i32, temp_f i32, active_btn i32, drum_roll_deg f32, speed_known bool, temp_known bool, playing bool, progress_permille i32, bearing_deg i32, time_txt const byte[:], media_app const byte[:], media_title const byte[:], media_artist const byte[:], nav_line const byte[:], map_hint const byte[:], swap_map_media bool, focus_mode bool, high_contrast bool, embed_map_live bool, embed_media_live bool, dock_mask i32, custom_acc u32) Canvas {
-	let dp f32 = cockpit_dp(w, h);
+	let dp f32 = cockpit_dp(w,h,dock_mode,focus_mode,dock_mask);
 	let lw f32 = (w as f32) / dp;
 	let lh f32 = (h as f32) / dp;
 	let pal = build_palette(preset_key, custom_acc, high_contrast);
@@ -769,6 +770,10 @@ fn draw_cockpit_full(w i32, h i32, preset_key const byte[:], layout_id i32, dock
 		let dock = scale_rect(plan.dock_rect, dp);
 		fill_round_rect(c, dock.x, dock.y, dock.w, dock.h, if is_edgeless() { 0.0 } else { 20.0 * dp }, pal.panel, 0, 0.0);
 		let on u32 = if pal.light { 0xFFFFFFFF } else { 0xFF05070A };
+		if plan.clock_rect.h > 0.0 {
+			let cr = scale_rect(plan.clock_rect,dp);
+			draw_label(c,time_txt,cr.x+cr.w*0.5,cr.y+cr.h*0.21,cr.w-11.0*dp,23.0*dp,pal.ink);
+		}
 		for b in plan.buttons {
 			let br = scale_rect(b.rect, dp);
 			let active = b.id == active_btn;

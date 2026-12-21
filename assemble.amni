@@ -34,8 +34,8 @@ fn main() {
 	run(str(BT, "/d8 --min-api 26 --lib ", JAR, " --output ", b, "/stage ", b, "/sdl.jar"));
 	run(str(HC, " run helium/car_service_bin.amni -- ", b, "/stage/classes2.dex"));
 	run(str(BT, "/aapt2 compile --dir res -o ", b, "/res.zip"));
-	build_apk(b, "AndroidManifest.xml", "release/Amni-Drive-4.1.11.apk");
-	build_apk(b, "AndroidManifestDrm.xml", "release/Amni-Drive-DRM-4.1.11.apk");
+	build_apk(b, "AndroidManifest.xml", "release/Amni-Drive-4.1.12.apk");
+	build_apk(b, "AndroidManifestDrm.xml", "release/Amni-Drive-DRM-4.1.12.apk");
 	run(str("rm -rf ", b));
-	print("Amni-Drive 4.1.11 Standard + DRM pure-Helium APKs built cleanly\n");
+	print("Amni-Drive 4.1.12 Standard + DRM pure-Helium APKs built cleanly\n");
 }

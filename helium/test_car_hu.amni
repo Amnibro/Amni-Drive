@@ -282,7 +282,15 @@ fn main() {
 							assert(tx_aap_tls(t,fd,side_fd,2,false,0x8001,make_touch_msg(act,x as u32,345)[..]));
 							if vframes == 240 { for k in 2 { assert(tx_aap_tls(t,fd,side_fd,2,false,0x8001,make_touch_msg(k as u32,1120,485)[..])); } }
 						}
-						if !touched {
+						if av.len > 7 && av[7][..] == "clock" {
+							if vframes == 37 || vframes == 105 {
+								touched = true;
+								let x u32 = if vframes == 37 { 90 } else { 975 };
+								let y u32 = if vframes == 37 { 57 } else { 355 };
+								for act in 2 { assert(tx_aap_tls(t,fd,side_fd,2,false,0x8001,make_touch_msg(act as u32,x,y)[..])); }
+								print("Clock tap sent at frame ",vframes,"\n");
+							}
+						} else if !touched {
 							touched = true;
 							for act in 2 { let _ = tx_aap_tls(t, fd, side_fd, 2, false, 0x8001, make_touch_msg(act as u32,400,240)[..]); }
 							print("PASS: H.264 MEDIA_DATA Annex-B ", body.len - 8, " B + touch tx\n");

@@ -10,6 +10,10 @@ import drive_logic;
 import drive_status;
 struct HitZone { x f32, y f32, w f32, h f32, kind i32, arg i32 }
 struct DriveUiState {
+	saver bool = false,
+	hour i32 = 0,
+	minute i32 = 0,
+	date_txt byte[..71],
 	status drive_status::Snapshot,
 	link_mode i32 = 0,
 	alerts_open bool = false,
@@ -176,6 +180,7 @@ fn ui_init(preset_idx i32, layout_id i32, dock_mode i32, onboarded i32) {
 	if layout_id != 9 { UI.prev_layout_id = layout_id; }
 	UI.dock_mode = dock_mode;
 	UI.onboarded = onboarded;
+	UI.saver = false;
 	UI.alerts_open = false;
 	UI.screen = if onboarded != 0 { 0 } else { 2 };
 	UI.tutorial_step = 0;
@@ -751,6 +756,82 @@ fn ui_set_status(state drive_status::Snapshot, fresh bool) {
 	}
 	UI.status = state; UI.dirty = true;
 }
+fn draw_rail_status(c Canvas&, pal Palette, r Rect, oy f32) {
+	let x = r.x; let y = r.y+oy; let w = r.w; let h = r.h;
+	let s = min(w,h)/97.0; let cx = x+w*0.5;
+	let data = UI.status;
+	let n = drive_status::total(data);
+	let accent = n > 0 && !data.quiet;
+	let gps = (UI.live_flags & 2) != 0;
+	let net = if UI.link_mode == 1 { "USB" } else if UI.link_mode == 2 { "Wireless" } else { network_label(data.network) };
+	let cy = y+h*0.429;
+	draw_hud_icon(c,1,x+w*0.20,cy,8.5*s,if gps { pal.ok } else { pal.dim });
+	draw_ui_label(c,net,x+w*0.59,cy,13.5*s,w*0.59,pal.soft,true);
+	let top = y+h*0.57;
+	let ink = if accent { pal.on_acc } else { pal.ink };
+	fill_round_rect(c,x+5.0*s,top,w-10.0*s,h*0.39,13.0*s,if accent { pal.acc } else { pal.panel2 },0,0.0);
+	let mid = top+h*0.195;
+	if UI.alert_time > 0.0 && accent {
+		draw_ui_label(c,alert_label(),cx,mid,14.0*s,w-18.0*s,ink,true);
+	} else {
+		draw_alert_bell(c,if data.battery < 0 { cx-10.0*s } else { x+18.0*s },mid,0.71*s,ink,data.quiet);
+		let num = if n > 99 { str("99+") } else { str(n) };
+		if n > 0 { draw_ui_label(c,num[..],if data.battery < 0 { cx+11.0*s } else { x+35.0*s },mid,14.0*s,19.0*s,ink,true); }
+		if data.battery >= 0 {
+			let p = str(if data.charging { "+" } else { "" },data.battery,"%");
+			draw_ui_label(c,p[..],x+w*0.70,mid,14.0*s,w*0.43,if !accent && data.charging { pal.ok } else { ink },true);
+		}
+	}
+	add_hit(x,y,w,h*0.55,91,0);
+	add_hit(x,y+h*0.55,w,h*0.45,89,0);
+}
+fn network_label(id i32) const byte[:] {
+	match id { 0 => "Offline", 1 => "Wi-Fi", 2 => "Mobile", 3 => "Wired", 5 => "VPN", _ => "Online" }
+}
+fn alert_label() const byte[:] { match UI.new_alert { 0 => "Message", 1 => "Call", 2 => "Reminder", _ => "Alert" } }
+fn ui_clock_mode(on bool) {
+	UI.saver = on; UI.alert_time = 0.0; UI.nav_hold = 0.0; UI.scrolling = false; UI.dragging = false; UI.dirty = true;
+}
+fn draw_screen_clock(c Canvas&, pal Palette) {
+	let w = c.w as f32; let h = (c.h-UI.inset_top-UI.inset_bottom) as f32;
+	let tall = h > w;
+	let scale = if tall { min(w/475.0,h/675.0) } else { min(w/825.0,h/385.0) };
+	let cx = w*0.5+((UI.minute%7) as f32-3.0)*2.0*scale;
+	let cy = (UI.inset_top as f32)+h*0.5+(((UI.minute*3)%7) as f32-3.0)*1.7*scale;
+	let ax = cx - (if tall { 0.0 } else { 235.0*scale });
+	let ay = cy - (if tall { 129.0*scale } else { 0.0 });
+	let r = 131.0*scale;
+	let accent = lerp_color(pal.acc,0xFFFFCF83,0.25);
+	let white u32 = 0xFFE1E7EF; let muted u32 = 0xFF8897AC;
+	fill_circle_pod(c,ax,ay,r+7.0*scale,0xFF0B1017,0xFF1A2330,scale,false);
+	fill_circle_pod(c,ax,ay,r,0xFF101823,0xFF253041,1.5*scale,false);
+	for i in 60 {
+		let a = (i as real)*PI/30.0;
+		let dx = sin(a) as! f32; let dy = -cos(a) as! f32;
+		let major = i%5 == 0;
+		let near = r-(if major { 23.0 } else { 15.0 })*scale;
+		let far = r-10.0*scale;
+		draw_line(c,ax+dx*near,ay+dy*near,ax+dx*far,ay+dy*far,(if major { 1.7 } else { 0.8 })*scale,if major { white } else { 0xFF495872 });
+	}
+	for i in 2 {
+		let a = if i == 0 { ((UI.hour%12) as real + (UI.minute as real)/60.0)*PI/6.0 } else { (UI.minute as real)*PI/30.0 };
+		let dx = (sin(a) as! f32)*scale; let dy = (-cos(a) as! f32)*scale;
+		let span f32 = if i == 0 { 70.0 } else { 101.0 };
+		draw_line(c,ax-dx*11.0,ay-dy*11.0,ax+dx*span,ay+dy*span,(if i == 0 { 5.0 } else { 3.0 })*scale,if i == 0 { white } else { accent });
+	}
+	fill_circle_pod(c,ax,ay,8.0*scale,0xFF0A101A,accent,3.0*scale,false);
+	let tx = cx + (if tall { 0.0 } else { 147.0*scale });
+	let ty = cy + (if tall { 142.0*scale } else { 0.0 });
+	let digits = list_item(UI.time_txt[..],' ',0);
+	let suffix = list_item(UI.time_txt[..],' ',1);
+	let size = 135.0*scale;
+	let tail = if suffix.len > 0 { 57.0*scale } else { 0.0 };
+	draw_label(c,UI.date_txt[..],tx,ty-87.0*scale,397.0*scale,25.0*scale,accent);
+	draw_label(c,digits,tx-tail*0.5,ty,395.0*scale-tail,size,white);
+	if suffix.len > 0 { draw_label(c,suffix,tx+min(measure_ttf(digits,size),395.0*scale-tail)*0.5+7.0*scale,ty+32.0*scale,48.0*scale,25.0*scale,accent); }
+	fill_round_rect(c,tx-27.0*scale,ty+80.0*scale,54.0*scale,2.0*scale,scale,accent,0,0.0);
+	draw_label(c,"Tap to return",tx,ty+113.0*scale,255.0*scale,17.0*scale,muted);
+}
 fn draw_status(c Canvas&, pal Palette, y f32, bh f32) {
 	let s = status_scale(c.w,c.h);
 	let cy = y + bh * 0.5;
@@ -762,6 +843,7 @@ fn draw_status(c Canvas&, pal Palette, y f32, bh f32) {
 	let bx = w - bw - 10.0*s;
 	fill_round_rect(c,0.0,y,w,bh,0.0,pal.bg,0,0.0);
 	draw_ui_label(c,UI.time_txt[..],15.0*s,cy,21.0*s,100.0*s,pal.ink,false);
+	add_hit(5.0*s,y,107.0*s,bh,91,0);
 	let active = count > 0 && !data.quiet;
 	let tint = if active { pal.on_acc } else { pal.ink };
 	fill_round_rect(c,bx,cy-15.0*s,bw,30.0*s,15.0*s,if active { pal.acc } else { pal.panel2 },0,0.0);
@@ -788,11 +870,11 @@ fn draw_status(c Canvas&, pal Palette, y f32, bh f32) {
 		right = tx-30.0*s;
 	}
 	if notice && right < 457.0*s {
-		let label = match UI.new_alert { 0 => "Message", 1 => "Call", 2 => "Reminder", _ => "Alert" };
+		let label = alert_label();
 		draw_ui_label(c,label,(110.0*s+right)*0.5,cy,15.0*s,right-112.0*s,pal.acc,true); return;
 	}
 	if data.network >= 0 && right >= 172.0*s {
-		let net = match data.network { 0 => "Offline", 1 => "Wi-Fi", 2 => "Mobile", 3 => "Wired", 5 => "VPN", _ => "Online" };
+		let net = network_label(data.network);
 		draw_ui_label(c,net,right-27.0*s,cy,15.0*s,54.0*s,if data.network == 0 { pal.err } else { pal.soft },true);
 		right -= 70.0*s;
 	}
@@ -876,13 +958,14 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 	current_preset_key(key);
 	let shot = draw_cockpit_full(c.w, safe_h, key[..], UI.layout_id, UI.dock_mode, UI.speed_mph, UI.temp_f, 0, UI.roll_deg, (UI.live_flags & 2) != 0, (UI.live_flags & 1) != 0, UI.playing != 0, UI.progress_permille, UI.bearing_deg, UI.time_txt[..], UI.media_app[..], UI.media_title[..], UI.media_artist[..], UI.nav_line[..], UI.map_hint[..], swap_on, focus_on, hc_on, map_live, media_live, UI.dock_mask, UI.custom_acc);
 	copy_canvas_at(c, shot, 0, cock_y);
-	let dp f32 = cockpit_dp(c.w, safe_h);
+	let dp f32 = cockpit_dp(c.w,safe_h,UI.dock_mode,focus_on,UI.dock_mask);
 	let lw f32 = c.w as f32 / dp;
 	let lh f32 = safe_h as f32 / dp;
 	let ts0 = car_type_scale(lw, lh, UI.font_scale);
 	let plan = compute_cockpit_ex(lw, lh, ts0.min_hit_px, ts0.gutter_px, ts0.pad_px, UI.layout_id, UI.dock_mode, swap_on, focus_on, UI.dock_mask);
 	let ts_px = ts0 * dp;
 	let oy f32 = cock_y as f32;
+	if plan.clock_rect.h > 0.0 { draw_rail_status(c,pal,scale_rect(plan.clock_rect,dp),oy); }
 	for b in plan.buttons {
 		let hk i32 = match b.id {
 			1 => 53,
@@ -2334,12 +2417,14 @@ fn ui_render_rgba(w i32, h i32) Canvas {
 	UI.media_h = 0;
 	set_edgeless(UI.edgeless != 0);
 	let pal = preset_palette();
+	if UI.saver { var face = new_canvas(w,h,0xFF070A10); draw_screen_clock(face,pal); UI.dirty = false; return face; }
 	var c = new_canvas(w, h, pal.bg);
 	let base_top i32 = UI.inset_top;
 	UI.inset_top = base_top + (if UI.call_state != 0 { round((call_bar_h(w, h) + 7.0 * ui_dp(w, h)) as real) as i32 } else { 0 });
 	let status_y = UI.inset_top;
-	let band = if UI.screen == 0 || UI.screen == 5 { round((40.0 * status_scale(w,h)) as real) as i32 } else { 0 };
-	if band == 0 { UI.alerts_open = false; }
+	let rail = UI.screen == 0 && rail_clock(w as f32,max(200,h-status_y-UI.inset_bottom) as f32,UI.dock_mode,UI.focus_mode != 0,UI.dock_mask);
+	let band = if !rail && (UI.screen == 0 || UI.screen == 5) { round((40.0 * status_scale(w,h)) as real) as i32 } else { 0 };
+	if band == 0 && !rail { UI.alerts_open = false; }
 	UI.inset_top += band;
 	match UI.screen {
 		0 => draw_home_screen(c, pal),
@@ -2360,6 +2445,7 @@ fn ui_render_rgba(w i32, h i32) Canvas {
 	c
 }
 fn ui_tick(dt f32) i32 {
+	if UI.saver { return if UI.dirty { 1 } else { 0 }; }
 	if dt > 0.0 && UI.alert_time > 0.0 { UI.alert_time = max(0.0,UI.alert_time-dt); if UI.alert_time <= 0.0 { UI.dirty = true; } }
 	if dt > 0.0 && (UI.screen == 0 || UI.screen == 5) {
 		UI.window_clock += dt;
@@ -2672,6 +2758,7 @@ fn dispatch_hit(kind i32, arg i32) {
 		88 => { emit_action(45, arg); UI.dirty = true; },
 		89 => { UI.alerts_open = !UI.alerts_open; UI.alert_time = 0.0; UI.quick_theme_open = 0; UI.voice_active = 0; UI.dirty = true; },
 		90 => { if UI.alerts_open && UI.link_mode == 0 { emit_action(47,0); } },
+		91 => { if UI.call_state == 0 { ui_clock_mode(true); } },
 		_ => { return; },
 	}
 }

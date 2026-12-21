@@ -3,7 +3,11 @@ struct Rect { x f32, y f32, w f32, h f32 }
 struct Circle { cx f32, cy f32, r f32 }
 struct HitButton { id i32, rect Rect, primary bool }
 struct Pod { kind i32, shape i32, rect Rect, circle Circle, cutout Circle, safe_rect Rect, chamfer f32 }
-struct CockpitPlan { screen_w f32, screen_h f32, layout_id i32, dock_rect Rect, stage_rect Rect, portrait bool, dock_bottom bool, buttons HitButton[..12], pods Pod[..8] }
+let DOCK_CLOCK i32 = 1 << 12;
+fn rail_clock(w f32, h f32, mode i32, focus bool, mask i32) bool {
+	(mask & DOCK_CLOCK) != 0 && mode != 1 && !focus && h <= w * 1.05
+}
+struct CockpitPlan { clock_rect Rect, screen_w f32, screen_h f32, layout_id i32, dock_rect Rect, stage_rect Rect, portrait bool, dock_bottom bool, buttons HitButton[..12], pods Pod[..8] }
 fn make_rect(x f32, y f32, w f32, h f32) Rect {
 	Rect { x: x, y: y, w: w, h: h }
 }
@@ -76,6 +80,7 @@ fn cockpit_split(plan CockpitPlan&, shape i32, left_kind i32, right_kind i32, le
 fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_px f32, layout_id i32, dock_mode i32, swap_map_media bool, focus_mode bool, dock_mask i32) CockpitPlan {
 	let portrait = screen_h > screen_w * 1.05;
 	let dock_bottom = portrait || dock_mode == 1;
+	let clock_on = rail_clock(screen_w,screen_h,dock_mode,focus_mode,dock_mask);
 	var dock = make_rect(0.0, 0.0, 0.0, 0.0);
 	var stage = make_rect(0.0, 0.0, 0.0, 0.0);
 	if focus_mode {
@@ -85,7 +90,7 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 		dock = make_rect(pad_px, screen_h - dock_h - pad_px, screen_w - 2.0 * pad_px, dock_h);
 		stage = make_rect(pad_px, pad_px, screen_w - 2.0 * pad_px, screen_h - dock_h - 2.0 * pad_px - gutter);
 	} else {
-		let dock_w f32 = min(max(min_hit + 15.0, 82.0), screen_w * 0.135);
+		let dock_w f32 = if clock_on { min(97.0,screen_w*0.21) } else { min(max(min_hit + 15.0, 82.0), screen_w * 0.135) };
 		if dock_mode == 2 {
 			dock = make_rect(screen_w - dock_w - pad_px, pad_px, dock_w, screen_h - 2.0 * pad_px);
 			stage = make_rect(pad_px, pad_px, screen_w - dock_w - 2.0 * pad_px - gutter, screen_h - 2.0 * pad_px);
@@ -94,13 +99,14 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 			stage = make_rect(pad_px + dock_w + gutter, pad_px, screen_w - dock_w - 2.0 * pad_px - gutter, screen_h - 2.0 * pad_px);
 		}
 	}
-	var plan = CockpitPlan { screen_w: screen_w, screen_h: screen_h, layout_id: layout_id, dock_rect: dock, stage_rect: stage, portrait: portrait, dock_bottom: dock_bottom, buttons: [], pods: [] };
+	let clock_h = if clock_on { min(97.0,max(0.0,dock.h-150.0)) } else { 0.0 };
+	var plan = CockpitPlan { clock_rect: make_rect(dock.x,dock.y,dock.w,clock_h), screen_w: screen_w, screen_h: screen_h, layout_id: layout_id, dock_rect: dock, stage_rect: stage, portrait: portrait, dock_bottom: dock_bottom, buttons: [], pods: [] };
 	if !focus_mode {
 		var eff_mask i32 = if dock_mask <= 0 { 143 } else { dock_mask };
 		if (eff_mask & 2047) == 0 { eff_mask = eff_mask | 128; }
 		let bits i32[12] = [0, 1, 11, 2, 9, 3, 8, 10, 4, 5, 6, 7];
 		let b_ids i32[12] = [1, 2, 15, 3, 13, 4, 12, 14, 7, 8, 5, 6];
-		let long_span f32 = if dock_bottom { dock.w } else { dock.h };
+		let long_span f32 = if dock_bottom { dock.w } else { dock.h-clock_h };
 		let max_fit int = max(floor((long_span + 2.0) / 50.0) as int, 1);
 		let drop_order i32[10] = [6, 5, 4, 10, 8, 9, 1, 3, 11, 2];
 		var keep_mask i32 = eff_mask;
@@ -132,7 +138,7 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 		}
 		for i in btn_n {
 			let along f32 = (i as f32) * (slot + btn_gap);
-			let br = if dock_bottom { make_rect(dock.x + along, dock.y + 3.0, slot, dock.h - 6.0) } else { make_rect(dock.x + 3.0, dock.y + along, dock.w - 6.0, slot) };
+			let br = if dock_bottom { make_rect(dock.x + along, dock.y + 3.0, slot, dock.h - 6.0) } else { make_rect(dock.x + 3.0, dock.y + clock_h + along, dock.w - 6.0, slot) };
 			plan.buttons.push(HitButton { id: ids[i], rect: br, primary: ids[i] == 4 });
 		}
 	}
@@ -280,7 +286,9 @@ fn compute_cockpit(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_px f
 	compute_cockpit_ex(screen_w, screen_h, min_hit, gutter, pad_px, layout_id, dock_mode, swap_map_media, false, 207)
 }
 fn validate_cockpit(plan CockpitPlan) int {
+	if plan.clock_rect.h > 0.0 && !rect_inside(plan.clock_rect,plan.dock_rect) { return 7; }
 	for i in plan.buttons.len {
+		if plan.clock_rect.h > 0.0 && rects_overlap(plan.clock_rect,plan.buttons[i].rect) { return 8; }
 		if !rect_inside(plan.buttons[i].rect, plan.dock_rect) { return 1; }
 	}
 	for i in plan.buttons.len {

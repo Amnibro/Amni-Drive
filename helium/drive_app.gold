@@ -42,6 +42,10 @@ fn ds_start_workers() bool {
 	qput(DriveWorkers { started: true })
 }
 struct DriveState {
+	clock_rail i32 = 0,
+	clock_delay i32 = 0,
+	clock_since real = -1.0,
+	clock_auto bool = false,
 	preset_idx i32 = 0,
 	layout_id i32 = 11,
 	dock_mode i32 = 1,
@@ -211,6 +215,8 @@ fn ds_save_all() {
 	let _ = ds_set(0, "preset", str(DS.preset_idx)[..], 0);
 	let _ = ds_set(0, "layout", str(DS.layout_id)[..], 0);
 	let _ = ds_set(0, "dock", str(DS.dock_mode)[..], 0);
+	let _ = ds_set(0, "clock_rail", str(DS.clock_rail)[..], 0);
+	let _ = ds_set(0, "clock_delay", str(DS.clock_delay)[..], 0);
 	let _ = ds_set(0, "swap", str(DS.swap_sides)[..], 0);
 	let _ = ds_set(0, "focus", str(DS.focus_mode)[..], 0);
 	let _ = ds_set(0, "edgeless", str(DS.edgeless)[..], 0);
@@ -228,7 +234,7 @@ fn ds_save_all() {
 fn ds_sync_flags() {
 	let media_live i32 = if drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 { 1 } else { 0 };
 	let ef i32 = embed_mask_for_slots(1, media_live) | (if DS.edgeless != 0 { 8 as i32 } else { 0 as i32 });
-	let dmask i32 = (if DS.full_dock != 0 { 1983 } else { 143 }) | (if DS_MEDIA_PKG.len > 0 { 2048 } else { 0 });
+	let dmask i32 = (if DS.clock_rail != 0 { DOCK_CLOCK } else { 0 }) | (if DS.full_dock != 0 { 1983 } else { 143 }) | (if DS_MEDIA_PKG.len > 0 { 2048 } else { 0 });
 	ui_set_flags(DS.swap_sides, DS.focus_mode, dmask, DS.high_contrast, 0, ef);
 }
 fn ds_pkg_label(pkg const byte[:]) const byte[:] {
@@ -320,6 +326,9 @@ fn ds_rebuild_settings() {
 		let lidx i32 = match DS.layout_id { 11 => 0, 8 => 1, 12 => 2, 7 => 3, 9 => 4, _ => 5 };
 		r.append(str("C\tDashboard layout\tMAP HERO|50/50|THEATER|TOP/BOT|FULL MAP|3D ROLLER\t", lidx, "\n")[..]);
 		r.append(str("C\tDock position\tLEFT RAIL|BOTTOM DOCK|RIGHT RAIL\t", clamp(DS.dock_mode, 0, 2), "\n")[..]);
+		r.append(str("C\tClock position\tTOP BAR|SIDE RAIL\t",DS.clock_rail,"\n")[..]);
+		r.append(str("C\tClock screensaver\tMANUAL|1 MIN|3 MIN|5 MIN\t",DS.clock_delay,"\n")[..]);
+		r.append("B\tShow clock now\tTap the time to start. Tap anywhere to return.\tSTART\n");
 		r.append(str("T\tCompact dock\tKeep navigation, media, Full, apps, voice and settings\t", if DS.full_dock != 0 { 0 } else { 1 }, "\n")[..]);
 		r.append(str("T\tSwap map & media\tPut media on the left side\t", DS.swap_sides, "\n")[..]);
 		r.append(str("T\tFocus mode\tHide dock while driving\t", DS.focus_mode, "\n")[..]);
@@ -393,11 +402,16 @@ fn ds_handle_settings_row(arg i32) {
 		} else if row == 3 {
 			DS.dock_mode = clamp(opt, 0, 2);
 			ui_set_prefs(DS.preset_idx, DS.layout_id, DS.dock_mode);
-		} else if row == 4 { DS.full_dock = if DS.full_dock != 0 { 0 } else { 1 }; }
-		else if row == 5 { DS.swap_sides = if DS.swap_sides != 0 { 0 } else { 1 }; }
-		else if row == 6 { DS.focus_mode = if DS.focus_mode != 0 { 0 } else { 1 }; }
-		else if row == 7 { DS.high_contrast = if DS.high_contrast != 0 { 0 } else { 1 }; }
-		else if row == 8 { let _ = ui_open_tutorial(); return; }
+		} else if row == 4 {
+			DS.clock_rail = clamp(opt,0,1);
+			if DS.clock_rail != 0 && DS.dock_mode == 1 { DS.dock_mode = 0; ui_set_prefs(DS.preset_idx,DS.layout_id,DS.dock_mode); }
+		} else if row == 5 { DS.clock_delay = clamp(opt,0,3); DS.clock_since = -1.0; }
+		else if row == 6 { if UI.call_state == 0 { ui_clock_mode(true); } return; }
+		else if row == 7 { DS.full_dock = if DS.full_dock != 0 { 0 } else { 1 }; }
+		else if row == 8 { DS.swap_sides = if DS.swap_sides != 0 { 0 } else { 1 }; }
+		else if row == 9 { DS.focus_mode = if DS.focus_mode != 0 { 0 } else { 1 }; }
+		else if row == 10 { DS.high_contrast = if DS.high_contrast != 0 { 0 } else { 1 }; }
+		else if row == 11 { let _ = ui_open_tutorial(); return; }
 	} else if tab == 1 {
 		if row == 1 {
 			DS.nav_engine = clamp(opt, 0, 1);
@@ -778,6 +792,13 @@ fn ds_update_clock(usec i64) {
 	let hr24 = if p != 0 { tm[2] as int } else { (((usec % 86400) + 86400) % 86400 / 3600) as int };
 	let minv = if p != 0 { tm[1] as int } else { (((usec % 86400) + 86400) % 86400 % 3600 / 60) as int };
 	let am = hr24 < 12;
+	UI.hour = hr24 as i32; UI.minute = minv as i32;
+	UI.date_txt.clear();
+	if p != 0 {
+		let day = list_item("Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday",'|',tm[6]);
+		let month = list_item("January|February|March|April|May|June|July|August|September|October|November|December",'|',tm[4]);
+		UI.date_txt.append(str(day,", ",month," ",tm[3])[..]);
+	}
 	let hr12 = if hr24 % 12 == 0 { 12 } else { hr24 % 12 };
 	let zp = if minv < 10 { "0" } else { "" };
 	if UI.status.clock24 { ui_set_text(0,str(if hr24 < 10 { "0" } else { "" },hr24,":",zp,minv)[..]); }
@@ -840,7 +861,31 @@ fn ds_button_event(act i32, x f32, y f32) {
 		}
 	}
 }
+fn ds_wake_clock() {
+	ui_clock_mode(false); DS.clock_auto = false; DS.clock_since = -1.0; DS.hud_dirty = true;
+}
+fn ds_idle_clock(now real, touching bool) {
+	let busy = UI.call_state != 0 || UI.voice_active != 0 || DS.kbd_open;
+	let moving = DS.nav_active || DS.nav_engine != 0 || DS.loading || DS.demo_on != 0 || DS.car_spd >= 0.8 || (UI.link_mode != 0 && (UI.live_flags & 2) == 0);
+	if UI.saver {
+		DS_FX_LAYER = 0;
+		if busy || (DS.clock_auto && moving) { ds_wake_clock(); }
+		return;
+	}
+	let delay = match DS.clock_delay { 1 => 60.0, 2 => 180.0, 3 => 300.0, _ => 0.0 };
+	if delay == 0.0 || busy || moving || UI.screen != 0 || UI.alerts_open || UI.quick_theme_open != 0 || touching || DS.touch_target != 0 || UI.dragging || UI.scrolling {
+		DS.clock_since = -1.0;
+	} else if DS.clock_since < 0.0 || now < DS.clock_since { DS.clock_since = now; }
+	else if now-DS.clock_since >= delay { DS.clock_auto = true; ui_clock_mode(true); }
+}
 fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
+	DS.clock_since = -1.0;
+	if UI.saver && act == 0 { DS.touch_target = -1; }
+	if UI.saver || (DS.touch_target == -1 && act != 0) {
+		if act == 2 && UI.saver { ds_wake_clock(); }
+		if act == 2 || act == 3 { DS.touch_target = 0; }
+		return;
+	}
 	let kh = clamp((sh as f32) * 0.42, 240.0, 420.0) as i32;
 	let ky = max(0, sh - kh - UI.inset_bottom);
 	if DS.kbd_open {
@@ -852,7 +897,7 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 		}
 	}
 	let scr = ui_get_pref(4);
-	let overlay = UI.alerts_open || ui_get_pref(28) != 0 || ui_get_pref(31) != 0;
+	let overlay = UI.saver || UI.alerts_open || ui_get_pref(28) != 0 || ui_get_pref(31) != 0;
 	let a_act i32 = if act == 1 { 2 } else if act == 2 { 1 } else { act };
 	if act == 0 {
 		DS.touch_target = 0;
@@ -934,6 +979,7 @@ fn ds_step_motion(dt real, now_s real) {
 		let was_live = drive_car::DC_VIDEO_LIVE;
 		if !drive_car::dc_poll(cev) { break; }
 		if was_live != drive_car::DC_VIDEO_LIVE {
+			ds_wake_clock();
 			if DS.touch_target != 0 { ds_pointer(3, DS.car_last_x, DS.car_last_y, DS.ui_w, DS.ui_h, 0.0, 0.0); }
 			DS.touch_target = 0; DS_FX_LAYER = 0; DS_CAR_HIDE = drive_car::DC_VIDEO_LIVE;
 			DS.hud_dirty = true; UI.dirty = true;
@@ -957,10 +1003,11 @@ fn ds_step_motion(dt real, now_s real) {
 			DS.car_last_x = cx; DS.car_last_y = cy;
 			ds_pointer(cev.a, cx, cy, DS.ui_w, DS.ui_h, dx, dy);
 		} else if cev.kind == 4 && cev.b != 0 {
-			if cev.a == 4 { if UI.alerts_open { dispatch_hit(89,0); } else if ui_get_pref(4) == 5 { drive_apps::da_key(0, 4); } else { dispatch_hit(10, 0); } }
+			DS.clock_since = -1.0;
+			if cev.a == 4 { if UI.saver { ds_wake_clock(); } else if UI.alerts_open { dispatch_hit(89,0); } else if ui_get_pref(4) == 5 { drive_apps::da_key(0, 4); } else { dispatch_hit(10, 0); } }
 			else if cev.a == 85 || cev.a == 87 || cev.a == 88 || cev.a == 126 || cev.a == 127 { ds_media_cmd(cev.a); }
-		} else if cev.kind == 5 && !UI.alerts_open && ui_get_pref(4) == 0 {
-			DS.cam_zoom = clamp(DS.cam_zoom + (cev.b as real) * 0.45, 11.0, 19.0);
+		} else if cev.kind == 5 && !UI.saver && !UI.alerts_open && ui_get_pref(4) == 0 {
+			DS.clock_since = -1.0; DS.cam_zoom = clamp(DS.cam_zoom + (cev.b as real) * 0.45, 11.0, 19.0);
 		} else if cev.kind == 7 {
 			if (cev.a & 16) != 0 && cev.lat >= -85.0 && cev.lat <= 85.0 && cev.lon >= -180.0 && cev.lon <= 180.0 {
 				DS.fix_lat = cev.lat; DS.fix_lon = cev.lon; DS.fix_time_ms = (time_ns() / 1000000) as i64; DS.fix_age = 0.0;
@@ -1193,6 +1240,8 @@ fn main() {
 	DS.preset_idx = ds_load_int("preset", 0);
 	DS.layout_id = ds_load_int("layout", 11);
 	DS.dock_mode = ds_load_int("dock", 1);
+	DS.clock_rail = clamp(ds_load_int("clock_rail",0),0,1);
+	DS.clock_delay = clamp(ds_load_int("clock_delay",0),0,3);
 	DS.swap_sides = ds_load_int("swap", 0);
 	DS.focus_mode = ds_load_int("focus", 0);
 	DS.edgeless = ds_load_int("edgeless", 0);
@@ -1270,7 +1319,7 @@ fn main() {
 		fno += 1;
 		ds_phone_surface(DS_PHONE_BG || gfx::in_background());
 		let in_bg = DS_PHONE_BG || gfx::in_background() || DS_UNCLAIMED;
-		drive_apps::DA_PAUSED = UI.alerts_open || (in_bg && !car_on) || (UI.screen != 0 && UI.screen != 5);
+		drive_apps::DA_PAUSED = UI.saver || UI.alerts_open || (in_bg && !car_on) || (UI.screen != 0 && UI.screen != 5);
 		android_hw::hw_set_imu(!in_bg || car_on);
 		if !car_on && ((!was_bg && DS_PHONE_BG) || gfx::backgrounded()) { android_hw::hw_pause_location(); android_hw::hw_set_compass(false); ds_save_all(); }
 		if (was_bg && !DS_PHONE_BG) || gfx::foregrounded() { DS_CAR_HIDE = DS_CAR_HIDE || car_on; android_hw::hw_set_poll_ms(1000); DS.hud_dirty = true; UI.dirty = true; }
@@ -1297,7 +1346,7 @@ fn main() {
 		if !in_bg || car_on { ds_status_poll(frame_t0); }
 		ds_update_clock(usec);
 		let fs = gfx::fingers();
-		if !in_bg && !car_on && !UI.alerts_open && fs.len == 2 && ui_get_pref(4) == 0 && DS.nav_engine == 0 {
+		if !in_bg && !car_on && !UI.saver && !UI.alerts_open && fs.len == 2 && ui_get_pref(4) == 0 && DS.nav_engine == 0 {
 			m_down = false;
 			let d = sqrt(((fs[1].x - fs[0].x) * (fs[1].x - fs[0].x) + (fs[1].y - fs[0].y) * (fs[1].y - fs[0].y)) as real) as f32;
 			if pinch_d > 10.0 && d > 10.0 { DS.cam_zoom = clamp(DS.cam_zoom + log((d / pinch_d) as real) * 1.45, 11.0, 19.0); }
@@ -1308,13 +1357,15 @@ fn main() {
 		for e in gfx::events() {
 			if in_bg || car_on { continue; }
 			DS.touch_wake_s = now_s + 0.75;
-			if e.kind == gfx::EVENT_KEY && e.down && e.scancode == 270 {
-				if UI.alerts_open { dispatch_hit(89,0); }
+			if e.kind == gfx::EVENT_KEY && e.down && (e.scancode == 282 || e.scancode == 41) {
+				DS.clock_since = -1.0;
+				if UI.saver { ds_wake_clock(); }
+				else if UI.alerts_open { dispatch_hit(89,0); }
 				else if DS.kbd_open { DS.kbd_open = false; UI.dirty = true; }
 				else if ui_get_pref(4) == 5 && drive_apps::DA_READY { drive_apps::da_key(0, 4); }
 				else if ui_get_pref(4) != 0 { dispatch_hit(10, 0); }
-			} else if e.kind == gfx::EVENT_MOUSE_WHEEL && !UI.alerts_open && ui_get_pref(4) == 0 {
-				DS.cam_zoom = clamp(DS.cam_zoom + (e.y as real) * 0.45, 11.0, 19.0);
+			} else if e.kind == gfx::EVENT_MOUSE_WHEEL && !UI.saver && !UI.alerts_open && ui_get_pref(4) == 0 {
+				DS.clock_since = -1.0; DS.cam_zoom = clamp(DS.cam_zoom + (e.y as real) * 0.45, 11.0, 19.0);
 			} else if fs.len < 2 {
 				let down = e.kind == gfx::EVENT_FINGER_DOWN || (!touch_events && e.kind == gfx::EVENT_MOUSE_BUTTON && e.button == gfx::MOUSE_LEFT && e.down);
 				let up = e.kind == gfx::EVENT_FINGER_UP || (!touch_events && e.kind == gfx::EVENT_MOUSE_BUTTON && e.button == gfx::MOUSE_LEFT && !e.down);
@@ -1331,9 +1382,11 @@ fn main() {
 		ds_step_motion(dt, now_s);
 		ds_handle_actions();
 		if car_on != drive_car::DC_VIDEO_LIVE { m_down = false; continue; }
-		if in_bg && !car_on { sleep_ms(if DS_CAR_WL_ON { 35 } else { 275 }); continue; }
+		if in_bg && !car_on { DS.clock_since = -1.0; sleep_ms(if DS_CAR_WL_ON { 35 } else { 275 }); continue; }
+		ds_idle_clock(now_s,!car_on && (m_down || fs.len > 0));
 		let media_changed = !drive_apps::DA_PAUSED && (drive_apps::DA_SLOT_DIRTY[0] || (DS.nav_engine == 1 && drive_apps::DA_SLOT_DIRTY[2]));
 		let ui_dirty = UI.dirty || DS.ui_w != sw || DS.ui_h != sh;
+		if UI.saver && !ui_dirty && !car_on && !headless && frames == 0 { sleep_ms(75); continue; }
 		if ui_dirty && sw >= 64 && sh >= 64 {
 			DS.ui_w = sw; DS.ui_h = sh;
 			DS_UI_CANVAS = ui_render_rgba(sw, sh);
@@ -1354,7 +1407,7 @@ fn main() {
 			map_gpu::mg_blit_rgba(target, DS_UI_TEX, DS_UI_TW, DS_UI_TH, sw, sh, DS_UI_CANVAS.px[..], ui_dirty, 0, 0, sw, sh, false, 0.0);
 		}
 		let scr = ui_get_pref(4);
-		let overlay = UI.alerts_open || ui_get_pref(28) != 0 || ui_get_pref(31) != 0;
+		let overlay = UI.saver || UI.alerts_open || ui_get_pref(28) != 0 || ui_get_pref(31) != 0;
 		if scr == 0 && !overlay {
 			let mx = ui_get_pref(12); let my = ui_get_pref(13); let mw = ui_get_pref(14); let mh = ui_get_pref(15);
 			if mw >= 64 && mh >= 64 {
