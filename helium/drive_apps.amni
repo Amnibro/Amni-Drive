@@ -387,7 +387,10 @@ thread_fn da_worker() {
 		loop {
 			let flow, ok = qpoll<AngelFlow>();
 			if !ok { break; }
-			if flow.slot < 0 { paused = flow.seq != 0; }
+			if flow.slot < 0 {
+				paused = flow.seq != 0;
+				if flow.slot == -2 { qput(AngelEv { kind: 1, ready: if fd >= 0 { 1 } else { 0 }, disp_id: -1, .. }); }
+			}
 			else if pending[flow.slot as int] == flow.seq { pending[flow.slot as int] = 0; }
 		}
 		if closing && pending[0] == 0 && pending[1] == 0 && pending[2] == 0 { return; }
@@ -424,7 +427,7 @@ fn da_hex(b const byte[:]) byte[>..] {
 	for c in b { let v = c as int; o.push(hx[(v >> 4) & 15]); o.push(hx[v & 15]); }
 	o
 }
-fn da_init(cache_dir const byte[:]) {
+fn da_init(cache_dir const byte[:], start bool) {
 	if DA_INITED {
 		let e2 = sdl_jni(); let act2 = sdl_act();
 		if e2 != 0 && act2 != 0 {
@@ -480,6 +483,7 @@ fn da_init(cache_dir const byte[:]) {
 		drive_adb::dadb_configure(DA_VM, DA_ACT_REF, cache_dir, DA_EXT[..], if rpkg.len > 0 { rpkg[..] } else { "com.amni.drive" }, DA_TOKEN[..]);
 	}
 	if !da_load_cache() { DA_NEEDS_SCAN = true; }
+	if !start { qput(AngelFlow { slot: -2, seq: 0 }); return; }
 	let _ = thread_spawn(da_worker);
 	var ic = AngelCmd { kind: 0, slot: 0, w: 0, h: 0, dpi: 0, secure: 0, act: 0, x: 0.0, y: 0.0, pkg: [], text: [] };
 	ic.pkg.append(DA_TOKEN[..min(DA_TOKEN.len, 127)]);

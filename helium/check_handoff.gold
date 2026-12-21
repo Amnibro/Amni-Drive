@@ -147,6 +147,7 @@ fn check_route() {
 	assert(first == 0 && last == 21);
 }
 fn check_restart() {
+	assert(ds_start_workers() && !ds_start_workers());
 	assert(drive_car::dc_is_car_acc("Android","Android Auto"));
 	assert(!drive_car::dc_is_car_acc("Android","Audio") && !drive_car::dc_is_car_acc("USB","Car"));
 	assert(drive_car::dc_backoff(0) == 0.2 && drive_car::dc_backoff(2) == 0.8 && drive_car::dc_backoff(20) == 3.0);
@@ -165,6 +166,10 @@ fn check_restart() {
 	var io = drive_car::CarIo { alive: true, .. };
 	assert(drive_car::dc_running(io)); drive_car::dc_disconnect();
 	assert(!drive_car::dc_running(io) && io.stopped);
+	drive_car::dc_video_started("USB AOA",1920,720,60);
+	assert(drive_car::dc_poll(ev) && drive_car::DC_VIDEO_W == 1920 && drive_car::DC_VIDEO_H == 720 && drive_car::DC_VIDEO_FPS == 60);
+	assert(drive_car::dc_poll(ev) && drive_car::DC_VIDEO_LIVE);
+	drive_car::dc_emit_state(0,0,0,"closed"); assert(drive_car::dc_poll(ev) && !drive_car::DC_VIDEO_LIVE);
 }
 fn check_press() {
 	ds_button_down(11.0,17.0,90.0,50.0,21.0,1,0.7);

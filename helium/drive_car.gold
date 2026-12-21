@@ -192,6 +192,10 @@ fn dc_emit_state(st i32, vlive i32, fps i32, txt const byte[:]) {
 	ev.text.append(txt[..min(txt.len, 127)]);
 	qput(ev);
 }
+fn dc_video_started(via const byte[:], w i32, h i32, fps i32) {
+	qput(CarEv { kind: 8, a: w, b: h, c: fps, .. });
+	dc_emit_state(9,1,0,str("LIVE ",via," ",w,"x",h," ",fps,"fps")[..]);
+}
 fn dc_emit_cert(src i32, ok bool, txt const byte[:]) {
 	var ev = CarEv { kind: 2, a: src, b: if ok { 1 } else { 0 }, c: 0, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] };
 	ev.text.append(txt[..min(txt.len, 127)]);
@@ -1034,7 +1038,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 	var av_ch i32 = -1; var in_ch i32 = -1; var sens_ch i32 = -1; var bt_ch i32 = -1;
 	var vspecs CarVSpec[12]; var vspec_cnt i32 = 0;
 	var tw i32 = 0; var th i32 = 0;
-	var vis_w i32 = 800; var vis_h i32 = 480;
+	var vis_w i32 = 800; var vis_h i32 = 480; var rate i32 = 30;
 	var vlive = false; var unacked i32 = 0; var max_unacked i32 = 4;
 	var fps_cnt i32 = 0; var fps_t = clock(); var last_ping = clock(); var last_rx = clock(); var last_ack = clock();
 	let setup_start = clock();
@@ -1050,6 +1054,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 			else if cmd.kind == 4 { dc_download_cert(pref); }
 			else if cmd.kind == 5 { dc_clear_cert(pref); }
 			else if cmd.kind == 7 { dc_refresh_cert_status(pref); }
+			else if cmd.kind == 9 && vlive { if io.kind == 1 { qput(CarEv { kind: 10, a: 1, .. }); } dc_video_started(via,vis_w,vis_h,rate); }
 		}
 		var latest = CarFrame { ptr: 0, w: 0, h: 0, len: 0, fmt: 0, seq: 0 };
 		var has_fr = false;
@@ -1166,7 +1171,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 							cidx = slower; sp = vspecs[cidx as int];
 						}
 						if enc.codec == 0 { io.alive = false; break; }
-						frame_us = 1000000 / (sp.fps as u64);
+						rate = sp.fps; frame_us = 1000000 / (rate as u64);
 						vis_w = max(320, enc.w - enc.wm);
 						vis_h = max(240, enc.h - enc.hm);
 						vlive = true;
@@ -1174,8 +1179,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 						let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8001, sb[..]);
 						var vf byte[>..] = []; aapx_pb_u32(vf, 2, 1); aapx_pb_u32(vf, 3, 0);
 						let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8007, vf[..]);
-						qput(CarEv { kind: 8, a: vis_w, b: vis_h, c: sp.fps, x: 0.0, y: 0.0, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
-						dc_emit_state(9, 1, 0, str("LIVE ", via, " ", vis_w, "x", vis_h, " (", enc.w, "x", enc.h, ") ", sp.fps, "fps")[..]);
+						dc_video_started(via,vis_w,vis_h,rate);
 					}
 				} else if mid == 0x8004 {
 					let cnt = max(1, aapx_parse_varint_field(body, 2, 1));
@@ -1572,6 +1576,7 @@ thread_fn dc_worker() {
 			} else if cmd.kind == 4 { dc_download_cert(cfg.pref[..]); }
 			else if cmd.kind == 5 { dc_clear_cert(cfg.pref[..]); }
 			else if cmd.kind == 7 { dc_refresh_cert_status(cfg.pref[..]); }
+			else if cmd.kind == 9 { last_st = -1; next_usb = 0.0; if held { qput(CarEv { kind: 10, a: 1, .. }); } }
 		}
 		loop {
 			let fr, fok = qpoll<CarFrame>();
@@ -1800,7 +1805,7 @@ fn dc_set_fgs(on bool) {
 	}
 	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 }
-fn dc_init(pref_dir const byte[:], pkg const byte[:]) {
+fn dc_init(pref_dir const byte[:], pkg const byte[:], start bool) {
 	if DC_INITED { return; }
 	DC_INITED = true;
 	DC_PREF.clear(); DC_PREF.append(pref_dir);
@@ -1817,13 +1822,14 @@ fn dc_init(pref_dir const byte[:], pkg const byte[:]) {
 		let ac = android_hw::jobj_cls(e, act);
 		let m_ac = android_hw::jmid(e, ac, "getApplicationContext", "()Landroid/content/Context;", 33);
 		let appc = if android_hw::jgood(e, m_ac) { android_hw::jcall_obj(e, 36, act, m_ac, 0, 0, 0, 0) } else { 0 };
-		if android_hw::jgood(e, appc) { ctx_ref = dc_j_gref(e, appc); }
+		if start && android_hw::jgood(e, appc) { ctx_ref = dc_j_gref(e, appc); }
 		let m_pn = android_hw::jmid(e, ac, "getPackageName", "()Ljava/lang/String;", 33);
 		let jpn = if android_hw::jgood(e, m_pn) { android_hw::jcall_obj(e, 36, act, m_pn, 0, 0, 0, 0) } else { 0 };
 		if android_hw::jgood(e, jpn) { dc_j_str_get(e, jpn, real_pkg); }
 		c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 	}
 	if real_pkg.len > 0 { DC_PKG.clear(); DC_PKG.append(real_pkg[..]); }
+	if !start { qput(CarCmd { kind: 9, .. }); qput(CarCmd { kind: 7, .. }); return; }
 	var vm_arr uint[1] = [0];
 	let _ = c_call<i32>(android_hw::japi(e, 219), e, ffi::ptr(bytes_of(vm_arr)));
 	DC_VM = vm_arr[0];

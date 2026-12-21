@@ -32,6 +32,14 @@ extern "libSDL3.so.0?" {
 extern "libc.so?" {
 	fn c_localtime(t uint, tm uint) uint = "localtime_r";
 }
+extern "libandroid.so?" {
+	fn ds_destroy_sensors(manager uint, queue uint) i32 = "ASensorManager_destroyEventQueue";
+}
+struct DriveWorkers { started bool }
+fn ds_start_workers() bool {
+	qlimit<DriveWorkers>(1);
+	qput(DriveWorkers { started: true })
+}
 struct DriveState {
 	preset_idx i32 = 0,
 	layout_id i32 = 11,
@@ -1145,7 +1153,7 @@ fn main() {
 		ai += 1;
 	}
 	if headless { assert(gfx::open_headless(w, h)); }
-	else { android_hw::hw_pre_open(); assert(gfx::open("Amni-Drive", w, h, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int)); }
+	else { android_hw::hw_pre_open(); if !gfx::open("Amni-Drive", w, h, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int) { print("Drive window unavailable ",gfx::error(),"\n"); if android_hw::hw_is_android() { gfx::s_quit(0x2000); return; } exit(1); } }
 	DS_UI_TW = 0; DS_UI_TH = 0; DS_HUD_TW = 0; DS_HUD_TH = 0; DS_KBD_TW = 0; DS_KBD_TH = 0; DS_CAR_RTW = 0; DS_CAR_RTH = 0;
 	for i in 3 { DS_SLOT_TW[i] = 0; DS_SLOT_TH[i] = 0; }
 	DS.ui_w = 0; DS.ui_h = 0; DS.hud_w = 0; DS.hud_h = 0; DS.hud_dirty = true; DS_KBD_DIRTY = true;
@@ -1159,7 +1167,8 @@ fn main() {
 	if DS_PREF.len == 0 { DS_PREF = gfx::pref_path("AmniScient", "AmniDrive"); }
 	if DS_PREF.len == 0 { DS_PREF.append("/home/anmire/.cache/amni-drive-pure"); }
 	make_dir(DS_PREF[..]);
-	drive_car::dc_init(DS_PREF[..], "com.amni.drive");
+	let start = ds_start_workers();
+	drive_car::dc_init(DS_PREF[..], "com.amni.drive", start);
 	DS_UNCLAIMED = false;
 	if android_hw::hw_is_android() { let _ = ds_phone_active(false); }
 	let _ = ds_open(0, str(DS_PREF[..], "/drive.kv")[..], "");
@@ -1187,9 +1196,10 @@ fn main() {
 	if cli_layout >= 0 { DS.layout_id = cli_layout; }
 	if cli_mtheme >= 0 { DS.map_theme = cli_mtheme; }
 	if cli_ride >= 0 { DS.ride_idx = cli_ride; }
+	if !start { mvt::MVT_WORKER_ON = true; map_net::MN_WORKER_ON = true; }
 	mvt::mvt_init(str(DS_PREF[..], "/tiles")[..]);
 	map_net::mn_init(DS_PREF[..]);
-	drive_apps::da_init(str(DS_PREF[..], "/angel")[..]);
+	drive_apps::da_init(str(DS_PREF[..], "/angel")[..], start);
 	if DS_MEDIA_PKG.len == 0 || (drive_apps::APPS.len > 0 && drive_apps::da_find_pkg(DS_MEDIA_PKG[..]) < 0) {
 		DS_MEDIA_PKG.clear();
 		DS_MEDIA_PKG.append(drive_apps::da_default_media_pkg());
@@ -1397,6 +1407,13 @@ fn main() {
 		}
 	}
 	gfx::flush();
+	if android_hw::hw_is_android() {
+		qput(drive_apps::AngelFlow { slot: -1, seq: 1 });
+		android_hw::hw_pause_location(); android_hw::hw_set_imu(false); android_hw::hw_set_compass(false);
+		if android_hw::HW_Q != 0 { let _ = ds_destroy_sensors(android_hw::as_mgr(),android_hw::HW_Q); android_hw::HW_Q = 0; }
+		android_hw::hw_set_wakelock(false); drive_car::dc_set_fgs(false);
+		gfx::s_quit(0x2000);
+	}
 	gfx::close();
 }
 ```
