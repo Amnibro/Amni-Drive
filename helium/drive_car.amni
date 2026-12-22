@@ -22,6 +22,11 @@ extern "libc.so.6?" {
 	fn c_free(p uint) = "free";
 	fn c_dlopen(p uint, fl i32) uint = "dlopen";
 	fn c_dlsym(h uint, s uint) uint = "dlsym";
+	fn c_signal(sig i32, fp uint) uint = "signal";
+	fn c_sigintr(sig i32, on i32) i32 = "siginterrupt";
+	fn c_pid() i32 = "getpid";
+	fn c_tid() i32 = "gettid";
+	fn c_tkill(pid i32, tid i32, sig i32) i32 = "tgkill";
 }
 extern "libmediandk.so?" {
 	fn mc_enc(mime uint) uint = "AMediaCodec_createEncoderByType";
@@ -56,7 +61,7 @@ struct CarCmd { kind i32, port i32, arg i32, host byte[..127] }
 struct CarBtEv { port i32, host byte[..127], seen real }
 struct CarFrame { ptr uint, w i32, h i32, len i32, fmt i32, seq i32 }
 struct CarEv { kind i32, a i32, b i32, c i32, x f32, y f32, lat real, lon real, spd real, brg f32, text byte[..127] }
-struct CarIo { kind i32, fd i32, gen i32, alive bool, reading bool, stopped bool }
+struct CarIo { kind i32, fd i32, gen i32, alive bool, reading bool, stopped bool, act uint }
 struct CarStop { stop bool }
 let DC_RETRY_WINDOW = 17.0;
 var DC_USB_HELD = false;
@@ -68,6 +73,8 @@ fn dc_running(io CarIo&) bool {
 }
 struct CarVSpec { w i32, h i32, fps i32, dpi i32, wm i32, hm i32 }
 struct UsbRxStart { fd i32, gen i32 }
+struct UsbRxStop { gen i32 }
+struct UsbRxTid { tid i32 }
 struct UsbRxChunk { gen i32, ptr uint, len i32 }
 struct CarSsl { eng uint, app_in uint, app_out uint, net_in uint, net_out uint, app_in_p uint, app_out_p uint, net_in_p uint, net_out_p uint, cap i32, carry byte[>..] }
 struct CarEnc { codec uint, w i32, h i32, wm i32, hm i32, stride i32, vstride i32, color_fmt i32, yuv byte[>..], cfg byte[>..], pts_us u64 }
@@ -293,11 +300,20 @@ fn dc_put_u64_be(out byte[>..]&, v u64) { dc_put_u32_be(out, (v >> 32) as! u32);
 fn dc_u16_be(b const byte[:], off int) i32 { ((b[off] as i32) << 8) | (b[off + 1] as i32) }
 thread_fn dc_usb_rx_worker() {
 	var buf byte[16384];
+	let s_abs = str("abs\0");
+	let _ = c_signal(12, c_dlsym(0, ffi::ptr(s_abs[..])));
+	let _ = c_sigintr(12, 1);
+	qput(UsbRxTid { tid: c_tid() });
 	loop {
 		let st = qget<UsbRxStart>();
 		if st.fd < 0 { break; }
+		var halt = false;
 		var n = c_read(st.fd, ffi::ptr(buf[..]), buf.len as uint);
-		while n < 0 && net::err() == net::INTR { n = c_read(st.fd, ffi::ptr(buf[..]), buf.len as uint); }
+		while n < 0 && net::err() == net::INTR {
+			loop { let s, sok = qpoll<UsbRxStop>(); if !sok { break; } halt = halt || s.gen == st.gen; }
+			if halt { break; }
+			n = c_read(st.fd, ffi::ptr(buf[..]), buf.len as uint);
+		}
 		let _ = c_close(st.fd);
 		let p = if n > 0 { c_malloc(n as uint) } else { 0 };
 		if p != 0 { ffi::write(p, buf[..n]); }
@@ -353,6 +369,20 @@ fn dc_io_write_all(io CarIo&, data const byte[:]) bool {
 	true
 }
 fn dc_io_close(io CarIo&) {
+	if io.kind == 1 && io.reading {
+		let t, tok = qget<UsbRxTid>(750);
+		if tok {
+			qput(UsbRxStop { gen: io.gen });
+			for _ in 107 {
+				let _ = c_tkill(c_pid(), t.tid, 12);
+				let ch, ok = qget<UsbRxChunk>(7);
+				if !ok { continue; }
+				if ch.ptr != 0 { c_free(ch.ptr); }
+				if ch.gen == io.gen { io.reading = false; break; }
+			}
+			qput(t);
+		}
+	}
 	if io.fd >= 0 {
 		if io.kind == 1 { let _ = c_close(io.fd); } else { let _ = net::close(io.fd as int); }
 		io.fd = -1;
@@ -1038,7 +1068,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 	var tw i32 = 0; var th i32 = 0;
 	var vis_w i32 = 800; var vis_h i32 = 480; var rate i32 = 30;
 	var vlive = false; var unacked i32 = 0; var max_unacked i32 = 4;
-	var fps_cnt i32 = 0; var fps_t = clock(); var last_ping = clock(); var last_rx = clock(); var last_ack = clock();
+	var fps_cnt i32 = 0; var fps_t = clock(); var last_ping = clock(); var last_rx = clock(); var last_ack = clock(); var last_seen = clock();
 	let setup_start = clock();
 	var frame_us u64 = 33333;
 	var enc = CarEnc { codec: 0, w: 800, h: 480, wm: 0, hm: 0, stride: 800, vstride: 480, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
@@ -1048,6 +1078,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 	while dc_running(io) {
 		let cmd, cok = qpoll<CarCmd>();
 		if cok {
+			if cmd.kind == 8 && io.kind == 1 && clock() - last_rx > 1.5 { io.alive = false; break; }
 			if cmd.kind == 3 || cmd.kind < 0 || (cmd.kind == 1 && !vlive) { break; }
 			else if cmd.kind == 4 { dc_download_cert(pref); }
 			else if cmd.kind == 5 { dc_clear_cert(pref); }
@@ -1218,6 +1249,10 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 					qput(CarEv { kind: 3, a: ta, b: 0, c: 0, x: nx, y: ny, lat: 0.0, lon: 0.0, spd: 0.0, brg: 0.0, text: [] });
 				}
 			}
+		}
+		if io.act != 0 && clock() - last_rx > 0.7 && clock() - last_seen > 0.7 {
+			var ust i32 = 1; let _ = dc_usb_open(e, io.act, "", false, true, ust); last_seen = clock();
+			if ust == 1 { io.alive = false; }
 		}
 		if !io.alive || clock() - last_rx >= 12.0 || (!vlive && clock() - setup_start >= 15.0) { break; }
 		if clock() - last_rx > 3.0 && clock() - last_ping > 3.0 {
@@ -1586,7 +1621,7 @@ thread_fn dc_worker() {
 			let ufd = dc_usb_open(e, cfg.act_ref, cfg.pkg[..], !asked_usb && !paused, paused || usb.fd >= 0, ust);
 			if ust == 1 { paused = false; asked_usb = false; usb_fails = 0; } else if ust == 4 { asked_usb = false; }
 			if ust != 4 && usb.fd >= 0 { dc_io_close(usb); }
-			if ufd >= 0 { usb = CarIo { kind: 1, fd: ufd, gen: usb.gen + 1, alive: true, .. }; }
+			if ufd >= 0 { usb = CarIo { kind: 1, fd: ufd, gen: usb.gen + 1, alive: true, act: cfg.act_ref, .. }; }
 			let active = ust == 4 && !paused;
 			if active != held { held = active; qput(CarEv { kind: 10, a: if held { 1 } else { 0 }, .. }); }
 			if active && usb.fd >= 0 {

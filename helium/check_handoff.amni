@@ -34,6 +34,7 @@ fn check_reader() {
 			drive_car::dc_io_close(io);
 		} else {
 			drive_car::dc_io_close(io);
+			assert(net::wait_one(sv[1], 1, 750) > 0 && net::recv_into(sv[1] as int, buf[..]) == 0);
 			let _ = net::close(sv[1] as int);
 		}
 	}

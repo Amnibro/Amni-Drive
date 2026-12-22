@@ -181,6 +181,7 @@ var DS_CAR_RT gfx::Texture;
 var DS_CAR_RTW i32 = 0;
 var DS_CAR_RTH i32 = 0;
 var DS_CAR_HIDE = false;
+var DS_LOCK_NOTE = false;
 var DS_PHONE_BG = false;
 var DS_CAR_WL_ON = false;
 var DS_CAR_GRACE = 0.0;
@@ -738,12 +739,14 @@ fn ds_phone_active(hide bool) bool {
 	var active = true;
 	let act = android_hw::sdl_act();
 	if android_hw::jgood(e, act) {
-		let ac = android_hw::jobj_cls(e, act);
-		if hide {
+		let ac = android_hw::jobj_cls(e, act); let locked = drive_car::dc_j_sfield_i32(e, ac, "waiting", "I") > 0;
+		if !locked && DS_LOCK_NOTE { DS_LOCK_NOTE = false; ds_show(drive_hud::D.page, ""); }
+		if hide && !locked {
 			let move = android_hw::jmid(e, ac, "moveTaskToBack", "(Z)Z", 33);
 			if android_hw::jgood(e, move) { active = !android_hw::jcall_bool(e, 39, act, move, 1, 0); let _ = android_hw::jgood(e, 1); }
-		} else {
-			ds_usb_attach(drive_car::dc_j_sfield_i32(e, ac, "usbSerial", "I"));
+		} else if !hide {
+			let seen = DS_USB_SERIAL; ds_usb_attach(drive_car::dc_j_sfield_i32(e, ac, "usbSerial", "I"));
+			if locked && seen != DS_USB_SERIAL { DS_LOCK_NOTE = true; ds_show(0, "Unlock your phone to stay connected"); }
 			let name = str("mIsResumedCalled\0"); let sig = str("Z\0");
 			let fid = c_call<uint>(android_hw::japi(e, 144), e, ac, ffi::ptr(name[..]), ffi::ptr(sig[..]));
 			if android_hw::jgood(e, fid) {
