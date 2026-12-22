@@ -89,6 +89,7 @@ var DC_VIDEO_LIVE = false;
 var DC_VIDEO_W i32 = 800;
 var DC_VIDEO_H i32 = 480;
 var DC_VIDEO_FPS i32 = 30;
+var DC_PACK i32[4] = [0, 0, 0, 0];
 var DC_FPS_LIVE i32 = 0;
 var DC_SVC_REG = false;
 var DC_SVC_ON = false;
@@ -199,7 +200,8 @@ fn dc_emit_state(st i32, vlive i32, fps i32, txt const byte[:]) {
 	ev.text.append(txt[..min(txt.len, 127)]);
 	qput(ev);
 }
-fn dc_video_started(via const byte[:], w i32, h i32, fps i32) {
+fn dc_video_started(via const byte[:], w i32, h i32, fps i32, enc CarEnc&) {
+	qput(CarEv { kind: 11, a: max(enc.w, enc.stride), b: max(enc.h, enc.vstride), c: if enc.color_fmt == 21 { 1 } else { 0 }, x: (max(0, enc.wm / 4) * 2) as f32, y: (max(0, enc.hm / 4) * 2) as f32, .. });
 	qput(CarEv { kind: 8, a: w, b: h, c: fps, .. });
 	dc_emit_state(9,1,0,str("LIVE ",via," ",w,"x",h," ",fps,"fps")[..]);
 }
@@ -824,7 +826,7 @@ fn dc_enc_open(w i32, h i32, wm i32, hm i32, fps i32) CarEnc {
 		mf_str(f, ffi::ptr(km[..]), ffi::ptr(mime[..]));
 		mf_i32(f, ffi::ptr(kw[..]), ew);
 		mf_i32(f, ffi::ptr(kh[..]), eh);
-		mf_i32(f, ffi::ptr(kb[..]), max(2400000, ew * eh * 2));
+		mf_i32(f, ffi::ptr(kb[..]), max(4700000, ew * eh * 5));
 		mf_i32(f, ffi::ptr(kf[..]), clamp(fps, 10, 60));
 		mf_i32(f, ffi::ptr(ki[..]), 1);
 		mf_i32(f, ffi::ptr(kc[..]), cf);
@@ -1085,7 +1087,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 			else if cmd.kind == 4 { dc_download_cert(pref); }
 			else if cmd.kind == 5 { dc_clear_cert(pref); }
 			else if cmd.kind == 7 { dc_refresh_cert_status(pref); }
-			else if cmd.kind == 9 && vlive { if io.kind == 1 { qput(CarEv { kind: 10, a: 1, .. }); } dc_video_started(via,vis_w,vis_h,rate); }
+			else if cmd.kind == 9 && vlive { if io.kind == 1 { qput(CarEv { kind: 10, a: 1, .. }); } dc_video_started(via,vis_w,vis_h,rate,enc); }
 		}
 		var latest = CarFrame { ptr: 0, w: 0, h: 0, len: 0, fmt: 0, seq: 0 };
 		var has_fr = false;
@@ -1096,10 +1098,11 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 			latest = fr; has_fr = true;
 		}
 		if has_fr {
-			if vlive && enc.codec != 0 && latest.w == vis_w && latest.h == vis_h && latest.ptr != 0 && latest.len >= (latest.w as int) * (latest.h as int) * 4 {
+			if vlive && enc.codec != 0 && latest.w == vis_w && latest.h == vis_h && latest.ptr != 0 && (if latest.fmt == 21 { enc.color_fmt == 21 && (latest.len as int) == enc.yuv.len } else { (latest.len as int) >= (latest.w as int) * (latest.h as int) * 4 }) {
 				if unacked >= max(2, max_unacked) && clock() - last_ack > 0.4 { unacked = 0; }
 				if unacked < max(2, max_unacked) {
-					if drive_frames::refresh(sbuf,latest.ptr,latest.len as int) {
+					if latest.fmt == 21 { sbuf.clear(); let _ = drive_frames::refresh(enc.yuv,latest.ptr,latest.len as int); }
+					else if drive_frames::refresh(sbuf,latest.ptr,latest.len as int) {
 						dc_rgba_to_yuv420(sbuf[..], latest.w, latest.h, latest.fmt, enc.yuv[..], enc.w, enc.h, enc.stride, enc.vstride, enc.wm, enc.hm, enc.color_fmt == 21);
 					}
 					var sz_a uint[1] = [0];
@@ -1109,7 +1112,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 						let need = enc.yuv.len;
 						if ip != 0 && (sz_a[0] as int) >= need {
 							ffi::write(ip, enc.yuv[..]);
-							enc.pts_us += frame_us;
+							enc.pts_us = max(enc.pts_us + frame_us / 4, ((clock() - setup_start) * 1000000.0) as u64);
 							if mc_q_in(enc.codec, iidx as uint, 0, need as uint, enc.pts_us, 0) != 0 { io.alive = false; }
 							else { fps_cnt += 1; }
 						} else { io.alive = false; }
@@ -1210,7 +1213,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 						let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8001, sb[..]);
 						var vf byte[>..] = []; aapx_pb_u32(vf, 2, 1); aapx_pb_u32(vf, 3, 0);
 						let _ = dc_tx_enc(e, io, ssl, av_ch, false, 0x8007, vf[..]);
-						dc_video_started(via,vis_w,vis_h,rate);
+						dc_video_started(via,vis_w,vis_h,rate,enc);
 					}
 				} else if mid == 0x8004 {
 					let cnt = max(1, aapx_parse_varint_field(body, 2, 1));
@@ -1809,6 +1812,19 @@ fn dc_register_service(e uint, act uint) {
 	}
 	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 }
+fn dc_always_on() bool {
+	if !android_hw::hw_is_android() { return true; }
+	let e = sdl_jni(); let act = sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 17 as i32) < 0 { return true; }
+	let m_svc = android_hw::jmid(e, android_hw::jobj_cls(e, act), "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
+	let s_pw = android_hw::jstr(e, "power");
+	let pm = if android_hw::jgood(e, m_svc) && android_hw::jgood(e, s_pw) { android_hw::jcall_obj(e, 36, act, m_svc, s_pw, 0, 0, 0) } else { 0 };
+	let m = if android_hw::jgood(e, pm) { android_hw::jmid(e, android_hw::jobj_cls(e, pm), "isIgnoringBatteryOptimizations", "(Ljava/lang/String;)Z", 33) } else { 0 };
+	let jp = android_hw::jstr(e, if DC_PKG.len > 0 { DC_PKG[..] } else { "com.amni.drive" });
+	let ok = !android_hw::jgood(e, m) || !android_hw::jgood(e, jp) || android_hw::jcall_bool(e, 39, pm, m, jp, 0);
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+	ok
+}
 fn dc_set_fgs(on bool) {
 	if !android_hw::hw_is_android() || !DC_SVC_REG || on == DC_SVC_ON { return; }
 	let e = sdl_jni(); let act = sdl_act();
@@ -1915,7 +1931,7 @@ fn dc_download_cert_async() { qput(CarCmd { kind: 4, port: 0, arg: 0, host: [] }
 fn dc_clear_cert_async() { qput(CarCmd { kind: 5, port: 0, arg: 0, host: [] }); }
 fn dc_return_frame(fr CarFrame) { qput(CarEv { kind: 9, a: fr.seq, .. }); }
 fn dc_submit_rgba(px const byte[:], w i32, h i32, fmt i32, seq i32) bool {
-	if !DC_VIDEO_LIVE || w <= 0 || h <= 0 || px.len != (w as int) * (h as int) * 4 { return false; }
+	if !DC_VIDEO_LIVE || w <= 0 || h <= 0 || px.len != (if fmt == 21 { (DC_PACK[0] as int) * (DC_PACK[1] as int) * 3 / 2 } else { (w as int) * (h as int) * 4 }) { return false; }
 	qput(CarFrame { ptr: ffi::ptr(px), w: w, h: h, len: px.len as i32, fmt: fmt, seq: seq })
 }
 fn dc_poll(out CarEv&) bool {
@@ -1933,6 +1949,8 @@ fn dc_poll(out CarEv&) bool {
 		DC_CERT_INFO.clear(); DC_CERT_INFO.append(ev.text[..]);
 	} else if ev.kind == 8 {
 		DC_VIDEO_W = ev.a; DC_VIDEO_H = ev.b; DC_VIDEO_FPS = ev.c;
+	} else if ev.kind == 11 {
+		DC_PACK = if ev.c == 1 && (ev.a & 3) == 0 && (ev.b & 1) == 0 { [ev.a, ev.b, ev.x as i32, ev.y as i32] } else { [0, 0, 0, 0] };
 	} else if ev.kind == 10 {
 		DC_USB_HELD = ev.a > 0;
 	}

@@ -1,0 +1,416 @@
+into map_mesh.amni
+```amni
+import std;
+import math;
+import gfx;
+import map_styles;
+import mvt;
+struct MapVtx { x f32, y f32, z f32, m f32, c u32, n u32 }
+struct MgCell { x0 f32, z0 f32, x1 f32, z1 f32, y1 f32, base i32, base_n i32, near i32, near_n i32, far_n i32, path_n i32, bld_n i32 }
+struct MgMesh { z i32, x i32, y i32, theme i32, verts MapVtx[>..], idx u32[>..], cells MgCell[>..] }
+struct MgJob { theme i32, tile mvt::MvtTile }
+struct MgSpot { x f32, z f32, s f32, cell i32 }
+let MG_CELLS = 7;
+let MG_TILE_CAP = 1000000;
+fn mg_rgba(col u32, mul f32, a f32) float4 {
+	let s = mul / 255.0;
+	float4 { (((col >> 16) & 255) as f32) * s, (((col >> 8) & 255) as f32) * s, ((col & 255) as f32) * s, a }
+}
+fn mg_mix_col(a u32, b u32, t f32) u32 {
+	let r = clamp((((a >> 16) & 255) as f32) * (1.0 - t) + (((b >> 16) & 255) as f32) * t, 0.0, 255.0) as! u32;
+	let g = clamp((((a >> 8) & 255) as f32) * (1.0 - t) + (((b >> 8) & 255) as f32) * t, 0.0, 255.0) as! u32;
+	let bl = clamp(((a & 255) as f32) * (1.0 - t) + ((b & 255) as f32) * t, 0.0, 255.0) as! u32;
+	0xFF000000 | (r << 16) | (g << 8) | bl
+}
+fn mg_pack(c float4) u32 {
+	((clamp(c.x, 0.0, 1.0) * 255.0 + 0.5) as! u32) | (((clamp(c.y, 0.0, 1.0) * 255.0 + 0.5) as! u32) << 8) | (((clamp(c.z, 0.0, 1.0) * 255.0 + 0.5) as! u32) << 16) | (((clamp(c.w, 0.0, 1.0) * 255.0 + 0.5) as! u32) << 24)
+}
+fn mg_pack_n(n float4) u32 {
+	((((clamp(n.x, -1.0, 1.0) * 127.0) as! i32) & 255) as! u32) | ((((((clamp(n.y, -1.0, 1.0) * 127.0) as! i32) & 255) as! u32)) << 8) | ((((((clamp(n.z, -1.0, 1.0) * 127.0) as! i32) & 255) as! u32)) << 16)
+}
+fn mg_vtx(p float4, c float4, n float4) MapVtx { MapVtx { x: p.x, y: p.y, z: p.z, m: p.w, c: mg_pack(c), n: mg_pack_n(n) } }
+fn mg_push_tri(dst MapVtx[>..]&, a float4, b float4, c float4, col float4, n float4) {
+	let cc = mg_pack(col); let nn = mg_pack_n(n);
+	dst.push(MapVtx { x: a.x, y: a.y, z: a.z, m: a.w, c: cc, n: nn });
+	dst.push(MapVtx { x: b.x, y: b.y, z: b.z, m: b.w, c: cc, n: nn });
+	dst.push(MapVtx { x: c.x, y: c.y, z: c.z, m: c.w, c: cc, n: nn });
+}
+fn mg_push_quad(dst MapVtx[>..]&, a float4, b float4, c float4, d float4, col float4, n float4) {
+	mg_push_tri(dst, a, b, c, col, n);
+	mg_push_tri(dst, a, c, d, col, n);
+}
+fn mg_len(x f32, z f32) f32 { sqrt((x * x + z * z) as real) as f32 }
+fn mg_smooth(xs const f32[:], zs const f32[:], closed bool, reach f32, ex f32, ez f32, ox f32[>..]&, oz f32[>..]&) {
+	let n = xs.len;
+	ox.clear(); oz.clear();
+	for i in n {
+		let x = xs[i]; let z = zs[i];
+		if (!closed && (i == 0 || i == n - 1)) || n < 3 || abs(x) >= ex || abs(z) >= ez { ox.push(x); oz.push(z); continue; }
+		let a = (i + n - 1) % n; let b = (i + 1) % n;
+		let ax = xs[a] - x; let az = zs[a] - z; let bx = xs[b] - x; let bz = zs[b] - z;
+		let la = mg_len(ax, az); let lb = mg_len(bx, bz);
+		if la < 0.05 { continue; }
+		if lb < 0.05 { ox.push(x); oz.push(z); continue; }
+		let turn = 1.0 + (ax * bx + az * bz) / (la * lb);
+		if turn < 0.0025 { ox.push(x); oz.push(z); continue; }
+		let ta = min(reach, la * 0.5) / la; let tb = min(reach, lb * 0.5) / lb;
+		let steps = if turn < 0.03 { 2 } else if turn < 0.2 { 3 } else if turn < 0.7 { 4 } else { 5 };
+		for k in steps + 1 {
+			let t = (k as f32) / (steps as f32); let u = 1.0 - t;
+			ox.push(x + ax * ta * u * u + bx * tb * t * t); oz.push(z + az * ta * u * u + bz * tb * t * t);
+		}
+	}
+}
+fn mg_bend(rx const f32[:], rz const f32[:], ox f32[>..]&, oz f32[>..]&) {
+	var xs f32[>..] = []; var zs f32[>..] = [];
+	for i in rx.len { if i == 0 || i == rx.len - 1 || mg_len(rx[i] - xs[xs.len - 1], rz[i] - zs[zs.len - 1]) > 4.0 { xs.push(rx[i]); zs.push(rz[i]); } }
+	let n = xs.len;
+	ox.clear(); oz.clear();
+	for i in n {
+		ox.push(xs[i]); oz.push(zs[i]);
+		if i + 1 >= n { break; }
+		let dx = xs[i + 1] - xs[i]; let dz = zs[i + 1] - zs[i]; let l = mg_len(dx, dz);
+		if l < 2.0 { continue; }
+		var sx = dx / l; var sz = dz / l; var ex = sx; var ez = sz; var bend f32 = 0.0;
+		if i > 0 {
+			let px = xs[i] - xs[i - 1]; let pz = zs[i] - zs[i - 1]; let pl = mg_len(px, pz); let along = (px * dx + pz * dz) / max(0.01, pl * l);
+			if pl > 0.05 && along > 0.5 { let tl = max(0.01, mg_len(px + dx, pz + dz)); sx = (px + dx) / tl; sz = (pz + dz) / tl; bend = max(bend, 1.0 - along); }
+		}
+		if i + 2 < n {
+			let qx = xs[i + 2] - xs[i + 1]; let qz = zs[i + 2] - zs[i + 1]; let ql = mg_len(qx, qz); let along = (qx * dx + qz * dz) / max(0.01, ql * l);
+			if ql > 0.05 && along > 0.5 { let tl = max(0.01, mg_len(qx + dx, qz + dz)); ex = (qx + dx) / tl; ez = (qz + dz) / tl; bend = max(bend, 1.0 - along); }
+		}
+		let steps = if bend < 0.0007 { 1 } else if bend < 0.007 { 2 } else if bend < 0.04 { 3 } else if bend < 0.17 { 5 } else { 7 };
+		for k in 1..steps {
+			let t = (k as f32) / (steps as f32); let t2 = t * t; let t3 = t2 * t;
+			let h1 = 3.0 * t2 - 2.0 * t3; let h2 = (t3 - 2.0 * t2 + t) * l; let h3 = (t3 - t2) * l;
+			ox.push(xs[i] + dx * h1 + sx * h2 + ex * h3); oz.push(zs[i] + dz * h1 + sz * h2 + ez * h3);
+		}
+	}
+}
+fn mg_bridge(px f32[>..]&, pz f32[>..]&, hx const f32[:], hz const f32[:]) {
+	let hn = hx.len; let n = px.len;
+	if hn < 3 || n < 3 { return; }
+	var m = 0;
+	for i in hn { if hx[i] > hx[m] { m = i; } }
+	let mx = hx[m]; let mz = hz[m];
+	var best f32 = 1e30; var at = -1;
+	for i in n {
+		let j = (i + 1) % n;
+		if (pz[i] > mz) == (pz[j] > mz) { continue; }
+		let x = px[i] + (mz - pz[i]) * (px[j] - px[i]) / (pz[j] - pz[i]);
+		if x >= mx && x < best { best = x; at = if px[i] > px[j] { i } else { j }; }
+	}
+	if at < 0 { return; }
+	let cx = px[at]; let cz = pz[at];
+	var flat f32 = 1e30;
+	for i in n {
+		if i == at || px[i] < mx || (px[i] == cx && pz[i] == cz) || !mg_pt_in_tri(px[i], pz[i], mx, mz, best, mz, cx, cz) { continue; }
+		let s = abs(pz[i] - mz) / max(0.0001, px[i] - mx);
+		if s < flat { flat = s; at = i; }
+	}
+	var nx f32[>..] = []; var nz f32[>..] = [];
+	for i in at + 1 { nx.push(px[i]); nz.push(pz[i]); }
+	for k in hn + 1 { nx.push(hx[(m + k) % hn]); nz.push(hz[(m + k) % hn]); }
+	for i in at..n { nx.push(px[i]); nz.push(pz[i]); }
+	px.clear(); px.append(nx[..]); pz.clear(); pz.append(nz[..]);
+}
+fn mg_pt_in_tri(px f32, pz f32, ax f32, az f32, bx f32, bz f32, cx f32, cz f32) bool {
+	let c1 = (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+	let c2 = (cx - bx) * (pz - bz) - (cz - bz) * (px - bx);
+	let c3 = (ax - cx) * (pz - cz) - (az - cz) * (px - cx);
+	(c1 >= 0.0 && c2 >= 0.0 && c3 >= 0.0) || (c1 <= 0.0 && c2 <= 0.0 && c3 <= 0.0)
+}
+fn mg_fine(xs f32[>..]&, zs f32[>..]&, lim f32) {
+	var ox f32[>..] = []; var oz f32[>..] = [];
+	for i in xs.len {
+		if i > 0 {
+			let dx = xs[i] - xs[i - 1]; let dz = zs[i] - zs[i - 1]; let n = ceil(mg_len(dx, dz) / lim) as! int;
+			for k in 1..n { let t = (k as f32) / (n as f32); ox.push(xs[i - 1] + dx * t); oz.push(zs[i - 1] + dz * t); }
+		}
+		ox.push(xs[i]); oz.push(zs[i]);
+	}
+	xs.clear(); xs.append(ox[..]); zs.clear(); zs.append(oz[..]);
+}
+fn mg_push_flat(dst MapVtx[>..]&, a float4, b float4, c float4, col float4, up float4, lim f32) {
+	let ab = mg_len(b.x - a.x, b.z - a.z); let bc = mg_len(c.x - b.x, c.z - b.z); let ca = mg_len(a.x - c.x, a.z - c.z); let far = max(ab, max(bc, ca));
+	if far <= lim { mg_push_tri(dst, a, b, c, col, up); return; }
+	let m = if far == ab { (a + b) * 0.5 } else if far == bc { (b + c) * 0.5 } else { (c + a) * 0.5 };
+	if far == ab { mg_push_flat(dst, a, m, c, col, up, lim); mg_push_flat(dst, m, b, c, col, up, lim); } else if far == bc { mg_push_flat(dst, a, b, m, col, up, lim); mg_push_flat(dst, a, m, c, col, up, lim); } else { mg_push_flat(dst, a, b, m, col, up, lim); mg_push_flat(dst, m, b, c, col, up, lim); }
+}
+fn mg_thin(xs f32[>..]&, zs f32[>..]&, tol f32) {
+	var w = 1; var a = 0; var kx i32[>..] = [];
+	for i in 1..xs.len {
+		if i < xs.len - 1 {
+			let dx = xs[i + 1] - xs[a]; let dz = zs[i + 1] - zs[a]; let l = mg_len(dx, dz); var ok = i - a < 28 && l > 0.5;
+			if ok { for k in a + 1..i + 1 { if abs((xs[k] - xs[a]) * dz - (zs[k] - zs[a]) * dx) > tol * l { ok = false; break; } } }
+			if ok { continue; }
+		}
+		kx.push(i as i32); a = i;
+	}
+	for k in kx { xs[w] = xs[k as int]; zs[w] = zs[k as int]; w += 1; }
+	xs.resize(w); zs.resize(w);
+}
+fn mg_triangulate_poly(dst MapVtx[>..]&, xs const f32[:], zs const f32[:], y f32, mat f32, col float4) {
+	let n = xs.len;
+	if n < 3 { return; }
+	let up = float4 { 0.0, 1.0, 0.0, 0.0 };
+	var area real = 0.0;
+	for i in n { let j = (i + 1) % n; area += (xs[i] as real) * (zs[j] as real) - (xs[j] as real) * (zs[i] as real); }
+	var nx i32[>..] = []; var pv i32[>..] = [];
+	for i in n { let f = ((i + 1) % n) as i32; let b = ((i + n - 1) % n) as i32; nx.push(if area >= 0.0 { f } else { b }); pv.push(if area >= 0.0 { b } else { f }); }
+	var bent bool[>..] = [];
+	for i in n {
+		let a = pv[i]; let c = nx[i];
+		bent.push((xs[i] - xs[a]) * (zs[c] - zs[i]) - (zs[i] - zs[a]) * (xs[c] - xs[i]) <= 0.0);
+	}
+	var left = n; var k i32 = 0; var miss = 0;
+	while left > 2 {
+		let a = pv[k]; let c = nx[k];
+		let ax = xs[a]; let az = zs[a]; let bx = xs[k]; let bz = zs[k]; let cx = xs[c]; let cz = zs[c];
+		let cr = (bx - ax) * (cz - bz) - (bz - az) * (cx - bx);
+		var ear = cr > 0.0;
+		if ear && miss <= left {
+			let lx = min(ax, min(bx, cx)); let hx = max(ax, max(bx, cx)); let lz = min(az, min(bz, cz)); let hz = max(az, max(bz, cz));
+			var j = nx[c];
+			while j != a {
+				let qx = xs[j]; let qz = zs[j];
+				if bent[j] && qx >= lx && qx <= hx && qz >= lz && qz <= hz && !(qx == ax && qz == az) && !(qx == bx && qz == bz) && !(qx == cx && qz == cz) && mg_pt_in_tri(qx, qz, ax, az, bx, bz, cx, cz) { ear = false; break; }
+				j = nx[j];
+			}
+		}
+		if ear || cr == 0.0 || miss > left * 2 {
+			if ear { mg_push_flat(dst, float4 { ax, y, az, mat }, float4 { bx, y, bz, mat }, float4 { cx, y, cz, mat }, col, up, if mat == 3.0 { 1e9 } else { 120.0 }); }
+			nx[a] = c; pv[c] = a; left -= 1; miss = 0;
+			let aa = pv[a]; let cc = nx[c];
+			bent[a] = (ax - xs[aa]) * (cz - az) - (az - zs[aa]) * (cx - ax) <= 0.0;
+			bent[c] = (cx - ax) * (zs[cc] - cz) - (cz - az) * (xs[cc] - cx) <= 0.0;
+			k = nx[c];
+		} else { miss += 1; k = c; }
+	}
+}
+fn mg_add_tree(dst MapVtx[>..]&, x f32, z f32, scale f32, tree_col u32, dark bool) {
+	let trunk = mg_rgba(if dark { 0xFF2B211A } else { 0xFF5A402C }, 1.0, 1.0);
+	let shad = mg_rgba(mg_mix_col(tree_col, 0xFF000000, if dark { 0.7 } else { 0.35 }), 1.0, 1.0);
+	let up = float4 { 0.0, 1.0, 0.0, 0.0 };
+	let sr = 2.4 * scale; let tr = 0.35 * scale; let th = 2.3 * scale;
+	mg_push_quad(dst, float4 { x - sr, 0.075, z, 0.0 }, float4 { x, 0.075, z - sr, 0.0 }, float4 { x + sr, 0.075, z, 0.0 }, float4 { x, 0.075, z + sr, 0.0 }, shad, up);
+	mg_push_tri(dst, float4 { x - tr * 1.5, 0.08, z, 4.0 }, float4 { x + tr * 1.5, 0.08, z, 4.0 }, float4 { x, th * 1.7, z, 4.0 }, trunk, float4 { 0.0, 0.2, 0.9, 0.0 });
+	mg_push_tri(dst, float4 { x, 0.08, z - tr * 1.5, 4.0 }, float4 { x, 0.08, z + tr * 1.5, 4.0 }, float4 { x, th * 1.7, z, 4.0 }, trunk, float4 { 0.9, 0.2, 0.0, 0.0 });
+	let tiers f32[2] = [1.85, 4.3]; let rads f32[2] = [2.45, 1.7]; let tops f32[2] = [5.7, 8.1]; let muls f32[2] = [0.9, 1.17];
+	for ti in 2 {
+		let y0 = tiers[ti] * scale; let rad = rads[ti] * scale;
+		let fc = mg_rgba(tree_col, muls[ti], 1.0);
+		let apex = float4 { x, tops[ti] * scale, z, 4.0 };
+		for k in 5 {
+			let a0 = (k as real) * 2.0 * PI / 5.0 + (ti as real) * 0.45; let a1 = a0 + 2.0 * PI / 5.0;
+			let c0 = cos(a0) as f32; let s0 = sin(a0) as f32; let c1 = cos(a1) as f32; let s1 = sin(a1) as f32;
+			mg_push_tri(dst, float4 { x + c0 * rad, y0, z + s0 * rad, 4.0 }, float4 { x + c1 * rad, y0, z + s1 * rad, 4.0 }, apex, fc, float4 { (c0 + c1) * 0.55, 0.55, (s0 + s1) * 0.55, 0.0 });
+		}
+	}
+}
+fn mg_add_cap(dst MapVtx[>..]&, x f32, z f32, dx f32, dz f32, y f32, hw f32, mat f32, col float4) {
+	let up = float4 { 0.0, 1.0, 0.0, 0.0 };
+	let c = float4 { x, y, z, mat };
+	var px = -dz; var pz = dx;
+	for k in 1..6 {
+		let a = (k as real) * PI / 5.0; let cs = cos(a) as f32; let sn = sin(a) as f32;
+		let qx = -dz * cs + dx * sn; let qz = dx * cs + dz * sn;
+		mg_push_tri(dst, c, float4 { x + px * hw, y, z + pz * hw, mat }, float4 { x + qx * hw, y, z + qz * hw, mat }, col, up);
+		px = qx; pz = qz;
+	}
+}
+fn mg_add_ribbon(dst MapVtx[>..]&, xs const f32[:], zs const f32[:], y f32, half_w f32, lat_off f32, mat f32, col float4, dashed bool, dash_len f32, round bool) {
+	let n = xs.len;
+	if n < 2 { return; }
+	let up = float4 { 0.0, 1.0, 0.0, 0.0 };
+	var acc f32 = 0.0; var i = 0; var on = false;
+	var lx f32 = 0.0; var lz f32 = 0.0; var hx f32 = 0.0; var hz f32 = 0.0;
+	while i < n - 1 {
+		var j = i + 1;
+		while j < n - 1 && mg_len(xs[j] - xs[i], zs[j] - zs[i]) < 0.15 { j += 1; }
+		let dx = xs[j] - xs[i]; let dz = zs[j] - zs[i]; let seg = mg_len(dx, dz);
+		if seg < 0.15 { break; }
+		let ux = dx / seg; let uz = dz / seg; let rx = uz; let rz = -ux;
+		if dashed {
+			var s f32 = 0.0;
+			let period = dash_len * 2.2;
+			while s < seg {
+				let phase = (acc + s) - floor(((acc + s) / period) as real) as f32 * period;
+				let step = min(seg - s, if phase < dash_len { dash_len - phase } else { period - phase });
+				if phase < dash_len && step > 0.3 {
+					let x0 = xs[i] + ux * s + rx * lat_off; let z0 = zs[i] + uz * s + rz * lat_off;
+					let x1 = x0 + ux * step; let z1 = z0 + uz * step;
+					mg_push_quad(dst, float4 { x0 - rx * half_w, y, z0 - rz * half_w, mat }, float4 { x0 + rx * half_w, y, z0 + rz * half_w, mat }, float4 { x1 + rx * half_w, y, z1 + rz * half_w, mat }, float4 { x1 - rx * half_w, y, z1 - rz * half_w, mat }, col, up);
+				}
+				s += max(0.25, step);
+			}
+			acc += seg; i = j; continue;
+		}
+		if !on {
+			lx = xs[i] + rx * (lat_off - half_w); lz = zs[i] + rz * (lat_off - half_w); hx = xs[i] + rx * (lat_off + half_w); hz = zs[i] + rz * (lat_off + half_w); on = true;
+			if round && i == 0 { mg_add_cap(dst, xs[i] + rx * lat_off, zs[i] + rz * lat_off, -ux, -uz, y, half_w, mat, col); }
+		}
+		var q = j + 1;
+		while q < n && mg_len(xs[q] - xs[j], zs[q] - zs[j]) < 0.15 { q += 1; }
+		var mx = rx; var mz = rz; var sc f32 = 1.0; var broken = q >= n; var ox f32 = 0.0; var oz f32 = 0.0;
+		if q < n {
+			let el = mg_len(xs[q] - xs[j], zs[q] - zs[j]);
+			ox = (xs[q] - xs[j]) / el; oz = (zs[q] - zs[j]) / el;
+			let ct = ux * ox + uz * oz;
+			if ct > 0.1 { let ml = mg_len(rx + oz, rz - ox); mx = (rx + oz) / ml; mz = (rz - ox) / ml; sc = 1.0 / max(0.5, mx * rx + mz * rz); } else { broken = true; }
+		}
+		let ex = xs[j] + mx * sc * (lat_off - half_w); let ez = zs[j] + mz * sc * (lat_off - half_w); let gx = xs[j] + mx * sc * (lat_off + half_w); let gz = zs[j] + mz * sc * (lat_off + half_w);
+		mg_push_quad(dst, float4 { lx, y, lz, mat }, float4 { hx, y, hz, mat }, float4 { gx, y, gz, mat }, float4 { ex, y, ez, mat }, col, up);
+		if broken { on = false; if round { mg_add_cap(dst, xs[j] + rx * lat_off, zs[j] + rz * lat_off, ux, uz, y, half_w, mat, col); } }
+		lx = ex; lz = ez; hx = gx; hz = gz; i = j;
+	}
+}
+fn mg_in_ring(x f32, z f32, xs const f32[:], zs const f32[:]) bool {
+	var inside = false;
+	for i in xs.len {
+		let j = (i + 1) % xs.len;
+		if (zs[i] > z) != (zs[j] > z) && x < xs[i] + (z - zs[i]) * (xs[j] - xs[i]) / (zs[j] - zs[i]) { inside = !inside; }
+	}
+	inside
+}
+fn mg_tile_lat(z i32, ty real) real {
+	let n = PI - 2.0 * PI * ty / pow(2.0, z as real);
+	atan(0.5 * (exp(n) - exp(-n))) * 180.0 / PI
+}
+fn mg_m_per_lon(lat real) real { 111320.0 * max(0.08, cos(lat * PI / 180.0)) }
+fn mg_cell(x f32, z f32, w f32, h f32) i32 {
+	let cx = clamp(((x / w + 0.5) * (MG_CELLS as f32)) as! i32, 0, MG_CELLS as i32 - 1); let cz = clamp(((z / h + 0.5) * (MG_CELLS as f32)) as! i32, 0, MG_CELLS as i32 - 1);
+	cz * (MG_CELLS as i32) + cx
+}
+fn mg_same(a const MapVtx&, b const MapVtx&) bool { a.x == b.x && a.z == b.z && a.y == b.y && a.m == b.m && a.c == b.c && a.n == b.n }
+fn mg_weld(verts MapVtx[>..]&, idx u32[>..]&) {
+	var seen i32[>..] = []; seen.resize(65536, -1); var w = 0;
+	for i in verts.len {
+		let v = verts[i];
+		let h = (((v.x * 32.0) as i64) * 73856093 + ((v.z * 32.0) as i64) * 19349663 + ((v.y * 32.0) as i64) * 83492791 + ((v.c as i64) ^ (v.n as i64))) & 65535;
+		let k = seen[h as int];
+		if k >= 0 && mg_same(verts[k as int], v) { idx.push(k as u32); continue; }
+		verts[w] = v; seen[h as int] = w as i32; idx.push(w as u32); w += 1;
+	}
+	verts.resize(w);
+}
+fn mg_build_tile(tile const mvt::MvtTile&, theme i32) MgMesh {
+	var out = MgMesh { z: tile.z, x: tile.x, y: tile.y, theme: theme, verts: [], idx: [], cells: [] };
+	let st = style_at(theme);
+	let lat_n = mg_tile_lat(tile.z, tile.y as real); let lat_s = mg_tile_lat(tile.z, (tile.y + 1) as real);
+	let w = (360.0 / pow(2.0, tile.z as real) * mg_m_per_lon((lat_n + lat_s) * 0.5)) as! f32; let h = ((lat_s - lat_n) * 111320.0) as! f32; let ah = abs(h);
+	let water_c = mg_rgba(if st.dark { mg_mix_col(st.water, 0xFF2A6FB5, 0.27) } else { st.water }, 1.0, 1.0); let park_c = mg_rgba(st.park, 1.0, 1.0); let wood_c = mg_rgba(mg_mix_col(st.park, st.trees, 0.42), 1.0, 1.0);
+	let bld_w = mg_rgba(st.bld, 1.0, 1.0); let bld_r = mg_rgba(st.bld_top, 1.0, 1.0);
+	let edge_w = mg_rgba(if st.dark { 0xFFDDE6F2 } else { 0xFFFFFFFF }, 0.92, 1.0); let yellow_c = mg_rgba(0xFFF7C948, 1.0, 1.0); let dash_c = mg_rgba(0xFFF0F4FA, 0.92, 1.0);
+	let up = float4 { 0.0, 1.0, 0.0, 0.0 };
+	var pcell i32[>..] = []; var rcell i32[>..] = []; var spots MgSpot[>..] = [];
+	var xs f32[>..] = []; var zs f32[>..] = []; var sx f32[>..] = []; var sz f32[>..] = []; var hx f32[>..] = []; var hz f32[>..] = [];
+	for po in tile.polys {
+		pcell.push(mg_cell((po.cx - 0.5) * w, (po.cy - 0.5) * h, w, ah));
+		if (po.kind != 2 && po.kind != 3) || spots.len >= 700 { continue; }
+		xs.clear(); zs.clear();
+		var x0 f32 = 1e9; var x1 f32 = -1e9; var z0 f32 = 1e9; var z1 f32 = -1e9;
+		for k in po.cnt as int { let p = tile.poly_pts[po.off as int + k]; let x = clamp((p.x - 0.5) * w, -w * 0.5, w * 0.5); let z = clamp((p.y - 0.5) * h, -ah * 0.5, ah * 0.5); xs.push(x); zs.push(z); x0 = min(x0, x); x1 = max(x1, x); z0 = min(z0, z); z1 = max(z1, z); }
+		let want = clamp((po.area * w * ah / (if po.kind == 3 { 1700.0 } else { 4700.0 })) as! i32, 1, 147) as int;
+		var got = 0; var seed = (po.off as int) * 7919 + (tile.x as int) * 131 + (tile.y as int) * 17;
+		for _ in want * 3 {
+			if got >= want || spots.len >= 700 { break; }
+			seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF; let u = ((seed >> 8) & 4095) as f32 / 4095.0;
+			seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF; let v = ((seed >> 8) & 4095) as f32 / 4095.0;
+			let x = x0 + (x1 - x0) * u; let z = z0 + (z1 - z0) * v;
+			if !mg_in_ring(x, z, xs[..], zs[..]) { continue; }
+			spots.push(MgSpot { x: x, z: z, s: 0.95 + ((seed >> 20) & 7) as f32 * 0.13, cell: mg_cell(x, z, w, ah) }); got += 1;
+		}
+	}
+	for rd in tile.roads { let p = tile.road_pts[rd.off as int + rd.cnt as int / 2]; rcell.push(mg_cell((p.x - 0.5) * w, (p.y - 0.5) * h, w, ah)); }
+	for cell in (MG_CELLS * MG_CELLS) as i32 {
+		let near = out.verts.len; let room = 370000 + 8700 * ((cell as int) + 1);
+		for sp in spots { if sp.cell == cell && out.verts.len < room { mg_add_tree(out.verts, sp.x, sp.z, sp.s, st.trees, st.dark); } }
+		for po, pi in tile.polys {
+			if pcell[pi] != cell || po.kind != 4 || out.verts.len > room { continue; }
+			sx.clear(); sz.clear();
+			for r in po.holes as int + 1 {
+				let off = (if r == 0 { po.off } else { tile.rings[po.hole as int + r - 1].off }) as int; let cnt = (if r == 0 { po.cnt } else { tile.rings[po.hole as int + r - 1].cnt }) as int;
+				xs.clear(); zs.clear();
+				for k in cnt { let p = tile.poly_pts[off + k]; xs.push((p.x - 0.5) * w); zs.push((p.y - 0.5) * h); }
+				for k in cnt {
+					let j = (k + 1) % cnt; let ex = xs[j] - xs[k]; let ez = zs[j] - zs[k]; let el = max(0.01, mg_len(ex, ez));
+					mg_push_quad(out.verts, float4 { xs[k], 0.03, zs[k], 3.0 }, float4 { xs[j], 0.03, zs[j], 3.0 }, float4 { xs[j], po.h, zs[j], 3.0 }, float4 { xs[k], po.h, zs[k], 3.0 }, bld_w, float4 { ez / el, 0.0, -ex / el, 0.0 });
+				}
+				if r == 0 { sx.append(xs[..]); sz.append(zs[..]); } else { mg_bridge(sx, sz, xs[..], zs[..]); }
+			}
+			mg_triangulate_poly(out.verts, sx[..], sz[..], po.h, 3.0, bld_r);
+		}
+		let bld = out.verts.len;
+		var base = near; var far = near; var path = near;
+		for pass in 5 {
+			if pass == 2 {
+				base = out.verts.len;
+			for po, pi in tile.polys {
+				if pcell[pi] != cell || po.kind == 4 || out.verts.len > MG_TILE_CAP - 27000 { continue; }
+				xs.clear(); zs.clear();
+				for k in po.cnt as int { let p = tile.poly_pts[po.off as int + k]; xs.push((p.x - 0.5) * w); zs.push((p.y - 0.5) * h); }
+				let reach f32 = if po.kind == 1 { 27.0 } else if po.kind == 3 { 11.0 } else { 0.0 };
+				if reach > 0.0 { mg_smooth(xs[..], zs[..], true, reach, w * 0.5, ah * 0.5, sx, sz); } else { sx.clear(); sx.append(xs[..]); sz.clear(); sz.append(zs[..]); }
+				for r in po.holes as int {
+					let ring = tile.rings[po.hole as int + r];
+					xs.clear(); zs.clear();
+					for k in ring.cnt as int { let p = tile.poly_pts[ring.off as int + k]; xs.push((p.x - 0.5) * w); zs.push((p.y - 0.5) * h); }
+					mg_smooth(xs[..], zs[..], true, max(1.0, reach), w * 0.5, ah * 0.5, hx, hz);
+					mg_bridge(sx, sz, hx[..], hz[..]);
+				}
+				mg_triangulate_poly(out.verts, sx[..], sz[..], if po.kind == 1 { 0.06 } else if po.kind == 3 { 0.045 } else { 0.035 }, if po.kind == 1 { 1.0 } else { 0.0 }, if po.kind == 1 { water_c } else if po.kind == 3 { wood_c } else { park_c });
+			}
+				far = out.verts.len; continue;
+			}
+			if pass == 4 { path = out.verts.len; }
+			for rd, ri in tile.roads {
+				if rcell[ri] != cell || rd.cnt < 2 || out.verts.len > MG_TILE_CAP - 17000 || (pass == 0 && (rd.cls == 5 || rd.cls > 2)) || (pass == 3 && rd.cls == 4) || (pass == 4 && rd.cls != 4) { continue; }
+				xs.clear(); zs.clear();
+				for k in rd.cnt as int { let p = tile.road_pts[rd.off as int + k]; xs.push((p.x - 0.5) * w); zs.push((p.y - 0.5) * h); }
+				if rd.cls != 5 {
+					mg_thin(xs, zs, if pass < 2 { 0.27 } else { 1.0 });
+					if pass < 2 { mg_bend(xs[..], zs[..], sx, sz); xs.clear(); xs.append(sx[..]); zs.clear(); zs.append(sz[..]); }
+					mg_fine(xs, zs, 120.0);
+				}
+				if rd.cls == 5 {
+					mg_smooth(xs[..], zs[..], false, 47.0, w * 0.5, ah * 0.5, sx, sz);
+					mg_add_ribbon(out.verts, sx[..], sz[..], 0.065, if rd.lanes == 0 { 7.0 } else if rd.lanes == 1 { 5.0 } else if rd.lanes == 2 { 2.7 } else { 1.4 }, 0.0, 1.0, water_c, false, 0.0, pass == 1);
+					continue;
+				}
+				let y_cas = 0.11 + (if rd.bridge != 0 { 0.45 } else { 0.0 }) + (4 - rd.cls) as f32 * 0.018; let y_mrk = y_cas + 0.07;
+				let hw f32 = if rd.cls == 0 { 8.0 } else if rd.cls == 1 { 6.0 } else if rd.cls == 2 { 4.7 } else if rd.cls == 3 { 3.7 } else { 1.4 };
+				if pass != 0 {
+					let asph = if st.dark {
+						if rd.cls == 0 { mg_mix_col(0xFF1A2538, st.motor, 0.22) } else if rd.cls == 1 { mg_mix_col(0xFF1A2334, st.major, 0.16) } else if rd.cls == 2 { 0xFF33415A } else if rd.cls == 3 { 0xFF2B374D } else { st.path }
+					} else {
+						if rd.cls == 0 { 0xFF3E4858 } else if rd.cls == 1 { 0xFF4B5566 } else if rd.cls == 2 { 0xFF606A7A } else if rd.cls == 3 { 0xFFD9DDE4 } else { st.path }
+					};
+					mg_add_ribbon(out.verts, xs[..], zs[..], y_cas + 0.035, hw, 0.0, 2.0, mg_rgba(asph, 1.0, 1.0), false, 0.0, pass == 1);
+					if rd.cls < (if pass == 1 { 4 } else { 3 }) { mg_add_ribbon(out.verts, xs[..], zs[..], y_cas, hw + 1.05, 0.0, 2.0, mg_rgba(if rd.cls == 0 { st.motor } else if rd.cls == 1 { st.major } else { st.casing }, 1.0, 1.0), false, 0.0, pass == 1 && rd.cls > 1); }
+					continue;
+				}
+				mg_add_ribbon(out.verts, xs[..], zs[..], y_mrk, 0.17, -(hw - 0.35), 2.0, edge_w, false, 0.0, false);
+				mg_add_ribbon(out.verts, xs[..], zs[..], y_mrk, 0.17, hw - 0.35, 2.0, edge_w, false, 0.0, false);
+				if rd.oneway == 0 { mg_add_ribbon(out.verts, xs[..], zs[..], y_mrk, 0.27, 0.0, 5.0, yellow_c, false, 0.0, false); }
+				if rd.cls == 0 || rd.lanes >= 3 { for side in 2 { mg_add_ribbon(out.verts, xs[..], zs[..], y_mrk, 0.15, if side == 0 { -hw * 0.5 } else { hw * 0.5 }, 2.0, dash_c, true, 4.5, false); } }
+			}
+		}
+		var c = MgCell { x0: 1e9, z0: 1e9, x1: -1e9, z1: -1e9, y1: 0.0, base: base as i32, base_n: (far - base) as i32, near: near as i32, near_n: (base - near) as i32, far_n: (path - far) as i32, path_n: (out.verts.len - path) as i32, bld_n: (bld - near) as i32 };
+		for i in near..out.verts.len { let v = &out.verts[i]; c.x0 = min(c.x0, v.x); c.x1 = max(c.x1, v.x); c.z0 = min(c.z0, v.z); c.z1 = max(c.z1, v.z); c.y1 = max(c.y1, v.y); }
+		if out.verts.len > near { out.cells.push(c); }
+	}
+	mg_weld(out.verts, out.idx);
+	out
+}
+thread_fn mg_mesh_worker() {
+	loop {
+		let job = qget<MgJob>();
+		if job.theme < 0 { break; }
+		let built = mg_build_tile(job.tile, job.theme);
+		qput(built);
+	}
+}
+fn mg_mesh_start() { let _ = thread_spawn(mg_mesh_worker); }
+```

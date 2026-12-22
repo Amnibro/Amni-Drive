@@ -169,7 +169,8 @@ fn check_restart() {
 	var io = drive_car::CarIo { alive: true, .. };
 	assert(drive_car::dc_running(io)); drive_car::dc_disconnect();
 	assert(!drive_car::dc_running(io) && io.stopped);
-	drive_car::dc_video_started("USB AOA",1920,720,60);
+	let idle = drive_car::CarEnc { .. }; drive_car::dc_video_started("USB AOA",1920,720,60,idle);
+	assert(drive_car::dc_poll(ev) && ev.kind == 11 && drive_car::DC_PACK[0] == 0);
 	assert(drive_car::dc_poll(ev) && drive_car::DC_VIDEO_W == 1920 && drive_car::DC_VIDEO_H == 720 && drive_car::DC_VIDEO_FPS == 60);
 	assert(drive_car::dc_poll(ev) && drive_car::DC_VIDEO_LIVE);
 	drive_car::dc_emit_state(0,0,0,"closed"); assert(drive_car::dc_poll(ev) && !drive_car::DC_VIDEO_LIVE);

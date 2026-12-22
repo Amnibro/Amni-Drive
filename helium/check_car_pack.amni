@@ -1,0 +1,31 @@
+import std;
+import os;
+import ffi;
+import gfx;
+import drive_car;
+import car_pack;
+fn main() {
+	if !gfx::open_headless(64, 64) { print("no graphics"); exit(1); }
+	let w = 1904; let h = 712; let st = 1920; let rows = 736; let px0 = 8; let py0 = 4;
+	var src byte[>..] = []; src.resize((w as int) * (h as int) * 4, 255);
+	for y in h { for x in w { let p = (y * w + x) * 4; src[p] = ((x * 7 + y * 3) & 255) as! byte; src[p + 1] = ((x * y) & 255) as! byte; src[p + 2] = ((x ^ (y * 5)) & 255) as! byte; } }
+	var want byte[>..] = []; want.resize((st as int) * (rows as int) * 3 / 2, 128);
+	for i in (st as int) * (rows as int) { want[i] = 16; }
+	drive_car::dc_rgba_to_yuv420(src[..], w as i32, h as i32, 1, want[..], 1920, 720, st as i32, rows as i32, 16, 8, true);
+	let tex = gfx::texture(gfx::TextureDesc { format: gfx::RGBA8, usage: gfx::COLOR_TARGET | gfx::SAMPLED, width: w as i32, height: h as i32, .. });
+	gfx::update_texture(tex, gfx::Region{}, src[..]);
+	var got byte[>..][2]; var bad = 0; var worst = 0; var seen = 0;
+	let t0 = time_ns();
+	for k in 1..8 {
+		if !car_pack::send(tex, st as i32, rows as i32, px0 as i32, py0 as i32, w as i32, h as i32, k as i32) { print("send refused ", k); bad += 1; }
+		let seq = car_pack::take(got, true);
+		if seq != k as i32 { print("wrong picture ", seq, " wanted ", k); bad += 1; continue; }
+		seen += 1;
+		if got[k & 1].len != want.len { print("size ", got[k & 1].len, " wanted ", want.len); bad += 1; continue; }
+		for i in want.len { let d = abs((got[k & 1][i] as int) - (want[i] as int)); worst = max(worst, d); if d > 1 { bad += 1; } }
+	}
+	print("pictures ", seen, " bytes ", want.len, " worst difference ", worst, " bad ", bad);
+	car_pack::drop();
+	gfx::close();
+	exit(if bad == 0 && seen == 7 { 0 } else { 1 });
+}

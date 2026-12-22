@@ -8,22 +8,25 @@ import net.http_client;
 import codec.deflate;
 namespace mvt;
 struct MvtPt { x f32, y f32 }
-struct MvtPoly { kind i32, h f32, off i32, cnt i32, cx f32, cy f32, area f32 }
+struct MvtPoly { kind i32, h f32, off i32, cnt i32, cx f32, cy f32, area f32, hole i32, holes i32 }
+struct MvtRing { off i32, cnt i32 }
 struct MvtRoad { cls i32, lanes i32, oneway i32, bridge i32, off i32, cnt i32 }
 struct MvtLabel { x f32, y f32, rank i32, text byte[..48] }
 struct MvtTile {
 	z i32, x i32, y i32, ready i32, stamp i32,
 	poly_pts MvtPt[>..],
 	polys MvtPoly[>..],
+	rings MvtRing[>..],
 	road_pts MvtPt[>..],
 	roads MvtRoad[>..],
 	labels MvtLabel[>..]
 }
 struct MvtReq { z i32, x i32, y i32, dir byte[..255] }
 struct MvtDone { z i32, x i32, y i32, ok i32, path byte[..319] }
+struct MvtWait { key i64, retry real, busy bool }
 struct PbVal { a int, b int, num real, has_num bool }
 var MVT_TILES MvtTile[>..] = [];
-var MVT_INFLIGHT i64[>..] = [];
+var MVT_INFLIGHT MvtWait[>..] = [];
 var MVT_CLOCK i32 = 0;
 var MVT_WORKER_ON = false;
 var MVT_CACHE_DIR byte[>..] = [];
@@ -98,6 +101,14 @@ fn mvt_road_cls(s const byte[:]) i32 {
 	else if s == "rail" || s == "transit" || s == "path" || s == "track" || s == "footway" || s == "cycleway" { 4 }
 	else { -1 }
 }
+fn mvt_add_line(tile MvtTile&, ring const MvtPt[:], lkind int, cls const byte[:], lanes i32, oneway i32, bridge i32) {
+	let rc i32 = if lkind == 1 { 5 } else { mvt_road_cls(cls) };
+	if ring.len < 2 || rc < 0 || (lkind == 1 && bridge < 0) { return; }
+	let ln i32 = if lkind == 1 { if cls == "river" { 0 } else if cls == "canal" { 1 } else if cls == "stream" { 2 } else { 3 } } else if lanes > 0 { lanes } else if rc == 0 { 4 } else { 2 };
+	let off = tile.road_pts.len as i32;
+	for pt in ring { tile.road_pts.push(pt); }
+	tile.roads.push(MvtRoad { cls: rc, lanes: ln, oneway: oneway, bridge: max(0, bridge), off: off, cnt: ring.len as i32 });
+}
 fn mvt_parse_layer(b const byte[:], tile MvtTile&) {
 	var name byte[>..] = [];
 	var ext f32 = 4096.0;
@@ -129,7 +140,7 @@ fn mvt_parse_layer(b const byte[:], tile MvtTile&) {
 		else if name[..] == "park" || name[..] == "landcover" || name[..] == "landuse" { 2 }
 		else if name[..] == "building" { 3 }
 		else if name[..] == "transportation" { 4 }
-		else if name[..] == "transportation_name" || name[..] == "place" || name[..] == "poi" { 5 }
+		else if name[..] == "transportation_name" || name[..] == "place" { 5 }
 		else { 0 };
 	if lkind == 0 { return; }
 	let inv = 1.0 / ext;
@@ -155,7 +166,7 @@ fn mvt_parse_layer(b const byte[:], tile MvtTile&) {
 		}
 		if geom.len == 0 { continue; }
 		var cls_s byte[>..] = []; var lbl_s byte[>..] = [];
-		var b_h f32 = 0.0; var lanes i32 = 0; var oneway i32 = 0; var bridge i32 = 0; var rank i32 = 7;
+		var b_h f32 = 0.0; var lanes i32 = 0; var oneway i32 = 0; var bridge i32 = 0; var rank i32 = 7; var ref_s byte[..15] = []; var net_s byte[..31] = [];
 		var ti = 0;
 		while ti + 1 < tags.len {
 			let ki = tags[ti] as int; let vi = tags[ti + 1] as int; ti += 2;
@@ -166,8 +177,10 @@ fn mvt_parse_layer(b const byte[:], tile MvtTile&) {
 			else if k == "height" && v.has_num && b_h <= 0.1 { b_h = v.num as! f32; }
 			else if k == "lanes" && v.has_num { lanes = clamp(v.num as i32, 1, 7); }
 			else if k == "oneway" && v.has_num { oneway = if v.num != 0.0 { 1 } else { 0 }; }
-			else if k == "brunnel" && vs == "bridge" { bridge = 1; }
+			else if k == "brunnel" { bridge = if vs == "bridge" { 1 } else if vs == "tunnel" { -1 } else { 0 }; }
 			else if (k == "name" || k == "name:en") && vs.len > 0 { if lbl_s.len == 0 || k == "name:en" { lbl_s.clear(); lbl_s.append(vs); } }
+			else if k == "ref" && lkind == 5 { ref_s.clear(); ref_s.append(vs[..min(vs.len, 9)]); }
+			else if k == "network" && lkind == 5 { net_s.clear(); net_s.append(vs[..min(vs.len, 17)]); }
 			else if k == "rank" && v.has_num { rank = clamp(v.num as i32, 0, 15); }
 		}
 		if lkind == 2 {
@@ -175,21 +188,13 @@ fn mvt_parse_layer(b const byte[:], tile MvtTile&) {
 			let green = c == "wood" || c == "forest" || c == "grass" || c == "park" || c == "national_park" || c == "nature_reserve" || c == "meadow" || c == "scrub" || c == "orchard" || c == "cemetery" || c == "pitch" || c == "golf_course" || c == "garden" || c == "wetland";
 			if !green { continue; }
 		}
-		var cx i32 = 0; var cy i32 = 0; var gi = 0;
+		var cx i32 = 0; var cy i32 = 0; var gi = 0; var outer = false;
 		ring.clear();
 		while gi < geom.len {
 			let cmd_int = geom[gi]; gi += 1;
 			let cmd = (cmd_int & 7) as i32; let cnt = (cmd_int >> 3) as int;
 			if cmd == 1 {
-				if ring.len >= 2 && lkind == 4 && ftype == 2 {
-					let rc = mvt_road_cls(cls_s[..]);
-					if rc >= 0 {
-						let off = tile.road_pts.len as i32;
-						for pt in ring { tile.road_pts.push(pt); }
-						let ln i32 = if lanes > 0 { lanes } else if rc == 0 { 4 } else { 2 };
-						tile.roads.push(MvtRoad { cls: rc, lanes: ln, oneway: oneway, bridge: bridge, off: off, cnt: ring.len as i32 });
-					}
-				}
+				if (lkind == 1 || lkind == 4) && ftype == 2 { mvt_add_line(tile, ring[..], lkind, cls_s[..], lanes, oneway, bridge); }
 				ring.clear();
 				for _ in cnt {
 					if gi + 1 >= geom.len { break; }
@@ -210,35 +215,30 @@ fn mvt_parse_layer(b const byte[:], tile MvtTile&) {
 						a2 += ring[k].x * q.y - q.x * ring[k].y;
 						sx += ring[k].x; sy += ring[k].y;
 					}
-					if a2 > 1e-7 {
+					if a2 < -1e-7 && outer {
+						tile.rings.push(MvtRing { off: tile.poly_pts.len as i32, cnt: ring.len as i32 });
+						for pt in ring { tile.poly_pts.push(pt); }
+						tile.polys[tile.polys.len - 1].holes += 1;
+					} else if a2 > 1e-7 {
+						outer = true;
 						let off = tile.poly_pts.len as i32;
 						for pt in ring { tile.poly_pts.push(pt); }
 						let ninv = 1.0 / (ring.len as f32);
 						let wood = lkind == 2 && (cls_s[..] == "wood" || cls_s[..] == "forest" || cls_s[..] == "scrub");
 						let pk i32 = if lkind == 1 { 1 } else if lkind == 3 { 4 } else if wood { 3 } else { 2 };
 						let fh = if lkind == 3 { if b_h > 2.5 { clamp(b_h, 3.5, 115.0) } else { 7.5 + (((fi * 17 + tile.x as int * 7) & 7) as f32) * 1.9 } } else { 0.0 };
-						tile.polys.push(MvtPoly { kind: pk, h: fh, off: off, cnt: ring.len as i32, cx: sx * ninv, cy: sy * ninv, area: a2 * 0.5 });
+						tile.polys.push(MvtPoly { kind: pk, h: fh, off: off, cnt: ring.len as i32, cx: sx * ninv, cy: sy * ninv, area: a2 * 0.5, hole: tile.rings.len as i32, holes: 0 });
 					}
 				}
 				ring.clear();
 			}
 		}
-		if ring.len >= 2 && lkind == 4 && ftype == 2 {
-			let rc = mvt_road_cls(cls_s[..]);
-			if rc >= 0 {
-				let off = tile.road_pts.len as i32;
-				for pt in ring { tile.road_pts.push(pt); }
-				let ln i32 = if lanes > 0 { lanes } else if rc == 0 { 4 } else { 2 };
-				tile.roads.push(MvtRoad { cls: rc, lanes: ln, oneway: oneway, bridge: bridge, off: off, cnt: ring.len as i32 });
-			}
-		} else if ring.len >= 2 && lkind == 1 && ftype == 2 {
-			let off = tile.road_pts.len as i32;
-			for pt in ring { tile.road_pts.push(pt); }
-			tile.roads.push(MvtRoad { cls: 5, lanes: 1, oneway: 0, bridge: 0, off: off, cnt: ring.len as i32 });
-		}
-		if lkind == 5 && lbl_s.len > 0 && ring.len > 0 && tile.labels.len < 47 {
+		if (lkind == 1 || lkind == 4) && ftype == 2 { mvt_add_line(tile, ring[..], lkind, cls_s[..], lanes, oneway, bridge); }
+		let named = name[..] == "transportation_name"; let small = named && mvt_road_cls(cls_s[..]) > 2;
+		if named && lbl_s.len == 0 && ref_s.len > 0 { lbl_s.append(if net_s[..] == "us-interstate" { "I-" } else if net_s[..] == "us-highway" { "US-" } else { "Route " }); lbl_s.append(ref_s[..]); }
+		if lkind == 5 && lbl_s.len > 0 && ring.len > 0 && tile.labels.len < 170 && !(named && (cls_s[..] == "path" || cls_s[..] == "track" || cls_s[..] == "service" || cls_s[..] == "rail" || cls_s[..] == "ferry")) {
 			let mid = ring[ring.len / 2];
-			var lb = MvtLabel { x: mid.x, y: mid.y, rank: if name[..] == "place" { min(rank, 2) } else if name[..] == "transportation_name" { 3 } else { 5 }, text: [] };
+			var lb = MvtLabel { x: mid.x, y: mid.y, rank: if !named { min(rank, 2) } else if small { 4 } else { 3 }, text: [] };
 			let ln = min(lbl_s.len, 47);
 			lb.text.append(lbl_s[..ln]);
 			tile.labels.push(lb);
@@ -246,7 +246,7 @@ fn mvt_parse_layer(b const byte[:], tile MvtTile&) {
 	}
 }
 fn mvt_decode_pbf(raw const byte[:], z i32, x i32, y i32) MvtTile {
-	var tile = MvtTile { z: z, x: x, y: y, ready: 1, stamp: MVT_CLOCK, poly_pts: [], polys: [], road_pts: [], roads: [], labels: [] };
+	var tile = MvtTile { z: z, x: x, y: y, ready: 1, stamp: MVT_CLOCK, poly_pts: [], polys: [], rings: [], road_pts: [], roads: [], labels: [] };
 	var data byte[>..] = [];
 	if raw.len >= 2 && raw[0] == 0x1F && raw[1] == 0x8B {
 		if !codec::gzip_decompress(raw, data) { return tile; }
@@ -307,7 +307,11 @@ thread_fn mvt_worker() {
 	loop {
 		let req = qget<MvtReq>();
 		if req.z < 0 { break; }
-		qput(mvt_fetch_to_file(cl, tpl[..], req));
+		let dn = mvt_fetch_to_file(cl, tpl[..], req);
+		var raw byte[>..] = [];
+		var tile = mvt_decode_pbf(if dn.ok != 0 && read_file(dn.path[..], raw) { raw[..] } else { raw[..0] }, req.z, req.x, req.y);
+		tile.ready = if raw.len > 0 { 1 } else { 0 };
+		qput(tile);
 	}
 	net::http_client_close(cl);
 }
@@ -328,47 +332,30 @@ fn mvt_store(tile MvtTile&) {
 	for t, i in MVT_TILES { if t.stamp < old_s { old_s = t.stamp; old_i = i; } }
 	MVT_TILES[old_i] = copy(tile);
 }
-fn mvt_is_inflight(k i64) bool {
-	for v in MVT_INFLIGHT { if v == k { return true; } }
-	false
-}
-fn mvt_clear_inflight(k i64) {
-	for v, i in MVT_INFLIGHT { if v == k { MVT_INFLIGHT[i] = -1; } }
-}
 fn mvt_request(z i32, x i32, y i32) bool {
 	MVT_CLOCK += 1;
 	let idx = mvt_find(z, x, y);
 	if idx >= 0 { MVT_TILES[idx].stamp = MVT_CLOCK; return true; }
-	let p = mvt_cache_path(MVT_CACHE_DIR[..], z, x, y);
-	if file_exists(p[..]) {
-		var raw byte[>..] = [];
-		if read_file(p[..], raw) && raw.len > 0 { var dt = mvt_decode_pbf(raw[..], z, x, y); mvt_store(dt); return true; }
-	}
-	let k = mvt_key(z, x, y);
-	if mvt_is_inflight(k) { return false; }
-	if MVT_INFLIGHT.len > 47 {
-		var tmp i64[>..] = [];
-		for v in MVT_INFLIGHT { if v >= 0 { tmp.push(v); } }
-		MVT_INFLIGHT = copy(tmp);
-	}
-	MVT_INFLIGHT.push(k);
+	let k = mvt_key(z, x, y); let now = clock();
+	var slot = -1; var busy = 0;
+	for v, i in MVT_INFLIGHT { busy += if v.busy && v.retry > now { 1 } else { 0 }; if v.key == k { if v.retry > now { return false; } slot = i; } else if v.key < 0 && slot < 0 { slot = i; } }
+	if busy >= 4 { return false; }
+	let w = MvtWait { key: k, retry: now + 27.0, busy: true };
+	if slot < 0 { MVT_INFLIGHT.push(w); } else { MVT_INFLIGHT[slot] = w; }
 	var req = MvtReq { z: z, x: x, y: y, dir: [] };
 	req.dir.append(MVT_CACHE_DIR[..min(MVT_CACHE_DIR.len, 255)]);
 	qput(req);
 	false
 }
 fn mvt_pump() i32 {
-	var loaded i32 = 0;
-	for _ in 4 {
-		let dn, ok = qpoll<MvtDone>();
-		if !ok { break; }
-		mvt_clear_inflight(mvt_key(dn.z, dn.x, dn.y));
-		if dn.ok != 0 {
-			var raw byte[>..] = [];
-			if read_file(dn.path[..], raw) && raw.len > 0 { var dt = mvt_decode_pbf(raw[..], dn.z, dn.x, dn.y); mvt_store(dt); loaded += 1; }
-		}
-	}
-	loaded
+	let tile, ok = qpoll<MvtTile>();
+	if !ok { return 0; }
+	for v, i in MVT_INFLIGHT { if v.key == mvt_key(tile.z, tile.x, tile.y) { MVT_INFLIGHT[i] = MvtWait { key: if tile.ready != 0 { -1 } else { v.key }, retry: clock() + 7.0, busy: false }; } }
+	if tile.ready == 0 { return 0; }
+	var keep = copy(tile);
+	keep.stamp = MVT_CLOCK;
+	mvt_store(keep);
+	1
 }
 fn mvt_fetch_sync(z i32, x i32, y i32, cache_dir const byte[:]) bool {
 	MVT_CACHE_DIR.clear(); MVT_CACHE_DIR.append(cache_dir);

@@ -1,0 +1,81 @@
+import std;
+import ffi;
+import gfx;
+namespace car_pack;
+extern "libSDL3.so.0?" {
+	fn fence_done(d uint, f uint) bool = "SDL_QueryGPUFence";
+}
+let PACK_VS = "void main(){vec2 p=vec2(float((gl_VertexIndex<<1)&2),float(gl_VertexIndex&2));gl_Position=vec4(p*2.0-1.0,0.0,1.0);}";
+let PACK_FS = "layout(set=2,binding=0) uniform sampler2D tex;layout(set=3,binding=0) uniform Pack{vec4 area;vec4 size;};layout(location=0) out vec4 outc;bool inside(ivec2 q){return q.x>=0&&q.y>=0&&q.x<int(area.z)&&q.y<int(area.w);}ivec3 px(ivec2 q){return ivec3(texelFetch(tex,q,0).rgb*255.0+0.5);}float lum(ivec2 p){ivec2 q=p-ivec2(area.xy);if(!inside(q))return 16.0;ivec3 c=px(q);return float(((66*c.r+129*c.g+25*c.b+128)>>8)+16);}vec2 tint(ivec2 p){ivec2 q=p-ivec2(area.xy);if(!inside(q))return vec2(128.0);ivec3 c=(px(q)+px(q+ivec2(1,0))+px(q+ivec2(0,1))+px(q+ivec2(1,1)))>>2;return vec2(float(((-38*c.r-74*c.g+112*c.b+128)>>8)+128),float(((112*c.r-94*c.g-18*c.b+128)>>8)+128));}void main(){ivec2 g=ivec2(gl_FragCoord.xy);int x=g.x*4;if(g.y<int(size.y)){outc=vec4(lum(ivec2(x,g.y)),lum(ivec2(x+1,g.y)),lum(ivec2(x+2,g.y)),lum(ivec2(x+3,g.y)))/255.0;}else{int y=(g.y-int(size.y))*2;outc=vec4(tint(ivec2(x,y)),tint(ivec2(x+2,y)))/255.0;}}";
+struct PackUbo { area float4, size float4 }
+struct PackSlot { tb uint, fence uint, seq i32 }
+var SLOTS PackSlot[2];
+var TEX gfx::Texture;
+var PIPE gfx::Pipeline;
+var SAMP gfx::Sampler;
+var W i32 = 0;
+var H i32 = 0;
+var GEN = -1;
+fn drop() {
+	if GEN == gfx::open_count() && W > 0 {
+		gfx::release(TEX);
+		for i in 2 {
+			if SLOTS[i].fence != 0 { gfx::fence_wait(SLOTS[i].fence); }
+			if SLOTS[i].tb != 0 { gfx::s_rmtb(gfx::DEV, SLOTS[i].tb); }
+		}
+	}
+	for i in 2 { SLOTS[i] = PackSlot { tb: 0, fence: 0, seq: 0 }; }
+	W = 0; H = 0;
+}
+fn fit(stride i32, rows i32) bool {
+	let w = stride / 4; let h = rows + rows / 2;
+	if GEN == gfx::open_count() && W == w && H == h { return true; }
+	drop();
+	if GEN != gfx::open_count() {
+		PIPE = gfx::pipeline(embed_shader("vert", PACK_VS), embed_shader("frag", PACK_FS), gfx::PipelineDesc { .. });
+		SAMP = gfx::sampler(gfx::NEAREST, gfx::CLAMP);
+		GEN = gfx::open_count();
+	}
+	TEX = gfx::texture(gfx::TextureDesc { format: gfx::RGBA8, usage: gfx::COLOR_TARGET | gfx::SAMPLED, width: w, height: h, .. });
+	for i in 2 { SLOTS[i].tb = gfx::transfer((w as int) * (h as int) * 4, false); }
+	W = w; H = h;
+	SLOTS[0].tb != 0 && SLOTS[1].tb != 0
+}
+fn send(src gfx::Texture, stride i32, rows i32, px0 i32, py0 i32, vw i32, vh i32, seq i32) bool {
+	if !fit(stride, rows) { return false; }
+	let k = (seq & 1) as int;
+	if SLOTS[k].fence != 0 { return false; }
+	let empty = gfx::Texture { 0 };
+	if !gfx::begin_pass(gfx::PassDesc { color: [TEX, empty, empty, empty], clear_color: false, .. }) { return false; }
+	gfx::bind(PIPE);
+	gfx::uniforms(gfx::FRAGMENT as int, 0, PackUbo { area: float4 { px0 as f32, py0 as f32, vw as f32, vh as f32 }, size: float4 { stride as f32, rows as f32, 0.0, 0.0 } });
+	gfx::bind_texture(gfx::FRAGMENT as int, 0, src, SAMP);
+	gfx::draw(3);
+	gfx::end_pass();
+	let c = gfx::copy_cmd(false, "car picture");
+	let i = gfx::tslot(TEX);
+	if c == 0 || i < 0 { return false; }
+	var from gfx::CTReg[1] = [gfx::CTReg { tex: gfx::TEXS[i].tex, mip: 0, layer: 0, x: 0, y: 0, z: 0, w: W as u32, h: H as u32, d: 1 }];
+	var to gfx::CTTI[1] = [gfx::CTTI { tb: SLOTS[k].tb, off: 0, ppr: W as u32, rpl: H as u32 }];
+	let pass = gfx::s_bcopy(c);
+	gfx::s_dnt(pass, ffi::ptr(bytes_of(from)), ffi::ptr(bytes_of(to)));
+	gfx::s_ecopy(pass);
+	gfx::CMD = 0;
+	SLOTS[k].fence = gfx::s_submitf(c);
+	SLOTS[k].seq = seq;
+	SLOTS[k].fence != 0
+}
+fn waiting() bool { SLOTS[0].fence != 0 || SLOTS[1].fence != 0 }
+fn take(out byte[>..][2]&, hold bool) i32 {
+	if W == 0 || GEN != gfx::open_count() || !waiting() { return 0; }
+	let k = if SLOTS[0].fence == 0 { 1 } else if SLOTS[1].fence == 0 { 0 } else if SLOTS[0].seq < SLOTS[1].seq { 0 } else { 1 };
+	if hold { gfx::fence_wait(SLOTS[k].fence); } else if fence_done(gfx::DEV, SLOTS[k].fence) { gfx::s_relf(gfx::DEV, SLOTS[k].fence); } else { return 0; }
+	SLOTS[k].fence = 0;
+	let n = (W as int) * (H as int) * 4;
+	if out[k].len != n { out[k].resize(n, 0); }
+	let p = gfx::s_map(gfx::DEV, SLOTS[k].tb, false);
+	if p == 0 { return 0; }
+	ffi::read(p, out[k][..]);
+	gfx::s_unmap(gfx::DEV, SLOTS[k].tb);
+	SLOTS[k].seq
+}
