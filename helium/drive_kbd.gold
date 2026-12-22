@@ -1,8 +1,14 @@
 into drive_kbd.amni
 ```amni
+import math;
+import std;
+import os;
 import look;
 import cockpit_render;
+import type_angel;
 struct KbdKey { x f32, y f32, w f32, h f32, kind i32, arg i32, tok byte[..16] }
+struct KbdWord { w byte[..40] }
+struct KbdDue { seq i32, a i32, w byte[..40] }
 struct KbdState {
 	mode i32 = 0,
 	layer i32 = 0,
@@ -19,13 +25,44 @@ struct KbdState {
 	hint byte[..96],
 	evt_chunk byte[..32],
 	keys KbdKey[..96],
+	smart bool,
+	bare bool,
+	glide bool,
+	gliding bool,
+	base_ok bool,
+	rep_on bool,
+	live i32,
+	got i32,
+	swipe_seq i32,
+	swipe_len i32,
+	finger i32,
+	held real,
+	rep real,
+	down_x f32,
+	down_y f32,
+	pitch f32,
+	rowp f32,
+	keyed f32,
+	dues KbdDue[..7],
+	fix byte[..40],
+	keep byte[..40],
+	was byte[..40],
+	now byte[..40],
+	sug KbdWord[..7],
+	bar KbdWord[..3],
+	taps float2[..40],
+	trail float3[..300],
 }
 var KBD KbdState;
+var KBD_BASE Canvas;
 var KBD_INIT bool = false;
 fn kbd_ensure() {
 	if !KBD_INIT {
 		KBD.pressed_idx = -1;
+		KBD.finger = -1;
 		KBD.font_scale = 1.0;
+		KBD.pitch = 1.0;
+		KBD.rowp = 1.0;
 		KBD_INIT = true;
 	}
 }
@@ -55,25 +92,31 @@ fn kbd_set_style(preset_idx i32, custom_acc i32, high_contrast i32, font_scale f
 fn kbd_reset(mode i32, initial const byte[:], hint const byte[:]) i32 {
 	kbd_ensure();
 	KBD.mode = clamp(mode,0,7);
+	KBD.smart = KBD.mode == 0 || KBD.mode == 4 || KBD.mode == 7;
 	KBD.layer = if KBD.mode == 3 { 3 } else { 0 };
 	KBD.shift = 0;
 	KBD.shift_tap_armed = 0;
 	KBD.mask_pw = 0;
 	KBD.pressed_idx = -1;
+	KBD.finger = -1;
 	KBD.evt_kind = 0;
 	KBD.evt_chunk.clear();
-	KBD.text.clear();
-	let n = min(initial.len, KBD.text.cap);
-	KBD.text.append(initial[..n]);
+	KBD.keep.clear();
 	KBD.hint.clear();
 	let hn = min(hint.len, KBD.hint.cap);
 	KBD.hint.append(hint[..hn]);
-	1
+	kbd_set_text(initial)
 }
 fn kbd_set_text(data const byte[:]) i32 {
 	KBD.text.clear();
 	let n = min(data.len, KBD.text.cap);
 	KBD.text.append(data[..n]);
+	KBD.taps.clear();
+	KBD.was.clear();
+	KBD.dues.clear();
+	KBD.glide = false;
+	KBD.gliding = false;
+	kbd_ask();
 	1
 }
 fn kbd_get_text() const byte[:] {
@@ -87,11 +130,108 @@ fn kbd_poll_event() i32 {
 	KBD.evt_kind = 0;
 	k
 }
+fn kbd_word_start(end int) int {
+	var i = end;
+	while i > 0 && ty_letter(KBD.text[i - 1]) { i -= 1; }
+	i
+}
+fn kbd_before(end int) int, int {
+	var b = end;
+	while b > 0 && KBD.text[b - 1] == ' ' { b -= 1; }
+	return kbd_word_start(b), b;
+}
+fn kbd_put(a int, b int, w const byte[:]) {
+	let t = str(KBD.text[..a], w, KBD.text[b..]);
+	KBD.text.clear();
+	KBD.text.append(t[..min(t.len, KBD.text.cap)]);
+}
+fn kbd_hold(o KbdWord&, w const byte[:]) { o.w.clear(); o.w.append(w[..min(w.len, 40)]); }
+fn kbd_swap(a int, b int, fix const byte[:]) {
+	if fix.len == 0 || a >= b || b - a > 40 { return; }
+	KBD.was.clear(); KBD.was.append(KBD.text[a..b]);
+	KBD.now.clear(); KBD.now.append(fix);
+	kbd_put(a, b, fix);
+}
+fn kbd_num(q byte[>..]&, v f32) {
+	let k = round((abs(v) * 100.0) as real) as int;
+	if v < 0.0 { q.push('-'); }
+	q.append(str(k / 100, if k % 100 < 10 { ".0" } else { "." }, k % 100));
+}
+fn kbd_point(q byte[>..]&, x f32, y f32) {
+	kbd_num(q, x / KBD.pitch); q.push(',');
+	kbd_num(q, y / KBD.rowp * clamp(KBD.rowp / KBD.pitch, 1.0, 1.7)); q.push(' ');
+}
+fn kbd_context(q byte[>..]&, a int) {
+	let a1, b1 = kbd_before(a);
+	let a2, b2 = kbd_before(a1);
+	q.append(if b2 > a2 { KBD.text[a2..b2] } else { "<s>" }); q.push('\t');
+	q.append(if b1 > a1 { KBD.text[a1..b1] } else { "<s>" }); q.push('\t');
+}
+fn kbd_ask() {
+	let n = KBD.text.len;
+	let a = kbd_word_start(n);
+	KBD.fix.clear(); KBD.live = 0; KBD.got = 0;
+	if !KBD.smart || !TY_READY || n == 0 || n - a > 40 || (a > 0 && KBD.text[a - 1] != ' ') { KBD.sug.clear(); return; }
+	var q byte[>..] = [];
+	q.append("sug\t"); kbd_context(q, a); q.append(KBD.text[a..n]); q.push('\t');
+	if KBD.taps.len == n - a { for p in KBD.taps { kbd_point(q, p.x, p.y); } }
+	q.append("\t0\t");
+	KBD.live = ty_ask(TY_WORD, q[..]);
+}
+fn kbd_keep(w const byte[:]) {
+	KBD.keep.clear(); KBD.keep.append(w[..min(w.len, 40)]);
+	if w.len > 1 { let q = str("\t", w); let _ = ty_ask(TY_LEARN, q[..]); }
+}
+fn kbd_best() byte[>..] {
+	let n = KBD.text.len; let a = kbd_word_start(n);
+	if a < n && KBD.fix.len > 0 && KBD.live != 0 && KBD.got == KBD.live && !ty_same(KBD.text[a..n], KBD.keep[..]) { str(KBD.text[..a], KBD.fix[..]) } else { str(trim(KBD.text[..])) }
+}
+fn kbd_space() {
+	let n = KBD.text.len;
+	let a = kbd_word_start(n);
+	KBD.was.clear();
+	if a < n && n - a <= 40 && !KBD.glide && !ty_same(KBD.text[a..n], KBD.keep[..]) {
+		if KBD.live != 0 && KBD.got == KBD.live { let fix = str(KBD.fix[..]); kbd_swap(a, n, fix[..]); }
+		else if KBD.live != 0 && KBD.dues.len < KBD.dues.cap { var d = KbdDue { seq: KBD.live, a: a as i32, w: [] }; d.w.append(KBD.text[a..n]); KBD.dues.push(d); }
+	}
+	if KBD.text.len > 0 && KBD.text.len < KBD.text.cap && KBD.text[KBD.text.len - 1] != ' ' { KBD.text.push(' '); }
+	KBD.glide = false;
+	KBD.taps.clear();
+}
 fn kbd_backspace() i32 {
-	if KBD.text.len > 0 { KBD.text.pop(); }
+	let n = KBD.text.len;
+	let back = str(KBD.now[..], " ");
+	if KBD.was.len > 0 && n >= back.len && KBD.text[n - back.len..] == back[..] {
+		let old = str(KBD.was[..]);
+		kbd_put(n - back.len, n, old[..]);
+		kbd_keep(old[..]);
+		KBD.taps.clear();
+	} else if KBD.glide && n > 0 { kbd_put(kbd_word_start(n), n, ""); }
+	else if n > 0 {
+		while KBD.text.len > 1 && KBD.text[KBD.text.len - 1] >= 128 && KBD.text[KBD.text.len - 1] < 192 { KBD.text.pop(); }
+		KBD.text.pop();
+		if KBD.taps.len > 0 { KBD.taps.pop(); }
+	}
+	KBD.was.clear();
+	KBD.dues.clear();
+	KBD.glide = false;
 	KBD.evt_chunk.clear();
 	KBD.evt_kind = 2;
+	kbd_ask();
 	2
+}
+fn kbd_bar() {
+	KBD.bar.clear();
+	let n = KBD.text.len;
+	let a = kbd_word_start(n);
+	let fixing = KBD.fix.len > 0 && a < n;
+	if fixing {
+		var k = KbdWord { .. }; kbd_hold(k, KBD.text[a..n]); KBD.bar.push(k);
+		kbd_hold(k, KBD.fix[..]); KBD.bar.push(k);
+	}
+	for s in KBD.sug {
+		if KBD.bar.len < 3 && s.w.len > 0 && !(fixing && s.w[..] == KBD.fix[..]) && !(a < n && s.w[..] == KBD.text[a..n]) { KBD.bar.push(s); }
+	}
 }
 fn kbd_label(c Canvas&, text const byte[:], x f32, y f32, size f32, max_w f32, col u32, center bool) {
 	let scaled f32 = size * KBD.font_scale;
@@ -111,7 +251,7 @@ fn kbd_push_key(x f32, y f32, w f32, h f32, kind i32, arg i32, tok const byte[:]
 }
 fn kbd_draw_key(c Canvas&, pal Palette, x f32, y f32, w f32, h f32, s f32, label const byte[:], accent bool, alt bool, kind i32, arg i32, tok const byte[:]) {
 	let idx = kbd_push_key(x, y, w, h, kind, arg, tok);
-	let pressed = KBD.pressed_idx == idx;
+	let pressed = KBD.pressed_idx >= 0 && KBD.down_x >= x && KBD.down_x < x + w && KBD.down_y >= y && KBD.down_y < y + h;
 	let fill u32 = if pressed || accent { pal.acc } else if alt { pal.panel } else { pal.panel2 };
 	let border u32 = if pressed || accent { pal.acc } else { pal.line };
 	let ink u32 = if pressed || accent { pal.on_acc } else { pal.ink };
@@ -159,12 +299,32 @@ fn kbd_chip_label(mode i32, idx i32) const byte[:] {
 		}
 	}
 }
+fn kbd_trail(c Canvas&, pal Palette, s f32) {
+	let n = KBD.trail.len;
+	let a = max(0, n - 48);
+	for i in a..n {
+		let p = KBD.trail[i];
+		let q = KBD.trail[max(a, i - 1)];
+		let steps = clamp((sqrt(((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y)) as real) / (3.0 * s) as real) as int, 1, 24);
+		let r f32 = (2.0 + 4.0 * ((i - a) as f32) / (max(1, n - a) as f32)) * s;
+		for k in steps {
+			let f = (k + 1) as f32 / steps as f32;
+			fill_round_rect(c, q.x + (p.x - q.x) * f - r, q.y + (p.y - q.y) * f - r, r * 2.0, r * 2.0, r, pal.acc, 0, 0.0);
+		}
+	}
+}
 fn kbd_render(w i32, h i32) Canvas {
 	kbd_ensure();
-	KBD.keys.clear();
 	let pal = kbd_palette();
-	var c = new_canvas(w, h, pal.bg);
 	let s f32 = kbd_dp(w, h);
+	if KBD.gliding && KBD.base_ok && KBD_BASE.w == w && KBD_BASE.h == h {
+		var o = Canvas { w: w, h: h, px: [] };
+		o.px.append(KBD_BASE.px[..]);
+		kbd_trail(o, pal, s);
+		return o;
+	}
+	KBD.keys.clear();
+	var c = new_canvas(w, h, pal.bg);
 	let sw f32 = w as f32;
 	let sh f32 = h as f32;
 	let mg f32 = 8.0 * s;
@@ -176,59 +336,74 @@ fn kbd_render(w i32, h i32) Canvas {
 	if inner_w + mg * 3.0 < sw {
 		fill_round_rect(c, bx0 - mg, 4.0 * s, inner_w + mg * 2.0, sh - 8.0 * s, 14.0 * s, pal.bg, pal.line, 1.2 * s);
 	}
-	let top_h f32 = clamp(sh * 0.15, 37.0 * s, 50.0 * s);
-	let top_y f32 = mg;
-	let close_w f32 = clamp(47.0 * s, 38.0 * s, inner_w * 0.11);
-	let clr_w f32 = clamp(58.0 * s, 47.0 * s, inner_w * 0.13);
-	let eye_w f32 = if KBD.mode != 1 { 0.0 } else { clamp(52.0 * s, 42.0 * s, inner_w * 0.11) };
-	let right_tot f32 = close_w + clr_w + eye_w + gap * (if eye_w > 0.0 { 3.0 } else { 2.0 });
-	let box_w f32 = max(inner_w - right_tot, 70.0 * s);
-	fill_round_rect(c, bx0, top_y, box_w, top_h, 10.0 * s, pal.panel, pal.acc, 1.5 * s);
-	let txt_sz f32 = clamp(top_h * 0.52, 17.0 * s, 25.0 * s);
-	var shown byte[>..] = [];
-	if KBD.text.len > 0 {
-		if KBD.mask_pw != 0 {
-			for i in KBD.text.len {
-				shown.push(if i + 1 == KBD.text.len { KBD.text[i] } else { '*' });
+	var grid_y f32 = mg;
+	if !KBD.bare {
+		let top_h f32 = clamp(sh * 0.15, 37.0 * s, 50.0 * s);
+		let top_y f32 = mg;
+		let close_w f32 = clamp(47.0 * s, 38.0 * s, inner_w * 0.11);
+		let clr_w f32 = clamp(58.0 * s, 47.0 * s, inner_w * 0.13);
+		let eye_w f32 = if KBD.mode != 1 { 0.0 } else { clamp(52.0 * s, 42.0 * s, inner_w * 0.11) };
+		let right_tot f32 = close_w + clr_w + eye_w + gap * (if eye_w > 0.0 { 3.0 } else { 2.0 });
+		let box_w f32 = max(inner_w - right_tot, 70.0 * s);
+		fill_round_rect(c, bx0, top_y, box_w, top_h, 10.0 * s, pal.panel, pal.acc, 1.5 * s);
+		let txt_sz f32 = clamp(top_h * 0.52, 17.0 * s, 25.0 * s);
+		var shown byte[>..] = [];
+		if KBD.text.len > 0 {
+			if KBD.mask_pw != 0 {
+				for i in KBD.text.len {
+					shown.push(if i + 1 == KBD.text.len { KBD.text[i] } else { '*' });
+				}
+			} else {
+				shown.append(KBD.text[..]);
+			}
+			shown.push('_');
+			let count_w f32 = if KBD.mode == 7 { 74.0*s } else { 0.0 };
+			if count_w > 0.0 {
+				let count = str(KBD.text.len,"/",KBD.text.cap);
+				kbd_label(c,count[..],bx0+box_w-count_w*0.5,top_y+top_h*0.5,13.5*s,count_w-7.0*s,if KBD.text.len == KBD.text.cap { pal.gold } else { pal.dim },true);
+			}
+			let max_tw f32 = max(box_w - 18.0 * s - count_w, 20.0 * s);
+			var start = 0;
+			var end = max(0,shown.len-1);
+			while start < end {
+				let mid = (start+end)/2;
+				if measure_ttf(shown[mid..],txt_sz*KBD.font_scale) > max_tw { start = mid+1; } else { end = mid; }
+			}
+			kbd_label(c, shown[start..], bx0 + 10.0 * s, top_y + top_h * 0.5, txt_sz, max_tw, pal.ink, false);
+		} else {
+			let ph const byte[:] = if KBD.hint.len > 0 { KBD.hint[..] } else { "Type here..." };
+			kbd_label(c, ph, bx0 + 10.0 * s, top_y + top_h * 0.5, clamp(top_h * 0.44, 15.0 * s, 21.0 * s), max(box_w - 18.0 * s, 20.0 * s), pal.dim, false);
+		}
+		var rx f32 = bx0 + box_w + gap;
+		if eye_w > 0.0 {
+			kbd_draw_key(c, pal, rx, top_y, eye_w, top_h, s, if KBD.mask_pw != 0 { "SHOW" } else { "***" }, KBD.mask_pw != 0, true, 9, 0, "");
+			rx += eye_w + gap;
+		}
+		kbd_draw_key(c, pal, rx, top_y, clr_w, top_h, s, "CLR", false, true, 3, 0, "");
+		rx += clr_w + gap;
+		kbd_draw_key(c, pal, rx, top_y, close_w, top_h, s, "X", false, true, 7, 0, "");
+		grid_y = top_y + top_h + gap;
+	}
+	if KBD.smart { kbd_bar(); }
+	let lettered = KBD.smart && KBD.layer != 3 && (KBD.bar.len > 0 || KBD.text.len > 0 || KBD.mode >= 5);
+	if KBD.layer != 3 && (KBD.mode < 5 || KBD.smart || KBD.bare) {
+		let chip_h f32 = clamp(sh * 0.11, 28.0 * s, 38.0 * s);
+		let nchips i32 = if lettered { 3 } else if KBD.mode == 0 || KBD.mode == 4 { 5 } else { 7 };
+		let hide_w f32 = if KBD.bare { 52.0 * s } else { 0.0 };
+		let row_w f32 = inner_w - (if KBD.bare { hide_w + gap } else { 0.0 });
+		let cw f32 = (row_w - gap * (nchips - 1) as f32) / nchips as f32;
+		if lettered {
+			for b, i in KBD.bar {
+				let main = KBD.fix.len > 0 && b.w[..] == KBD.fix[..];
+				kbd_draw_key(c, pal, bx0 + (cw + gap) * i as f32, grid_y, cw, chip_h, s, b.w[..], main, true, 12, i as i32, "");
 			}
 		} else {
-			shown.append(KBD.text[..]);
+			for i in nchips {
+				let lbl = kbd_chip_label(KBD.mode, i);
+				kbd_draw_key(c, pal, bx0 + (cw + gap) * i as f32, grid_y, cw, chip_h, s, lbl, false, true, 8, i, lbl);
+			}
 		}
-		shown.push('_');
-		let count_w f32 = if KBD.mode == 7 { 74.0*s } else { 0.0 };
-		if count_w > 0.0 {
-			let count = str(KBD.text.len,"/",KBD.text.cap);
-			kbd_label(c,count[..],bx0+box_w-count_w*0.5,top_y+top_h*0.5,13.5*s,count_w-7.0*s,if KBD.text.len == KBD.text.cap { pal.gold } else { pal.dim },true);
-		}
-		let max_tw f32 = max(box_w - 18.0 * s - count_w, 20.0 * s);
-		var start = 0;
-		var end = max(0,shown.len-1);
-		while start < end {
-			let mid = (start+end)/2;
-			if measure_ttf(shown[mid..],txt_sz*KBD.font_scale) > max_tw { start = mid+1; } else { end = mid; }
-		}
-		kbd_label(c, shown[start..], bx0 + 10.0 * s, top_y + top_h * 0.5, txt_sz, max_tw, pal.ink, false);
-	} else {
-		let ph const byte[:] = if KBD.hint.len > 0 { KBD.hint[..] } else { "Type here..." };
-		kbd_label(c, ph, bx0 + 10.0 * s, top_y + top_h * 0.5, clamp(top_h * 0.44, 15.0 * s, 21.0 * s), max(box_w - 18.0 * s, 20.0 * s), pal.dim, false);
-	}
-	var rx f32 = bx0 + box_w + gap;
-	if eye_w > 0.0 {
-		kbd_draw_key(c, pal, rx, top_y, eye_w, top_h, s, if KBD.mask_pw != 0 { "SHOW" } else { "***" }, KBD.mask_pw != 0, true, 9, 0, "");
-		rx += eye_w + gap;
-	}
-	kbd_draw_key(c, pal, rx, top_y, clr_w, top_h, s, "CLR", false, true, 3, 0, "");
-	rx += clr_w + gap;
-	kbd_draw_key(c, pal, rx, top_y, close_w, top_h, s, "X", false, true, 7, 0, "");
-	var grid_y f32 = top_y + top_h + gap;
-	if KBD.layer != 3 && KBD.mode < 5 {
-		let chip_h f32 = clamp(sh * 0.11, 28.0 * s, 38.0 * s);
-		let nchips i32 = if KBD.mode == 0 || KBD.mode == 4 { 5 } else { 7 };
-		let cw f32 = (inner_w - gap * (nchips - 1) as f32) / nchips as f32;
-		for i in nchips {
-			let lbl = kbd_chip_label(KBD.mode, i);
-			kbd_draw_key(c, pal, bx0 + (cw + gap) * i as f32, grid_y, cw, chip_h, s, lbl, false, true, 8, i, lbl);
-		}
+		if KBD.bare { kbd_draw_key(c, pal, bx0 + inner_w - hide_w, grid_y, hide_w, chip_h, s, "X", false, true, 7, 0, ""); }
 		grid_y += chip_h + gap;
 	}
 	let avail_h f32 = max(sh - grid_y - mg, 80.0 * s);
@@ -319,6 +494,15 @@ fn kbd_render(w i32, h i32) Canvas {
 		let go_lbl const byte[:] = if KBD.mode == 4 { "RUN" } else if KBD.mode >= 5 { "DONE" } else { "GO" };
 		kbd_draw_key(c, pal, bx, cy, max(bx0 + inner_w - bx, unit), rh, s, go_lbl, true, false, 4, 0, "");
 	}
+	kbd_measure();
+	if KBD.gliding {
+		KBD_BASE = Canvas { w: w, h: h, px: [] };
+		KBD_BASE.px.append(c.px[..]);
+		KBD.base_ok = true;
+		kbd_trail(c, pal, s);
+		return c;
+	}
+	if KBD.pressed_idx >= 0 { KBD.pressed_idx = kbd_find_key(KBD.down_x, KBD.down_y); }
 	if KBD.pressed_idx >= 0 && (KBD.pressed_idx as int) < KBD.keys.len {
 		let pk = KBD.keys[KBD.pressed_idx as int];
 		if pk.kind == 1 && pk.tok.len > 0 && pk.tok[0] != ' ' {
@@ -332,14 +516,51 @@ fn kbd_render(w i32, h i32) Canvas {
 	}
 	c
 }
-fn kbd_find_key(x f32, y f32) i32 {
-	var i = KBD.keys.len - 1;
-	while i >= 0 {
-		let k = KBD.keys[i];
-		if x >= k.x && x < k.x + k.w && y >= k.y && y < k.y + k.h { return i as i32; }
-		i -= 1;
+fn kbd_measure() {
+	var at float2[26] = [];
+	var seen = 0;
+	for k in KBD.keys {
+		if k.kind == 1 && k.tok.len == 1 {
+			let i = ty_low(k.tok[0]) as int - 'a' as int;
+			if i >= 0 && i < 26 { at[i] = float2 { k.x + k.w * 0.5, k.y + k.h * 0.5 }; seen += 1; }
+		}
 	}
-	-1
+	if !TY_ON || seen != 26 { return; }
+	KBD.pitch = max(1.0, at[22].x - at[16].x);
+	KBD.rowp = max(1.0, at[0].y - at[16].y);
+	let key = KBD.pitch * 7.0 + KBD.rowp + at[16].y * 0.01;
+	if key == KBD.keyed { return; }
+	KBD.keyed = key;
+	var q byte[>..] = [];
+	q.append("keys\t");
+	for p in at { kbd_point(q, p.x, p.y); }
+	let _ = ty_ask(TY_KEYS, q[..]);
+}
+fn kbd_find_key(x f32, y f32) i32 {
+	var best i32 = -1;
+	var near f32 = 1.0e9;
+	for k, i in KBD.keys {
+		let dx = max(max(k.x - x, x - k.x - k.w), 0.0);
+		let dy = max(max(k.y - y, y - k.y - k.h), 0.0);
+		let d = dx * dx + dy * dy;
+		if d < near { near = d; best = i as i32; }
+	}
+	let reach = if KBD.keys.len > 0 { max(12.0, KBD.keys[KBD.keys.len - 1].h * 0.4) } else { 0.0 };
+	if near <= reach * reach { best } else { -1 }
+}
+fn kbd_type(tok const byte[:]) {
+	let letter = tok.len == 1 && ty_letter(tok[0]);
+	if KBD.smart && tok == " " { kbd_space(); }
+	else {
+		if KBD.glide && letter && KBD.text.len < KBD.text.cap { KBD.text.push(' '); KBD.taps.clear(); }
+		KBD.glide = false;
+		KBD.was.clear();
+		if letter && KBD.taps.len < KBD.taps.cap { KBD.taps.push(float2 { KBD.down_x, KBD.down_y }); } else { KBD.taps.clear(); }
+		let n = min(tok.len, KBD.text.cap - KBD.text.len);
+		if n > 0 { KBD.text.append(tok[..n]); }
+	}
+	KBD.evt_chunk.append(tok);
+	kbd_ask();
 }
 fn kbd_fire_key(idx i32) i32 {
 	if idx < 0 || (idx as int) >= KBD.keys.len { return 0; }
@@ -348,10 +569,7 @@ fn kbd_fire_key(idx i32) i32 {
 	match k.kind {
 		1 => {
 			if k.tok.len > 0 {
-				let rem = KBD.text.cap - KBD.text.len;
-				let n = min(k.tok.len, rem);
-				if n > 0 { KBD.text.append(k.tok[..n]); }
-				KBD.evt_chunk.append(k.tok[..]);
+				kbd_type(k.tok[..]);
 				if KBD.shift == 1 { KBD.shift = 0; }
 				KBD.shift_tap_armed = 0;
 				KBD.evt_kind = 1;
@@ -360,7 +578,7 @@ fn kbd_fire_key(idx i32) i32 {
 		},
 		2 => kbd_backspace(),
 		3 => {
-			KBD.text.clear();
+			let _ = kbd_set_text("");
 			KBD.evt_kind = 3;
 			3
 		},
@@ -376,16 +594,12 @@ fn kbd_fire_key(idx i32) i32 {
 			if k.tok.len > 0 {
 				if KBD.mode == 0 || KBD.mode == 4 {
 					KBD.text.clear();
-					let n = min(k.tok.len, KBD.text.cap);
-					KBD.text.append(k.tok[..n]);
-					KBD.evt_chunk.append(k.tok[..n]);
+					let _ = kbd_set_text(k.tok[..]);
+					KBD.evt_chunk.append(k.tok[..]);
 					KBD.evt_kind = if KBD.mode == 0 { 11+k.arg } else { 4 };
 					return KBD.evt_kind;
 				}
-				let rem = KBD.text.cap - KBD.text.len;
-				let n = min(k.tok.len, rem);
-				if n > 0 { KBD.text.append(k.tok[..n]); }
-				KBD.evt_chunk.append(k.tok[..]);
+				kbd_type(k.tok[..]);
 				KBD.evt_kind = 8;
 				return 8;
 			}
@@ -413,27 +627,167 @@ fn kbd_fire_key(idx i32) i32 {
 			}
 			0
 		},
+		12 => {
+			guard (k.arg as int) < KBD.bar.len else { return 0; }
+			let word = str(KBD.bar[k.arg as int].w[..]);
+			let n = KBD.text.len;
+			let a = kbd_word_start(n);
+			if a < n && word[..] == KBD.text[a..n] { kbd_keep(word[..]); }
+			kbd_put(a, n, word[..]);
+			if KBD.text.len < KBD.text.cap { KBD.text.push(' '); }
+			KBD.was.clear();
+			KBD.glide = false;
+			KBD.taps.clear();
+			KBD.evt_kind = 1;
+			kbd_ask();
+			1
+		},
 		_ => 0,
 	}
 }
-fn kbd_touch(action i32, x f32, y f32) i32 {
+fn kbd_release(x f32, y f32) i32 {
+	let idx = KBD.pressed_idx;
+	let gliding = KBD.gliding;
+	let kind = if idx >= 0 && (idx as int) < KBD.keys.len { KBD.keys[idx as int].kind } else { 0 };
+	KBD.finger = -1;
+	KBD.pressed_idx = -1;
+	KBD.gliding = false;
+	if gliding {
+		var q byte[>..] = [];
+		let n = KBD.text.len;
+		q.append("swipe\t"); kbd_context(q, n);
+		for p in KBD.trail { kbd_point(q, p.x, p.y); }
+		q.push('\t');
+		for p in KBD.trail { q.append(str(p.z as int, " ")); }
+		q.push('\t');
+		KBD.swipe_len = n as i32;
+		KBD.swipe_seq = ty_ask(TY_SWIPE, q[..]);
+		return 1;
+	}
+	if KBD.rep_on { KBD.rep_on = false; return 1; }
+	let hit = if KBD.smart && kind == 1 { idx } else { kbd_find_key(x, y) };
+	if hit >= 0 { let _ = kbd_fire_key(hit); }
+	1
+}
+fn kbd_touch(action i32, x f32, y f32, id i32, t real) i32 {
 	kbd_ensure();
 	if action == 0 {
+		if KBD.finger >= 0 && KBD.finger != id { let _ = kbd_release(KBD.down_x, KBD.down_y); }
+		KBD.finger = id;
 		KBD.pressed_idx = kbd_find_key(x, y);
+		KBD.down_x = x;
+		KBD.down_y = y;
+		KBD.held = t;
+		KBD.rep = t + 0.45;
+		KBD.rep_on = false;
+		KBD.trail.clear();
+		KBD.trail.push(float3 { x, y, 0.0 });
 		return if KBD.pressed_idx >= 0 { 1 } else { 0 };
 	}
+	if KBD.finger != id { return 0; }
 	if action == 1 {
+		let on = KBD.pressed_idx >= 0 && (KBD.pressed_idx as int) < KBD.keys.len;
+		if on && KBD.smart && TY_READY && KBD.layer == 0 && KBD.keys[KBD.pressed_idx as int].kind == 1 {
+			let last = KBD.trail[KBD.trail.len - 1];
+			let step = abs(x - last.x) + abs(y - last.y);
+			if step < KBD.pitch * 0.07 || KBD.trail.len >= KBD.trail.cap { return 0; }
+			KBD.trail.push(float3 { x, y, ((t - KBD.held) * 1000.0) as f32 });
+			if !KBD.gliding && abs(x - KBD.down_x) + abs(y - KBD.down_y) > KBD.pitch * 0.9 && ty_letter(KBD.keys[KBD.pressed_idx as int].tok[0]) { KBD.gliding = true; KBD.base_ok = false; KBD.pressed_idx = -1; }
+			return if KBD.gliding { 1 } else { 0 };
+		}
+		if KBD.gliding {
+			let last = KBD.trail[KBD.trail.len - 1];
+			if abs(x - last.x) + abs(y - last.y) < KBD.pitch * 0.07 || KBD.trail.len >= KBD.trail.cap { return 0; }
+			KBD.trail.push(float3 { x, y, ((t - KBD.held) * 1000.0) as f32 });
+			return 1;
+		}
 		let cur = kbd_find_key(x, y);
-		if cur != KBD.pressed_idx { KBD.pressed_idx = cur; return 1; }
+		if cur != KBD.pressed_idx && !KBD.smart { KBD.pressed_idx = cur; return 1; }
 		return 0;
 	}
-	let hit = if action == 2 { kbd_find_key(x, y) } else { -1 };
+	if action == 2 { return kbd_release(x, y); }
+	KBD.finger = -1;
 	KBD.pressed_idx = -1;
-	if hit >= 0 { let _ = kbd_fire_key(hit); return 1; }
+	KBD.gliding = false;
 	1
+}
+fn kbd_tick(t real) i32 {
+	kbd_ensure();
+	var moved i32 = 0;
+	if kbd_pressed_is_bksp() != 0 && KBD.finger >= 0 && t > KBD.rep {
+		KBD.rep = t + 0.07;
+		KBD.rep_on = true;
+		moved = kbd_backspace();
+	}
+	if !TY_ON { return moved; }
+	var say TypeSay;
+	while ty_poll(say) {
+		let f = split(say.out[..], '\t');
+		if say.kind == TY_LOAD { KBD.keyed = 0.0; kbd_ask(); moved = max(moved, 1); }
+		else if say.kind == TY_WORD {
+			if KBD.dues.len > 0 && say.seq == KBD.dues[0].seq {
+				let d = KBD.dues[0];
+				let a = d.a as int;
+				let b = a + d.w.len;
+				for i in 1..KBD.dues.len { KBD.dues[i - 1] = KBD.dues[i]; }
+				KBD.dues.pop();
+				if f.len > 0 && f[0].len > 0 && b < KBD.text.len && KBD.text[a..b] == d.w[..] && KBD.text[b] == ' ' {
+					let tail = b + 1 < KBD.text.len;
+					kbd_swap(a, b, f[0]);
+					if tail { KBD.was.clear(); }
+					for i in KBD.dues.len { KBD.dues[i].a += (f[0].len - d.w.len) as i32; }
+					KBD.evt_kind = 1;
+					moved = 1;
+				}
+			}
+			if say.seq == KBD.live {
+				let n = KBD.text.len;
+				KBD.got = say.seq;
+				KBD.fix.clear();
+				if f.len > 0 && !ty_same(KBD.text[kbd_word_start(n)..n], KBD.keep[..]) { KBD.fix.append(f[0][..min(f[0].len, 40)]); }
+				KBD.sug.clear();
+				for i in 1..f.len { if KBD.sug.len < KBD.sug.cap { var k = KbdWord { .. }; kbd_hold(k, f[i]); KBD.sug.push(k); } }
+				moved = max(moved, 1);
+			}
+		} else if say.kind == TY_SWIPE && say.seq == KBD.swipe_seq && KBD.text.len == KBD.swipe_len as int && f.len > 0 && f[0].len > 0 {
+			if KBD.text.len > 0 && KBD.text.len < KBD.text.cap && KBD.text[KBD.text.len - 1] != ' ' { KBD.text.push(' '); }
+			KBD.text.append(f[0][..min(f[0].len, KBD.text.cap - KBD.text.len)]);
+			KBD.taps.clear(); KBD.was.clear(); KBD.fix.clear(); KBD.sug.clear();
+			for i in 1..f.len { if KBD.sug.len < KBD.sug.cap { var k = KbdWord { .. }; kbd_hold(k, f[i]); KBD.sug.push(k); } }
+			KBD.glide = true; KBD.live = 0; KBD.dues.clear();
+			KBD.evt_kind = 1;
+			moved = 1;
+		}
+	}
+	moved
 }
 fn kbd_pressed_is_bksp() i32 {
 	if KBD.pressed_idx >= 0 && (KBD.pressed_idx as int) < KBD.keys.len && KBD.keys[KBD.pressed_idx as int].kind == 2 { 1 } else { 0 }
+}
+fn kbd_try_at(ch byte) float2 {
+	for k in KBD.keys { if k.kind == 1 && k.tok.len == 1 && k.tok[0] == ch { return float2 { k.x + k.w * 0.55, k.y + k.h * 0.4 }; } }
+	float2 { -1.0, -1.0 }
+}
+fn kbd_try_text(word const byte[:]) {
+	for ch, i in word { let p = kbd_try_at(ch); let _ = kbd_touch(0, p.x, p.y, i as i32, 0.0); }
+	let p = kbd_try_at(word[word.len - 1]);
+	let _ = kbd_touch(2, p.x, p.y, word.len as i32 - 1, 0.0);
+	let t0 = clock();
+	while clock() - t0 < 0.3 { let _ = kbd_tick(0.0); sleep_ms(1); }
+}
+fn kbd_try_swipe(word const byte[:]) {
+	let a = kbd_try_at(word[0]);
+	let _ = kbd_touch(0, a.x, a.y, 7, 0.0);
+	var from = a;
+	var t = 0.0;
+	for i in 1..word.len {
+		let to = kbd_try_at(word[i]);
+		for k in 10 { let f = (k + 1) as f32 / 10.0; t += 0.012; let _ = kbd_touch(1, from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f, 7, t); }
+		from = to;
+	}
+	let _ = kbd_touch(2, from.x, from.y, 7, t);
+	let t0 = clock();
+	while clock() - t0 < 0.3 { let _ = kbd_tick(0.0); sleep_ms(1); }
 }
 fn main() {
 	load_font_file("/home/anmire/ai/amni-drive/helium/fonts/AtkinsonHyperlegible-Bold.ttf");
@@ -470,6 +824,36 @@ fn main() {
 		if k.kind == 8 { assert(kbd_fire_key(i as i32) == 11+k.arg); categories += 1; }
 	}
 	assert(categories == 5 && ok);
+	ty_start("assets/lm_en.bin", "/tmp/kbd_words_check.txt");
+	kbd_reset(0, "", "Search");
+	let t0 = clock();
+	while !TY_READY && clock() - t0 < 7.0 { let _ = kbd_tick(0.0); sleep_ms(1); }
+	assert(TY_READY);
+	let _ = kbd_render(1080, 760);
+	kbd_try_text("cofee");
+	kbd_try_text(" ");
+	print("tap ", KBD.text[..]);
+	assert(KBD.text[..] == "coffee ");
+	let _ = kbd_backspace();
+	assert(KBD.text[..] == "cofee");
+	kbd_try_text(" ");
+	assert(KBD.text[..] == "cofee ");
+	kbd_reset(0, "", "Search");
+	let _ = kbd_render(1080, 760);
+	kbd_try_text("albnay medicla center");
+	print("late ", KBD.text[..]);
+	assert(KBD.text[..] == "Albany medical center");
+	for want in ["pizza", "hospital", "library", "coffee", "airport", "restaurant"] {
+		kbd_reset(0, "", "Search");
+		let _ = kbd_render(1080, 760);
+		kbd_try_swipe(want);
+		print("swipe ", want, " -> ", KBD.text[..]);
+		assert(ty_same(KBD.text[..], want));
+	}
+	kbd_try_swipe("center");
+	assert(ty_same(KBD.text[..], "restaurant center"));
+	let _ = kbd_backspace();
+	assert(ty_same(KBD.text[..], "restaurant "));
 	print("drive_kbd gold+helium ok");
 }
 ```

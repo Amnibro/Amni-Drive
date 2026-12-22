@@ -1,0 +1,121 @@
+import at_core;
+import at_tap;
+import at_swipe;
+import os;
+import math;
+fn at_proto_context(field const byte[:]) int {
+    if field.len == 0 { 0 } else { at_id_of(field) }
+}
+fn at_proto_points(field const byte[:], px real[>..]&, py real[>..]&) {
+    let entries = split(field, ' ');
+    for entry in entries {
+        let xy = split(entry, ',');
+        if xy.len == 2 {
+            let x, okx = parse_flt(xy[0]);
+            let y, oky = parse_flt(xy[1]);
+            if okx && oky {
+                px.push(x);
+                py.push(y);
+            }
+        }
+    }
+}
+var at_proto_user byte[>..];
+fn at_handle(req const byte[:], out byte[>..]&) {
+    var f = split(req, '\t');
+    while f.len < 7 { f.push(""); }
+    let cmd = f[0];
+    if cmd == "load" {
+        if at_load(f[1]) {
+            at_user_load(f[2]);
+            at_proto_user.clear();
+            at_proto_user.append(f[2]);
+            at_fleksy_reset();
+            at_swipe_reset();
+            out.append("ok");
+        } else {
+            out.append("err");
+        }
+    } else if cmd == "keys" {
+        var px real[>..] = [];
+        var py real[>..] = [];
+        at_proto_points(f[1], px, py);
+        if px.len == 26 {
+            for i in 26 { at_key_set(i, px[i], py[i]); }
+            out.append("ok");
+        } else {
+            out.append("err");
+        }
+    } else if cmd == "sug" {
+        var px real[>..] = [];
+        var py real[>..] = [];
+        at_proto_points(f[4], px, py);
+        at_far = at_proto_context(f[6]);
+        at_suggest(at_proto_context(f[1]), at_proto_context(f[2]), f[3], px, py, f[5] == "1", out);
+    } else if cmd == "swipe" {
+        var px real[>..] = [];
+        var py real[>..] = [];
+        at_proto_points(f[3], px, py);
+        if f[4].len > 0 {
+            let times = split(f[4], ' ');
+            for entry in times {
+                let t, ok = parse_flt(entry);
+                if ok { at_pt.push(t); }
+            }
+        }
+        at_far = at_proto_context(f[5]);
+        at_swipe(at_proto_context(f[1]), at_proto_context(f[2]), px, py, out);
+    } else if cmd == "learn" {
+        let prev = at_proto_context(f[1]);
+        var word byte[>..] = [];
+        word.append(f[2]);
+        if prev < 2 && word.len > 0 && word[0] >= 'A' && word[0] <= 'Z' {
+            var plain = true;
+            for i in 1..word.len {
+                let c = word[i];
+                if !(c >= 'a' && c <= 'z') && c != '\'' { plain = false; }
+            }
+            let have = at_id_of(word);
+            if plain && (have == 0 || (at_flags[have] & 2) == 0) { word[0] += 32; }
+        }
+        let id = at_add_word(word);
+        at_learn(prev, id);
+        if f[3] == "1" {
+            at_swipe_learn(id);
+        } else if f[3] == "2" {
+            at_fleksy_learn(id);
+        }
+        out.append("ok");
+    } else if cmd == "forget" {
+        let id = at_id_of(f[2]);
+        if id != 0 { at_forget(at_proto_context(f[1]), id); }
+        out.append("ok");
+    } else if cmd == "reject" {
+        at_reject(f[1], f[2]);
+        let id = at_add_word(f[1]);
+        while id >= 2 && at_ucount[id] < 2 { at_learn(0, id); }
+        out.append("ok");
+    } else if cmd == "block" {
+        at_block(f[1]);
+        out.append("ok");
+    } else if cmd == "unblock" {
+        at_unblock(f[1]);
+        out.append("ok");
+    } else if cmd == "blocked" {
+        at_blocked(out);
+    } else if cmd == "save" {
+        var saved = true;
+        if at_user_dirty() && at_proto_user.len > 0 { saved = at_user_save(at_proto_user); }
+        out.append(if saved { "ok" } else { "err" });
+    } else if cmd == "reset" {
+        at_fleksy_reset();
+        at_swipe_reset();
+        out.append("ok");
+    } else if cmd == "set" {
+        let value, ok = parse_flt(f[2]);
+        if ok { at_set(f[1], value); }
+        out.append("ok");
+    } else {
+        out.append("err");
+    }
+}

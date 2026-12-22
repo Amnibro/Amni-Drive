@@ -45,7 +45,7 @@ fn mg_smooth(xs const f32[:], zs const f32[:], closed bool, reach f32, ex f32, e
 	ox.clear(); oz.clear();
 	for i in n {
 		let x = xs[i]; let z = zs[i];
-		if (!closed && (i == 0 || i == n - 1)) || n < 3 || abs(x) >= ex || abs(z) >= ez { ox.push(x); oz.push(z); continue; }
+		if (!closed && (i == 0 || i == n - 1)) || n < 3 || reach <= 0.0 || abs(x) >= ex || abs(z) >= ez { ox.push(x); oz.push(z); continue; }
 		let a = (i + n - 1) % n; let b = (i + 1) % n;
 		let ax = xs[a] - x; let az = zs[a] - z; let bx = xs[b] - x; let bz = zs[b] - z;
 		let la = mg_len(ax, az); let lb = mg_len(bx, bz);
@@ -151,7 +151,7 @@ fn mg_thin(xs f32[>..]&, zs f32[>..]&, tol f32) {
 	for k in kx { xs[w] = xs[k as int]; zs[w] = zs[k as int]; w += 1; }
 	xs.resize(w); zs.resize(w);
 }
-fn mg_triangulate_poly(dst MapVtx[>..]&, xs const f32[:], zs const f32[:], y f32, mat f32, col float4) {
+fn mg_triangulate_poly(dst MapVtx[>..]&, xs const f32[:], zs const f32[:], y f32, mat f32, col float4, lim f32) {
 	let n = xs.len;
 	if n < 3 { return; }
 	let up = float4 { 0.0, 1.0, 0.0, 0.0 };
@@ -180,7 +180,7 @@ fn mg_triangulate_poly(dst MapVtx[>..]&, xs const f32[:], zs const f32[:], y f32
 			}
 		}
 		if ear || cr == 0.0 || miss > left * 2 {
-			if ear { mg_push_flat(dst, float4 { ax, y, az, mat }, float4 { bx, y, bz, mat }, float4 { cx, y, cz, mat }, col, up, if mat == 3.0 { 1e9 } else { 120.0 }); }
+			if ear { mg_push_flat(dst, float4 { ax, y, az, mat }, float4 { bx, y, bz, mat }, float4 { cx, y, cz, mat }, col, up, lim); }
 			nx[a] = c; pv[c] = a; left -= 1; miss = 0;
 			let aa = pv[a]; let cc = nx[c];
 			bent[a] = (ax - xs[aa]) * (cz - az) - (az - zs[aa]) * (cx - ax) <= 0.0;
@@ -304,11 +304,12 @@ fn mg_build_tile(tile const mvt::MvtTile&, theme i32) MgMesh {
 	let bld_w = mg_rgba(st.bld, 1.0, 1.0); let bld_r = mg_rgba(st.bld_top, 1.0, 1.0);
 	let edge_w = mg_rgba(if st.dark { 0xFFDDE6F2 } else { 0xFFFFFFFF }, 0.92, 1.0); let yellow_c = mg_rgba(0xFFF7C948, 1.0, 1.0); let dash_c = mg_rgba(0xFFF0F4FA, 0.92, 1.0);
 	let up = float4 { 0.0, 1.0, 0.0, 0.0 };
+	let wide f32 = if tile.z >= 13 { 1.0 } else if tile.z == 12 { 1.5 } else if tile.z == 11 { 2.7 } else if tile.z == 10 { 4.7 } else if tile.z == 9 { 9.0 } else { 17.0 };
 	var pcell i32[>..] = []; var rcell i32[>..] = []; var spots MgSpot[>..] = [];
 	var xs f32[>..] = []; var zs f32[>..] = []; var sx f32[>..] = []; var sz f32[>..] = []; var hx f32[>..] = []; var hz f32[>..] = [];
 	for po in tile.polys {
 		pcell.push(mg_cell((po.cx - 0.5) * w, (po.cy - 0.5) * h, w, ah));
-		if (po.kind != 2 && po.kind != 3) || spots.len >= 700 { continue; }
+		if (po.kind != 2 && po.kind != 3) || spots.len >= 700 || wide > 1.0 { continue; }
 		xs.clear(); zs.clear();
 		var x0 f32 = 1e9; var x1 f32 = -1e9; var z0 f32 = 1e9; var z1 f32 = -1e9;
 		for k in po.cnt as int { let p = tile.poly_pts[po.off as int + k]; let x = clamp((p.x - 0.5) * w, -w * 0.5, w * 0.5); let z = clamp((p.y - 0.5) * h, -ah * 0.5, ah * 0.5); xs.push(x); zs.push(z); x0 = min(x0, x); x1 = max(x1, x); z0 = min(z0, z); z1 = max(z1, z); }
@@ -340,27 +341,28 @@ fn mg_build_tile(tile const mvt::MvtTile&, theme i32) MgMesh {
 				}
 				if r == 0 { sx.append(xs[..]); sz.append(zs[..]); } else { mg_bridge(sx, sz, xs[..], zs[..]); }
 			}
-			mg_triangulate_poly(out.verts, sx[..], sz[..], po.h, 3.0, bld_r);
+			mg_triangulate_poly(out.verts, sx[..], sz[..], po.h, 3.0, bld_r, 1e9);
 		}
 		let bld = out.verts.len;
 		var base = near; var far = near; var path = near;
 		for pass in 5 {
+			if wide > 1.0 && pass < 2 { continue; }
 			if pass == 2 {
 				base = out.verts.len;
 			for po, pi in tile.polys {
 				if pcell[pi] != cell || po.kind == 4 || out.verts.len > MG_TILE_CAP - 27000 { continue; }
 				xs.clear(); zs.clear();
 				for k in po.cnt as int { let p = tile.poly_pts[po.off as int + k]; xs.push((p.x - 0.5) * w); zs.push((p.y - 0.5) * h); }
-				let reach f32 = if po.kind == 1 { 27.0 } else if po.kind == 3 { 11.0 } else { 0.0 };
+				let reach f32 = if wide > 2.0 { 0.0 } else if po.kind == 1 { 27.0 } else if po.kind == 3 { 11.0 } else { 0.0 };
 				if reach > 0.0 { mg_smooth(xs[..], zs[..], true, reach, w * 0.5, ah * 0.5, sx, sz); } else { sx.clear(); sx.append(xs[..]); sz.clear(); sz.append(zs[..]); }
 				for r in po.holes as int {
 					let ring = tile.rings[po.hole as int + r];
 					xs.clear(); zs.clear();
 					for k in ring.cnt as int { let p = tile.poly_pts[ring.off as int + k]; xs.push((p.x - 0.5) * w); zs.push((p.y - 0.5) * h); }
-					mg_smooth(xs[..], zs[..], true, max(1.0, reach), w * 0.5, ah * 0.5, hx, hz);
+					mg_smooth(xs[..], zs[..], true, if wide > 2.0 { 0.0 } else { max(1.0, reach) }, w * 0.5, ah * 0.5, hx, hz);
 					mg_bridge(sx, sz, hx[..], hz[..]);
 				}
-				mg_triangulate_poly(out.verts, sx[..], sz[..], if po.kind == 1 { 0.06 } else if po.kind == 3 { 0.045 } else { 0.035 }, if po.kind == 1 { 1.0 } else { 0.0 }, if po.kind == 1 { water_c } else if po.kind == 3 { wood_c } else { park_c });
+				mg_triangulate_poly(out.verts, sx[..], sz[..], if po.kind == 1 { 0.06 } else if po.kind == 3 { 0.045 } else { 0.035 }, if po.kind == 1 { 1.0 } else { 0.0 }, if po.kind == 1 { water_c } else if po.kind == 3 { wood_c } else { park_c }, 120.0 * wide);
 			}
 				far = out.verts.len; continue;
 			}
@@ -370,17 +372,17 @@ fn mg_build_tile(tile const mvt::MvtTile&, theme i32) MgMesh {
 				xs.clear(); zs.clear();
 				for k in rd.cnt as int { let p = tile.road_pts[rd.off as int + k]; xs.push((p.x - 0.5) * w); zs.push((p.y - 0.5) * h); }
 				if rd.cls != 5 {
-					mg_thin(xs, zs, if pass < 2 { 0.27 } else { 1.0 });
+					mg_thin(xs, zs, if pass < 2 { 0.27 } else { wide });
 					if pass < 2 { mg_bend(xs[..], zs[..], sx, sz); xs.clear(); xs.append(sx[..]); zs.clear(); zs.append(sz[..]); }
-					mg_fine(xs, zs, 120.0);
+					mg_fine(xs, zs, 120.0 * wide);
 				}
 				if rd.cls == 5 {
-					mg_smooth(xs[..], zs[..], false, 47.0, w * 0.5, ah * 0.5, sx, sz);
-					mg_add_ribbon(out.verts, sx[..], sz[..], 0.065, if rd.lanes == 0 { 7.0 } else if rd.lanes == 1 { 5.0 } else if rd.lanes == 2 { 2.7 } else { 1.4 }, 0.0, 1.0, water_c, false, 0.0, pass == 1);
+					mg_smooth(xs[..], zs[..], false, if wide > 2.0 { 0.0 } else { 47.0 }, w * 0.5, ah * 0.5, sx, sz);
+					mg_add_ribbon(out.verts, sx[..], sz[..], 0.065, wide * (if rd.lanes == 0 { 7.0 } else if rd.lanes == 1 { 5.0 } else if rd.lanes == 2 { 2.7 } else { 1.4 }), 0.0, 1.0, water_c, false, 0.0, pass == 1);
 					continue;
 				}
 				let y_cas = 0.11 + (if rd.bridge != 0 { 0.45 } else { 0.0 }) + (4 - rd.cls) as f32 * 0.018; let y_mrk = y_cas + 0.07;
-				let hw f32 = if rd.cls == 0 { 8.0 } else if rd.cls == 1 { 6.0 } else if rd.cls == 2 { 4.7 } else if rd.cls == 3 { 3.7 } else { 1.4 };
+				let hw f32 = wide * (if rd.cls == 0 { 8.0 } else if rd.cls == 1 { 6.0 } else if rd.cls == 2 { 4.7 } else if rd.cls == 3 { 3.7 } else { 1.4 });
 				if pass != 0 {
 					let asph = if st.dark {
 						if rd.cls == 0 { mg_mix_col(0xFF1A2538, st.motor, 0.22) } else if rd.cls == 1 { mg_mix_col(0xFF1A2334, st.major, 0.16) } else if rd.cls == 2 { 0xFF33415A } else if rd.cls == 3 { 0xFF2B374D } else { st.path }
@@ -388,7 +390,7 @@ fn mg_build_tile(tile const mvt::MvtTile&, theme i32) MgMesh {
 						if rd.cls == 0 { 0xFF3E4858 } else if rd.cls == 1 { 0xFF4B5566 } else if rd.cls == 2 { 0xFF606A7A } else if rd.cls == 3 { 0xFFD9DDE4 } else { st.path }
 					};
 					mg_add_ribbon(out.verts, xs[..], zs[..], y_cas + 0.035, hw, 0.0, 2.0, mg_rgba(asph, 1.0, 1.0), false, 0.0, pass == 1);
-					if rd.cls < (if pass == 1 { 4 } else { 3 }) { mg_add_ribbon(out.verts, xs[..], zs[..], y_cas, hw + 1.05, 0.0, 2.0, mg_rgba(if rd.cls == 0 { st.motor } else if rd.cls == 1 { st.major } else { st.casing }, 1.0, 1.0), false, 0.0, pass == 1 && rd.cls > 1); }
+					if rd.cls < (if pass == 1 { 4 } else { 3 }) { mg_add_ribbon(out.verts, xs[..], zs[..], y_cas, hw + 1.05 * wide, 0.0, 2.0, mg_rgba(if rd.cls == 0 { st.motor } else if rd.cls == 1 { st.major } else { st.casing }, 1.0, 1.0), false, 0.0, pass == 1 && rd.cls > 1); }
 					continue;
 				}
 				mg_add_ribbon(out.verts, xs[..], zs[..], y_mrk, 0.17, -(hw - 0.35), 2.0, edge_w, false, 0.0, false);

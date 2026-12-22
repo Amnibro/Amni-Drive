@@ -1,0 +1,149 @@
+into type_angel.amni
+```amni
+import std;
+import os;
+import ffi;
+import at_core;
+import at_proto;
+extern "libSDL3.so.0?" {
+	fn ty_sdl_load(name uint, size uint) uint = "SDL_LoadFile";
+	fn ty_sdl_free(p uint) = "SDL_free";
+}
+struct TypeAsk { seq i32, kind i32, req byte[..7168] }
+struct TypeSay { seq i32, kind i32, out byte[..1024] }
+let TY_LOAD i32 = 1;
+let TY_WORD i32 = 2;
+let TY_SWIPE i32 = 3;
+let TY_PLACES i32 = 4;
+let TY_LEARN i32 = 5;
+let TY_KEYS i32 = 7;
+let TY_STORES = "Wegmans Hannaford Stewart's Walmart Costco Aldi Publix Kroger Safeway Meijer Hy-Vee Winco Sprouts Trader Joe's ShopRite Tops Market Chopper Target Kohl's Macy's Marshalls Lowe's Menards AutoZone O'Reilly NAPA Walgreens CVS Sheetz Wawa Speedway Sunoco Citgo Mobil Exxon Chevron Shell Valero Cumberland QuikTrip Buc-ee's Loves Tesla Supercharger Electrify ChargePoint Starbucks Dunkin' McDonald's Wendy's Arby's Popeyes Chipotle Panera Applebee's Chili's Denny's IHOP Culver's Zaxby's Bojangles Whataburger Sonic Domino's Subway Quiznos Moe's Qdoba Panda Olive Outback Texas Cracker Perkins Friendly's Marriott Hilton Hampton Sheraton Hyatt Motel Airbnb USPS FedEx UPS DMV";
+let TY_SPELL = " walmrt>Walmart wallmart>Walmart walmart>Walmart wamart>Walmart walmat>Walmart tarket>Target targt>Target cosco>Costco costco>Costco wegmens>Wegmans wegman>Wegmans hanaford>Hannaford hannafords>Hannaford stewarts>Stewart's mcdonalds>McDonald's mcdonald>McDonald's dunkin>Dunkin starbuks>Starbucks starbuck>Starbucks walgreen>Walgreens lowes>Lowe's resteraunt>restaurant restaraunt>restaurant restraunt>restaurant resturant>restaurant restaurent>restaurant resturaunt>restaurant gass>gas coffe>coffee cofee>coffee pharmcy>pharmacy pharamcy>pharmacy grocey>grocery groceris>groceries hospitol>hospital libary>library airprt>airport airpot>airport avenu>avenue aveneu>avenue stret>street steet>street boulevrd>boulevard laundrymat>laundromat macdonalds>McDonald's mcdonalds>McDonald's dunkin>Dunkin' lowes>Lowe's wendys>Wendy's arbys>Arby's kohls>Kohl's macys>Macy's dennys>Denny's chilis>Chili's applebees>Applebee's dominos>Domino's stewarts>Stewart's ";
+var TY_ON = false;
+var TY_READY = false;
+var TY_SEQ i32 = 0;
+var TY_FILE byte[>..];
+var TY_LOG byte[>..];
+var TY_TAUGHT int = 0;
+fn ty_letter(b byte) bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '\'' || b >= 128 }
+fn ty_low(b byte) byte { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+fn ty_same(a const byte[:], b const byte[:]) bool {
+	if a.len != b.len { return false; }
+	for i in a.len { if ty_low(a[i]) != ty_low(b[i]) { return false; } }
+	true
+}
+fn ty_near(typed const byte[:], fix const byte[:]) bool {
+	let n = min(typed.len, fix.len);
+	for i in fix.len { if fix[i] == ' ' { return false; } }
+	for i in n { if ty_low(typed[i]) != ty_low(fix[i]) { return true; } }
+	ty_same(typed, fix)
+}
+fn ty_model(path const byte[:]) bool {
+	if file_exists(path) { return true; }
+	var size byte[8] = [];
+	let name = "lm_en.bin\0";
+	let p = ty_sdl_load(ffi::ptr(name), ffi::ptr(size[..]));
+	guard p != 0 else { return false; }
+	var n = 0;
+	for i in 7 { n += size[i] as int << (i * 8); }
+	let data = ffi::bytes(p, n);
+	ty_sdl_free(p);
+	data.len == n && n > 32 && write_file(path, data[..])
+}
+fn ty_teach(word const byte[:], times int) {
+	if word.len < 3 || word.len > 40 || at_id_of(word) > 1 || TY_TAUGHT >= 7000 { return; }
+	var sink byte[>..] = [];
+	let line = str("learn\t\t", word, "\t0");
+	for i in times { at_handle(line[..], sink); }
+	TY_TAUGHT += 1;
+}
+fn ty_teach_all(text const byte[:], times int) {
+	var a = 0;
+	for i in text.len + 1 {
+		if i == text.len || !ty_letter(text[i]) {
+			if i > a { ty_teach(text[a..i], times); }
+			a = i + 1;
+		}
+	}
+}
+fn ty_pair(line const byte[:], keep bool) {
+	let f = split(line, '\t');
+	guard f.len == 2 && f[1].len > 0 && f[1].len <= 40 else { return; }
+	var sink byte[>..] = [];
+	let ask = str("learn\t", f[0], "\t", f[1], "\t0");
+	at_handle(ask[..], sink);
+	if keep {
+		if TY_LOG.len > 48000 { let cut = TY_LOG.len / 2; let tail = str(TY_LOG[cut..]); let at = max(0, find(tail[..], "\n") + 1); TY_LOG.clear(); TY_LOG.append(tail[at..]); }
+		TY_LOG.append(line); TY_LOG.push('\n');
+	}
+}
+fn ty_load(model const byte[:], words const byte[:], out byte[>..]&) {
+	if !ty_model(model) { out.append("err"); return; }
+	let ask = str("load\t", model, "\t");
+	at_handle(ask[..], out);
+	if out[..] != "ok" { let _ = delete_file(model); return; }
+	TY_FILE.clear(); TY_FILE.append(words); TY_LOG.clear();
+	ty_teach_all(TY_STORES, 40);
+	if file_exists(words) {
+		var saved byte[>..] = [];
+		if read_file(words, saved) {
+			for line in split(saved[..], '\n') { ty_pair(line, false); }
+			TY_LOG.append(saved[..]);
+		}
+	}
+}
+fn ty_sort(typed const byte[:], raw const byte[:], out byte[>..]&) {
+	let f = split(raw, '\t');
+	var low byte[>..] = []; low.push(' '); for b in typed { low.push(ty_low(b)); } low.push('>');
+	let at = find(TY_SPELL, low[..]);
+	if at >= 0 { let rest = TY_SPELL[at + low.len..]; out.append(rest[..find(rest, " ")]); }
+	let use_fix = at < 0 && f.len > 0 && f[0].len > 0 && !ty_same(typed, f[0]) && ty_near(typed, f[0]);
+	if use_fix { out.append(f[0]); }
+	for i in 1..f.len { if f[i].len > 0 && f[i].len <= 40 { out.push('\t'); out.append(f[i]); } }
+}
+thread_fn ty_worker() {
+	var raw byte[>..] = [];
+	while true {
+		let ask = qget<TypeAsk>();
+		var say = TypeSay { seq: ask.seq, kind: ask.kind, out: [] };
+		var res byte[>..] = [];
+		raw.clear();
+		if ask.kind == TY_LOAD {
+			let f = split(ask.req[..], '\t');
+			if f.len == 2 { ty_load(f[0], f[1], res); }
+		} else if ask.kind == TY_PLACES { ty_teach_all(ask.req[..], 1); }
+		else if ask.kind == TY_LEARN {
+			for line in split(ask.req[..], '\n') { ty_pair(line, true); }
+			if TY_FILE.len > 0 { let _ = write_file(TY_FILE[..], TY_LOG[..]); }
+		} else if ask.kind == TY_WORD {
+			at_handle(ask.req[..], raw);
+			let f = split(ask.req[..], '\t');
+			if f.len > 3 { ty_sort(f[3], raw[..], res); }
+		} else { at_handle(ask.req[..], res); }
+		say.out.append(res[..min(res.len, say.out.cap)]);
+		qput(say);
+	}
+}
+fn ty_ask(kind i32, req const byte[:]) i32 {
+	if !TY_ON || req.len > 7168 { return 0; }
+	TY_SEQ += 1;
+	var ask = TypeAsk { seq: TY_SEQ, kind: kind, req: [] };
+	ask.req.append(req);
+	qput(ask);
+	TY_SEQ
+}
+fn ty_start(model const byte[:], words const byte[:]) {
+	if TY_ON { return; }
+	TY_ON = true;
+	let _ = thread_spawn(ty_worker);
+	let req = str(model, "\t", words);
+	let _ = ty_ask(TY_LOAD, req[..]);
+}
+fn ty_poll(say TypeSay&) bool {
+	let r, ok = qpoll<TypeSay>();
+	if !ok { return false; }
+	say = r;
+	if say.kind == TY_LOAD { TY_READY = say.out[..] == "ok"; }
+	true
+}
+```

@@ -13,7 +13,7 @@ fn run(cmd const byte[:]) { if run_command(cmd) != 0 { print("FAIL: ", cmd, "\n"
 fn build_apk(b const byte[:], manifest const byte[:], out_apk const byte[:]) {
 	run(str("rm -f ", b, "/unsigned.apk ", b, "/aligned.apk"));
 	run(str(BT, "/aapt2 link -I ", JAR, " --manifest ", manifest, " -o ", b, "/unsigned.apk ", b, "/res.zip"));
-	run(str("cd ", b, "/stage && zip -q -0 ../unsigned.apk classes.dex classes2.dex lib/arm64-v8a/libmain.so lib/arm64-v8a/libSDL3.so lib/arm64-v8a/libamni_angel.so lib/x86_64/libmain.so lib/x86_64/libSDL3.so lib/x86_64/libamni_angel.so"));
+	run(str("mkdir -p ", b, "/stage/assets && cp helium/assets/lm_en.bin ", b, "/stage/assets/ && cd ", b, "/stage && zip -q -0 ../unsigned.apk classes.dex classes2.dex lib/arm64-v8a/libmain.so lib/arm64-v8a/libSDL3.so lib/arm64-v8a/libamni_angel.so lib/x86_64/libmain.so lib/x86_64/libSDL3.so lib/x86_64/libamni_angel.so assets/lm_en.bin"));
 	run(str(BT, "/zipalign -P 16 -f 4 ", b, "/unsigned.apk ", b, "/aligned.apk"));
 	run(str("bash -c 'set -e; while IFS== read -r k v; do case \"$k\" in storeFile) SF=\"$v\";; storePassword) SP=\"$v\";; keyAlias) KA=\"$v\";; keyPassword) KP=\"$v\";; esac; done < ", SIGN_PROPS, "; case \"$SF\" in /*) ;; *) SF=\"/home/anmire/.config/amni/signing/android/$SF\";; esac; export SP KP; ", BT, "/apksigner sign --v4-signing-enabled false --ks \"$SF\" --ks-key-alias \"$KA\" --ks-pass env:SP --key-pass env:KP --out ", out_apk, " ", b, "/aligned.apk'"));
 	run(str(BT, "/apksigner verify --verbose --print-certs ", out_apk));
@@ -36,9 +36,9 @@ fn main() {
 	run(str(BT, "/d8 --min-api 26 --lib ", JAR, " --output ", b, "/stage ", b, "/sdl.jar"));
 	run(str(HC, " run helium/car_service_bin.amni -- ", b, "/stage/classes2.dex"));
 	run(str(BT, "/aapt2 compile --dir res -o ", b, "/res.zip"));
-	build_apk(b, "AndroidManifest.xml", "release/Amni-Drive-4.1.19.apk");
-	build_apk(b, "AndroidManifestDrm.xml", "release/Amni-Drive-DRM-4.1.19.apk");
+	build_apk(b, "AndroidManifest.xml", "release/Amni-Drive-4.1.20.apk");
+	build_apk(b, "AndroidManifestDrm.xml", "release/Amni-Drive-DRM-4.1.20.apk");
 	run(str("rm -rf ", b));
-	print("Amni-Drive 4.1.19 Standard + DRM pure-Helium APKs built cleanly\n");
+	print("Amni-Drive 4.1.20 Standard + DRM pure-Helium APKs built cleanly\n");
 }
 ```

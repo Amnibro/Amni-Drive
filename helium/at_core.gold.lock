@@ -1,0 +1,857 @@
+=== -0af4a25ce29efef
+import dictionary;
+import os;
+import math;
+=== -4df682c82b894ecf
+var at_params = dictionary<byte[..64], real> {};
+fn at_lower(c byte) byte {
+    if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+}
+fn at_upper(c byte) byte {
+    if c >= 'a' && c <= 'z' { c - 32 } else { c }
+}
+fn at_dkey(text const byte[:]) byte[..64] {
+    var k byte[..64] = [];
+    for c in text { if k.len < 64 { k.push(c); } }
+    k
+}
+fn at_lkey(text const byte[:]) byte[..64] {
+    var k byte[..64] = [];
+    for c in text { if k.len < 64 { k.push(at_lower(c)); } }
+    k
+}
+fn at_set(name const byte[:], value real) {
+    insert(at_params, at_dkey(name), value);
+}
+fn at_param(name const byte[:]) real {
+    get(at_params, at_dkey(name), 0.0)
+}
+fn at_defaults() {
+    at_set("sx", 0.36);
+    at_set("sy", 0.40);
+    at_set("swap", 30.0);
+    at_set("sub", 77.0);
+    at_set("sub_near", 45.0);
+    at_set("omit", 54.0);
+    at_set("omit2", 30.0);
+    at_set("extra", 54.0);
+    at_set("split", 20.0);
+    at_set("split_margin", 15.0);
+    at_set("comp0", 10.0);
+    at_set("comp1", 3.0);
+    at_set("oov0", 225.0);
+    at_set("oov1", 8.0);
+    at_set("margin", 12.0);
+    at_set("margin_valid", 50.0);
+    at_set("apos", 24.0);
+    at_set("fsx", 0.33);
+    at_set("fsy", 0.33);
+    at_set("flam", 0.5);
+    at_set("fedit", 66.0);
+    at_set("sa", 0.45);
+    at_set("sc", 0.5);
+    at_set("lmw_swipe", 1.0);
+    at_set("rs", 1.3);
+    at_set("re", 2.4);
+    at_set("hub", 100.0);
+    at_set("tailw", 100.0);
+    at_set("tail", 100.0);
+    at_set("sl", 2.0);
+    at_set("soff", 0.03);
+    at_set("ws", 3.0);
+    at_set("we", 1.5);
+    at_set("ualpha", 0.3);
+    at_set("ubeta", 0.7);
+    at_set("udisc", 0.75);
+    at_set("trunc", 90.0);
+    at_set("sugwin", 110.0);
+    at_set("fcomp", 24.0);
+    at_set("phr", 14.0);
+    at_set("cw", 10.0);
+    at_set("ufloor", 77.0);
+    at_set("smode", 0.0);
+    at_set("aoe", 0.8);
+    at_set("conf", 3.0);
+    at_set("pd", 9.0);
+    at_set("pw", 0.5);
+    at_set("pz", 3.0);
+    at_set("pzw", 1.0);
+    at_set("miss", 10.0);
+    at_set("lmw_p", 1.0);
+    at_set("fkeep", 1.0);
+    at_set("faim", 17.0);
+    at_set("faimsd", 0.15);
+    at_set("fvalid", 50.0);
+    at_set("fmargin", 20.0);
+    at_set("fplo", 0.2);
+    at_set("fphi", 0.35);
+}
+=== 3c7d6ca80f168730
+var at_surf byte[>..];
+var at_surfo int[>..];
+var at_keyb byte[>..];
+var at_keyo int[>..];
+var at_tk byte[>..];
+var at_tko int[>..];
+var at_flags byte[>..];
+var at_uni int[>..];
+var at_ucount int[>..];
+var at_ctx int[>..];
+var at_words int = 0;
+var at_model_words int = 0;
+var at_kidx u32[>..];
+var at_ngram int = 0;
+var at_cont byte[>..];
+var at_bo byte[>..];
+var at_bio u32[>..];
+var at_bi LmBi[>..];
+var at_trk u32[>..];
+var at_tro u32[>..];
+var at_tri LmTri[>..];
+var at_utotal int = 0;
+var at_pa int[>..];
+var at_pb int[>..];
+var at_pc int[>..];
+var at_pairs = dictionary<int, int> {};
+var at_ptotal = dictionary<int, int> {};
+var at_blk = dictionary<byte[..64], bool> {};
+var at_blk_text byte[>..];
+var at_rej = dictionary<byte[..128], int> {};
+var at_udirty bool = false;
+var at_memo bool = false;
+var at_memo2 int = 0;
+var at_memo1 int = 0;
+fn at_kcmp(id int, text const byte[:]) int {
+    let from = at_keyo[id];
+    let n = at_keyo[id + 1] - from;
+    for i in min(n, text.len) {
+        let x = at_keyb[from + i];
+        let y = at_lower(text[i]);
+        if x < y { return -1; }
+        if x > y { return 1; }
+    }
+    if n < text.len { -1 } else if n > text.len { 1 } else { 0 }
+}
+fn at_kfind(text const byte[:]) int {
+    var lo = 0;
+    var hi = at_kidx.len;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if at_kcmp(at_kidx[mid] as int, text) < 0 { lo = mid + 1; } else { hi = mid; }
+    }
+    lo
+}
+=== -20f0e66a57ffb311
+var at_far int = 0;
+var at_fown u32[>..];
+var at_fofs u32[>..];
+var at_fbo byte[>..];
+var at_four LmTri[>..];
+fn at_u32(b const byte[:], pos int) int {
+    (b[pos] as int) | ((b[pos + 1] as int) << 8) | ((b[pos + 2] as int) << 16) | ((b[pos + 3] as int) << 24)
+}
+fn at_u16(b const byte[:], pos int) int {
+    (b[pos] as int) | ((b[pos + 1] as int) << 8)
+}
+fn at_user_reset() {
+    at_utotal = 0;
+    at_pa.clear();
+    at_pb.clear();
+    at_pc.clear();
+    clear(at_pairs);
+    clear(at_ptotal);
+    clear(at_blk);
+    at_blk_text.clear();
+    clear(at_rej);
+    at_udirty = false;
+    at_memo = false;
+}
+fn at_clear_all() {
+    at_surf.clear();
+    at_surfo.clear();
+    at_surfo.push(0);
+    at_keyb.clear();
+    at_keyo.clear();
+    at_keyo.push(0);
+    at_tk.clear();
+    at_tko.clear();
+    at_tko.push(0);
+    at_flags.clear();
+    at_uni.clear();
+    at_ucount.clear();
+    at_ctx.clear();
+    at_words = 0;
+    at_model_words = 0;
+    at_kidx.clear();
+    at_ngram = 0;
+    at_cont.clear();
+    at_bo.clear();
+    at_bio.clear();
+    at_bi.clear();
+    at_trk.clear();
+    at_tro.clear();
+    at_tri.clear();
+    at_far = 0;
+    at_fown.clear();
+    at_fofs.clear();
+    at_fbo.clear();
+    at_four.clear();
+    at_user_reset();
+}
+fn at_ksort() {
+    let n = at_kidx.len;
+    var scratch u32[>..] = [];
+    scratch.resize(n, 0);
+    var width = 1;
+    while width < n {
+        var lo = 0;
+        while lo < n {
+            let mid = min(lo + width, n);
+            let hi = min(lo + width * 2, n);
+            var i = lo;
+            var j = mid;
+            for k in lo..hi {
+                var left = i < mid;
+                if left && j < hi {
+                    let r = at_kidx[j] as int;
+                    left = at_kcmp(at_kidx[i] as int, at_keyb[at_keyo[r]..at_keyo[r + 1]]) <= 0;
+                }
+                if left {
+                    scratch[k] = at_kidx[i];
+                    i++;
+                } else {
+                    scratch[k] = at_kidx[j];
+                    j++;
+                }
+            }
+            lo = hi;
+        }
+        for k in n { at_kidx[k] = scratch[k]; }
+        width *= 2;
+    }
+}
+fn at_load(path const byte[:]) bool {
+    at_defaults();
+    at_clear_all();
+    var data byte[>..] = [];
+    guard read_file(path, data) else { return false; }
+    guard data.len >= 32 else { return false; }
+    guard at_u32(data, 0) == 0x4D4C5441 && at_u32(data, 4) == 1 else { return false; }
+    let nv = at_u32(data, 8);
+    let nn = at_u32(data, 12);
+    let nb = at_u32(data, 16);
+    let nt = at_u32(data, 20);
+    let nk = at_u32(data, 24);
+    let ns = at_u32(data, 28);
+    let need = 32 + (nv + 1) * 4 + ns + nv * 2 + nn * 2 + (nn + 1) * 4 + nb * 4 + nk * 4 + (nk + 1) * 4 + nt * 3;
+    guard data.len >= need else { return false; }
+    let has_four = data.len - need >= 8;
+    var nq = 0;
+    var nf = 0;
+    if has_four {
+        nq = at_u32(data, need);
+        nf = at_u32(data, need + 4);
+        guard data.len >= need + 8 + nq * 4 + (nq + 1) * 4 + nq + nf * 3 else { return false; }
+    }
+    var p = 32;
+    at_surfo.clear();
+    at_surfo.resize(nv + 1, 0);
+    for i in nv + 1 { at_surfo[i] = at_u32(data, p + i * 4); }
+    p += (nv + 1) * 4;
+    at_surf.resize(ns, 0);
+    for i in ns { at_surf[i] = data[p + i]; }
+    p += ns;
+    at_flags.resize(nv, 0);
+    for i in nv { at_flags[i] = data[p + i]; }
+    p += nv;
+    at_uni.resize(nv, 0);
+    for i in nv { at_uni[i] = data[p + i] as int; }
+    p += nv;
+    at_cont.resize(nn, 0);
+    for i in nn { at_cont[i] = data[p + i]; }
+    p += nn;
+    at_bo.resize(nn, 0);
+    for i in nn { at_bo[i] = data[p + i]; }
+    p += nn;
+    at_bio.resize(nn + 1, 0);
+    for i in nn + 1 { at_bio[i] = at_u32(data, p + i * 4) as u32; }
+    p += (nn + 1) * 4;
+    at_bi.resize(nb, LmBi { 0, 0, 0 });
+    for i in nb {
+        let q = p + i * 4;
+        at_bi[i] = LmBi { at_u16(data, q) as u16, data[q + 2], data[q + 3] };
+    }
+    p += nb * 4;
+    at_trk.resize(nk, 0);
+    for i in nk { at_trk[i] = at_u32(data, p + i * 4) as u32; }
+    p += nk * 4;
+    at_tro.resize(nk + 1, 0);
+    for i in nk + 1 { at_tro[i] = at_u32(data, p + i * 4) as u32; }
+    p += (nk + 1) * 4;
+    at_tri.resize(nt, LmTri { 0, 0 });
+    for i in nt {
+        let q = p + i * 3;
+        at_tri[i] = LmTri { at_u16(data, q) as u16, data[q + 2] };
+    }
+    p += nt * 3;
+    if has_four {
+        p += 8;
+        at_fown.resize(nq, 0);
+        for i in nq { at_fown[i] = at_u32(data, p + i * 4) as u32; }
+        p += nq * 4;
+        at_fofs.resize(nq + 1, 0);
+        for i in nq + 1 { at_fofs[i] = at_u32(data, p + i * 4) as u32; }
+        p += (nq + 1) * 4;
+        at_fbo.resize(nq, 0);
+        for i in nq { at_fbo[i] = data[p + i]; }
+        p += nq;
+        at_four.resize(nf, LmTri { 0, 0 });
+        for i in nf {
+            let q = p + i * 3;
+            at_four[i] = LmTri { at_u16(data, q) as u16, data[q + 2] };
+        }
+    }
+    at_keyb.resize(ns, 0);
+    at_tk.resize(ns, 0);
+    at_keyo.resize(nv + 1, 0);
+    at_tko.resize(nv + 1, 0);
+    at_ucount.resize(nv, 0);
+    at_ctx.resize(nv, 0);
+    at_kidx.resize(nv, 0);
+    var kn = 0;
+    var tn = 0;
+    for i in nv {
+        for j in at_surfo[i]..at_surfo[i + 1] {
+            let c = at_lower(at_surf[j]);
+            at_keyb[kn] = c;
+            kn++;
+            if c >= 'a' && c <= 'z' {
+                at_tk[tn] = c - 'a';
+                tn++;
+            }
+        }
+        at_keyo[i + 1] = kn;
+        at_tko[i + 1] = tn;
+        at_ucount[i] = 0;
+        at_ctx[i] = at_uni[i];
+        at_kidx[i] = i as u32;
+    }
+    at_tk.resize(tn, 0);
+    at_ksort();
+    at_words = nv;
+    at_model_words = nv;
+    at_ngram = nn;
+    true
+}
+=== 093a1b5a55bdbba4
+fn at_surface(id int) const byte[:] {
+    at_surf[at_surfo[id]..at_surfo[id + 1]]
+}
+fn at_key(id int) const byte[:] {
+    at_keyb[at_keyo[id]..at_keyo[id + 1]]
+}
+fn at_letters(id int) const byte[:] {
+    at_tk[at_tko[id]..at_tko[id + 1]]
+}
+=== -5024cf6e80288556
+fn at_id_of(text const byte[:]) int {
+    if text == "<s>" { return 1; }
+    let pos = at_kfind(text);
+    if pos >= at_kidx.len { return 0; }
+    let id = at_kidx[pos] as int;
+    if at_kcmp(id, text) == 0 { id } else { 0 }
+}
+=== 3bfe72acf6526f02
+fn at_add_word(text const byte[:]) int {
+    guard text.len >= 1 && text.len <= 32 else { return 0; }
+    var letters = 0;
+    var apos = false;
+    var upper = false;
+    for c in text {
+        let l = at_lower(c);
+        if l >= 'a' && l <= 'z' {
+            letters++;
+        } else if c == '\'' {
+            apos = true;
+        } else {
+            return 0;
+        }
+        if l != c { upper = true; }
+    }
+    guard letters > 0 else { return 0; }
+    let found = at_id_of(text);
+    if found != 0 { return found; }
+    let id = at_words;
+    let k = at_lkey(text);
+    let pos = at_kfind(text);
+    at_surf.append(text);
+    at_surfo.push(at_surf.len);
+    for c in k {
+        at_keyb.push(c);
+        if c >= 'a' && c <= 'z' { at_tk.push(c - 'a'); }
+    }
+    at_keyo.push(at_keyb.len);
+    at_tko.push(at_tk.len);
+    var flags = 8;
+    if apos { flags += 4; }
+    if upper { flags += 2; }
+    if contains(at_blk, k) { flags += 16; }
+    at_flags.push(flags as byte);
+    at_uni.push(200);
+    at_ucount.push(0);
+    at_ctx.push(4000);
+    insert_at(at_kidx, pos, id as u32);
+    at_words++;
+    id
+}
+=== 43ae5fbac37c5054
+fn at_bigram_at(first int, second int) int {
+    if first < 0 || second < 0 || first >= at_ngram || second >= at_ngram { return -1; }
+    var lo = at_bio[first] as int;
+    var hi = at_bio[first + 1] as int;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let w = at_bi[mid].w as int;
+        if w == second { return mid; }
+        if w < second { lo = mid + 1; } else { hi = mid; }
+    }
+    -1
+}
+=== -16979f10c2c2f223
+fn at_step_cost(first int, second int) int {
+    let pos = at_bigram_at(first, second);
+    if pos != -1 { return at_bi[pos].cost as int; }
+    if first < at_ngram && second < at_ngram { return (at_bo[first] as int) + (at_cont[second] as int); }
+    at_uni[second]
+}
+=== -176ffbdefc1f1b6d
+var at_memo_far int = 0;
+fn at_cost_of(p real) int {
+    if p <= 0.0 { return 3000; }
+    let c = round(0.0 - log(p) * 12.0);
+    clamp(c, 0.0, 3000.0) as int
+}
+fn at_prob_of(cost int) real {
+    let x real = (0 - cost) / 12.0;
+    exp(x)
+}
+fn at_trigram_owner(pos int) int {
+    var lo = 0;
+    var hi = at_trk.len;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let v = at_trk[mid] as int;
+        if v == pos { return mid; }
+        if v < pos { lo = mid + 1; } else { hi = mid; }
+    }
+    -1
+}
+fn at_trigram_at(owner int, third int) int {
+    var lo = at_tro[owner] as int;
+    var hi = at_tro[owner + 1] as int;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let w = at_tri[mid].w as int;
+        if w == third { return mid; }
+        if w < third { lo = mid + 1; } else { hi = mid; }
+    }
+    -1
+}
+fn at_four_owner(pos int) int {
+    var lo = 0;
+    var hi = at_fown.len;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let v = at_fown[mid] as int;
+        if v == pos { return mid; }
+        if v < pos { lo = mid + 1; } else { hi = mid; }
+    }
+    -1
+}
+fn at_context_model(prev2 int, prev1 int) {
+    if prev1 <= 0 || prev1 >= at_ngram {
+        for i in at_words { at_ctx[i] = at_uni[i]; }
+        return;
+    }
+    let base = at_bo[prev1] as int;
+    for i in at_words {
+        let own = if i < at_ngram { at_cont[i] as int } else { at_uni[i] };
+        at_ctx[i] = base + own;
+    }
+    let from = at_bio[prev1] as int;
+    let to = at_bio[prev1 + 1] as int;
+    for j in from..to { at_ctx[at_bi[j].w as int] = at_bi[j].cost as int; }
+    if prev2 == 0 { return; }
+    let pos = at_bigram_at(prev2, prev1);
+    if pos < 0 { return; }
+    let extra = at_bi[pos].bo as int;
+    for i in at_words { at_ctx[i] += extra; }
+    let owner = at_trigram_owner(pos);
+    if owner < 0 { return; }
+    let a = at_tro[owner] as int;
+    let b = at_tro[owner + 1] as int;
+    for j in a..b { at_ctx[at_tri[j].w as int] = at_tri[j].cost as int; }
+}
+fn at_context_four(prev2 int, prev1 int) {
+    if prev1 <= 0 || prev1 >= at_ngram { return; }
+    if at_far == 0 || prev2 == 0 || at_fown.len == 0 { return; }
+    let pos = at_bigram_at(at_far, prev2);
+    if pos < 0 { return; }
+    let owner = at_trigram_owner(pos);
+    if owner < 0 { return; }
+    let tpos = at_trigram_at(owner, prev1);
+    if tpos < 0 { return; }
+    let fo = at_four_owner(tpos);
+    if fo < 0 { return; }
+    let extra = at_fbo[fo] as int;
+    for i in at_words { at_ctx[i] += extra; }
+    let a = at_fofs[fo] as int;
+    let b = at_fofs[fo + 1] as int;
+    for j in a..b { at_ctx[at_four[j].w as int] = at_four[j].cost as int; }
+}
+fn at_context(prev2 int, prev1 int) {
+    if at_memo && at_memo2 == prev2 && at_memo1 == prev1 && at_memo_far == at_far { return; }
+    at_context_model(prev2, prev1);
+    at_context_four(prev2, prev1);
+    let total = max(at_utotal, round(at_param("ufloor")) as int);
+    let alpha = at_param("ualpha");
+    for i in at_words {
+        if at_ucount[i] > 0 {
+            let p = if (at_flags[i] & 8) != 0 { 0.0 } else { at_prob_of(at_ctx[i]) };
+            let share real = at_ucount[i];
+            let whole real = total;
+            at_ctx[i] = at_cost_of(p * (1.0 - alpha) + alpha * share / whole);
+        }
+    }
+    let t = get(at_ptotal, prev1, 0);
+    if t > 0 {
+        let tr real = t;
+        let weight = tr / (tr + 4.0) * at_param("ubeta");
+        for i in at_pa.len {
+            if at_pa[i] == prev1 {
+                let id = at_pb[i];
+                if id >= 0 && id < at_words {
+                    let c real = at_pc[i];
+                    let p = at_prob_of(at_ctx[id]);
+                    at_ctx[id] = at_cost_of(p * (1.0 - weight) + weight * max(c - at_param("udisc"), 0.0) / tr);
+                }
+            }
+        }
+    }
+    for i in at_words {
+        let f = at_flags[i];
+        if i < 2 || (f & 16) != 0 || ((f & 8) != 0 && at_ucount[i] < 2) { at_ctx[i] = 4000; }
+    }
+    at_memo = true;
+    at_memo2 = prev2;
+    at_memo1 = prev1;
+    at_memo_far = at_far;
+}
+=== -720334e4915d255b
+fn at_pair_add(first int, second int, n int) {
+    let key = first * 4000000 + second;
+    let idx = get(at_pairs, key, -1);
+    if idx >= 0 {
+        at_pc[idx] += n;
+    } else {
+        insert(at_pairs, key, at_pa.len);
+        at_pa.push(first);
+        at_pb.push(second);
+        at_pc.push(n);
+    }
+    let t = get(at_ptotal, first, 0);
+    insert(at_ptotal, first, t + n);
+}
+fn at_pairs_rebuild(halve bool, drop int) {
+    var n = 0;
+    for i in at_pa.len {
+        let c = if halve { at_pc[i] / 2 } else { at_pc[i] };
+        if c > 0 && at_pb[i] != drop {
+            at_pa[n] = at_pa[i];
+            at_pb[n] = at_pb[i];
+            at_pc[n] = c;
+            n++;
+        }
+    }
+    at_pa.resize(n, 0);
+    at_pb.resize(n, 0);
+    at_pc.resize(n, 0);
+    clear(at_pairs);
+    clear(at_ptotal);
+    for i in at_pa.len {
+        let first = at_pa[i];
+        insert(at_pairs, first * 4000000 + at_pb[i], i);
+        let t = get(at_ptotal, first, 0);
+        insert(at_ptotal, first, t + at_pc[i]);
+    }
+}
+fn at_learn(prev1 int, id int) {
+    if id < 2 || id >= at_words { return; }
+    at_ucount[id] += 1;
+    at_utotal++;
+    if prev1 != 0 {
+        at_pair_add(prev1, id, 1);
+        if at_pa.len > 30000 { at_pairs_rebuild(true, -1); }
+    }
+    at_memo = false;
+    at_udirty = true;
+}
+=== -64d9ae63588ab4a8
+fn at_unlearn(id int) {
+    if id >= 0 && id < at_words {
+        at_utotal -= at_ucount[id];
+        at_ucount[id] = 0;
+        at_pairs_rebuild(false, id);
+    }
+    at_memo = false;
+    at_udirty = true;
+}
+=== -5b9fa37d9c402779
+fn at_forget(prev1 int, id int) {
+    if id < 2 || id >= at_words { return; }
+    if at_ucount[id] <= 0 { return; }
+    at_ucount[id] -= 1;
+    at_utotal -= 1;
+    if prev1 != 0 {
+        let idx = get(at_pairs, prev1 * 4000000 + id, -1);
+        if idx >= 0 {
+            if at_pc[idx] > 0 {
+                at_pc[idx] -= 1;
+                let t = get(at_ptotal, prev1, 0);
+                insert(at_ptotal, prev1, t - 1);
+            }
+        }
+    }
+    at_memo = false;
+    at_udirty = true;
+}
+=== 2f383ada74882d7e
+fn at_block(text const byte[:]) {
+    let k = at_lkey(text);
+    if k.len > 0 && !contains(at_blk, k) {
+        insert(at_blk, k, true);
+        at_blk_text.append(k);
+        at_blk_text.push('\t');
+    }
+    let id = at_add_word(text);
+    if id != 0 {
+        at_flags[id] = at_flags[id] | 16;
+        at_unlearn(id);
+    }
+    at_memo = false;
+    at_udirty = true;
+}
+fn at_unblock(text const byte[:]) {
+    let k = at_lkey(text);
+    if remove(at_blk, k) {
+        var keep byte[>..] = [];
+        var start = 0;
+        for i in at_blk_text.len {
+            if at_blk_text[i] == '\t' {
+                if !(at_dkey(at_blk_text[start..i]) == k) { keep.append(at_blk_text[start..i + 1]); }
+                start = i + 1;
+            }
+        }
+        at_blk_text.clear();
+        at_blk_text.append(keep);
+    }
+    let id = at_id_of(text);
+    if id != 0 && id < at_words { at_flags[id] = at_flags[id] & 239; }
+    at_memo = false;
+    at_udirty = true;
+}
+fn at_blocked(out byte[>..]&) {
+    out.append(at_blk_text);
+}
+=== -3e46dda002587ead
+fn at_rkey(typed const byte[:], word const byte[:]) byte[..128] {
+    var k byte[..128] = [];
+    for c in typed { if k.len < 128 { k.push(at_lower(c)); } }
+    if k.len < 128 { k.push('\t'); }
+    for c in word { if k.len < 128 { k.push(at_lower(c)); } }
+    k
+}
+fn at_reject(typed const byte[:], word const byte[:]) {
+    let k = at_rkey(typed, word);
+    let n = get(at_rej, k, 0);
+    insert(at_rej, k, n + 1);
+    at_udirty = true;
+}
+fn at_rejected(typed const byte[:], word const byte[:]) bool {
+    contains(at_rej, at_rkey(typed, word))
+}
+=== 34857f64be90c423
+fn at_user_save(path const byte[:]) bool {
+    var out byte[>..] = [];
+    for i in at_words {
+        let f = at_flags[i];
+        if at_ucount[i] > 0 || ((f & 8) != 0 && (f & 16) == 0) {
+            out.append("w\t");
+            out.append(at_surface(i));
+            out.push('\t');
+            format(out, at_ucount[i]);
+            out.push('\n');
+        }
+    }
+    for i in at_pa.len {
+        out.append("b\t");
+        if at_pa[i] == 1 { out.append("<s>"); } else { out.append(at_key(at_pa[i])); }
+        out.push('\t');
+        if at_pb[i] == 1 { out.append("<s>"); } else { out.append(at_key(at_pb[i])); }
+        out.push('\t');
+        format(out, at_pc[i]);
+        out.push('\n');
+    }
+    var start = 0;
+    for i in at_blk_text.len {
+        if at_blk_text[i] == '\t' {
+            out.append("x\t");
+            out.append(at_blk_text[start..i]);
+            out.push('\n');
+            start = i + 1;
+        }
+    }
+    each(at_rej) { k, v =>
+        out.append("r\t");
+        out.append(k);
+        out.push('\t');
+        format(out, v);
+        out.push('\n');
+    };
+    let ok = write_file_atomic(path, out);
+    if ok { at_udirty = false; }
+    ok
+}
+fn at_user_dirty() bool {
+    at_udirty
+}
+=== -4ad8feb51a26189
+fn at_user_drop() {
+    if at_words > at_model_words {
+        var n = 0;
+        for i in at_kidx.len {
+            if (at_kidx[i] as int) < at_model_words {
+                at_kidx[n] = at_kidx[i];
+                n++;
+            }
+        }
+        at_kidx.resize(n, 0);
+        at_surf.resize(at_surfo[at_model_words], 0);
+        at_keyb.resize(at_keyo[at_model_words], 0);
+        at_tk.resize(at_tko[at_model_words], 0);
+        at_surfo.resize(at_model_words + 1, 0);
+        at_keyo.resize(at_model_words + 1, 0);
+        at_tko.resize(at_model_words + 1, 0);
+        at_flags.resize(at_model_words, 0);
+        at_uni.resize(at_model_words, 0);
+        at_ucount.resize(at_model_words, 0);
+        at_ctx.resize(at_model_words, 0);
+        at_words = at_model_words;
+    }
+    for i in at_words {
+        at_ucount[i] = 0;
+        at_flags[i] = at_flags[i] & 239;
+    }
+    at_user_reset();
+}
+fn at_user_line(line const byte[:]) {
+    var tabs int[..4] = [];
+    for c, i in line {
+        if c == '\t' {
+            if tabs.len == 4 { return; }
+            tabs.push(i);
+        }
+    }
+    guard tabs.len >= 1 else { return; }
+    guard tabs[0] == 1 else { return; }
+    let kind = line[0];
+    if kind == 'w' && tabs.len == 2 {
+        let n, ok = parse_int(line[tabs[1] + 1..line.len]);
+        if ok && n >= 0 {
+            let id = at_add_word(line[tabs[0] + 1..tabs[1]]);
+            if id > 1 {
+                at_utotal += n - at_ucount[id];
+                at_ucount[id] = n;
+            }
+        }
+    } else if kind == 'b' && tabs.len == 3 {
+        let n, ok = parse_int(line[tabs[2] + 1..line.len]);
+        if ok && n > 0 {
+            let first = at_id_of(line[tabs[0] + 1..tabs[1]]);
+            let second = at_id_of(line[tabs[1] + 1..tabs[2]]);
+            if first != 0 && second != 0 { at_pair_add(first, second, n); }
+        }
+    } else if kind == 'x' && tabs.len == 1 {
+        if line.len > 2 { at_block(line[2..line.len]); }
+    } else if kind == 'r' && tabs.len == 3 {
+        let n, ok = parse_int(line[tabs[2] + 1..line.len]);
+        if ok && n > 0 {
+            let k = at_rkey(line[tabs[0] + 1..tabs[1]], line[tabs[1] + 1..tabs[2]]);
+            insert(at_rej, k, n);
+        }
+    }
+}
+fn at_user_load(path const byte[:]) bool {
+    at_user_drop();
+    if !file_exists(path) { return true; }
+    var data byte[>..] = [];
+    guard read_file(path, data) else { return false; }
+    var start = 0;
+    for i in data.len + 1 {
+        if i == data.len || data[i] == '\n' {
+            at_user_line(data[start..i]);
+            start = i + 1;
+        }
+    }
+    at_udirty = false;
+    at_memo = false;
+    true
+}
+=== -4c4535c3af6ee503
+fn at_emit(id int, cap int, out byte[>..]&) {
+    var raised = false;
+    for c in at_surface(id) {
+        let l = at_lower(c);
+        let letter = l >= 'a' && l <= 'z';
+        if cap == 2 || (cap == 1 && letter && !raised) {
+            out.push(at_upper(c));
+        } else {
+            out.push(c);
+        }
+        if letter { raised = true; }
+    }
+}
+=== -68a03c5419def06c
+var at_top_id int[16] = [0; 16];
+var at_top_cost int[16] = [0; 16];
+var at_top_n int = 0;
+var at_top_limit int = 16;
+fn at_top_reset(limit int) {
+    at_top_n = 0;
+    at_top_limit = clamp(limit, 0, 16);
+}
+fn at_top_push(id int, cost int) {
+    var pos = -1;
+    for i in at_top_n { if at_top_id[i] == id { pos = i; } }
+    if pos >= 0 {
+        if cost >= at_top_cost[pos] { return; }
+    } else if at_top_n < at_top_limit {
+        pos = at_top_n;
+        at_top_n++;
+    } else {
+        if at_top_n == 0 { return; }
+        if cost >= at_top_cost[at_top_n - 1] { return; }
+        pos = at_top_n - 1;
+    }
+    while pos > 0 {
+        if at_top_cost[pos - 1] <= cost { break; }
+        at_top_id[pos] = at_top_id[pos - 1];
+        at_top_cost[pos] = at_top_cost[pos - 1];
+        pos -= 1;
+    }
+    at_top_id[pos] = id;
+    at_top_cost[pos] = cost;
+}
+fn at_top_worst() int {
+    if at_top_n > 0 && at_top_n >= at_top_limit { at_top_cost[at_top_n - 1] } else { 100000 }
+}

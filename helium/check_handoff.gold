@@ -333,7 +333,7 @@ fn check_navigation() {
 		}
 	}
 	let sr = map_net::NetReq { category: 1,lat0: 40.0,lon0: -74.0, .. };
-	assert(find(map_net::mn_search_url(sr)[..],"osm_tag=amenity:fuel") >= 0);
+	assert(find(map_net::mn_search_url(sr, false)[..],"osm_tag=amenity:fuel") >= 0);
 	let body = map_net::mn_note_body(40.0,-74.0,"Crossing & curb");
 	assert(find(body[..],"Crossing%20%26%20curb") >= 0);
 	DS.demo_on = 1; ds_hud_action(50); assert(drive_hud::D.page == 11 && DS.posting == 0);

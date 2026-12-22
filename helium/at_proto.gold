@@ -1,0 +1,25 @@
+use amnitype, std, os, math
+into at_proto.amni
+
+This file imports `at_core`, `at_tap` and `at_swipe` and turns one request into one reply for the Amni-Type engine, so the Android and iOS keyboards talk to the engine with plain text. A request is one line of fields separated by tabs; the first field is the command. Missing fields count as empty. Nothing here prints.
+
+A context field names a word before the cursor: an empty field is the unknown word (id 0); anything else goes through `at_id_of` (so "<s>" is the sentence start).
+
+A points field is a list of positions separated by single spaces, each an x, a comma and a y as decimal numbers in units of one key width; entries that do not parse are skipped. A helper reads such a field into two growable arrays of reals.
+
+The module remembers the user state path given to the load command.
+
+`at_handle(req, out)` appends the reply to out (no line end) for the request req:
+- "load", model path, user path: runs `at_load` on the model path and, when that worked, `at_user_load` on the user path, remembers the user path, and zeroes both learned touch offsets with `at_fleksy_reset` and `at_swipe_reset`. Replies "ok", or "err" when the model did not load.
+- "keys", then one field of exactly 26 positions in the points format for the keys a through z: sets every key center with `at_key_set`. Replies "ok", or "err" when there are not exactly 26 positions.
+- "sug", context two back, context one back, the typed text, a points field with the taps (may be empty), a mode field, and an optional last field with the context three back: sets the core's `at_far` to the id of the context three back, found the same way as the other two context ids (0 when that field is missing or empty), then calls `at_suggest` with the rest, blind typing when the mode field is "1", and replies with exactly what it appends.
+- "swipe", context two back, context one back, a points field with the gesture, and an optional field with the points' times in milliseconds as numbers separated by single spaces: when the times field is not empty its numbers are appended to the swipe module's `at_pt` (entries that do not parse are skipped); a sixth field, when present, is the context three back, and the core's `at_far` is set to its id, found the same way as the other two context ids (0 when the field is missing or empty); then it calls `at_swipe` and replies with exactly what it appends.
+- "learn", context one back, the word, and a mode field: the word as written is used, except that when the context id is below 2, the word is one upper-case letter followed only by lower-case letters and apostrophes, and the existing id from `at_id_of` of the word is either 0 or lacks flag bit 2, its lowercase form is used. The id comes from `at_add_word`; then `at_learn` with the context id and that id; then, when the mode field is "1", `at_swipe_learn` with the id, and when it is "2", `at_fleksy_learn` with the id. Replies "ok".
+- "forget", context one back, the word: when `at_id_of` of the word is not 0, calls `at_forget` with the context id and that id. Replies "ok".
+- "reject", the typed text, the word it was corrected to: calls `at_reject`, then makes the typed text a word the engine keeps: `at_add_word` of the typed text, and while that word's user count is below 2, `at_learn` with context 0. Replies "ok".
+- "block", a word: `at_block`. "unblock", a word: `at_unblock`. Both reply "ok".
+- "blocked": replies with what `at_blocked` appends.
+- "save": when `at_user_dirty()` is true and a user path is remembered and not empty, runs `at_user_save` on it. Replies "ok", or "err" when the save ran and failed.
+- "reset": zeroes both learned touch offsets. Replies "ok".
+- "set", a name, a decimal number: `at_set`. Replies "ok".
+- anything else replies "err".

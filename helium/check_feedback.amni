@@ -23,7 +23,7 @@ fn fb_type(field i32,txt const byte[:],key i32) {
 	for k in KBD.keys {
 		if k.kind != key { continue; }
 		let x = k.x+k.w*0.5; let y = k.y+k.h*0.5;
-		kbd_touch(0,x,y); kbd_touch(2,x,y); ds_handle_kbd_event();
+		let _ = kbd_touch(0,x,y,0,0.1); let _ = kbd_touch(2,x,y,0,0.2); ds_handle_kbd_event();
 		assert(!DS.kbd_open); return;
 	}
 	assert(false);

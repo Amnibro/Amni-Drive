@@ -3,6 +3,9 @@ import math;
 import ttf;
 import cockpit_render;
 import map_net;
+import route_engine;
+import nav_engine;
+import places;
 namespace drive_hud;
 struct DhHit { x f32, y f32, w f32, h f32, id i32 }
 var DH_HITS DhHit[>..] = [];
@@ -107,10 +110,25 @@ struct Sheet {
 	alert byte[..47],
 	sharing bool = false,
 	retry bool = false,
+	rows i32 = 4,
+	pick i32 = -1,
+	save i32 = 0,
+	lat real = 0.0,
+	lon real = 0.0,
+	box float4 = float4 { 0.0, 0.0, 0.0, 0.0 },
+	marks byte[..35],
 }
 var D = Sheet { .. };
 fn dh_ring(c Canvas&, x f32,y f32,r f32,th f32,col u32) {
 	dh_rrect(c,x-r,y-r,2.0*r,2.0*r,r,0, col,th);
+}
+fn dh_star(c Canvas&, x f32, y f32, r f32, col u32, full bool) {
+	for i in 5 {
+		let a = (i as f32) * 1.2566371 - 1.5707963; let b = a + 0.62831853; let d = b - 1.2566371; let q = r * 0.45;
+		draw_line(c, x + cos(a) * r, y + sin(a) * r, x + cos(b) * q, y + sin(b) * q, r * 0.17, col);
+		draw_line(c, x + cos(a) * r, y + sin(a) * r, x + cos(d) * q, y + sin(d) * q, r * 0.17, col);
+		if full { for k in 7 { let u = (k as f32) / 7.0; draw_line(c, x + cos(a) * r * u, y + sin(a) * r * u, x + cos(b) * q, y + sin(b) * q, r * 0.2, col); draw_line(c, x + cos(a) * r * u, y + sin(a) * r * u, x + cos(d) * q, y + sin(d) * q, r * 0.2, col); } }
+	}
 }
 fn dh_glyph(c Canvas&, id i32,x f32,y f32,s f32,col u32) {
 	let t = 1.5*s;
@@ -147,6 +165,7 @@ fn dh_glyph(c Canvas&, id i32,x f32,y f32,s f32,col u32) {
 			let u = i as f32;
 			draw_line(c,x-7.0*s,y+(u-11.0)*s,x+(10.0-abs(5.0-u))*s,y+(u-11.0)*s,s,col);
 		}
+	} else if id == 60 { dh_star(c, x, y, 13.0*s, 0xFFFFC75E, true);
 	} else if id == 1 {
 		dh_ring(c,x-2.0*s,y-2.0*s,9.0*s,2.7*s,col);
 		draw_line(c,x+4.0*s,y+4.0*s,x+11.0*s,y+11.0*s,t,col);
@@ -221,17 +240,19 @@ fn dh_choice(id i32) const byte[:] {
 }
 fn dh_sheet(c Canvas&, s f32, nav bool, query const byte[:], hits const map_net::SearchHit[:], bg u32, fg u32, soft u32, tile u32) {
 	let p = D.page;
-	let w = min(510.0*s,c.w as f32-20.0*s);
-	let x = (c.w as f32-w)*0.5; let y = 10.0*s;
-	let maxh = c.h as f32-2.0*y;
-	let h = min(maxh,(if p == 3 { 355.0 } else { 285.0 })*s);
+	let list = p == 3 || p == 13; let cw = c.w as f32; let ch = c.h as f32; let side = list && cw > ch*1.15;
+	let w = if side { min(350.0*s,cw*0.52) } else { min(510.0*s,cw-20.0*s) }; let maxh = ch-20.0*s;
+	let h = if side { maxh } else { min(maxh,if list { max(245.0*s,ch*0.52) } else { 285.0*s }) };
+	let x = if side { 10.0*s } else { (cw-w)*0.5 }; let y = if list && !side { ch-h-10.0*s } else { 10.0*s };
+	D.box = float4 { x,y,w,h }; D.rows = clamp(((h-131.0*s)/(53.0*s)) as i32,2,4);
 	let ink u32 = 0xFF091525; let gold u32 = 0xFFFFC75E;
-	dh_push(0.0,0.0,c.w as f32,c.h as f32,19);
+	if !list { dh_push(0.0,0.0,c.w as f32,c.h as f32,19); }
 	dh_rrect(c,x,y,w,h,23.0*s,bg,0x55495971,s);
 	dh_push(x,y,w,h,99);
 	let title = match p {
 		1 => if nav { "Find a stop along the route" } else { "Find a stop nearby" },
-		2 => "Report here", 3 => if D.via { "Add a stop" } else { "Choose a destination" },
+		2 => "Report here", 3 => if D.via { "Add a stop" } else if D.save == 1 { "Which one is home?" } else if D.save == 2 { "Which one is work?" } else { "Places near you" },
+		13 => "Saved places",
 		4 => "Search", 5 => "Add an OpenStreetMap note", 7 => "Public OpenStreetMap note",
 		12 => "Driver report", 8 => "My reports", 9 => "OpenStreetMap", 10 => "Working...", _ => "Map"
 	};
@@ -252,21 +273,28 @@ fn dh_sheet(c Canvas&, s f32, nav bool, query const byte[:], hits const map_net:
 			let hot = id == 44 || id == 35 || id == 53;
 			dh_btn(c,cx,cy,half,slot-7.0*s,15.0*s,if hot { gold } else { tile },0,dh_choice(id),18.0*s,if hot { ink } else { fg },id);
 		}
-	} else if p == 3 {
-		let n = min(hits.len,4);
-		let slot = (h-131.0*s)/(max(1,n) as f32);
+	} else if list {
+		let left_n = max(0,hits.len-(D.first as int)); let n = min(left_n,D.rows as int);
+		let slot = min(77.0*s,(h-131.0*s)/(max(1,n) as f32));
 		for i in n {
-			let j = D.first as int+i;
-			if j >= hits.len { break; }
-			let ry = y+59.0*s+(i as f32)*slot;
-			let rh = slot-5.0*s;
-			dh_rrect(c,left,ry,iw,rh,13.0*s,tile,0,0.0);
-			dh_text(c,hits[j].name[..],left+inset,ry+rh*0.33,18.0*s,fg,false,iw-2.0*inset);
-			dh_text(c,hits[j].detail[..],left+inset,ry+rh*0.73,14.5*s,soft,false,iw-2.0*inset);
+			let j = D.first as int+i; let hit = &hits[j]; let mark = if p == 13 && j < D.marks.len { D.marks[j] } else { '#' as byte };
+			let ry = y+59.0*s+(i as f32)*slot; let rh = slot-5.0*s; let my = ry+rh*0.5; let kept = places::pl_kind(hit.lat,hit.lon);
+			dh_rrect(c,left,ry,iw,rh,13.0*s,tile,if D.pick == j as i32 { gold } else { 0 },if D.pick == j as i32 { 2.0*s } else { 0.0 });
+			fill_circle_pod(c,left+22.0*s,my,14.0*s,if p == 3 { 0xFF1F6FEB } else if mark == 'R' { 0xFF5B6B80 } else { 0xFFB97A00 },0,0.0,false);
+			if p == 3 { let t = str(j+1); dh_text(c,t[..],left+22.0*s,my,16.0*s,0xFFFFFFFF,true,27.0*s); } else if mark == 'S' { dh_star(c,left+22.0*s,my,9.0*s,0xFFFFFFFF,true); } else { let t = [mark]; dh_text(c,t[..],left+22.0*s,my,16.0*s,0xFFFFFFFF,true,27.0*s); }
+			let empty = hit.lat == 0.0 && hit.lon == 0.0; let away = if D.via || empty { str("") } else { dist_text(haversine_m(D.lat,D.lon,hit.lat,hit.lon)) };
+			let tx = left+43.0*s; let tw = iw-91.0*s;
+			dh_text(c,hit.name[..],tx,ry+rh*0.32,17.5*s,fg,false,tw-(if away.len > 0 { 59.0*s } else { 0.0 }));
+			if away.len > 0 { dh_text(c,away[..],left+iw-76.0*s,ry+rh*0.32,14.5*s,soft,true,57.0*s); }
+			dh_text(c,hit.detail[..],tx,ry+rh*0.72,14.0*s,soft,false,tw);
 			dh_push(left,ry,iw,rh,10+i as i32);
+			let bx = left+iw-45.0*s;
+			if mark == 'H' || mark == 'W' { dh_text(c,if empty { "Set" } else { "Edit" },bx+22.0*s,my,15.0*s,soft,true,43.0*s); } else { dh_star(c,bx+22.0*s,my,11.0*s,if kept > 0 && kept < 4 { 0xFFFFB020 } else { soft },kept > 0 && kept < 4); }
+			dh_push(bx,ry,45.0*s,rh,80+i as i32);
 		}
-		dh_btn(c,left,bottom,half,47.0*s,15.0*s,tile,0,if hits.len > 4 { "More results" } else { "Search again" },15.5*s,fg,if hits.len > 4 { 25 } else { 23 });
-		dh_btn(c,left+half+9.0*s,bottom,half,47.0*s,15.0*s,gold,0,"Google Maps",15.5*s,ink,24);
+		let more = hits.len > D.rows as int;
+		dh_btn(c,left,bottom,half,47.0*s,15.0*s,tile,0,if more { "More" } else { "Search" },15.5*s,fg,if more { 25 } else { 23 });
+		dh_btn(c,left+half+9.0*s,bottom,half,47.0*s,15.0*s,gold,0,if p == 13 { "Save this spot" } else { "Google Maps" },15.5*s,ink,if p == 13 { 61 } else { 24 });
 	} else {
 		dh_text(c,D.message[..],left+5.0*s,y+89.0*s,19.0*s,fg,false,iw-10.0*s);
 		if p == 7 {
@@ -358,6 +386,7 @@ fn dh_render(w i32,h i32,dark bool,nav_engine i32,view_mode i32,follow bool,mph 
 		ry += 54.0*s;
 	}
 	dh_action(c,mg,top+10.0*s,105.0*s,s,1,if nav_active { "Stops" } else { "Nearby" },21,bg,fg);
+	dh_action(c,mg+112.0*s,top+10.0*s,103.0*s,s,60,"Saved",60,bg,fg);
 	dh_action(c,edge-109.0*s,by,109.0*s,s,22,"Report",22,gold,ink);
 	dh_speed(c,mg+43.0*s,hf-mg-43.0*s,s,mph);
 	c

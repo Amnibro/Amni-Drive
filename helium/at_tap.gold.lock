@@ -1,0 +1,940 @@
+=== 6fda4ab4642cdcb1
+import at_core;
+import math;
+=== -7923c7a0c9cf82b8
+var at_kx real[26] = [0.5, 5.5, 3.5, 2.5, 2.0, 3.5, 4.5, 5.5, 7.0, 6.5, 7.5, 8.5, 7.5, 6.5, 8.0, 9.0, 0.0, 3.0, 1.5, 4.0, 6.0, 4.5, 1.0, 2.5, 5.0, 1.5];
+var at_ky real[26] = [1.3, 2.6, 2.6, 1.3, 0.0, 1.3, 1.3, 1.3, 0.0, 1.3, 1.3, 1.3, 2.6, 2.6, 0.0, 0.0, 0.0, 0.0, 1.3, 0.0, 0.0, 2.6, 0.0, 2.6, 0.0, 2.6];
+fn at_key_set(letter int, x real, y real) {
+    guard letter >= 0 && letter < 26 else { return; }
+    at_kx[letter] = x;
+    at_ky[letter] = y;
+}
+fn at_key_row(row const byte[:], x real, y real) {
+    for b, i in row {
+        at_key_set((b as int) - 'a', x + i, y);
+    }
+}
+fn at_keys_default() {
+    at_key_row("qwertyuiop", 0.0, 0.0);
+    at_key_row("asdfghjkl", 0.5, 1.3);
+    at_key_row("zxcvbnm", 1.5, 2.6);
+}
+=== 68b94fed8defc71d
+var at_tt int[>..];
+fn at_tap_table(n int, tx const real[:], ty const real[:], sx real, sy real) {
+    at_tt.clear();
+    for i in n {
+        for c in 26 {
+            let dx = (tx[i] - at_kx[c]) / sx;
+            let dy = (ty[i] - at_ky[c]) / sy;
+            at_tt.push(min(round(6.0 * (dx * dx + dy * dy)), 600.0) as int);
+        }
+    }
+}
+=== 06de74ee5e6e1b8a
+fn at_tcost(tap int, letter int) int {
+    at_tt[tap * 26 + letter]
+}
+fn at_tap_straight(letters const byte[:], n int) int {
+    var sum = 0;
+    for i in n {
+        sum += at_tcost(i, letters[i] as int);
+    }
+    sum
+}
+fn at_swap_run(letters const byte[:], start int, m int) int {
+    guard m >= 2 else { return 100000; }
+    var total = 0;
+    for i in m {
+        total += at_tcost(start + i, letters[i] as int);
+    }
+    var best = 100000;
+    let last = m - 1;
+    for j in last {
+        let a = letters[j] as int;
+        let b = letters[j + 1] as int;
+        let c = total - at_tcost(start + j, a) - at_tcost(start + j + 1, b) + at_tcost(start + j, b) + at_tcost(start + j + 1, a);
+        best = min(best, c);
+    }
+    best
+}
+fn at_tap_swap(letters const byte[:], n int) int {
+    guard letters.len == n && n >= 2 else { return 100000; }
+    at_swap_run(letters, 0, n)
+}
+fn at_omit_run(letters const byte[:], start int, m int, base int, doubled int, reduce bool) int {
+    guard letters.len == m + 1 else { return 100000; }
+    let cap = at_param("sub_near") as int;
+    var pre int[>..] = [0];
+    var pmx int[>..] = [0];
+    var suf int[>..] = [];
+    var smx int[>..] = [];
+    for i in m {
+        let a = at_tcost(start + i, letters[i] as int);
+        pre.push(pre[i] + a);
+        pmx.push(max(pmx[i], a));
+        suf.push(0);
+        smx.push(0);
+    }
+    suf.push(0);
+    smx.push(0);
+    var s = m - 1;
+    while s >= 0 {
+        let b = at_tcost(start + s, letters[s + 1] as int);
+        suf[s] = suf[s + 1] + b;
+        smx[s] = max(smx[s + 1], b);
+        s--;
+    }
+    var best = 100000;
+    let cnt = m + 1;
+    for p in cnt {
+        var total = pre[p] + suf[p];
+        let worst = max(pmx[p], smx[p]);
+        let l = letters[p];
+        var same = false;
+        if p > 0 && letters[p - 1] == l { same = true; }
+        if p + 1 < letters.len && letters[p + 1] == l { same = true; }
+        if reduce && m >= 5 && worst > cap && worst <= 95 {
+            total -= worst - cap;
+        }
+        total += if same { doubled } else { base };
+        best = min(best, total);
+    }
+    best
+}
+fn at_tap_omit(letters const byte[:], n int, base int, doubled int) int {
+    at_omit_run(letters, 0, n, base, doubled, true)
+}
+fn at_extra_run(letters const byte[:], start int, m int, base int, typed const byte[:]) int {
+    guard m >= 1 && letters.len == m - 1 else { return 100000; }
+    var pre int[>..] = [0];
+    let k = m - 1;
+    for i in k {
+        pre.push(pre[i] + at_tcost(start + i, letters[i] as int));
+    }
+    var suf int[>..] = [];
+    for i in m {
+        suf.push(0);
+    }
+    var s = m - 2;
+    while s >= 0 {
+        suf[s] = suf[s + 1] + at_tcost(start + s + 1, letters[s] as int);
+        s--;
+    }
+    var best = 100000;
+    for t in m {
+        var add = base;
+        if typed.len > 0 {
+            var rep = false;
+            if t > 0 && typed[t - 1] == typed[t] { rep = true; }
+            if t + 1 < typed.len && typed[t + 1] == typed[t] { rep = true; }
+            if !rep {
+                if m < 4 { continue; }
+                add = base + 31;
+            }
+        }
+        best = min(best, pre[t] + suf[t] + add);
+    }
+    best
+}
+fn at_tap_extra(letters const byte[:], n int, base int, typed const byte[:]) int {
+    at_extra_run(letters, 0, n, base, typed)
+}
+=== -490e58daaecab27e
+fn at_slice_sub(letters const byte[:], start int, m int, near_cap int) int {
+    guard letters.len == m && m >= 1 else { return 100000; }
+    var sum = 0;
+    var worst = 0;
+    for i in m {
+        let c = at_tcost(start + i, letters[i] as int);
+        sum += c;
+        worst = max(worst, c);
+    }
+    var best = sum;
+    if m >= 3 && worst > near_cap && worst <= 95 {
+        best = min(best, sum - worst + near_cap);
+    }
+    if m >= 2 {
+        best = min(best, at_swap_run(letters, start, m) + (at_param("swap") as int));
+    }
+    best
+}
+fn at_slice_omit(letters const byte[:], start int, m int, base int, doubled int) int {
+    guard m >= 2 else { return 100000; }
+    at_omit_run(letters, start, m, base, doubled, false)
+}
+fn at_slice_extra(letters const byte[:], start int, m int, base int, typed_slice const byte[:]) int {
+    guard m >= 3 else { return 100000; }
+    at_extra_run(letters, start, m, base, typed_slice)
+}
+=== 2a2801a5ada1e0d5
+var at_sp_w1 int = -1;
+var at_sp_w2 int = 0;
+var at_sp_cost int = 100000;
+var at_sp_n int[48] = [0; 48];
+var at_sp_id int[192] = [0; 192];
+var at_sp_sc int[192] = [0; 192];
+var at_sp_rk int[192] = [0; 192];
+fn at_sp_insert(side int, k int, id int, sp int, rank int) {
+    let li = side * 24 + k;
+    let cnt = at_sp_n[li];
+    let base = li * 4;
+    if cnt == 4 && rank >= at_sp_rk[base + 3] { return; }
+    var pos = if cnt < 4 { cnt } else { 3 };
+    while pos > 0 && at_sp_rk[base + pos - 1] > rank {
+        at_sp_id[base + pos] = at_sp_id[base + pos - 1];
+        at_sp_sc[base + pos] = at_sp_sc[base + pos - 1];
+        at_sp_rk[base + pos] = at_sp_rk[base + pos - 1];
+        pos--;
+    }
+    at_sp_id[base + pos] = id;
+    at_sp_sc[base + pos] = sp;
+    at_sp_rk[base + pos] = rank;
+    if cnt < 4 { at_sp_n[li] = cnt + 1; }
+}
+fn at_sp_rrank(id int, sp int) int {
+    sp + (if id < at_ngram { at_cont[id] as int } else { at_uni[id] })
+}
+fn at_split_scan(letters const byte[:], n int) {
+    at_sp_w1 = -1;
+    at_sp_cost = 100000;
+    guard n >= 4 && n <= 22 else { return; }
+    for i in 48 {
+        at_sp_n[i] = 0;
+    }
+    let subn = at_param("sub_near") as int;
+    let om = at_param("omit") as int;
+    let om2 = at_param("omit2") as int;
+    let ex = at_param("extra") as int;
+    let spl = at_param("split") as int;
+    for id in 2..at_words {
+        if at_ctx[id] >= 4000 { continue; }
+        if (at_flags[id] & 1) != 0 && at_ucount[id] == 0 { continue; }
+        if at_uni[id] > 205 && at_ucount[id] < 2 { continue; }
+        let w = at_letters(id);
+        let wl = w.len;
+        if wl == 0 || wl >= n { continue; }
+        if wl == 1 && (w[0] as int) != 0 && (w[0] as int) != 8 { continue; }
+        let t0a = at_tcost(0, w[0] as int);
+        let t0b = if wl >= 2 { at_tcost(0, w[1] as int) } else { 1000 };
+        let t1a = at_tcost(1, w[0] as int);
+        let tl = at_tcost(n - 1, w[wl - 1] as int);
+        let tl2 = if wl >= 2 { at_tcost(n - 1, w[wl - 2] as int) } else { 1000 };
+        let tn2 = at_tcost(n - 2, w[wl - 1] as int);
+        if wl <= n - 1 && (t0a <= 95 || (wl >= 2 && t0b <= 45)) {
+            let s = at_slice_sub(w, 0, wl, subn);
+            if s <= 95 { at_sp_insert(0, wl, id, s, at_ctx[id] + s); }
+        }
+        if wl >= 3 && wl - 1 <= n - 1 && (t0a <= 45 || t0b <= 45) {
+            let s = at_slice_omit(w, 0, wl - 1, om, om2);
+            if s <= 85 { at_sp_insert(0, wl - 1, id, s, at_ctx[id] + s); }
+        }
+        if wl >= 2 && wl + 1 <= n - 1 && (t0a <= 45 || t1a <= 45) {
+            let s = at_slice_extra(w, 0, wl + 1, ex, letters[0..wl + 1]);
+            if s <= 95 { at_sp_insert(0, wl + 1, id, s, at_ctx[id] + s); }
+        }
+        if wl <= n - 1 && (tl <= 95 || (wl >= 2 && tl2 <= 45)) {
+            let s = at_slice_sub(w, n - wl, wl, subn);
+            if s <= 95 { at_sp_insert(1, n - wl, id, s, at_sp_rrank(id, s)); }
+        }
+        if wl >= 3 && wl - 1 <= n - 1 && (tl <= 45 || tl2 <= 45) {
+            let s = at_slice_omit(w, n - wl + 1, wl - 1, om, om2);
+            if s <= 85 { at_sp_insert(1, n - wl + 1, id, s, at_sp_rrank(id, s)); }
+        }
+        if wl >= 2 && wl + 1 <= n - 1 && (tl <= 45 || tn2 <= 45) {
+            let s = at_slice_extra(w, n - wl - 1, wl + 1, ex, letters[n - wl - 1..n]);
+            if s <= 95 { at_sp_insert(1, n - wl - 1, id, s, at_sp_rrank(id, s)); }
+        }
+    }
+    for k in 1..n {
+        let ln = at_sp_n[k];
+        let rn = at_sp_n[24 + k];
+        for a in ln {
+            for b in rn {
+                let li = k * 4 + a;
+                let ri = (24 + k) * 4 + b;
+                let ls = at_sp_sc[li];
+                let rs = at_sp_sc[ri];
+                if !(ls == 0 || rs == 0 || ls + rs <= 55) { continue; }
+                let lid = at_sp_id[li];
+                let rid = at_sp_id[ri];
+                let total = at_ctx[lid] + at_step_cost(lid, rid) + ls + rs + spl;
+                if total < at_sp_cost {
+                    at_sp_cost = total;
+                    at_sp_w1 = lid;
+                    at_sp_w2 = rid;
+                }
+            }
+        }
+    }
+}
+fn at_emit_split(first int, second int, cap int, out byte[>..]&) {
+    at_emit(first, cap, out);
+    out.push(' ');
+    at_emit(second, if cap == 2 { 2 } else { 0 }, out);
+}
+=== -44d35702c8bf8565
+fn at_tap_aim(letters const byte[:], n int, px const real[:], py const real[:]) int {
+    let aim = at_param("faim");
+    guard aim > 0.0 else { return 0; }
+    var sum = 0.0;
+    for i in n {
+        let k = letters[i] as int;
+        let dx = px[i] - at_kx[k];
+        let dy = py[i] - at_ky[k];
+        sum += dx * dx + dy * dy;
+    }
+    let sd = at_param("faimsd");
+    max(round(n * aim - 6.0 * sum / (sd * sd)), 0.0) as int
+}
+=== -7eaf5d58c877f0fd
+var at_fox real = 0.0;
+var at_foy real = 0.0;
+var at_fvar real = 0.0;
+var at_last_tx real[>..];
+var at_last_ty real[>..];
+var at_last_n int = 0;
+fn at_fleksy_reset() {
+    at_fox = 0.0;
+    at_foy = 0.0;
+    at_fvar = 0.0;
+}
+fn at_fleksy_learn(id int) {
+    guard id >= 0 && id < at_words else { return; }
+    let w = at_letters(id);
+    let n = w.len;
+    guard n >= 1 && n == at_last_n else { return; }
+    var sumx = 0.0;
+    var sumy = 0.0;
+    for i in n {
+        let k = w[i] as int;
+        sumx += at_last_tx[i] - at_kx[k];
+        sumy += at_last_ty[i] - at_ky[k];
+    }
+    if id < at_model_words {
+        var spread = 0.0;
+        for i in n {
+            let k = w[i] as int;
+            let dx = at_last_tx[i] - at_fox - at_kx[k];
+            let dy = at_last_ty[i] - at_foy - at_ky[k];
+            spread += dx * dx + dy * dy;
+        }
+        at_fvar = 0.7 * at_fvar + 0.3 * (spread / n);
+    }
+    at_fox = clamp(0.7 * at_fox + 0.3 * (sumx / n), -1.5, 1.5);
+    at_foy = clamp(0.7 * at_foy + 0.3 * (sumy / n), -1.5, 1.5);
+}
+fn at_fleksy_aim() real {
+    let hi = at_param("fphi");
+    clamp((hi - at_fvar) / (hi - at_param("fplo")), 0.0, 1.0)
+}
+=== 7c1bbff54a11a4b9
+struct AtCand { id int, cost int }
+fn at_offensive(id int) bool {
+    (at_flags[id] & 1) != 0
+}
+fn at_hidden(id int) bool {
+    at_offensive(id) && at_ucount[id] == 0
+}
+fn at_keep(list AtCand[..8]&, id int, cost int) {
+    if list.len == 8 {
+        if cost >= list[7].cost { return; }
+        list.pop();
+    }
+    list.push(AtCand { id: id, cost: cost });
+    var i = list.len - 1;
+    while i > 0 {
+        if list[i - 1].cost <= cost { break; }
+        list[i] = list[i - 1];
+        i--;
+    }
+    list[i] = AtCand { id: id, cost: cost };
+}
+fn at_phrase(prev1 int, first int, cap int, out byte[>..]&) int {
+    let limit = at_param("phr");
+    guard limit > 0.0 && first >= 2 else { return -1; }
+    var chain int[..3] = [];
+    var sum = 0;
+    var older = prev1;
+    var recent = first;
+    let saved_far = at_far;
+    var third = 0;
+    for turn in 3 {
+        at_far = third;
+        at_context(older, recent);
+        var best = -1;
+        var best_cost = 4000;
+        for id in 2..at_words {
+            let c = at_ctx[id];
+            if c >= best_cost || id == recent { continue; }
+            if at_offensive(id) { continue; }
+            best = id;
+            best_cost = c;
+        }
+        if best < 0 { break; }
+        if best_cost > limit { break; }
+        chain.push(best);
+        sum += best_cost;
+        third = older;
+        older = recent;
+        recent = best;
+    }
+    at_far = saved_far;
+    guard chain.len > 0 else { return -1; }
+    at_emit(first, cap, out);
+    for id in chain {
+        out.push(' ');
+        at_emit(id, if cap == 2 { 2 } else { 0 }, out);
+    }
+    sum
+}
+=== -742e9a003adb38c2
+fn at_next(prev1 int, out byte[>..]&) {
+    var picked AtCand[..8] = [];
+    for id in 2..at_words {
+        let c = at_ctx[id];
+        if c >= 4000 { continue; }
+        if at_hidden(id) { continue; }
+        at_keep(picked, id, c);
+    }
+    let cap = if prev1 == 1 { 1 } else { 0 };
+    var phrase byte[>..] = [];
+    var slot = -1;
+    if picked.len > 0 {
+        let added = at_phrase(prev1, picked[0].id, cap, phrase);
+        if added != -1 {
+            let total = picked[0].cost + added;
+            var after = 0;
+            for cand, i in picked {
+                if cand.cost <= total { after = i + 1; }
+            }
+            slot = max(after, 1);
+        }
+    }
+    var written = 0;
+    for cand, i in picked {
+        if i == slot && written < 8 {
+            out.push('\t');
+            out.append(phrase);
+            written++;
+        }
+        if written < 8 {
+            out.push('\t');
+            at_emit(cand.id, cap, out);
+            written++;
+        }
+    }
+    if slot == picked.len && written < 8 {
+        out.push('\t');
+        out.append(phrase);
+    }
+}
+=== 003fe6a957fae129
+fn at_is_upper(c int) bool {
+    c >= 'A' && c <= 'Z'
+}
+fn at_is_lower(c int) bool {
+    c >= 'a' && c <= 'z'
+}
+fn at_all_upper(s const byte[:]) bool {
+    for b in s {
+        if at_is_lower(b as int) { return false; }
+    }
+    true
+}
+fn at_suggest(prev2 int, prev1 int, typed const byte[:], tx const real[:], ty const real[:], fleksy bool, out byte[>..]&) {
+    at_context(prev2, prev1);
+    if typed.len == 0 {
+        at_next(prev1, out);
+        return;
+    }
+    var nl = 0;
+    var nd = 0;
+    for b in typed {
+        let c = b as int;
+        if at_is_upper(c) || at_is_lower(c) {
+            nl++;
+        } else if c >= '0' && c <= '9' {
+            nd++;
+        } else if c != '\'' {
+            return;
+        }
+    }
+    if nl == 0 || (nd > 0 && (nl < 3 || nd > 2)) || nl + nd > 24 { return; }
+    let hasdigit = nd > 0;
+    let given = tx.len == typed.len && ty.len == typed.len;
+    let row = "qwertyuiop";
+    var letters byte[>..] = [];
+    var px real[>..] = [];
+    var py real[>..] = [];
+    for b, i in typed {
+        let c = b as int;
+        var k = -1;
+        var dy = 0.0;
+        if at_is_upper(c) {
+            k = c - 'A';
+        } else if at_is_lower(c) {
+            k = c - 'a';
+        } else if c >= '0' && c <= '9' {
+            k = (row[if c == '0' { 9 } else { c - '1' }] as int) - 'a';
+            dy = 0.75;
+        }
+        if k < 0 { continue; }
+        letters.push(k as byte);
+        px.push(if given { tx[i] } else { at_kx[k] });
+        py.push(if given { ty[i] } else { at_ky[k] - dy });
+    }
+    let n = letters.len;
+    if fleksy {
+        at_last_tx.clear();
+        at_last_ty.clear();
+        for i in n {
+            at_last_tx.push(px[i]);
+            at_last_ty.push(py[i]);
+        }
+        at_last_n = n;
+        for i in n {
+            px[i] = px[i] - at_fox;
+            py[i] = py[i] - at_foy;
+        }
+        at_tap_table(n, px, py, at_param("fsx"), at_param("fsy"));
+    } else {
+        at_tap_table(n, px, py, at_param("sx"), at_param("sy"));
+    }
+    let lid = if hasdigit { 0 } else { at_id_of(typed) };
+    let known = lid != 0 && at_ctx[lid] < 4000 && ((at_flags[lid] & 1) == 0 || at_ucount[lid] > 0);
+    var cap = 0;
+    if at_all_upper(typed) && (nl >= 3 || (nl == 2 && (prev1 != 1 || (known && at_all_upper(at_surface(lid)))))) {
+        cap = 2;
+    } else if at_is_upper(typed[0] as int) {
+        cap = 1;
+    }
+    var prior = 0;
+    if known {
+        prior = at_ctx[lid];
+    } else {
+        prior = round(at_param("oov0") + at_param("oov1") * n) as int;
+        if cap == 1 && prev1 != 1 && !hasdigit && !(typed.len >= 2 && at_is_upper(typed[1] as int)) {
+            prior -= 75;
+        }
+    }
+    var firm = false;
+    if fleksy {
+        let aim = round(at_tap_aim(letters, n, px, py) * at_fleksy_aim()) as int;
+        if at_scan_fleksy(typed, letters, n, cap, lid, known, prior, aim, px, py, out) { return; }
+        at_tap_table(n, px, py, at_param("sx"), at_param("sy"));
+        firm = known;
+    }
+    let lit_cost = prior + at_tap_straight(letters, n);
+    at_scan_normal(prev1, typed, letters, n, cap, lid, known, lit_cost, firm, hasdigit, out);
+}
+=== 2b405417b331f0cc
+fn at_key_text(id int) byte[:] {
+    at_keyb[at_keyo[id]..at_keyo[id + 1]]
+}
+fn at_bytes_eq(a const byte[:], b const byte[:]) bool {
+    guard a.len == b.len else { return false; }
+    for i in a.len {
+        if a[i] != b[i] { return false; }
+    }
+    true
+}
+fn at_lower(s const byte[:]) byte[>..] {
+    var r byte[>..] = [];
+    for b in s {
+        let c = b as int;
+        r.push(if c >= 'A' && c <= 'Z' { (c + 32) as byte } else { b });
+    }
+    r
+}
+fn at_sug_insert(list AtCand[>..]&, pos int, id int, cost int) {
+    list.push(AtCand { id: id, cost: cost });
+    var i = list.len - 1;
+    while i > pos {
+        list[i] = list[i - 1];
+        i--;
+    }
+    list[i] = AtCand { id: id, cost: cost };
+}
+fn at_scan_normal(prev1 int, typed const byte[:], letters const byte[:], n int, cap int, lid int, known bool, lit_cost int, firm bool, hasdigit bool, out byte[>..]&) {
+    let sub_near = at_param("sub_near") as int;
+    let sub = at_param("sub") as int;
+    let swapc = at_param("swap") as int;
+    let omit = at_param("omit") as int;
+    let omit2 = at_param("omit2") as int;
+    let extra = at_param("extra") as int;
+    let comp0 = at_param("comp0");
+    let comp1 = at_param("comp1");
+    var fixl AtCand[..8] = [];
+    var compl AtCand[..8] = [];
+    for id in 2..at_words {
+        let c = at_ctx[id];
+        if c >= 4000 { continue; }
+        let w = at_letters(id);
+        let wl = w.len;
+        if wl == 0 { continue; }
+        if wl + 1 >= n && wl <= n + 1 {
+            var sp = 100000;
+            if wl == n {
+                var total = 0;
+                var m1 = 0;
+                var m2 = 0;
+                for i in n {
+                    let t = at_tcost(i, w[i] as int);
+                    total += t;
+                    if t > m1 {
+                        m2 = m1;
+                        m1 = t;
+                    } else if t > m2 {
+                        m2 = t;
+                    }
+                }
+                sp = total;
+                if n >= 2 { sp = min(sp, at_tap_swap(w, n) + swapc); }
+                if n >= 3 && m1 > sub_near && m1 <= 95 { sp = min(sp, total - m1 + sub_near); }
+                if n >= 4 && m1 > sub { sp = min(sp, total - m1 + sub); }
+                if n >= 7 && m2 <= 95 {
+                    let cap1 = if m1 <= 95 { sub_near } else { sub };
+                    sp = min(sp, total - m1 - m2 + min(m1, cap1) + min(m2, 52));
+                }
+            } else if wl == n + 1 {
+                if n >= 2 { sp = at_tap_omit(w, n, omit, omit2); }
+            } else {
+                sp = at_tap_extra(w, n, extra, letters);
+            }
+            if sp < 100000 { at_keep(fixl, id, c + sp); }
+        }
+        if wl > n {
+            var total = 0;
+            var worst = 0;
+            for i in n {
+                let t = at_tcost(i, w[i] as int);
+                total += t;
+                worst = max(worst, t);
+            }
+            var pre = total;
+            if n >= 3 && worst > sub_near && worst <= 95 { pre = min(pre, total - worst + sub_near); }
+            if n >= 4 && worst > sub { pre = min(pre, total - worst + sub); }
+            let edge = at_tcost(0, w[0] as int) <= 95 || at_tcost(0, w[1] as int) <= 95;
+            if n >= 3 && edge { pre = min(pre, at_tap_swap(w[0..n], n) + swapc); }
+            if n >= 4 && edge { pre = min(pre, at_tap_omit(w[0..n + 1], n, omit, omit2)); }
+            let extra_cost = round(comp0 + comp1 * min(wl - n, 8)) as int;
+            at_keep(compl, id, c + pre + extra_cost);
+        }
+    }
+    var hasapos = false;
+    for b in typed {
+        if (b as int) == '\'' { hasapos = true; }
+    }
+    if !known && !hasapos && n >= 4 && n <= 22 {
+        at_split_scan(letters, n);
+    } else {
+        at_sp_w1 = -1;
+        at_sp_cost = 100000;
+    }
+    let low = at_lower(typed);
+    var pick = -1;
+    var pick_cost = 0;
+    for cand in fixl {
+        let key = at_key_text(cand.id);
+        if at_offensive(cand.id) || at_bytes_eq(key, low) || at_rejected(typed, key) { continue; }
+        pick = cand.id;
+        pick_cost = cand.cost;
+        break;
+    }
+    if n >= 3 {
+        for cand in compl {
+            let cw = at_letters(cand.id);
+            if cw.len > n + 2 { continue; }
+            let key = at_key_text(cand.id);
+            if at_offensive(cand.id) || at_bytes_eq(key, low) || at_rejected(typed, key) { continue; }
+            let cc = cand.cost + (at_param("trunc") as int);
+            if pick < 0 || cc < pick_cost {
+                pick = cand.id;
+                pick_cost = cc;
+            }
+            break;
+        }
+    }
+    let straight = at_tap_straight(letters, n);
+    let centered = !hasdigit && straight <= 2 * n;
+    var ok = pick >= 0;
+    if ok {
+        let w = at_letters(pick);
+        let same = at_bytes_eq(w, letters);
+        if n < 2 {
+            if !(w.len == 1 && ((w[0] as int) == 0 || (w[0] as int) == 8) && at_tcost(0, letters[0] as int) >= 7 && at_tcost(0, w[0] as int) <= 35) {
+                ok = false;
+            }
+        }
+        if centered && hasapos && (known || (at_flags[pick] & 4) == 0) { ok = false; }
+        if centered && n == 2 && letters[0] != letters[1] && w.len > n { ok = false; }
+        if known && (firm || centered) && !same { ok = false; }
+        var margin = at_param("margin");
+        if known {
+            margin = if same { at_param("apos") } else { at_param("margin_valid") };
+        }
+        let mg = margin as int;
+        if pick_cost + mg >= lit_cost { ok = false; }
+    }
+    var split_won = false;
+    var splitbuf byte[>..] = [];
+    if at_sp_w1 >= 2 {
+        at_emit_split(at_sp_w1, at_sp_w2, cap, splitbuf);
+        var plain byte[>..] = [];
+        at_emit_split(at_sp_w1, at_sp_w2, 0, plain);
+        let lowsplit = at_lower(plain);
+        if at_sp_cost + (at_param("split_margin") as int) < lit_cost + 75 && !at_rejected(typed, lowsplit) && (!ok || at_sp_cost < pick_cost) {
+            split_won = true;
+        }
+    }
+    var corr byte[>..] = [];
+    if split_won {
+        at_emit_split(at_sp_w1, at_sp_w2, cap, corr);
+    } else if ok {
+        at_emit(pick, cap, corr);
+    } else if known {
+        at_emit(lid, cap, corr);
+        if at_bytes_eq(corr, typed) { corr.clear(); }
+    } else if !hasdigit && n >= 3 && typed.len >= 2 && at_is_upper(typed[0] as int) && at_is_upper(typed[1] as int) {
+        var good = true;
+        for b, i in typed {
+            if i >= 2 && at_is_upper(b as int) { good = false; }
+        }
+        if good {
+            corr.append(typed);
+            corr[1] = ((typed[1] as int) + 32) as byte;
+        }
+    }
+    var best_ref = 100000;
+    if fixl.len > 0 { best_ref = min(best_ref, fixl[0].cost); }
+    if compl.len > 0 { best_ref = min(best_ref, compl[0].cost); }
+    if at_sp_w1 >= 2 { best_ref = min(best_ref, at_sp_cost); }
+    if known { best_ref = min(best_ref, lit_cost); }
+    let limit = best_ref + (at_param("sugwin") as int);
+    var sugs AtCand[>..] = [];
+    if corr.len > 0 {
+        var cid = -3;
+        var ccost = lit_cost;
+        if split_won {
+            cid = -1;
+            ccost = at_sp_cost;
+        } else if ok {
+            cid = pick;
+            ccost = pick_cost;
+        } else if known {
+            cid = lid;
+        }
+        sugs.push(AtCand { id: cid, cost: ccost });
+    }
+    var a = 0;
+    var b = 0;
+    var tmp byte[>..] = [];
+    while a < fixl.len || b < compl.len {
+        var cand = AtCand { id: 0, cost: 0 };
+        if b >= compl.len || (a < fixl.len && fixl[a].cost <= compl[b].cost) {
+            cand = fixl[a];
+            a++;
+        } else {
+            cand = compl[b];
+            b++;
+        }
+        if cand.cost > limit { continue; }
+        if at_hidden(cand.id) { continue; }
+        var dup = false;
+        for s in sugs {
+            if s.id == cand.id { dup = true; }
+        }
+        if dup { continue; }
+        tmp.clear();
+        at_emit(cand.id, cap, tmp);
+        if at_bytes_eq(tmp, typed) || at_bytes_eq(tmp, corr) { continue; }
+        sugs.push(cand);
+    }
+    if at_sp_w1 >= 2 && !split_won && at_sp_cost <= limit {
+        var after = 0;
+        for s, i in sugs {
+            if s.cost <= at_sp_cost { after = i + 1; }
+        }
+        at_sug_insert(sugs, after, -1, at_sp_cost);
+    }
+    var phrase byte[>..] = [];
+    if !split_won {
+        var base = -1;
+        var base_cost = 0;
+        var from_list = false;
+        if known && corr.len == 0 {
+            base = lid;
+            base_cost = lit_cost;
+        } else {
+            for s in sugs {
+                if s.id >= 0 {
+                    base = s.id;
+                    base_cost = s.cost;
+                    from_list = true;
+                    break;
+                }
+            }
+        }
+        if base >= 0 {
+            let added = at_phrase(prev1, base, cap, phrase);
+            if added != -1 {
+                let pc = base_cost + added;
+                var after = 0;
+                for s, i in sugs {
+                    if s.cost <= pc { after = i + 1; }
+                }
+                if from_list { after = max(after, 1); }
+                at_sug_insert(sugs, after, -2, pc);
+            }
+        }
+    }
+    out.append(corr);
+    var written = 0;
+    for s in sugs {
+        if written >= 8 { break; }
+        out.push('\t');
+        if s.id >= 0 {
+            at_emit(s.id, cap, out);
+        } else if s.id == -1 {
+            out.append(splitbuf);
+        } else if s.id == -3 {
+            out.append(corr);
+        } else {
+            out.append(phrase);
+        }
+        written++;
+    }
+}
+=== 733397f67112cabd
+fn at_shift_cost(w const byte[:], n int, swapj int, px const real[:], py const real[:], flam real, fsx real, fsy real) int {
+    var sx = 0.0;
+    var sxx = 0.0;
+    var sy = 0.0;
+    var syy = 0.0;
+    for i in n {
+        var li = i;
+        if swapj >= 0 && i == swapj {
+            li = i + 1;
+        } else if swapj >= 0 && i == swapj + 1 {
+            li = i - 1;
+        }
+        let k = w[li] as int;
+        let rx = px[i] - at_kx[k];
+        let ry = py[i] - at_ky[k];
+        sx += rx;
+        sxx += rx * rx;
+        sy += ry;
+        syy += ry * ry;
+    }
+    let xp = (sxx - sx * sx / (n + flam)) / (fsx * fsx);
+    let yp = (syy - sy * sy / (n + flam)) / (fsy * fsy);
+    round(6.0 * (xp + yp)) as int
+}
+fn at_shift_straight(w const byte[:], n int, px const real[:], py const real[:], flam real, fsx real, fsy real) int {
+    at_shift_cost(w, n, -1, px, py, flam, fsx, fsy)
+}
+fn at_shift_swap(w const byte[:], n int, px const real[:], py const real[:], flam real, fsx real, fsy real) int {
+    guard n >= 2 && w.len >= n else { return 100000; }
+    var best = 100000;
+    let last = n - 1;
+    for j in last {
+        best = min(best, at_shift_cost(w, n, j, px, py, flam, fsx, fsy));
+    }
+    best
+}
+=== 711777060263e302
+fn at_scan_fleksy(typed const byte[:], letters const byte[:], n int, cap int, lid int, known bool, prior int, aim int, px const real[:], py const real[:], out byte[>..]&) bool {
+    let flam = at_param("flam");
+    let fsx = at_param("fsx");
+    let fsy = at_param("fsy");
+    let swapc = at_param("swap") as int;
+    let fedit = at_param("fedit") as int;
+    let comp0 = at_param("comp0");
+    let fcomp = at_param("fcomp");
+    let comp1 = at_param("comp1");
+    var none byte[>..] = [];
+    var fixl AtCand[..8] = [];
+    var compl AtCand[..8] = [];
+    for id in 2..at_words {
+        let c = at_ctx[id];
+        if c >= 4000 { continue; }
+        let w = at_letters(id);
+        let wl = w.len;
+        if wl + 1 < n { continue; }
+        if at_hidden(id) { continue; }
+        if wl <= n + 1 {
+            var sp = 100000;
+            if wl == n {
+                sp = at_shift_straight(w, n, px, py, flam, fsx, fsy);
+                if n >= 2 { sp = min(sp, at_shift_swap(w, n, px, py, flam, fsx, fsy) + swapc); }
+            } else if wl == n + 1 {
+                if n >= 2 { sp = at_tap_omit(w, n, fedit, fedit); }
+            } else {
+                if n >= 3 { sp = at_tap_extra(w, n, fedit, none); }
+            }
+            if sp < 100000 { at_keep(fixl, id, c + sp); }
+        } else if n >= 2 {
+            let head = w[0..n];
+            var pre = at_shift_straight(head, n, px, py, flam, fsx, fsy);
+            if n >= 3 { pre = min(pre, at_shift_swap(head, n, px, py, flam, fsx, fsy) + swapc); }
+            if n >= 4 { pre = min(pre, at_tap_omit(w[0..n + 1], n, fedit, fedit)); }
+            let extra_cost = round(comp0 + fcomp + comp1 * min(wl - n, 8)) as int;
+            at_keep(compl, id, c + pre + extra_cost);
+        }
+    }
+    var hasdigit = false;
+    for b in typed {
+        let ch = b as int;
+        if ch >= '0' && ch <= '9' { hasdigit = true; }
+    }
+    var pick = -1;
+    var pick_cost = 0;
+    for cand in fixl {
+        if at_rejected(typed, at_key_text(cand.id)) { continue; }
+        pick = cand.id;
+        pick_cost = cand.cost;
+        break;
+    }
+    let lit = prior + at_shift_straight(letters, n, px, py, flam, fsx, fsy);
+    if at_param("fkeep") > 0.0 && at_fleksy_aim() > 0.0 && !hasdigit {
+        var keep = pick < 0;
+        if !keep {
+            let same = at_bytes_eq(at_letters(pick), letters);
+            let margin = if known { at_param("fvalid") as int } else { at_param("fmargin") as int };
+            if !same && pick_cost + margin >= lit - aim { keep = true; }
+        }
+        if keep { return false; }
+    }
+    var ids int[>..] = [];
+    if pick >= 0 {
+        at_emit(pick, cap, out);
+        ids.push(pick);
+    }
+    var a = 0;
+    var b = 0;
+    while a < fixl.len || b < compl.len {
+        var cand = AtCand { id: 0, cost: 0 };
+        if b >= compl.len || (a < fixl.len && fixl[a].cost <= compl[b].cost) {
+            cand = fixl[a];
+            a++;
+        } else {
+            cand = compl[b];
+            b++;
+        }
+        var dup = false;
+        for x in ids {
+            if x == cand.id { dup = true; }
+        }
+        if dup { continue; }
+        ids.push(cand.id);
+    }
+    var written = 0;
+    for x in ids {
+        if written >= 8 { break; }
+        out.push('\t');
+        at_emit(x, cap, out);
+        written++;
+    }
+    true
+}

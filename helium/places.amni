@@ -1,0 +1,65 @@
+import std;
+import os;
+import route_engine;
+namespace places;
+struct Place { kind i32, lat real, lon real, name byte[..79], detail byte[..127] }
+let HOME i32 = 1;
+let WORK i32 = 2;
+let SAVED i32 = 3;
+let RECENT i32 = 4;
+var PL_ALL Place[>..] = [];
+var PL_PATH byte[>..] = [];
+fn pl_make(kind i32, lat real, lon real, name const byte[:], detail const byte[:]) Place {
+	var p = Place { kind: clamp(kind, HOME, RECENT), lat: lat, lon: lon, name: [], detail: [] };
+	for b in name[..min(name.len, 79)] { p.name.push(if b < 32 { ' ' } else { b }); }
+	for b in detail[..min(detail.len, 127)] { p.detail.push(if b < 32 { ' ' } else { b }); }
+	p
+}
+fn pl_save() bool {
+	if PL_PATH.len == 0 { return false; }
+	var txt byte[>..] = [];
+	for p in PL_ALL { txt.append(str(p.kind, "\t", p.lat, "\t", p.lon, "\t", p.name[..], "\t", p.detail[..], "\n")[..]); }
+	write_file_atomic(PL_PATH[..], txt[..])
+}
+fn pl_init(dir const byte[:]) {
+	PL_ALL.clear(); PL_PATH.clear(); PL_PATH.append(dir); PL_PATH.append("/places.txt");
+	var raw byte[>..] = [];
+	if !read_file(PL_PATH[..], raw) { return; }
+	for line in split(raw[..], '\n') {
+		let f = split(line, '\t');
+		if f.len < 5 { continue; }
+		let k, k_ok = parse_int(f[0]); let la, la_ok = parse_flt(f[1]); let lo, lo_ok = parse_flt(f[2]);
+		if k_ok && la_ok && lo_ok && k >= 1 && k <= 4 && abs(la) <= 90.0 && abs(lo) <= 180.0 { PL_ALL.push(pl_make(k as i32, la, lo, f[3], f[4])); }
+	}
+}
+fn pl_kind(lat real, lon real) i32 {
+	for p in PL_ALL { if p.kind < RECENT && haversine_m(p.lat, p.lon, lat, lon) < 27.0 { return p.kind; } }
+	0
+}
+fn pl_slot(kind i32) i32 {
+	for p, i in PL_ALL { if p.kind == kind { return i as i32; } }
+	-1
+}
+fn pl_put(kind i32, lat real, lon real, name const byte[:], detail const byte[:]) bool {
+	if kind == RECENT && pl_kind(lat, lon) != 0 { return false; }
+	let fresh = pl_make(kind, lat, lon, name, detail);
+	var out Place[>..] = []; var done = false; var recents = 0;
+	for p in PL_ALL {
+		if (kind < SAVED && p.kind == kind) || (p.kind >= SAVED && haversine_m(p.lat, p.lon, lat, lon) < 27.0) { continue; }
+		if !done && p.kind >= fresh.kind { out.push(fresh); done = true; recents += if fresh.kind == RECENT { 1 } else { 0 }; }
+		if p.kind == RECENT { recents += 1; if recents > 14 { continue; } }
+		out.push(p);
+	}
+	if !done { out.push(fresh); }
+	PL_ALL.clear(); PL_ALL.append(out[..]);
+	pl_save()
+}
+fn pl_drop(lat real, lon real) bool {
+	var out Place[>..] = [];
+	for p in PL_ALL { if haversine_m(p.lat, p.lon, lat, lon) >= 27.0 { out.push(p); } }
+	PL_ALL.clear(); PL_ALL.append(out[..]);
+	pl_save()
+}
+fn pl_title(p Place) byte[>..] { if p.kind == HOME { str("Home") } else if p.kind == WORK { str("Work") } else { str(p.name[..]) } }
+fn pl_note(p Place) byte[>..] { if p.kind >= SAVED { str(p.detail[..]) } else { str(p.name[..], if p.detail.len > 0 { ", " } else { "" }, p.detail[..]) } }
+fn pl_tag(p Place) byte[>..] { if p.kind == HOME { str("H") } else if p.kind == WORK { str("W") } else if p.kind == SAVED { str("*") } else { str("R") } }

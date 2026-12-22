@@ -1,0 +1,575 @@
+import at_core;
+import at_tap;
+import math;
+var at_px real[140] = [0.0; 140];
+var at_py real[140] = [0.0; 140];
+var at_pm int = 0;
+var at_pstep real = 0.0;
+var at_plen real = 0.0;
+var at_sox real = 0.0;
+var at_soy real = 0.0;
+var at_cnx real[24] = [0.0; 24];
+var at_cny real[24] = [0.0; 24];
+var at_cnw real[24] = [0.0; 24];
+var at_cnn int = 0;
+var at_pt real[>..];
+var at_cni int[24] = [0; 24];
+var at_pdw real[140] = [0.0; 140];
+fn at_swipe_path(px const real[:], py const real[:]) bool {
+    let n = min(px.len, py.len);
+    var total = 0.0;
+    var distinct = min(n, 1);
+    for i in 1..n {
+        if px[i] == px[i - 1] && py[i] == py[i - 1] { continue; }
+        let dx = px[i] - px[i - 1];
+        let dy = py[i] - py[i - 1];
+        total += sqrt(dx * dx + dy * dy);
+        distinct++;
+    }
+    if distinct < 2 || total < 0.35 {
+        at_pt.clear();
+        return false;
+    }
+    let m = clamp(round(total / 0.22) + 1.0, 12.0, 140.0) as int;
+    let gaps real = m - 1;
+    let step = total / gaps;
+    at_pm = m;
+    at_pstep = step;
+    at_plen = total;
+    at_px[0] = px[0];
+    at_py[0] = py[0];
+    var k = 1;
+    var walked = 0.0;
+    for i in 1..n {
+        let dx = px[i] - px[i - 1];
+        let dy = py[i] - py[i - 1];
+        let d = sqrt(dx * dx + dy * dy);
+        if d > 0.0 {
+            while k < m - 1 {
+                let kr real = k;
+                let target = step * kr;
+                if target > walked + d { break; }
+                let t = (target - walked) / d;
+                at_px[k] = px[i - 1] + dx * t;
+                at_py[k] = py[i - 1] + dy * t;
+                k++;
+            }
+            walked += d;
+        }
+    }
+    while k < m {
+        at_px[k] = px[n - 1];
+        at_py[k] = py[n - 1];
+        k++;
+    }
+    for i in m {
+        at_px[i] -= at_sox;
+        at_py[i] -= at_soy;
+    }
+    at_swipe_corners();
+    at_swipe_dwell(px, py, n);
+    at_pt.clear();
+    true
+}
+fn at_swipe_turn(i int, k int) real {
+    let ax = at_px[i] - at_px[i - k];
+    let ay = at_py[i] - at_py[i - k];
+    let bx = at_px[i + k] - at_px[i];
+    let by = at_py[i + k] - at_py[i];
+    let la = sqrt(ax * ax + ay * ay);
+    let lb = sqrt(bx * bx + by * by);
+    if la < 0.000001 || lb < 0.000001 { return 0.0; }
+    degrees(acos(clamp((ax * bx + ay * by) / (la * lb), -1.0, 1.0)))
+}
+fn at_swipe_corner_add(i int, turn real) {
+    if at_cnn >= 24 { return; }
+    at_cnx[at_cnn] = at_px[i];
+    at_cny[at_cnn] = at_py[i];
+    at_cnw[at_cnn] = turn / 90.0;
+    at_cni[at_cnn] = i;
+    at_cnn++;
+}
+fn at_swipe_corners() {
+    at_cnn = 0;
+    let k = max(round(0.45 / at_pstep) as int, 1);
+    var best = 0.0;
+    var best_i = -1;
+    for i in k..at_pm - k {
+        let turn = at_swipe_turn(i, k);
+        if turn >= 50.0 {
+            if best_i < 0 || turn > best {
+                best = turn;
+                best_i = i;
+            }
+        } else if best_i >= 0 {
+            at_swipe_corner_add(best_i, best);
+            best_i = -1;
+        }
+    }
+    if best_i >= 0 { at_swipe_corner_add(best_i, best); }
+}
+fn at_swipe_dwell(px const real[:], py const real[:], n int) {
+    for i in 140 { at_pdw[i] = 0.0; }
+    if at_pt.len != n {
+        for i in at_pm { at_pdw[i] = 1.0; }
+        return;
+    }
+    var times real[140] = [0.0; 140];
+    times[0] = at_pt[0];
+    var k = 1;
+    var walked = 0.0;
+    var prev = 0;
+    for i in 1..n {
+        if px[i] == px[i - 1] && py[i] == py[i - 1] { continue; }
+        let dx = px[i] - px[i - 1];
+        let dy = py[i] - py[i - 1];
+        let d = sqrt(dx * dx + dy * dy);
+        if d > 0.0 {
+            while k < at_pm - 1 {
+                let kr real = k;
+                let target = at_pstep * kr;
+                if target > walked + d { break; }
+                let t = (target - walked) / d;
+                times[k] = at_pt[prev] + (at_pt[i] - at_pt[prev]) * t;
+                k++;
+            }
+            walked += d;
+        }
+        prev = i;
+    }
+    while k < at_pm {
+        times[k] = at_pt[prev];
+        k++;
+    }
+    for i in at_pm { at_pdw[i] = (times[min(i + 1, at_pm - 1)] - times[max(i - 1, 0)]) / 2.0; }
+    var sum = 0.0;
+    for i in at_pm { sum += at_pdw[i]; }
+    let count real = at_pm;
+    let mean = sum / count;
+    if mean != 0.0 {
+        for i in at_pm { at_pdw[i] /= mean; }
+    }
+}
+fn at_swipe_corner() real {
+    var total = 0.0;
+    for j in at_cnn {
+        var near = 1e30;
+        for k in at_wm {
+            let dx = at_cnx[j] - at_wx[k];
+            let dy = at_cny[j] - at_wy[k];
+            near = min(near, dx * dx + dy * dy);
+        }
+        total += at_cnw[j] * min(1.5, near);
+    }
+    total
+}
+fn at_swipe_reset() {
+    at_sox = 0.0;
+    at_soy = 0.0;
+}
+fn at_swipe_learn(id int) {
+    if id < 0 || id >= at_words || at_pm < 1 { return; }
+    let a = at_tko[id];
+    let b = at_tko[id + 1];
+    if b <= a { return; }
+    at_swipe_shape(at_tk[a..b]);
+    if at_wm < 1 { return; }
+    let dx = (at_px[0] - at_wx[0] + at_px[at_pm - 1] - at_wx[at_wm - 1]) / 2.0;
+    let dy = (at_py[0] - at_wy[0] + at_py[at_pm - 1] - at_wy[at_wm - 1]) / 2.0;
+    let soff = at_param("soff");
+    at_sox = clamp(at_sox + soff * clamp(dx, -0.5, 0.5), -0.7, 0.7);
+    at_soy = clamp(at_soy + soff * clamp(dy, -0.5, 0.5), -0.7, 0.7);
+}
+var at_wx real[32] = [0.0; 32];
+var at_wy real[32] = [0.0; 32];
+var at_wm int = 0;
+fn at_swipe_shape(letters const byte[:]) real {
+    var total = 0.0;
+    var prev = -1;
+    at_wm = 0;
+    for letter in letters {
+        let c = letter as int;
+        if c == prev { continue; }
+        if at_wm >= 32 { break; }
+        prev = c;
+        at_wx[at_wm] = at_kx[c];
+        at_wy[at_wm] = at_ky[c];
+        if at_wm > 0 {
+            let dx = at_wx[at_wm] - at_wx[at_wm - 1];
+            let dy = at_wy[at_wm] - at_wy[at_wm - 1];
+            total += sqrt(dx * dx + dy * dy);
+        }
+        at_wm++;
+    }
+    total
+}
+fn at_swipe_far(d real, hub real) real {
+    let r = d / hub;
+    d * d / (1.0 + r * r)
+}
+fn at_swipe_gap(k int, i int, hub real) real {
+    let dx = at_wx[k] - at_px[i];
+    let dy = at_wy[k] - at_py[i];
+    at_swipe_far(sqrt(dx * dx + dy * dy), hub)
+}
+fn at_swipe_align() real {
+    if at_wm < 1 || at_pm < 1 { return 0.0; }
+    let hub = at_param("hub");
+    let first = at_swipe_gap(0, 0, hub) * at_param("ws");
+    if at_wm < 2 { return first; }
+    var row real[140] = [1e30; 140];
+    row[0] = first;
+    for k in 1..at_wm - 1 {
+        var best = 1e30;
+        for i in at_pm {
+            best = min(best, row[i]);
+            row[i] = best + at_swipe_gap(k, i, hub);
+        }
+    }
+    let we = at_param("we");
+    let rate = at_param("tailw") * at_pstep;
+    var best = 1e30;
+    var result = 1e30;
+    for i in at_pm {
+        best = min(best, row[i]);
+        let after real = at_pm - 1 - i;
+        result = min(result, best + at_swipe_gap(at_wm - 1, i, hub) * we + rate * after);
+    }
+    result
+}
+fn at_swipe_seg(k int, i int, hub real) real {
+    let e = min(k + 1, at_wm - 1);
+    let vx = at_wx[e] - at_wx[k];
+    let vy = at_wy[e] - at_wy[k];
+    let qx = at_px[i] - at_wx[k];
+    let qy = at_py[i] - at_wy[k];
+    let len2 = vx * vx + vy * vy;
+    let t = if len2 > 0.0 { clamp((qx * vx + qy * vy) / len2, 0.0, 1.0) } else { 0.0 };
+    let dx = qx - t * vx;
+    let dy = qy - t * vy;
+    at_swipe_far(sqrt(dx * dx + dy * dy), hub)
+}
+fn at_swipe_cover() real {
+    if at_wm < 1 || at_pm < 1 { return 0.0; }
+    let segs = max(at_wm - 1, 1);
+    let hub = at_param("hub");
+    let tail = at_param("tail");
+    var row real[32] = [1e30; 32];
+    row[0] = at_swipe_seg(0, 0, hub);
+    for i in 1..at_pm {
+        var k = segs;
+        while k >= 0 {
+            let from = if k > 0 { min(row[k], row[k - 1]) } else { row[0] };
+            let here = if k == segs { tail } else { at_swipe_seg(k, i, hub) };
+            row[k] = from + here;
+            k -= 1;
+        }
+    }
+    min(row[segs - 1], row[segs]) * at_pstep
+}
+var at_lhit bool[3640] = [false; 3640];
+var at_lgain real[3640] = [0.0; 3640];
+fn at_swipe_half() real {
+    var gap = 1e30;
+    for i in 26 {
+        for j in 26 {
+            let d = at_ky[i] - at_ky[j];
+            if d > 0.2 { gap = min(gap, d); }
+        }
+    }
+    if gap < 1e29 { gap / 2.0 } else { 0.5 }
+}
+fn at_swipe_letters(prev2 int, prev1 int) int {
+    at_context(prev2, prev1);
+    at_top_reset(8);
+    if at_pm < 1 { return 0; }
+    let half = at_swipe_half();
+    let r = at_param("aoe");
+    let conf = at_param("conf");
+    let pd = at_param("pd");
+    let pz = at_param("pz");
+    let pzw = at_param("pzw");
+    var emph real[140] = [0.0; 140];
+    emph[0] = 1.0;
+    emph[at_pm - 1] = 1.0;
+    var marks int[48] = [0; 48];
+    var weights real[48] = [0.0; 48];
+    var nm = 0;
+    for j in at_cnn {
+        let p = at_cni[j];
+        emph[p] = max(emph[p], at_cnw[j]);
+        marks[nm] = p;
+        weights[nm] = at_cnw[j];
+        nm++;
+    }
+    let stop = at_pm - 3;
+    var peak = -1;
+    for i in 3..stop + 1 {
+        if i < stop && at_pdw[i] >= pz {
+            if peak < 0 || at_pdw[i] > at_pdw[peak] { peak = i; }
+        } else if peak >= 0 {
+            var apart = true;
+            for j in at_cnn {
+                if abs(peak - at_cni[j]) <= 2 { apart = false; }
+            }
+            if apart && nm < 48 {
+                emph[peak] = max(emph[peak], pzw);
+                marks[nm] = peak;
+                weights[nm] = pzw;
+                nm++;
+            }
+            peak = -1;
+        }
+    }
+    var crossed bool[26] = [false; 26];
+    let wide = 0.5 + r;
+    let tall = half + r;
+    for c in 26 {
+        for i in at_pm {
+            let slot = c * 140 + i;
+            let xd = at_px[i] - at_kx[c];
+            let yd = at_py[i] - at_ky[c];
+            let bx = max(abs(xd) - 0.5, 0.0);
+            let by = max(abs(yd) - half, 0.0);
+            let hit = bx * bx + by * by <= r * r;
+            at_lhit[slot] = hit;
+            at_lgain[slot] = 0.0;
+            if hit {
+                let ox = xd / wide;
+                let oy = yd / tall;
+                let off = ox * ox + oy * oy;
+                at_lgain[slot] = conf * emph[i] * max(1.0 - off, 0.0) - pd * off;
+                crossed[c] = true;
+            }
+        }
+    }
+    var marked real[140] = [0.0; 140];
+    for j in nm { marked[marks[j]] += weights[j]; }
+    for i in 1..at_pm { marked[i] += marked[i - 1]; }
+    let pw = at_param("pw");
+    let lmw = at_param("lmw_p");
+    let miss = at_param("miss");
+    var pushed = 0;
+    for id in 2..at_words {
+        let c = at_ctx[id];
+        if c >= 4000 { continue; }
+        let a = at_tko[id];
+        let b = at_tko[id + 1];
+        if b <= a { continue; }
+        var word int[32] = [0; 32];
+        var len = 0;
+        var prev = -1;
+        var possible = true;
+        for t in a..b {
+            let letter = at_tk[t] as int;
+            if letter == prev { continue; }
+            if len >= 32 { break; }
+            if !crossed[letter] {
+                possible = false;
+                break;
+            }
+            prev = letter;
+            word[len] = letter;
+            len++;
+        }
+        if !possible { continue; }
+        var row real[140] = [-1e30; 140];
+        var result = -1e30;
+        for k in len {
+            let base = word[k] * 140;
+            var best = -1e30;
+            var alive = false;
+            var back1 = -1e30;
+            var back2 = -1e30;
+            var back3 = -1e30;
+            for i in at_pm {
+                let old = row[i];
+                let seen = if i >= 2 { marked[i - 2] } else { 0.0 };
+                if i >= 3 { best = max(best, back3 + miss * seen); }
+                let before real = i;
+                let after real = at_pm - 1 - i;
+                var from = max(max(back1, back2), best - miss * seen);
+                if k == 0 { from = if before * at_pstep <= pw { 0.0 - miss * seen } else { -1e30 }; }
+                var value = -1e30;
+                if from > -1e29 && at_lhit[base + i] {
+                    value = from + at_lgain[base + i];
+                    alive = true;
+                    if k == len - 1 && after * at_pstep <= pw { result = max(result, value - miss * (marked[at_pm - 1] - marked[min(i + 1, at_pm - 1)])); }
+                }
+                row[i] = value;
+                back3 = back2;
+                back2 = back1;
+                back1 = old;
+            }
+            if !alive { break; }
+        }
+        if result <= -1e29 { continue; }
+        let cr real = c;
+        var cost = round(min(lmw * cr - 12.0 * result, 1000000000.0)) as int;
+        if at_hidden(id) { cost += 72; }
+        at_top_push(id, cost);
+        pushed++;
+    }
+    pushed
+}
+fn at_swipe_direction(a int, b int, k int, l int) real {
+    let x = at_px[b] - at_px[a];
+    let y = at_py[b] - at_py[a];
+    let u = at_wx[l] - at_wx[k];
+    let v = at_wy[l] - at_wy[k];
+    let norm = sqrt((x * x + y * y) * (u * u + v * v));
+    if norm < 0.001 { 0.0 } else { 1.0 - clamp((x * u + y * v) / norm, -1.0, 1.0) }
+}
+fn at_swipe_refine(id int, size real, cost int) int {
+    if at_wm < 2 || at_pm < 3 || size < 0.01 { return cost; }
+    let e = at_pm - 1;
+    let w = at_wm - 1;
+    let span = clamp(round(1.0 / at_pstep) as int, 1, e);
+    let head = at_swipe_direction(0, span, 0, 1);
+    let tail = at_swipe_direction(e - span, e, w - 1, w);
+    let dy = at_wy[0] - at_py[0];
+    let fy = at_wy[w] - at_py[e];
+    var score = cost + 35.0 * head + 20.0 * tail + 20.0 * dy * dy + 10.0 * fy * fy - 7.0 * at_wm;
+    if id < at_model_words { score += 0.35 * clamp((at_uni[id] - at_ctx[id]) as real, -72.0, 72.0); }
+    var arc = 0.0;
+    for k in 1..w {
+        let u = at_wx[k] - at_wx[k - 1];
+        let v = at_wy[k] - at_wy[k - 1];
+        let a = at_wx[k + 1] - at_wx[k];
+        let b = at_wy[k + 1] - at_wy[k];
+        let len = sqrt(u * u + v * v);
+        let bend = 1.0 - (u * a + v * b) / max(0.001, len * sqrt(a * a + b * b));
+        arc += len;
+        let target = at_plen * arc / size;
+        var best = 1e12;
+        for i in 1..e {
+            let dx = at_wx[k] - at_px[i];
+            let dy = at_wy[k] - at_py[i];
+            let ds = at_pstep * i - target;
+            let gap = 10.0 * (dx * dx + dy * dy) + 3.0 * ds * ds;
+            if gap >= best { continue; }
+            let incoming = at_swipe_direction(max(0, i - span), i, k - 1, k);
+            let outgoing = at_swipe_direction(i, min(e, i + span), k, k + 1);
+            best = min(best, gap + 17.0 * (incoming + outgoing));
+        }
+        score += best - 5.0 * bend;
+    }
+    round(min(score, 1000000000.0)) as int
+}
+fn at_swipe_near(flags bool[26]&, x real, y real, r real) {
+    var any_near = false;
+    var nearest = 0;
+    var least = 1e30;
+    for c in 26 {
+        let dx = at_kx[c] - x;
+        let dy = at_ky[c] - y;
+        let d = dx * dx + dy * dy;
+        if d < least {
+            least = d;
+            nearest = c;
+        }
+        if d <= r * r {
+            flags[c] = true;
+            any_near = true;
+        }
+    }
+    if !any_near { flags[nearest] = true; }
+}
+fn at_swipe_rank(prev2 int, prev1 int) {
+    if at_param("smode") == 1.0 {
+        if at_swipe_letters(prev2, prev1) > 0 { return; }
+    }
+    at_context(prev2, prev1);
+    at_top_reset(16);
+    if at_pm < 1 { return; }
+    var starts bool[26] = [false; 26];
+    var ends bool[26] = [false; 26];
+    at_swipe_near(starts, at_px[0], at_py[0], at_param("rs"));
+    at_swipe_near(ends, at_px[at_pm - 1], at_py[at_pm - 1], at_param("re"));
+    let sa = at_param("sa");
+    let sc = at_param("sc");
+    let sl = at_param("sl");
+    let hub = at_param("hub");
+    let cw = at_param("cw");
+    let lmw = at_param("lmw_swipe");
+    let longest = 1.35 * at_plen + 1.6;
+    let shortest = 0.55 * at_plen - 1.4;
+    for id in 2..at_words {
+        let c = at_ctx[id];
+        if c >= 4000 { continue; }
+        let a = at_tko[id];
+        let b = at_tko[id + 1];
+        if b <= a { continue; }
+        if !starts[at_tk[a] as int] || !ends[at_tk[b - 1] as int] { continue; }
+        let size = at_swipe_shape(at_tk[a..b]);
+        if size > longest || size < shortest { continue; }
+        let align = at_swipe_align();
+        let cr real = c;
+        let lm = lmw * cr;
+        let fit = align / (2.0 * sa * sa);
+        let stretch = 12.0 * at_swipe_far(at_plen - size, hub) / (2.0 * sl * sl);
+        let corner = cw * at_swipe_corner();
+        let low = round(min(12.0 * fit + stretch + corner + lm, 1000000000.0)) as int;
+        if low >= at_top_worst() { continue; }
+        let cover = at_swipe_cover();
+        var cost = round(min(12.0 * (fit + cover / (2.0 * sc * sc)) + stretch + corner + lm, 1000000000.0)) as int;
+        if at_hidden(id) { cost += 72; }
+        at_top_push(id, cost);
+    }
+    let ids = at_top_id;
+    let costs = at_top_cost;
+    let n = at_top_n;
+    at_top_reset(8);
+    for i in n {
+        let id = ids[i];
+        let size = at_swipe_shape(at_letters(id));
+        at_top_push(id, at_swipe_refine(id, size, costs[i]));
+    }
+}
+fn at_swipe(prev2 int, prev1 int, px const real[:], py const real[:], out byte[>..]&) {
+    if !at_swipe_path(px, py) { return; }
+    at_swipe_rank(prev2, prev1);
+    let cap = if prev1 == 1 { 1 } else { 0 };
+    for i in at_top_n {
+        if i > 0 { out.push('\t'); }
+        at_emit(at_top_id[i], cap, out);
+    }
+}
+fn at_swipe_explain(id int, out byte[>..]&) {
+    if id < 0 || id >= at_words || id >= at_ctx.len { return; }
+    var starts bool[26] = [false; 26];
+    var ends bool[26] = [false; 26];
+    at_swipe_near(starts, at_px[0], at_py[0], at_param("rs"));
+    let last = max(at_pm - 1, 0);
+    at_swipe_near(ends, at_px[last], at_py[last], at_param("re"));
+    let a = at_tko[id];
+    let b = at_tko[id + 1];
+    let first_ok = if b > a && starts[at_tk[a] as int] { 1 } else { 0 };
+    let last_ok = if b > a && ends[at_tk[b - 1] as int] { 1 } else { 0 };
+    let size = at_swipe_shape(at_tk[a..b]);
+    let align = at_swipe_align();
+    let cover = at_swipe_cover();
+    let corner = at_swipe_corner();
+    let c = at_ctx[id];
+    let cr real = c;
+    let sa = at_param("sa");
+    let sc = at_param("sc");
+    let sl = at_param("sl");
+    let lm = at_param("lmw_swipe") * cr;
+    let fit = align / (2.0 * sa * sa);
+    let stretch = 12.0 * at_swipe_far(at_plen - size, at_param("hub")) / (2.0 * sl * sl);
+    var cost = round(min(12.0 * (fit + cover / (2.0 * sc * sc)) + stretch + at_param("cw") * corner + lm, 1000000000.0)) as int;
+    if at_hidden(id) { cost += 72; }
+    cost = at_swipe_refine(id, size, cost);
+    format(out, "start ", first_ok, " end ", last_ok, " shape ");
+    format_flt(out, size, 2);
+    out.append(" path ");
+    format_flt(out, at_plen, 2);
+    out.append(" align ");
+    format_flt(out, align, 2);
+    out.append(" cover ");
+    format_flt(out, cover, 2);
+    out.append(" corner ");
+    format_flt(out, corner, 2);
+    format(out, " ctx ", c, " cost ", cost);
+}

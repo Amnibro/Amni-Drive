@@ -1,0 +1,49 @@
+into check_places.amni
+```amni
+import std;
+import os;
+import drive_app;
+import drive_hud;
+import drive_kbd;
+import drive_logic;
+import map_gpu;
+import map_net;
+import places;
+let BODY = "{\"features\":[{\"type\":\"Feature\",\"geometry\":{\"coordinates\":[-73.90,42.70],\"type\":\"Point\"},\"properties\":{\"name\":\"Far Café\",\"street\":\"Main Street\",\"city\":\"Albany\",\"state\":\"New York\"}},{\"type\":\"Feature\",\"geometry\":{\"coordinates\":[-73.7570,42.6530],\"type\":\"Point\"},\"properties\":{\"name\":\"Near Café\",\"housenumber\":\"7\",\"street\":\"State Street\",\"city\":\"Albany\",\"state\":\"New York\"}}]}";
+let FAR = "{\"features\":[{\"type\":\"Feature\",\"geometry\":{\"coordinates\":[-99.17,19.43],\"type\":\"Point\"},\"properties\":{\"name\":\"Starbuks Coffe\",\"city\":\"Ciudad de Mexico\"}}]}";
+let CLOSE = "{\"features\":[{\"type\":\"Feature\",\"geometry\":{\"coordinates\":[-73.76,42.66],\"type\":\"Point\"},\"properties\":{\"name\":\"Starbucks\",\"city\":\"Albany\"}}]}";
+fn misspell(seq i32) {
+	ds_open_kbd(4, "starbuks", "Where to?"); KBD.fix.clear(); KBD.fix.append("Starbucks"); KBD.live = 7; KBD.got = 7; DS.kbd_open = false;
+	drive_hud::D.lat = DS.car_lat; drive_hud::D.lon = DS.car_lon; DS_SEARCH_Q.clear(); DS_SEARCH_Q.append("starbuks"); DS.pending = seq; ds_net_result(reply(seq, FAR));
+	assert(DS.pending != 0 && DS.pending != seq && DS_SEARCH_Q[..] == "Starbucks" && DS_KEEP.len == 1);
+}
+fn reply(seq i32, body const byte[:]) map_net::NetRes {
+	let path = str(DS_PREF[..], "/check_search.json"); assert(write_file(path[..], body));
+	var r = map_net::NetRes { kind: 1, seq: seq, ok: 1, .. }; r.out_path.append(path[..]); r
+}
+fn main() {
+	DS_PREF.clear(); DS_PREF.append("/tmp/amni-drive-check-places"); make_dir(DS_PREF[..]); assert(write_file(str(DS_PREF[..], "/places.txt")[..], ""));
+	map_net::mn_init(DS_PREF[..]); places::pl_init(DS_PREF[..]); DS.car_lat = 42.6526; DS.car_lon = -73.7562; DS.cam_lat = DS.car_lat; DS.cam_lon = DS.car_lon;
+	assert(map_net::mn_plain("Caf\xC3\xA9 \xE2\x80\x99s")[..] == "Cafe 's");
+	ds_open_kbd(4, "cafe", "Where to?"); DS.live_seq = 777; ds_net_result(reply(777, BODY));
+	assert(DS.kbd_open && DS_HITS.len == 2 && DS_HITS[0].name[..] == "Near Cafe" && map_gpu::MG_PINS.len == 2 && drive_hud::D.page == 0);
+	DS.kbd_open = false; DS_SEARCH_Q.clear(); DS_SEARCH_Q.append("cafe"); drive_hud::D.lat = DS.car_lat; drive_hud::D.lon = DS.car_lon; DS.pending = 778; ds_net_result(reply(778, BODY));
+	assert(drive_hud::D.page == 3 && DS.fit && DS_HITS.len == 2 && DS_HITS[0].name[..] == "Near Cafe" && DS_HITS[0].detail[..] == "7 State Street, Albany, New York");
+	for v in [float2 { 470.0, 360.0 }, float2 { 1100.0, 460.0 }, float2 { 500.0, 700.0 }] {
+		let c = drive_hud::dh_render(v.x as i32, v.y as i32, true, 0, 2, true, 0, "cafe", false, "", "", "", DS_HITS[..]); assert(c.w == v.x as i32);
+		for id in [10, 11, 19, 80, 81] { var seen = false; for h in drive_hud::DH_HITS { if h.id == id as i32 { seen = drive_hud::dh_hit(h.x + h.w * 0.5 - (if id < 19 { h.w * 0.25 } else { 0.0 }), h.y + h.h * 0.5) == h.id && h.x + h.w <= v.x && h.y + h.h <= v.y; } } assert(seen); }
+	}
+	ds_hud_action(81); assert(places::PL_ALL.len == 1 && places::PL_ALL[0].kind == 3 && drive_hud::D.page == 3);
+	ds_hud_action(81); assert(places::PL_ALL.len == 0);
+	ds_hud_action(80); ds_hud_action(60); assert(drive_hud::D.page == 13 && DS_HITS.len == 3 && drive_hud::D.marks[..] == "SHW");
+	ds_hud_action(11); assert(DS.kbd_open && drive_hud::D.save == 1);
+	DS.kbd_open = false; DS_HITS.clear(); DS_SEARCH_Q.clear(); DS_SEARCH_Q.append("cafe"); DS.pending = 779; ds_net_result(reply(779, BODY)); ds_hud_action(11);
+	assert(drive_hud::D.page == 13 && drive_hud::D.save == 0 && places::pl_slot(1) >= 0 && drive_hud::D.marks[..] == "HSW" && DS.pending == 0);
+	ds_find("home", false, 0); assert(DS.pending != 0 && abs(DS.next_lat - 42.70) < 0.0001);
+	ds_cancel_search(); assert(drive_hud::D.page == 0 && DS_HITS.len == 0 && map_gpu::MG_PINS.len == 2 && DS.follow);
+	places::pl_init(DS_PREF[..]); assert(places::PL_ALL.len == 2);
+	misspell(901); ds_net_result(reply(DS.pending, CLOSE)); assert(drive_hud::D.page == 3 && DS_HITS.len == 1 && DS_HITS[0].name[..] == "Starbucks" && DS_SEARCH_Q[..] == "Starbucks" && DS_KEEP.len == 0);
+	misspell(902); ds_net_result(reply(DS.pending, "{\"features\":[]}")); assert(drive_hud::D.page == 3 && DS_HITS.len == 1 && DS_HITS[0].name[..] == "Starbuks Coffe" && DS_SEARCH_Q[..] == "starbuks" && !DS.retried);
+	print("Places checks passed\n");
+}
+```

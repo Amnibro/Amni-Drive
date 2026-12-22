@@ -154,6 +154,14 @@ fn check_restart() {
 	assert(drive_car::dc_is_car_acc("Android","Android Auto"));
 	assert(!drive_car::dc_is_car_acc("Android","Audio") && !drive_car::dc_is_car_acc("USB","Car"));
 	assert(drive_car::dc_backoff(0) == 0.2 && drive_car::dc_backoff(2) == 0.8 && drive_car::dc_backoff(20) == 3.0);
+	assert(drive_car::dc_usb_may_hold(1, 20.0) && drive_car::dc_usb_may_hold(-1, 20.0) && drive_car::dc_usb_may_hold(0, 0.5) && !drive_car::dc_usb_may_hold(0, 2.0));
+	assert(drive_car::dc_send_gate(1, 4, 9.0) == 0 && drive_car::dc_send_gate(1, 0, 0.0) == 0 && drive_car::dc_send_gate(4, 4, 0.7) == 1 && drive_car::dc_send_gate(4, 4, 1.7) == 2);
+	var gone = drive_car::CarIo { kind: 1, fd: -1, alive: true, .. };
+	assert(drive_car::dc_usb_wait(gone, 0) == 0.2);
+	drive_car::dc_end(gone, true, "usb read failed"); drive_car::dc_end(gone, false, "later reason");
+	assert(!gone.alive && gone.fault && gone.why[..] == "usb read failed" && drive_car::dc_usb_wait(gone, 0) == 7.0);
+	var calm = drive_car::CarIo { kind: 1, fd: -1, alive: true, .. }; drive_car::dc_end(calm, false, "video encoder failed");
+	assert(!calm.alive && !calm.fault && drive_car::dc_usb_wait(calm, 2) == 0.8);
 	ds_usb_attach(0);
 	let _, no = qpoll<drive_car::CarCmd>(); assert(!no);
 	ds_usb_attach(7); ds_usb_attach(7);
@@ -323,7 +331,7 @@ fn check_navigation() {
 		}
 	}
 	let sr = map_net::NetReq { category: 1,lat0: 40.0,lon0: -74.0, .. };
-	assert(find(map_net::mn_search_url(sr)[..],"osm_tag=amenity:fuel") >= 0);
+	assert(find(map_net::mn_search_url(sr, false)[..],"osm_tag=amenity:fuel") >= 0);
 	let body = map_net::mn_note_body(40.0,-74.0,"Crossing & curb");
 	assert(find(body[..],"Crossing%20%26%20curb") >= 0);
 	DS.demo_on = 1; ds_hud_action(50); assert(drive_hud::D.page == 11 && DS.posting == 0);
