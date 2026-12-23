@@ -351,7 +351,7 @@ fn ds_rebuild_settings() {
 			r.append("B\tReset key\tRestore built-in projection key\tRESET\n");
 		}
 	} else {
-		r.append("H\tAMNI-DRIVE 4.1.4\n");
+		r.append("H\tAMNI-DRIVE 4.1.4.1\n");
 		r.append("I\tEngine\t100% Pure Helium Automotive Suite\t1\n");
 		r.append(str("I\tLive apps\t", if drive_apps::DA_READY { "Active on phone (zero computer)" } else { "Ready for one-time phone setup" }, "\t", if drive_apps::DA_READY { 1 } else { 0 }, "\n")[..]);
 		r.append("B\tAmni-Scient\tUpdates & downloads\tOPEN\n");
@@ -1000,7 +1000,7 @@ fn main() {
 		ai += 1;
 	}
 	if headless { assert(gfx::open_headless(w, h)); }
-	else { android_hw::hw_pre_open(); assert(gfx::open("Amni-Drive", w, h, gfx::WINDOW_RESIZABLE as int)); }
+	else { android_hw::hw_pre_open(); if !gfx::open("Amni-Drive", w, h, gfx::WINDOW_RESIZABLE as int) { android_hw::hw_no_graphics(gfx::error()); return; } }
 	DS_UI_TW = 0; DS_UI_TH = 0; DS_HUD_TW = 0; DS_HUD_TH = 0; DS_KBD_TW = 0; DS_KBD_TH = 0; DS_CAR_RTW = 0; DS_CAR_RTH = 0;
 	for i in 3 { DS_SLOT_TW[i] = 0; DS_SLOT_TH[i] = 0; }
 	DS.ui_w = 0; DS.ui_h = 0; DS.hud_w = 0; DS.hud_h = 0; DS.hud_dirty = true; DS_KBD_DIRTY = true;

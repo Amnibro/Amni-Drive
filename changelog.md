@@ -1,3 +1,7 @@
+## v4.1.4.1 (179) — 2026-12-23 — Opens on more phones
+- Amni-Drive now opens on phones with basic graphics chips.
+- A phone that cannot run the app shows a message that explains why.
+
 ## v3.3.3 — 2026-12-18 — Music window recovery
 - With the window helper running, Drive checks that the selected music task is still on the visible display. It retries a lost task once and releases hidden displays when switching views.
 - A change in USB mode can stop the window helper. [Check it after the car connects](docs/usb-app-windows.md). The dashboard can reconnect once the helper is running.

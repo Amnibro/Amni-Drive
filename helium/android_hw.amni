@@ -4,6 +4,7 @@ import ffi;
 namespace android_hw;
 extern "libSDL3.so.0?" {
 	fn sdl_plat() uint = "SDL_GetPlatform";
+	fn sdl_msgbox(flags u32, title uint, text uint, win uint) bool = "SDL_ShowSimpleMessageBox";
 	fn sdl_jni() uint = "SDL_GetAndroidJNIEnv";
 	fn sdl_act() uint = "SDL_GetAndroidActivity";
 	fn sdl_int_dir() uint = "SDL_GetAndroidInternalStoragePath";
@@ -470,6 +471,11 @@ fn hw_set_wakelock(on bool) {
 fn hw_set_hint(k const byte[:], v const byte[:]) {
 	let hk = str(k, "\0"); let hv = str(v, "\0");
 	let _ = sdl_set_hint(ffi::ptr(hk[..]), ffi::ptr(hv[..]));
+}
+fn hw_no_graphics(why const byte[:]) {
+	print("Drive window unavailable ", why, "\n");
+	let t = str("Amni-Drive\0"); let m = str("This phone's graphics could not start, so Amni-Drive cannot open here. Send this to Amniscient: ", why, "\0");
+	let _ = sdl_msgbox(16, ffi::ptr(t[..]), ffi::ptr(m[..]), 0);
 }
 fn hw_pre_open() {
 	if !hw_is_android() { return; }
