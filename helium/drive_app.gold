@@ -1824,7 +1824,7 @@ fn main() {
 		ai += 1;
 	}
 	if headless { assert(gfx::open_headless(w, h)); }
-	else { android_hw::hw_pre_open(); if !gfx::open("Amni-Drive", w, h, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK | (if android_hw::hw_is_android() { gfx::WINDOW_FULLSCREEN } else { 0 })) as int) { print("Drive window unavailable ",gfx::error(),"\n"); if android_hw::hw_is_android() { gfx::s_quit(0x2000); return; } exit(1); } }
+	else { android_hw::hw_pre_open(); if !gfx::open("Amni-Drive", w, h, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK | (if android_hw::hw_is_android() { gfx::WINDOW_FULLSCREEN } else { 0 })) as int) { android_hw::hw_no_graphics(gfx::error()); if android_hw::hw_is_android() { gfx::s_quit(0x2000); return; } exit(1); } }
 	DS_UI_TW = 0; DS_UI_TH = 0; DS_HUD_TW = 0; DS_HUD_TH = 0; DS_KBD_TW = 0; DS_KBD_TH = 0; DS_CAR_RTW = 0; DS_CAR_RTH = 0;
 	for i in 3 { DS_SLOT_TW[i] = 0; DS_SLOT_TH[i] = 0; }
 	DS.ui_w = 0; DS.ui_h = 0; DS.hud_w = 0; DS.hud_h = 0; DS.hud_dirty = true; DS_KBD_DIRTY = true;
