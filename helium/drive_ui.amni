@@ -1508,7 +1508,7 @@ fn draw_tutorial_screen(c Canvas&, pal Palette) {
 			let rx f32 = margin + cw + col_gap;
 			fill_round_rect(c, rx, body_top, cw, ch, 15.0 * s, pal.panel, 0, 0.0);
 			draw_ui_label(c, "Car Bluetooth Audio", rx + 14.0 * s, body_top + 23.0 * s, 17.5 * s, cw - 28.0 * s, pal.ink, false);
-			draw_wrapped(c, "Pair your phone to your car Bluetooth once for speaker audio and hands-free calls. Re-open this guide anytime in Settings -> Dash.", rx + 14.0 * s, body_top + 41.0 * s, cw - 28.0 * s, 13.0 * s, 18.0 * s, pal.soft, true);
+			draw_wrapped(c, "Pair your phone to your car Bluetooth once for speaker audio and hands-free calls. Re-open this guide anytime with GUIDE in Settings.", rx + 14.0 * s, body_top + 41.0 * s, cw - 28.0 * s, 13.0 * s, 18.0 * s, pal.soft, true);
 			draw_pill_btn(c, rx + 14.0 * s, body_top + ch - bh - 12.0 * s, cw - 28.0 * s, bh, "BLUETOOTH", false, pal, 26, 0);
 		} else {
 			let h1 f32 = 94.0 * s;
@@ -1519,7 +1519,7 @@ fn draw_tutorial_screen(c Canvas&, pal Palette) {
 			draw_pill_btn(c, btn_x, y2 + 25.0 * s, btn_w, 44.0 * s, "BLUETOOTH", false, pal, 26, 0);
 			let y3 f32 = y2 + h1 + 10.0 * s;
 			if y3 + 88.0 * s <= body_bot {
-				draw_info_card(c, pal, y3, 88.0 * s, "Clean Dashboard Anytime", "Re-open this guide in Settings -> Dash. Advanced car options live under Settings -> Car.", sw - margin * 2.0 - 28.0 * s);
+				draw_info_card(c, pal, y3, 88.0 * s, "Clean Dashboard Anytime", "Re-open this guide with GUIDE in Settings. Advanced car options live under Settings -> Car.", sw - margin * 2.0 - 28.0 * s);
 			}
 		}
 	}
@@ -2480,6 +2480,7 @@ fn dispatch_hit(kind i32, arg i32) {
 		26 => emit_action(7, 0),
 		27 => emit_action(8, 0),
 		28 => emit_action(11, 0),
+		97 => emit_action(97, 0),
 		29 => emit_action(9, 0),
 		30 => {
 			UI.tile_app_idx = arg;

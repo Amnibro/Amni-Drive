@@ -4,6 +4,7 @@ import net.http_client;
 import net.tls;
 import drive_net;
 import drive_ota;
+import drive_ui;
 fn feed(host const byte[:], sha const byte[:], size int) byte[>..] {
 	str("{\"versionCode\":194,\"versionName\":\"4.1.22\",\"url\":\"", host, "a.apk\",\"sha256\":\"", sha, "\",\"size\":", size, ",\"drmUrl\":\"", host, "b.apk\",\"drmSha256\":\"", sha, "\",\"drmSize\":", size + 7, ",\"notes\":\"n\"}")
 }
@@ -25,5 +26,6 @@ fn main() {
 		}
 		net::http_client_close(cl);
 	}
+	dispatch_hit(97, 0); assert(ui_poll_action() >> 16 == 97, "a tap on the update banner reaches the updater");
 	print("ota ok\n");
 }
