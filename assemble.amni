@@ -1,6 +1,6 @@
 import os;
 let HC = "/home/anmire/ai/amni-lang/helium/build/hcn";
-let HC_INC = "/home/anmire/ai/amni-lang/helium/hc";
+let HC_INC = "$(dirname ${HC_LIB:-/home/anmire/ai/amni-lang/helium/hc/lib})";
 let NDK_BIN = "/home/anmire/Android/Sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin";
 let BT = "/home/anmire/Android/Sdk/build-tools/36.0.0";
 let JAR = "/home/anmire/Android/Sdk/platforms/android-36/android.jar";
@@ -20,6 +20,7 @@ fn main() {
 	let b = "build_pure";
 	run(str("rm -rf ", b, " && mkdir -p ", b, "/java ", b, "/stage/lib/arm64-v8a ", b, "/stage/lib/x86_64 release"));
 	run(str("cd helium && ", HC, " build drive_app.amni --c --static -o ../", b, "/drive_app.c"));
+	run(str("grep -q mkdev ", b, "/drive_app.c"));
 	run(str("cd helium && ", HC, " build amni_angel.amni --c --static -o ../", b, "/amni_angel.c"));
 	run(str("cc -O2 -w -fwrapv -I", HC_INC, " ", b, "/drive_app.c -lSDL3 -lm -lpthread -ldl -o release/amni-drive-desktop"));
 	run(str("cp ", SDL_CACHE, "/arm64-v8a/libSDL3.so ", b, "/stage/lib/arm64-v8a/ && cp ", SDL_CACHE, "/x86_64/libSDL3.so ", b, "/stage/lib/x86_64/"));
@@ -30,13 +31,14 @@ fn main() {
 	run(str(NDK_BIN, "/llvm-strip ", b, "/stage/lib/arm64-v8a/libmain.so ", b, "/stage/lib/x86_64/libmain.so ", b, "/stage/lib/arm64-v8a/libamni_angel.so ", b, "/stage/lib/x86_64/libamni_angel.so"));
 	run(str("javac -source 8 -target 8 -bootclasspath ", JAR, " -d ", b, "/java ", SDL, "/android-project/app/src/main/java/org/libsdl/app/*.java"));
 	run(str(HC, " run helium/usb_activity_bin.amni -- ", b, "/java/DriveActivity.class ", b, "/java/DriveAlerts.class"));
+	run(str(HC, " run helium/update_receiver_bin.amni -- ", b, "/java/DriveUpdate.class"));
 	run(str("mkdir -p ", b, "/java/com/amni/voice && ", HC, " run helium/voice_class_bin.amni -- ", b, "/java/com/amni/voice/AmniVoice.class"));
 	run(str("jar cf ", b, "/sdl.jar -C ", b, "/java ."));
 	run(str(BT, "/d8 --min-api 26 --lib ", JAR, " --output ", b, "/stage ", b, "/sdl.jar"));
 	run(str(HC, " run helium/car_service_bin.amni -- ", b, "/stage/classes2.dex"));
 	run(str(BT, "/aapt2 compile --dir res -o ", b, "/res.zip"));
-	build_apk(b, "AndroidManifest.xml", "release/Amni-Drive-4.1.21.apk");
-	build_apk(b, "AndroidManifestDrm.xml", "release/Amni-Drive-DRM-4.1.21.apk");
+	build_apk(b, "AndroidManifest.xml", "release/Amni-Drive-4.1.22.apk");
+	build_apk(b, "AndroidManifestDrm.xml", "release/Amni-Drive-DRM-4.1.22.apk");
 	run(str("rm -rf ", b));
-	print("Amni-Drive 4.1.21 Standard + DRM pure-Helium APKs built cleanly\n");
+	print("Amni-Drive 4.1.22 Standard + DRM pure-Helium APKs built cleanly\n");
 }

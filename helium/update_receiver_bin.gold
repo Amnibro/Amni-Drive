@@ -1,0 +1,25 @@
+into update_receiver_bin.amni
+```amni
+import std;
+import os;
+import class_file;
+let SELF = "com/amni/drive/DriveUpdate";
+let PARENT = "android/content/BroadcastReceiver";
+let INTENT = "android/content/Intent";
+fn main() {
+	let av = args(); assert(av.len == 2);
+	let own = cls(SELF); let parent = cls(PARENT); let events = utf("events"); let status = utf("status"); let integer = utf("I"); let task = entry(3,0x1000,0);
+	var c byte[>..] = []; var jumps int[>..] = [];
+	c.push(0x2a); member(c,0xb7,PARENT,"<init>","()V"); method(c,"<init>","()V");
+	c.push(0x2c); constant(c,"android.content.pm.extra.STATUS"); c.push(0x04); member(c,0xb6,INTENT,"getIntExtra","(Ljava/lang/String;I)I"); member(c,0xb3,SELF,"status","I");
+	member(c,0xb2,SELF,"events","I"); c.push(0x04); c.push(0x60); member(c,0xb3,SELF,"events","I");
+	member(c,0xb2,SELF,"status","I"); c.push(0x02); jumps.push(c.len); emit(c,0xa0,0);
+	constant(c,"ask"); c.push(0x2c); member(c,0xb6,INTENT,"getAction","()Ljava/lang/String;"); member(c,0xb6,"java/lang/String","equals","(Ljava/lang/Object;)Z"); jumps.push(c.len); emit(c,0x99,0);
+	c.push(0x2c); constant(c,"android.intent.extra.INTENT"); member(c,0xb6,INTENT,"getParcelableExtra","(Ljava/lang/String;)Landroid/os/Parcelable;"); emit(c,0xc0,cls(INTENT)); c.push(0x4d);
+	c.push(0x2c); jumps.push(c.len); emit(c,0xc6,0);
+	c.push(0x2c); emit(c,0x13,task); member(c,0xb6,INTENT,"addFlags","(I)Landroid/content/Intent;"); c.push(0x57);
+	c.push(0x2b); c.push(0x2c); member(c,0xb6,"android/content/Context","startActivity","(Landroid/content/Intent;)V");
+	done(c,jumps); method(c,"onReceive","(Landroid/content/Context;Landroid/content/Intent;)V");
+	save_class(av[1],[0x21,own,parent,0,2,0x49,events,integer,0,0x49,status,integer,0]);
+}
+```

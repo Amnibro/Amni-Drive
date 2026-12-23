@@ -61,18 +61,18 @@ fn dnet_jbool(d json::Doc&, obj int, key const byte[:], def bool) bool {
 	let v, ok = json::as_bool(d, m);
 	if ok { v } else { def }
 }
-fn dnet_parse_ota_release(raw const byte[:]) byte[>..] {
+fn dnet_parse_ota_release(raw const byte[:], drm bool) byte[>..] {
 	var d = json::Doc {};
 	let root, _ = json::parse(raw, d);
 	var o byte[>..] = [];
 	if root < 0 { return o; }
 	let code = dnet_jint(d, root, "versionCode", 0);
 	let name = dnet_trim_slice(dnet_jstr(d, root, "versionName"));
-	let url = dnet_trim_slice(dnet_jstr(d, root, "url"));
+	let url = dnet_trim_slice(dnet_jstr(d, root, if drm { "drmUrl" } else { "url" }));
 	if code <= 0 || name.len == 0 || url.len == 0 { return o; }
 	let notes = dnet_jstr(d, root, "notes");
-	let sha = dnet_trim_slice(dnet_jstr(d, root, "sha256"));
-	let size = dnet_jint(d, root, "size", 0);
+	let sha = dnet_trim_slice(dnet_jstr(d, root, if drm { "drmSha256" } else { "sha256" }));
+	let size = dnet_jint(d, root, if drm { "drmSize" } else { "size" }, 0);
 	dnet_append_int(o, code);
 	o.push(9);
 	dnet_append_clean_field(o, name);

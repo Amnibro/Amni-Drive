@@ -1077,7 +1077,7 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 		let ink u32 = if pal.light { 0xFFFFFFFF } else { 0xFF06090F };
 		let ota_label const byte[:] = if UI.ota_avail == 2 && UI.ota_txt.len > 0 { UI.ota_txt[..] } else { "UPDATE READY - TAP TO INSTALL" };
 		draw_ui_label(c, ota_label, ox + ow * 0.5, uy + 20.0 * s, 15.0 * s, ow - 20.0 * s, ink, true);
-		add_hit(ox, uy, ow, 40.0 * s, 28, 0);
+		add_hit(ox, uy, ow, 40.0 * s, 97, 0);
 	}
 }
 fn app_monogram(name const byte[:], out byte[>..]&) {
@@ -1518,7 +1518,7 @@ fn draw_tutorial_screen(c Canvas&, pal Palette) {
 			draw_info_card(c, pal, body_top, h1, "Plug Into Car USB Port", "Connect with a USB data cable. Your phone screen can turn off while driving.", text_w);
 			draw_pill_btn(c, btn_x, body_top + 25.0 * s, btn_w, 44.0 * s, "CONNECT USB", true, pal, 27, 0);
 			let y2 f32 = body_top + h1 + 10.0 * s;
-			draw_info_card(c, pal, y2, h1, "Car Bluetooth Audio", "Pair your phone to your car Bluetooth once for speaker audio and hands-free calls.", text_w);
+			draw_info_card(c, pal, y2, h1, "Car Bluetooth Audio", "Pair your phone with the car once, then pick Bluetooth audio on the car for sound.", text_w);
 			draw_pill_btn(c, btn_x, y2 + 25.0 * s, btn_w, 44.0 * s, "BLUETOOTH", false, pal, 26, 0);
 			let y3 f32 = y2 + h1 + 10.0 * s;
 			if y3 + 88.0 * s <= body_bot {

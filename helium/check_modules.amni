@@ -41,7 +41,7 @@ fn main() {
 	assert_true(!ds_get(1, "k1", got), "kv_rm");
 	let sha = dnet_sha256_hex("abc");
 	assert_true(ds_eq(sha[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"), "sha256_abc");
-	let rel = dnet_parse_ota_release("{\"versionCode\":143,\"versionName\":\"3.0.0\",\"url\":\"https://x/a.apk\",\"sha256\":\"aa\",\"size\":777,\"notes\":\"hi\"}");
+	let rel = dnet_parse_ota_release("{\"versionCode\":143,\"versionName\":\"3.0.0\",\"url\":\"https://x/a.apk\",\"sha256\":\"aa\",\"size\":777,\"notes\":\"hi\"}", false);
 	assert_true(rel.len > 20, "ota_rel");
 	let cat = dnet_parse_ota_catalog("{\"apps\":[{\"id\":\"amni-map\",\"name\":\"Amni-Map\",\"packageName\":\"com.amniscient.map\",\"emoji\":\"MAP!\",\"downloadUrl\":\"https://x/m.apk\",\"versionCode\":42,\"carDashNative\":true}]}");
 	assert_true(cat.len > 20, "ota_cat");

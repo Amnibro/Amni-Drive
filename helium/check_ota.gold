@@ -1,0 +1,32 @@
+into check_ota.amni
+```amni
+import std;
+import os;
+import net.http_client;
+import net.tls;
+import drive_net;
+import drive_ota;
+fn feed(host const byte[:], sha const byte[:], size int) byte[>..] {
+	str("{\"versionCode\":194,\"versionName\":\"4.1.22\",\"url\":\"", host, "a.apk\",\"sha256\":\"", sha, "\",\"size\":", size, ",\"drmUrl\":\"", host, "b.apk\",\"drmSha256\":\"", sha, "\",\"drmSize\":", size + 7, ",\"notes\":\"n\"}")
+}
+fn main() {
+	let app = "pretend app file"; let sum = dnet_sha256_hex(app); let site = "https://amni-scient.com/downloads/";
+	var r = drive_ota::release(feed(site, sum[..], app.len)[..], false); assert(r.code == 194 && r.name[..] == "4.1.22" && ends_with(r.url[..], "a.apk") && drive_ota::genuine(app, r));
+	assert(!drive_ota::genuine("pretend app fire", r) && !drive_ota::genuine("pretend app", r));
+	var d = drive_ota::release(feed(site, sum[..], app.len)[..], true); assert(ends_with(d.url[..], "b.apk") && d.size == app.len + 7 && !drive_ota::genuine(app, d));
+	for bad in [feed("https://amni-scient.com.example/", sum[..], 7), feed("http://amni-scient.com/", sum[..], 7), feed(site, "aa", 7), feed(site, sum[..], 0), str("nope"), str("")] { assert(drive_ota::release(bad[..], false).code == 0); }
+	let av = args();
+	if av.len > 1 {
+		assert(net::tls_system_roots() > 0); var cl = net::http_client_new(); let path = str(av[1], "/update.apk"); let _ = delete_file(path[..]);
+		for drm in [false, true] {
+			var old = drive_ota::Job { kind: drive_ota::CHECK, code: 1, drm: drm, path: copy(path) }; var raw byte[>..] = [];
+			let n = drive_ota::fetch(cl, old); assert(n.state == drive_ota::READY && read_file(path[..], raw) && raw.len > 7000000); print("fetched ", n.name[..], " ", raw.len, " bytes\n");
+			let start = clock(); let again = drive_ota::fetch(cl, old); assert(again.state == drive_ota::READY); print("kept file reused in ", clock() - start, " s\n");
+			raw[70000] = raw[70000] ^ 1; assert(write_file_atomic(path[..], raw[..])); let healed = drive_ota::fetch(cl, old); var fixed byte[>..] = []; assert(healed.state == drive_ota::READY && read_file(path[..], fixed) && fixed[70000] != raw[70000]);
+			old.code = 99999; let same = drive_ota::fetch(cl, old); assert(same.state == drive_ota::CURRENT && !read_file(path[..], raw));
+		}
+		net::http_client_close(cl);
+	}
+	print("ota ok\n");
+}
+```

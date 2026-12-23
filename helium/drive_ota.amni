@@ -1,0 +1,165 @@
+import std;
+import os;
+import ffi;
+import net.http_client;
+import android_hw;
+import drive_car;
+import drive_net;
+import drive_car;
+import drive_status;
+namespace drive_ota;
+let FEED = "https://amni-scient.com/drive/android-latest.json";
+let SITE = "https://amni-scient.com/";
+let RECEIVER = "com.amni.drive.DriveUpdate";
+let CHECK = 1;
+let INSTALL = 2;
+let QUIET = 3;
+let FAILED = -1;
+let NONE = 0;
+let READY = 1;
+let CHECKING = 2;
+let INSTALLING = 3;
+let CURRENT = 4;
+struct Job { kind int, code int, drm bool, path byte[>..] }
+struct Note { kind int, state int, name byte[>..] }
+struct Release { code int = 0, name byte[>..] = [], url byte[>..] = [], sha byte[>..] = [], size int = 0 }
+var STATE int = 0;
+var NAME byte[>..] = [];
+var PATH byte[>..] = [];
+var CODE int = 0;
+var DRM = false;
+var AWAY = false;
+var TRIED = false;
+fn clear() bool { AWAY && !drive_car::DC_USB_HELD && !drive_car::DC_VIDEO_LIVE && drive_car::DC_STATE < 5 }
+var STARTED = false;
+var NEXT real = -1.0;
+var LOOK real = 0.0;
+var LIMIT real = 0.0;
+var SEEN i32 = 0;
+fn release(raw const byte[:], drm bool) Release {
+	var r = Release {}; let line = dnet_parse_ota_release(raw, drm); let f = split(line[..], '\t');
+	if f.len < 5 { return r; }
+	let code, a = parse_int(f[0]); let size, b = parse_int(f[4]);
+	if !a || !b || size <= 0 || f[3].len != 64 || !starts_with(f[2], SITE) { return r; }
+	r.code = code; r.size = size; r.name.append(f[1]); r.url.append(f[2]); r.sha.append(f[3]); to_lower(r.sha[..]); r
+}
+fn genuine(raw const byte[:], r Release&) bool { if raw.len != r.size { return false; } let h = dnet_sha256_hex(raw); h[..] == r.sha[..] }
+fn fetch(cl net::HttpClient&, job Job&) Note {
+	var n = Note { kind: job.kind, state: FAILED, name: [] };
+	let feed = net::http_client_get(cl, FEED, 17000);
+	if !feed.ok || feed.status != 200 { return n; }
+	var r = release(feed.body[..], job.drm);
+	if r.code <= 0 { return n; }
+	if r.code <= job.code { let _ = delete_file(job.path[..]); n.state = CURRENT; return n; }
+	n.name.append(r.name[..]); var raw byte[>..] = [];
+	if read_file(job.path[..], raw) && genuine(raw[..], r) { n.state = READY; return n; }
+	let apk = net::http_client_get(cl, r.url[..], 700000);
+	if apk.ok && apk.status == 200 && genuine(apk.body[..], r) && write_file_atomic(job.path[..], apk.body[..]) { n.state = READY; }
+	n
+}
+fn act_on(e uint, obj uint, name const byte[:], sig const byte[:], a uint, b uint, c uint) bool {
+	let mid = drive_status::method(e, obj, name, sig);
+	if mid == 0 { return false; }
+	android_hw::jcall_void(e, 63, obj, mid, a, b, c, 0); android_hw::jgood(e, 1)
+}
+fn build(e uint, name const byte[:], sig const byte[:], a uint) uint {
+	let c = android_hw::jcls(e, name); let ctor = if android_hw::jgood(e, c) { android_hw::jmid(e, c, "<init>", sig, 33) } else { 0 };
+	let v = if ctor != 0 && android_hw::jgood(e, ctor) { android_hw::jcall_obj(e, 30, c, ctor, a, 0, 0, 0) } else { 0 };
+	if android_hw::jgood(e, v) { v } else { 0 }
+}
+fn sender(e uint, act uint, sdk i32, ask bool) uint {
+	let intent = build(e, "android/content/Intent", "(Ljava/lang/String;)V", android_hw::jstr(e, if ask { "ask" } else { "quiet" }));
+	let aim = drive_status::method(e, intent, "setClassName", "(Landroid/content/Context;Ljava/lang/String;)Landroid/content/Intent;");
+	if aim == 0 { return 0; }
+	let _ = android_hw::jcall_obj(e, 36, intent, aim, act, android_hw::jstr(e, RECEIVER), 0, 0);
+	let c = android_hw::jcls(e, "android/app/PendingIntent"); if !android_hw::jgood(e, c) { return 0; }
+	let get = android_hw::jmid(e, c, "getBroadcast", "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;", 113); if !android_hw::jgood(e, get) { return 0; }
+	let p = android_hw::jcall_obj(e, 116, c, get, act, 7, intent, if sdk >= 31 { 0x0A000000 } else { 0x08000000 });
+	if android_hw::jgood(e, p) { drive_status::obj_call(e, p, "getIntentSender", "()Landroid/content/IntentSender;", 0) } else { 0 }
+}
+fn send(e uint, act uint, session uint, raw const byte[:], sdk i32, ask bool) bool {
+	let open = drive_status::method(e, session, "openWrite", "(Ljava/lang/String;JJ)Ljava/io/OutputStream;"); if open == 0 { return false; }
+	let out = android_hw::jcall_obj(e, 36, session, open, android_hw::jstr(e, "drive"), 0, raw.len as uint, 0); if !android_hw::jgood(e, out) { return false; }
+	let chunk = c_call<uint>(android_hw::japi(e, 176), e, 70000 as i32); if !android_hw::jgood(e, chunk) { return false; }
+	var at = 0; var ok = true;
+	while ok && at < raw.len {
+		let n = min(70000, raw.len - at); let part = raw[at..at + n];
+		c_call(android_hw::japi(e, 208), e, chunk, 0 as i32, n as i32, ffi::ptr(part));
+		ok = android_hw::jgood(e, 1) && act_on(e, out, "write", "([BII)V", chunk, 0, n as uint); at += n;
+	}
+	ok = ok && act_on(e, session, "fsync", "(Ljava/io/OutputStream;)V", out, 0, 0);
+	let shut = act_on(e, out, "close", "()V", 0, 0, 0); let to = sender(e, act, sdk, ask);
+	ok && shut && to != 0 && (ask || clear()) && act_on(e, session, "commit", "(Landroid/content/IntentSender;)V", to, 0, 0)
+}
+fn install(path const byte[:], ask bool) bool {
+	let e = android_hw::sdl_jni(); let act = android_hw::sdl_act(); var raw byte[>..] = [];
+	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 47 as i32) < 0 { return false; }
+	var ok = false; let ver = android_hw::jcls(e, "android/os/Build$VERSION"); let sdk = if android_hw::jgood(e, ver) { drive_car::dc_j_sfield_i32(e, ver, "SDK_INT", "I") } else { 26 };
+	let pm = drive_status::obj_call(e, act, "getPackageManager", "()Landroid/content/pm/PackageManager;", 0);
+	let can = drive_status::method(e, pm, "canRequestPackageInstalls", "()Z"); let allowed = can != 0 && android_hw::jcall_bool(e, 39, pm, can, 0, 0) && android_hw::jgood(e, 1);
+	let tool = drive_status::obj_call(e, pm, "getPackageInstaller", "()Landroid/content/pm/PackageInstaller;", 0);
+	let params = if ask || (allowed && sdk >= 31) { build(e, "android/content/pm/PackageInstaller$SessionParams", "(I)V", 1) } else { 0 };
+	if tool != 0 && params != 0 && read_file(path, raw) && raw.len > 0 {
+		let own = drive_status::obj_call(e, act, "getPackageName", "()Ljava/lang/String;", 0);
+		let _ = act_on(e, params, "setAppPackageName", "(Ljava/lang/String;)V", own, 0, 0); let _ = act_on(e, params, "setSize", "(J)V", raw.len as uint, 0, 0);
+		if sdk >= 31 { let _ = act_on(e, params, "setRequireUserAction", "(I)V", 2, 0, 0); }
+		let make = drive_status::method(e, tool, "createSession", "(Landroid/content/pm/PackageInstaller$SessionParams;)I");
+		let id = if make != 0 { android_hw::jcall_i32(e, 51, tool, make, params, 0) } else { -1 };
+		let session = if android_hw::jgood(e, 1) && id >= 0 { drive_status::obj_call(e, tool, "openSession", "(I)Landroid/content/pm/PackageInstaller$Session;", id as uint) } else { 0 };
+		if session != 0 { ok = send(e, act, session, raw[..], sdk, ask); if !ok { let _ = act_on(e, session, "abandon", "()V", 0, 0, 0); } let _ = act_on(e, session, "close", "()V", 0, 0, 0); }
+	}
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint); ok
+}
+thread_fn worker() {
+	var cl = net::http_client_new(); cl.user_agent.clear(); cl.user_agent.append("Amni-Drive (Helium)");
+	loop {
+		var job = qget<Job>();
+		if job.kind == CHECK { qput(fetch(cl, job)); continue; }
+		if job.kind == QUIET { sleep_ms(7000); }
+		let sent = (job.kind == INSTALL || clear()) && install(job.path[..], job.kind == INSTALL);
+		qput(Note { kind: job.kind, state: if sent { INSTALLING } else { READY }, name: [] });
+	}
+}
+fn identify() bool {
+	let e = android_hw::sdl_jni(); let act = android_hw::sdl_act();
+	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 17 as i32) < 0 { return false; }
+	let pm = drive_status::obj_call(e, act, "getPackageManager", "()Landroid/content/pm/PackageManager;", 0); let own = drive_status::obj_call(e, act, "getPackageName", "()Ljava/lang/String;", 0);
+	let get = drive_status::method(e, pm, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;"); let info = if get != 0 { android_hw::jcall_obj(e, 36, pm, get, own, 0, 0, 0) } else { 0 };
+	if android_hw::jgood(e, info) {
+		let field = android_hw::jmid(e, android_hw::jobj_cls(e, info), "versionCode", "I", 94); if android_hw::jgood(e, field) { CODE = c_call<i32>(android_hw::japi(e, 100), e, info, field) as int; }
+		let tail = drive_status::method(e, own, "endsWith", "(Ljava/lang/String;)Z"); DRM = tail != 0 && android_hw::jcall_bool(e, 39, own, tail, android_hw::jstr(e, ".drm"), 0);
+	}
+	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint); CODE > 0
+}
+fn outcome(key const byte[:]) i32 {
+	let e = android_hw::sdl_jni(); if e == 0 { return 0; }
+	let c = android_hw::jcls(e, "com/amni/drive/DriveUpdate"); if !android_hw::jgood(e, c) { return 0; }
+	let v = drive_car::dc_j_sfield_i32(e, c, key, "I"); c_call(android_hw::japi(e, 23), e, c); v
+}
+fn ask(kind int) { qput(Job { kind: kind, code: CODE, drm: DRM, path: copy(PATH) }); }
+fn tap() {
+	if !STARTED || STATE == CHECKING || STATE == INSTALLING { return; }
+	SEEN = outcome("events"); LIMIT = clock() + 177.0; let go = STATE == READY; STATE = if go { INSTALLING } else { CHECKING }; ask(if go { INSTALL } else { CHECK });
+}
+fn leave(idle bool) { AWAY = true; if idle && STARTED && STATE == READY && !TRIED { TRIED = true; ask(QUIET); } }
+fn tick(now real, dir const byte[:], busy bool) bool {
+	let was = STATE; AWAY = false;
+	if NEXT < 0.0 { NEXT = now + 7.0; return false; }
+	if !STARTED && now >= NEXT { NEXT = now + 77.0; if identify() { PATH.clear(); PATH.append(dir); PATH.append("/update.apk"); STARTED = true; let _ = thread_spawn(worker); NEXT = now; } }
+	if STARTED && now >= NEXT && !busy && STATE != INSTALLING && STATE != CHECKING { NEXT = now + 14400.0; if STATE != READY { STATE = CHECKING; } ask(CHECK); }
+	let n, ok = qpoll<Note>();
+	if ok && n.kind == CHECK && STATE != INSTALLING { if STATE != READY || n.state != FAILED { STATE = n.state; NAME.clear(); NAME.append(n.name[..]); } if n.state == FAILED { NEXT = now + 1020.0; } }
+	if ok && n.kind == QUIET && n.state == READY { TRIED = false; }
+	if ok && n.kind == INSTALL && n.state == READY { STATE = READY; android_hw::hw_toast("The update did not start. Tap it to try again."); }
+	if STATE == INSTALLING && now >= LOOK {
+		LOOK = now + 0.7;
+		if outcome("events") != SEEN { SEEN = outcome("events"); let s = outcome("status"); if s > 0 { STATE = READY; if s != 3 { android_hw::hw_toast("The update did not install. Tap it to try again."); } } }
+		if now >= LIMIT { STATE = READY; }
+	}
+	was != STATE
+}
+fn banner(out byte[>..]&) bool { out.clear(); if STATE == READY || STATE == INSTALLING { out.append(str(if STATE == READY { "UPDATE " } else { "INSTALLING " }, NAME[..], if STATE == READY { " READY - TAP TO INSTALL" } else { "" })[..]); } out.len > 0 }
+fn row(out byte[>..]&) {
+	let detail = match STATE { 1 => str("Version ", NAME[..], " is ready. The app closes to install it."), 2 => str("Checking for a newer version"), 3 => str("Installing version ", NAME[..]), 4 => str("This is the newest version"), -1 => str("Could not check. Connect to the internet and try again."), _ => str("Looks for new versions on its own") };
+	out.append(str("B\tAmni-Drive updates\t", detail[..], "\t", if STATE == READY { "INSTALL" } else if STATE == CHECKING || STATE == INSTALLING { "WAIT" } else { "CHECK" }, "\n")[..]);
+}
