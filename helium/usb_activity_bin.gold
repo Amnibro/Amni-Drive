@@ -2,6 +2,7 @@ into usb_activity_bin.amni
 ```amni
 import std;
 import os;
+import class_file;
 let FLAG_SHOW_WHEN_LOCKED = 0x00080000;
 let FLAG_TURN_SCREEN_ON = 0x00200000;
 let FLAG_SECURE = 0x00002000;
@@ -15,34 +16,9 @@ let USB = "android/hardware/usb/UsbManager";
 let ACC = "android/hardware/usb/UsbAccessory";
 let LOCK = "android/app/KeyguardManager";
 let LOCK_TRIES = 20;
-var pool byte[>..] = [];
-var count int = 1;
-var methods byte[>..] = [];
-var method_count int = 0;
-fn word(b byte[>..]&, v int) { b.push(((v >> 8) & 255) as! byte); b.push((v & 255) as! byte); }
-fn entry(tag byte, a int, b int) int {
-	let id = count; count += 1; pool.push(tag); word(pool,a); if b >= 0 { word(pool,b); } id
-}
-fn utf(s const byte[:]) int { let id = entry(1,s.len,-1); pool.append(s); id }
-fn cls(s const byte[:]) int { entry(7,utf(s),-1) }
-fn emit(code byte[>..]&, op byte, idx int) { code.push(op); word(code,idx); }
-fn member(c byte[>..]&, op byte, owner const byte[:], name const byte[:], sig const byte[:]) {
-	let pair = entry(12,utf(name),utf(sig));
-	emit(c,op,entry(if op < 0xb6 { 9 } else { 10 },cls(owner),pair));
-}
-fn constant(c byte[>..]&, s const byte[:]) { emit(c,0x13,entry(8,utf(s),-1)); }
 fn match_text(c byte[>..]&, jumps int[>..]&, owner const byte[:], getter const byte[:], expected const byte[:]) {
 	constant(c,expected); c.push(0x2b); member(c,0xb6,owner,getter,"()Ljava/lang/String;");
 	member(c,0xb6,"java/lang/String","equals","(Ljava/lang/Object;)Z"); jumps.push(c.len); emit(c,0x99,0);
-}
-fn done(c byte[>..]&, jumps int[>..]&) {
-	for pos in jumps { let off = c.len - pos; c[pos+1] = (off >> 8) as! byte; c[pos+2] = (off & 255) as! byte; }
-	jumps.clear();
-}
-fn method(c byte[>..]&, name const byte[:], sig const byte[:]) {
-	c.push(0xb1);
-	for v in [1,utf(name),utf(sig),1,utf("Code"),0,c.len+12,5,3,0,c.len] { word(methods,v); }
-	methods.append(c[..]); word(methods,0); word(methods,0); c.clear(); method_count += 1;
 }
 fn window(c byte[>..]&) { c.push(0x2a); member(c,0xb6,PARENT,"getWindow","()Landroid/view/Window;"); }
 fn decor(c byte[>..]&) { window(c); member(c,0xb6,WINDOW,"getDecorView","()Landroid/view/View;"); }
@@ -62,7 +38,6 @@ fn alert_change(c byte[>..]&) {
 	member(c,0xb2,ALERTS,"revision","I"); c.push(0x04); c.push(0x60); member(c,0xb3,ALERTS,"revision","I");
 }
 fn alert_service(path const byte[:]) {
-	pool.clear(); count = 1; methods.clear(); method_count = 0;
 	let own = cls(ALERTS); let parent = cls(LISTENER);
 	let live = utf("current"); let ref = utf(LIVE); let rev = utf("revision"); let integer = utf("I");
 	var c byte[>..] = []; var jumps int[>..] = [];
@@ -76,11 +51,7 @@ fn alert_service(path const byte[:]) {
 		c.push(0x01); member(c,0xb3,ALERTS,"current",LIVE); alert_change(c);
 		done(c,jumps); c.push(0x2a); member(c,0xb7,LISTENER,name,"()V"); method(c,name,"()V");
 	}
-	var result byte[>..] = [];
-	for v in [0xcafe,0xbabe,0,49,count] { word(result,v); }
-	result.append(pool[..]);
-	for v in [0x31,own,parent,0,2,0x49,live,ref,0,0x49,rev,integer,0,method_count] { word(result,v); }
-	result.append(methods[..]); word(result,0); assert(write_file_atomic(path,result[..]));
+	save_class(path,[0x31,own,parent,0,2,0x49,live,ref,0,0x49,rev,integer,0]);
 }
 fn main() {
 	let av = args(); assert(av.len == 3);
@@ -132,11 +103,7 @@ fn main() {
 	window(c); emit(c,0x13,flags); member(c,0xb6,WINDOW,"clearFlags","(I)V");
 	decor(c); c.push(0x01); member(c,0xb6,VIEW,"setForeground","(Landroid/graphics/drawable/Drawable;)V");
 	done(c,jumps); method(c,"onStop","()V");
-	var result byte[>..] = [];
-	for v in [0xcafe,0xbabe,0,49,count] { word(result,v); }
-	result.append(pool[..]);
-	for v in [0x31,own,parent,1,runner,3,0x49,serial,integer,0,0x49,hold,integer,0,2,mask,boolean,0,method_count] { word(result,v); }
-	result.append(methods[..]); word(result,0); assert(write_file_atomic(av[1][..],result[..]));
+	save_class(av[1][..],[0x31,own,parent,1,runner,3,0x49,serial,integer,0,0x49,hold,integer,0,2,mask,boolean,0]);
 	alert_service(av[2][..]);
 }
 ```

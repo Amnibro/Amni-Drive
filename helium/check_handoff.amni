@@ -346,7 +346,7 @@ fn check_navigation() {
 	route.steps.push(map_net::RouteStep { along: 0.0,dist_m: 150.0, .. });
 	route.steps.push(map_net::RouteStep { along: 150.0,dist_m: 1100.0,kind: 2, .. });
 	route.steps.push(map_net::RouteStep { along: 1250.0,dist_m: 750.0,kind: 4, .. });
-	assert(ds_next_turn(route.steps[..],0.0,0) == 1 && ds_next_turn(route.steps[..],170.0,0) == 2);
+	assert(guide::next_turn(route.steps[..],0.0,0) == 1 && guide::next_turn(route.steps[..],170.0,0) == 2);
 	DS_ALTS.push(copy(route)); ds_activate_route(false); DS.along = 2000.0;
 	DS_HITS.clear();
 	for lat in [40.049,40.009,40.025] { DS_HITS.push(map_net::SearchHit { lat: lat,lon: -74.0, .. }); }

@@ -1,0 +1,159 @@
+import std;
+import os;
+import ffi;
+import android_hw;
+namespace voice;
+let LISTEN = 1 as uint;
+let STOP = 2 as uint;
+let SPEECH = 3 as uint;
+let HEARD = 2;
+let FAILED = 3;
+let ERR_NO_SERVICE = -7;
+let ERR_NO_PERMISSION = 9;
+let MIC = "android.permission.RECORD_AUDIO";
+var CLS uint = 0;
+var REV i32 = 0;
+var STATE i32 = 0;
+var ERROR i32 = 0;
+var LEVEL i32 = 0;
+var TEXT byte[>..] = [];
+var QUEUE byte[>..] = [];
+var ASKED_AT = 0.0;
+var GIVE_UP = 0.0;
+var SPEECH_ON i32 = 0;
+var FOCUS i32 = 0;
+var NEXT_POLL = 0.0;
+fn field_id(e uint, name const byte[:], sig const byte[:]) uint {
+	let n = str(name,"\0"); let d = str(sig,"\0"); let id = c_call<uint>(android_hw::japi(e,144),e,CLS,ffi::ptr(n[..]),ffi::ptr(d[..]));
+	if android_hw::jgood(e,id) { id } else { 0 }
+}
+fn number(e uint, name const byte[:]) i32 { let id = field_id(e,name,"I"); if id == 0 { 0 } else { c_call<i32>(android_hw::japi(e,150),e,CLS,id) } }
+fn object(e uint, name const byte[:], sig const byte[:]) uint { let id = field_id(e,name,sig); if id == 0 { 0 } else { c_call<uint>(android_hw::japi(e,145),e,CLS,id) } }
+fn text_of(e uint, s uint) byte[>..] {
+	if s == 0 { return []; }
+	let p = c_call<uint>(android_hw::japi(e,169),e,s,0 as uint);
+	if !android_hw::jgood(e,p) { return []; }
+	let out = ffi::cstr(p); c_call(android_hw::japi(e,170),e,s,p); out
+}
+fn open_frame() uint, uint {
+	let e = if android_hw::hw_is_android() { android_hw::sdl_jni() } else { 0 };
+	if e == 0 || c_call<i32>(android_hw::japi(e,19),e,48 as i32) < 0 { return 0, 0; }
+	let act = android_hw::sdl_act(); if act == 0 { close_frame(e); return 0, 0; }
+	return e, act;
+}
+fn close_frame(e uint) { c_call<uint>(android_hw::japi(e,20),e,0 as uint); }
+fn call(e uint, o uint, name const byte[:], sig const byte[:], a uint, b uint, c uint, d uint) uint {
+	if o == 0 { return 0; }
+	let m = android_hw::jmid(e,android_hw::jobj_cls(e,o),name,sig,33);
+	if !android_hw::jgood(e,m) { return 0; }
+	let out = android_hw::jcall_obj(e,36,o,m,a,b,c,d); if android_hw::jgood(e,1) { out } else { 0 }
+}
+fn call_int(e uint, o uint, name const byte[:], sig const byte[:], a uint, b uint, c uint, d uint) i32 {
+	if o == 0 { return -1; }
+	let m = android_hw::jmid(e,android_hw::jobj_cls(e,o),name,sig,33); let args uint[4] = [a,b,c,d];
+	if !android_hw::jgood(e,m) { return -1; }
+	let out = c_call<i32>(android_hw::japi(e,51),e,o,m,ffi::ptr(bytes_of(args))); if android_hw::jgood(e,1) { out } else { -1 }
+}
+fn call_bool(e uint, o uint, name const byte[:], sig const byte[:], a uint) bool {
+	if o == 0 { return false; }
+	let m = android_hw::jmid(e,android_hw::jobj_cls(e,o),name,sig,33);
+	if !android_hw::jgood(e,m) { return false; }
+	let out = android_hw::jcall_bool(e,39,o,m,a,0); android_hw::jgood(e,1) && out
+}
+fn ready(e uint, act uint) bool {
+	if CLS != 0 { return true; }
+	let loader = call(e,act,"getClassLoader","()Ljava/lang/ClassLoader;",0,0,0,0); let name = android_hw::jstr(e,"com.amni.voice.AmniVoice");
+	let local = call(e,loader,"loadClass","(Ljava/lang/String;)Ljava/lang/Class;",name,0,0,0);
+	if local != 0 { CLS = c_call<uint>(android_hw::japi(e,21),e,local); }
+	CLS != 0
+}
+fn post(e uint, act uint, job uint) bool {
+	if !ready(e,act) { return false; }
+	let context = call(e,act,"getApplicationContext","()Landroid/content/Context;",0,0,0,0); let make = android_hw::jmid(e,CLS,"<init>","(Landroid/content/Context;I)V",33);
+	let task = if android_hw::jgood(e,make) { android_hw::jcall_obj(e,30,CLS,make,context,job,0,0) } else { 0 };
+	let looper = call(e,context,"getMainLooper","()Landroid/os/Looper;",0,0,0,0); let hc = android_hw::jcls(e,"android/os/Handler");
+	let hm = if android_hw::jgood(e,hc) { android_hw::jmid(e,hc,"<init>","(Landroid/os/Looper;)V",33) } else { 0 };
+	let handler = if android_hw::jgood(e,hm) { android_hw::jcall_obj(e,30,hc,hm,looper,0,0,0) } else { 0 };
+	android_hw::jgood(e,task) && android_hw::jgood(e,handler) && call_bool(e,handler,"post","(Ljava/lang/Runnable;)Z",task)
+}
+fn audio_focus(e uint, act uint, kind i32) {
+	if FOCUS == kind { return; }
+	let manager = call(e,act,"getSystemService","(Ljava/lang/String;)Ljava/lang/Object;",android_hw::jstr(e,"audio"),0,0,0);
+	if FOCUS != 0 { let _ = call_int(e,manager,"abandonAudioFocus","(Landroid/media/AudioManager$OnAudioFocusChangeListener;)I",0,0,0,0); }
+	if kind != 0 { let _ = call_int(e,manager,"requestAudioFocus","(Landroid/media/AudioManager$OnAudioFocusChangeListener;II)I",0,3,kind as uint,0); }
+	FOCUS = kind;
+}
+fn listening() bool { STATE != 0 }
+fn hearing() bool { STATE == 2 }
+fn asking() bool { ASKED_AT > 0.0 }
+fn fail(code i32) i32 { ERROR = code; STATE = 0; ASKED_AT = 0.0; FAILED }
+fn listen() {
+	hush(); let e, act = open_frame(); TEXT.clear(); ERROR = 0; LEVEL = 0; NEXT_POLL = 0.0;
+	if e == 0 { STATE = 5; ERROR = ERR_NO_SERVICE; return; }
+	STATE = 1; GIVE_UP = clock() + 20.0;
+	if android_hw::hw_has_perm_name(MIC) {
+		ASKED_AT = 0.0; REV = if ready(e,act) { number(e,"revision") } else { 0 };
+		if post(e,act,LISTEN) { audio_focus(e,act,4); } else { STATE = 5; ERROR = ERR_NO_SERVICE; }
+	} else {
+		if ASKED_AT == 0.0 { android_hw::hw_ask_perms([MIC]); ASKED_AT = clock(); }
+	}
+	close_frame(e);
+}
+fn stop() {
+	let was = STATE; STATE = 0; ASKED_AT = 0.0; TEXT.clear();
+	let e, act = open_frame(); if e == 0 { return; }
+	if was != 0 { let _ = post(e,act,STOP); audio_focus(e,act,0); }
+	close_frame(e);
+}
+fn say(words const byte[:]) { QUEUE.clear(); QUEUE.append(words); NEXT_POLL = 0.0; }
+fn hush() {
+	QUEUE.clear(); if SPEECH_ON != 2 { return; }
+	let e, act = open_frame(); if e == 0 { return; }
+	let _ = call_int(e,object(e,"speech","Landroid/speech/tts/TextToSpeech;"),"stop","()I",0,0,0,0); audio_focus(e,act,0); SPEECH_ON = 1; close_frame(e);
+}
+fn speak_tick(e uint, act uint) {
+	if STATE != 0 || (QUEUE.len == 0 && SPEECH_ON != 2) || !ready(e,act) { return; }
+	let voiced = number(e,"voiced"); let engine = object(e,"speech","Landroid/speech/tts/TextToSpeech;");
+	if voiced < 0 { QUEUE.clear(); SPEECH_ON = 0; return; }
+	if SPEECH_ON == 0 { SPEECH_ON = if post(e,act,SPEECH) { 1 } else { 0 }; if SPEECH_ON == 0 { QUEUE.clear(); } return; }
+	if voiced == 0 { return; }
+	if QUEUE.len > 0 {
+		audio_focus(e,act,3); let words = android_hw::jstr(e,QUEUE[..]); QUEUE.clear();
+		SPEECH_ON = if call_int(e,engine,"speak","(Ljava/lang/CharSequence;ILandroid/os/Bundle;Ljava/lang/String;)I",words,0,0,android_hw::jstr(e,"guide")) == 0 { 2 } else { 1 };
+		if SPEECH_ON == 1 { audio_focus(e,act,0); }
+	} else if !call_bool(e,engine,"isSpeaking","()Z",0) { SPEECH_ON = 1; audio_focus(e,act,0); }
+}
+fn tick(now real) i32 {
+	if STATE == 5 { return fail(ERROR); }
+	if (STATE == 0 && QUEUE.len == 0 && SPEECH_ON != 2) || now < NEXT_POLL { return 0; }
+	let pause = if STATE != 0 { 0.07 } else { 0.27 }; NEXT_POLL = now + pause;
+	let e, act = open_frame(); if e == 0 { QUEUE.clear(); return 0; }
+	var event i32 = 0;
+	if STATE == 0 { speak_tick(e,act); }
+	else if ASKED_AT > 0.0 {
+		if android_hw::hw_has_perm_name(MIC) { close_frame(e); listen(); return 1; }
+		if now - ASKED_AT > 27.0 { event = fail(ERR_NO_PERMISSION); }
+		GIVE_UP = now + 20.0;
+	} else {
+		let rev = number(e,"revision"); let state = number(e,"state"); LEVEL = number(e,"level");
+		if rev != REV {
+			REV = rev; event = 1; TEXT = text_of(e,object(e,"text","Ljava/lang/String;"));
+			if state == 4 { STATE = 0; event = if TEXT.len > 0 { HEARD } else { fail(7) }; }
+			else if state == 5 { event = fail(number(e,"error")); }
+			else if state > 0 { STATE = state; }
+		}
+		if STATE != 0 && now > GIVE_UP { let _ = post(e,act,STOP); event = if TEXT.len > 0 { HEARD } else { fail(6) }; STATE = 0; }
+		if STATE == 0 { audio_focus(e,act,0); }
+	}
+	close_frame(e); event
+}
+fn advice(code i32) byte[>..] {
+	str(if code == 6 || code == 7 { "Didn't catch that. Tap the mic and try again." }
+		else if code == 1 || code == 2 || code == 4 || code == 10 || code == 11 { "Voice needs a connection right now. Tap the mic to try again." }
+		else if code == 8 { "Your phone's mic is busy. Tap the mic to try again." }
+		else if code == 9 { "Turn on the microphone for this app in your phone's settings, then tap the mic." }
+		else if code == 12 || code == 13 { "Your phone's voice typing doesn't have this language yet." }
+		else if code == ERR_NO_SERVICE { "Voice typing isn't set up on this phone. Type it here instead." }
+		else { "The mic stopped. Tap it to try again." })
+}
+fn needs_typing(code i32) bool { code == ERR_NO_SERVICE || code == 12 || code == 13 }

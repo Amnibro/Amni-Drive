@@ -1,0 +1,45 @@
+into check_voice.amni
+```amni
+import drive_app;
+import drive_hud;
+import drive_ui;
+import places;
+import map_net;
+import voice;
+import std;
+import os;
+fn spot(id i32) int { for h, i in drive_hud::DH_HITS { if h.id == id { return i; } } -1 }
+fn clear_of(id i32, others const i32[:]) bool {
+	let at = spot(id); if at < 0 { return false; }
+	let a = drive_hud::DH_HITS[at];
+	for h in drive_hud::DH_HITS { for o in others { if h.id == o && o != id && a.x < h.x + h.w - 0.5 && h.x < a.x + a.w - 0.5 && a.y < h.y + h.h - 0.5 && h.y < a.y + a.h - 0.5 { print("overlap ",id," ",o); return false; } } }
+	true
+}
+fn main() {
+	DS_PREF.clear(); DS_PREF.append("/tmp/amni-drive-check-voice"); make_dir(DS_PREF[..]); assert(write_file(str(DS_PREF[..],"/places.txt")[..],""));
+	map_net::mn_init(DS_PREF[..]); places::pl_init(DS_PREF[..]); DS.car_lat = 42.6526; DS.car_lon = -73.7562;
+	let sizes = [float2 { 470.0,360.0 },float2 { 1100.0,460.0 },float2 { 500.0,700.0 },float2 { 800.0,480.0 },float2 { 1280.0,720.0 }];
+	for v, i in sizes {
+		drive_hud::D.page = 0; drive_hud::D.muted = i % 2 == 1;
+		let c = drive_hud::dh_render(v.x as i32,v.y as i32,true,0,2,true,0,"",true,"500 ft","Turn right onto Main St","7 min - 2.7 mi",[]);
+		assert(clear_of(62,[3,4,5,7,8,9,21,22,60]) && clear_of(7,[3,4,5,8,9,21,22,60]) && clear_of(3,[4,5,7,8,22]) && spot(63) < 0);
+		assert(write_file(str(DS_PREF[..],"/nav",i,".ppm")[..],ppm(c)[..]));
+		let d = drive_hud::dh_render(v.x as i32,v.y as i32,true,0,2,true,0,"",false,"","","",[]); assert(spot(62) < 0 && clear_of(63,[1,2,3,21,60]) && clear_of(1,[2,63]));
+		assert(write_file(str(DS_PREF[..],"/idle",i,".ppm")[..],ppm(d)[..]));
+	}
+	ds_exec_voice("Mute directions"); assert(DS.voice_mute == 1 && drive_hud::D.muted); ds_exec_voice("unmute"); assert(DS.voice_mute == 0 && !drive_hud::D.muted);
+	ds_hud_action(62); assert(DS.voice_mute == 1); ds_hud_action(62); assert(DS.voice_mute == 0);
+	ds_exec_voice("Take me home."); assert(DS.kbd_open && drive_hud::D.save == 1); DS.kbd_open = false; drive_hud::D.save = 0;
+	assert(places::pl_put(1,42.70,-73.80,"Home base","7 Elm St")); ds_exec_voice("Navigate home"); assert(DS.pending != 0 && abs(DS.next_lat - 42.70) < 0.0001); ds_cancel_search();
+	ds_exec_voice("Find coffee"); assert(DS.pending != 0 && !DS.auto_route_first && DS_SEARCH_Q[..] == "coffee"); ds_cancel_search();
+	ds_exec_voice("Navigate to Main Street Cafe"); assert(DS.pending != 0 && DS.auto_route_first && DS_SEARCH_Q[..] == "Main Street Cafe"); ds_cancel_search();
+	DS.nav_active = true; ds_exec_voice("stop navigation"); assert(!DS.nav_active);
+	ds_mic(); assert(UI.voice_active == 1); ds_voice_tick(false); assert(UI.voice_active == 0 && DS.kbd_open && !voice::listening());
+	print("Voice checks passed\n");
+}
+fn ppm(c const Canvas&) byte[>..] {
+	var out byte[>..] = str("P6 ",c.w," ",c.h," 255\n"); let n = (c.w as int) * (c.h as int);
+	for i in n { let a = c.px[i*4+3] as int; for k in 3 { out.push(((c.px[i*4+k] as int) + 90 * (255 - a) / 255) as! byte); } }
+	out
+}
+```

@@ -1,0 +1,92 @@
+import os;
+import class_file;
+let SELF = "com/amni/voice/AmniVoice";
+let LIVE = "Lcom/amni/voice/AmniVoice;";
+let REC = "android/speech/SpeechRecognizer";
+let TTS = "android/speech/tts/TextToSpeech";
+let INTENT = "android/content/Intent";
+let AUDIO = "android/media/AudioAttributes$Builder";
+let TEXT = "Ljava/lang/String;";
+let CTX = "Landroid/content/Context;";
+let JOB_LISTEN = 1;
+let JOB_STOP = 2;
+let JOB_SPEECH = 3;
+let ST_IDLE = 0;
+let ST_START = 1;
+let ST_HEAR = 2;
+let ST_THINK = 3;
+let ST_DONE = 4;
+let ST_FAIL = 5;
+fn number(c byte[>..]&, n int) { c.push(0x10); c.push((n & 255) as! byte); }
+fn store(c byte[>..]&, name const byte[:], n int) { number(c,n); member(c,0xb3,SELF,name,"I"); }
+fn bump(c byte[>..]&) { member(c,0xb2,SELF,"revision","I"); c.push(0x04); c.push(0x60); member(c,0xb3,SELF,"revision","I"); }
+fn enter(c byte[>..]&, state int) { store(c,"state",state); bump(c); }
+fn context(c byte[>..]&) { c.push(0x2a); member(c,0xb4,SELF,"context",CTX); }
+fn recognizer(c byte[>..]&) { member(c,0xb2,SELF,"recognizer","Landroid/speech/SpeechRecognizer;"); }
+fn mine(c byte[>..]&, out int[>..]&) { c.push(0x2a); member(c,0xb2,SELF,"current",LIVE); out.push(c.len); emit(c,0xa6,0); }
+fn on_job(c byte[>..]&, out int[>..]&, job int) { c.push(0x2a); member(c,0xb4,SELF,"job","I"); number(c,job); out.push(c.len); emit(c,0xa0,0); }
+fn release(c byte[>..]&) {
+	var out int[>..] = [];
+	c.push(0x01); member(c,0xb3,SELF,"current",LIVE);
+	recognizer(c); out.push(c.len); emit(c,0xc6,0);
+	recognizer(c); member(c,0xb6,REC,"destroy","()V"); c.push(0x01); member(c,0xb3,SELF,"recognizer","Landroid/speech/SpeechRecognizer;");
+	done(c,out);
+}
+fn extra(c byte[>..]&, name const byte[:], kind const byte[:]) {
+	c.push(0x2b); constant(c,name);
+	if kind == TEXT { constant(c,"free_form"); } else { c.push(0x04); }
+	member(c,0xb6,INTENT,"putExtra",str("(Ljava/lang/String;",kind,")Landroid/content/Intent;")[..]); c.push(0x57);
+}
+fn listen(c byte[>..]&) {
+	var out int[>..] = [];
+	release(c); store(c,"error",0); store(c,"level",0); constant(c,""); member(c,0xb3,SELF,"text",TEXT);
+	context(c); member(c,0xb8,REC,"isRecognitionAvailable","(Landroid/content/Context;)Z"); out.push(c.len); emit(c,0x9a,0);
+	store(c,"error",-7); enter(c,ST_FAIL); c.push(0xb1); done(c,out);
+	context(c); member(c,0xb8,REC,"createSpeechRecognizer","(Landroid/content/Context;)Landroid/speech/SpeechRecognizer;"); member(c,0xb3,SELF,"recognizer","Landroid/speech/SpeechRecognizer;");
+	recognizer(c); c.push(0x2a); member(c,0xb6,REC,"setRecognitionListener","(Landroid/speech/RecognitionListener;)V");
+	c.push(0x2a); member(c,0xb3,SELF,"current",LIVE);
+	emit(c,0xbb,cls(INTENT)); c.push(0x59); constant(c,"android.speech.action.RECOGNIZE_SPEECH"); member(c,0xb7,INTENT,"<init>","(Ljava/lang/String;)V"); c.push(0x4c);
+	extra(c,"android.speech.extra.LANGUAGE_MODEL",TEXT); extra(c,"android.speech.extra.PARTIAL_RESULTS","Z"); extra(c,"android.speech.extra.MAX_RESULTS","I");
+	enter(c,ST_START); recognizer(c); c.push(0x2b); member(c,0xb6,REC,"startListening","(Landroid/content/Intent;)V"); c.push(0xb1);
+}
+fn grab(c byte[>..]&) {
+	var out int[>..] = [];
+	c.push(0x2b); out.push(c.len); emit(c,0xc6,0);
+	c.push(0x2b); constant(c,"results_recognition"); member(c,0xb6,"android/os/Bundle","getStringArrayList","(Ljava/lang/String;)Ljava/util/ArrayList;"); c.push(0x4d);
+	c.push(0x2c); out.push(c.len); emit(c,0xc6,0);
+	c.push(0x2c); member(c,0xb6,"java/util/ArrayList","size","()I"); out.push(c.len); emit(c,0x99,0);
+	c.push(0x2c); c.push(0x03); member(c,0xb6,"java/util/ArrayList","get","(I)Ljava/lang/Object;"); emit(c,0xc0,cls("java/lang/String")); member(c,0xb3,SELF,"text",TEXT);
+	done(c,out);
+}
+fn main() {
+	let av = args(); assert(av.len == 2);
+	let own = cls(SELF); let base = cls("java/lang/Object");
+	let runner = cls("java/lang/Runnable"); let listener = cls("android/speech/RecognitionListener"); let ready = cls("android/speech/tts/TextToSpeech$OnInitListener");
+	let integer = utf("I"); let state = utf("state"); let revision = utf("revision"); let error = utf("error"); let level = utf("level"); let voiced = utf("voiced");
+	let text = utf("text"); let words = utf(TEXT); let current = utf("current"); let live = utf(LIVE);
+	let rec = utf("recognizer"); let rect = utf("Landroid/speech/SpeechRecognizer;"); let tts = utf("speech"); let ttst = utf("Landroid/speech/tts/TextToSpeech;");
+	let context_name = utf("context"); let context_type = utf(CTX); let job = utf("job");
+	var c byte[>..] = []; var out int[>..] = [];
+	c.push(0x2a); member(c,0xb7,"java/lang/Object","<init>","()V"); c.push(0x2a); c.push(0x2b); member(c,0xb5,SELF,"context",CTX);
+	c.push(0x2a); c.push(0x1c); member(c,0xb5,SELF,"job","I"); method(c,"<init>","(Landroid/content/Context;I)V");
+	on_job(c,out,JOB_LISTEN); listen(c); done(c,out);
+	on_job(c,out,JOB_STOP); release(c); enter(c,ST_IDLE); c.push(0xb1); done(c,out);
+	on_job(c,out,JOB_SPEECH); emit(c,0xbb,cls(TTS)); c.push(0x59); context(c); c.push(0x2a); member(c,0xb7,TTS,"<init>","(Landroid/content/Context;Landroid/speech/tts/TextToSpeech$OnInitListener;)V");
+	member(c,0xb3,SELF,"speech","Landroid/speech/tts/TextToSpeech;"); done(c,out);
+	c.push(0xb1); trap = c.len; c.push(0x57); store(c,"error",-8); enter(c,ST_FAIL); method(c,"run","()V");
+	mine(c,out); enter(c,ST_HEAR); done(c,out); method(c,"onReadyForSpeech","(Landroid/os/Bundle;)V");
+	method(c,"onBeginningOfSpeech","()V");
+	mine(c,out); c.push(0x23); c.push(0x8b); member(c,0xb3,SELF,"level","I"); done(c,out); method(c,"onRmsChanged","(F)V");
+	method(c,"onBufferReceived","([B)V");
+	mine(c,out); enter(c,ST_THINK); done(c,out); method(c,"onEndOfSpeech","()V");
+	mine(c,out); c.push(0x1b); member(c,0xb3,SELF,"error","I"); enter(c,ST_FAIL); done(c,out); method(c,"onError","(I)V");
+	mine(c,out); grab(c); enter(c,ST_DONE); done(c,out); method(c,"onResults","(Landroid/os/Bundle;)V");
+	mine(c,out); grab(c); bump(c); done(c,out); method(c,"onPartialResults","(Landroid/os/Bundle;)V");
+	method(c,"onEvent","(ILandroid/os/Bundle;)V");
+	c.push(0x1b); out.push(c.len); emit(c,0x9a,0); member(c,0xb2,SELF,"speech","Landroid/speech/tts/TextToSpeech;"); out.push(c.len); emit(c,0xc6,0);
+	member(c,0xb2,SELF,"speech","Landroid/speech/tts/TextToSpeech;"); emit(c,0xbb,cls(AUDIO)); c.push(0x59); member(c,0xb7,AUDIO,"<init>","()V");
+	number(c,12); member(c,0xb6,AUDIO,"setUsage","(I)Landroid/media/AudioAttributes$Builder;"); c.push(0x04); member(c,0xb6,AUDIO,"setContentType","(I)Landroid/media/AudioAttributes$Builder;");
+	member(c,0xb6,AUDIO,"build","()Landroid/media/AudioAttributes;"); member(c,0xb6,TTS,"setAudioAttributes","(Landroid/media/AudioAttributes;)I"); c.push(0x57);
+	store(c,"voiced",1); bump(c); c.push(0xb1); done(c,out); store(c,"voiced",-1); bump(c); method(c,"onInit","(I)V");
+	save_class(av[1][..],[0x31,own,base,3,runner,listener,ready,11,0x49,state,integer,0,0x49,revision,integer,0,0x49,error,integer,0,0x49,level,integer,0,0x49,voiced,integer,0,0x49,text,words,0,0x49,current,live,0,0x49,rec,rect,0,0x49,tts,ttst,0,1,context_name,context_type,0,1,job,integer,0]);
+}

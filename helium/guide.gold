@@ -1,0 +1,65 @@
+into guide.amni
+```amni
+import std;
+import map_net;
+import voice;
+namespace guide;
+let MILE = 1609.344;
+let HOME = 1;
+let WORK = 2;
+let MUTE = 3;
+let UNMUTE = 4;
+let STOP = 5;
+var TRACK i32 = -1;
+var STEP i32 = -1;
+var SAID i32 = 0;
+fn next_turn(steps const map_net::RouteStep[:], at real, idx i32) i32 {
+	var i = clamp(idx as int,0,max(0,steps.len-1));
+	while i > 0 && steps[i-1].along > at+3.0 { i -= 1; }
+	while i+1 < steps.len && steps[i].along <= at-3.0 { i += 1; }
+	if i == 0 && steps.len > 1 && steps[0].along == 0.0 { i = 1; }
+	i as i32
+}
+fn far(m real) byte[>..] {
+	let mi = m / MILE; let feet = max(1.0,floor(m * 3.28084 / 50.0 + 0.5)) as int * 50;
+	str(if mi < 0.18 { str(feet," feet") } else if mi < 0.32 { str("a quarter mile") } else if mi < 0.65 { str("half a mile") } else if mi < 0.88 { str("three quarters of a mile") }
+		else if mi < 1.3 { str("1 mile") } else if mi < 1.8 { str("1 and a half miles") } else { str(floor(mi + 0.5) as int," miles") })
+}
+fn wording(instr const byte[:], now bool) byte[>..] {
+	if instr.len >= 6 && instr[..6] == "Arrive" { return str(if now { "You have arrived." } else { "you will arrive." }); }
+	if instr.len >= 10 && instr[..10] == "Roundabout" { return str(if now { "Enter" } else { "enter" }," the roundabout",instr[10..],"."); }
+	var out = str(if instr.len > 0 { instr } else { "Follow the route" },"."); if !now { out[0] = out[0] | 32; } out
+}
+fn prompt(track i32, step i32, instr const byte[:], away real, speed real) byte[>..] {
+	let near = clamp(speed * 7.0,45.0,270.0); let mid = clamp(speed * 35.0,300.0,MILE);
+	if track != TRACK || step != STEP { TRACK = track; STEP = step; SAID = 0; }
+	if away <= near { if SAID & 4 != 0 { return []; } SAID = 7; return wording(instr,true); }
+	if away <= mid && away > near * 1.4 && SAID & 2 == 0 { SAID |= 3; return str("In ",far(away)[..],", ",wording(instr,false)[..]); }
+	if away > mid * 1.4 && SAID & 1 == 0 { SAID |= 1; return str("Continue for ",far(away)[..],"."); }
+	[]
+}
+fn follow(track i32, steps const map_net::RouteStep[:], idx i32, at real, speed real, muted bool) {
+	if idx < 0 || idx as int >= steps.len { return; }
+	let words = prompt(track,idx,steps[idx as int].instr[..],max(0.0,steps[idx as int].along - at),speed);
+	if words.len > 0 && !muted { voice::say(words[..]); }
+}
+fn any(s const byte[:], list const byte[:][:]) bool { for w in list { if s == w { return true; } } false }
+fn goal(raw const byte[:]) byte[>..], bool {
+	let s = trim(raw); var t = map_net::mn_low(s); while t.len > 0 && (t[t.len-1] == '.' || t[t.len-1] == '?' || t[t.len-1] == ' ') { t.len -= 1; }
+	for verb in ["navigate to ","navigate ","get directions to ","directions to ","directions ","take me to ","take me ","bring me to ","bring me ","drive me to ","drive me ","drive to ","drive ","route to ","go to ","go ","head to ","head "] {
+		if t.len > verb.len && t[..verb.len] == verb { return str(trim(s[verb.len..t.len])), true; }
+	}
+	for verb in ["search for ","search ","find me ","find the ","find ","show me ","look up ","look for ","where is ","where's "] { if t.len > verb.len && t[..verb.len] == verb { return str(trim(s[verb.len..t.len])), false; } }
+	return str(s[..t.len]), false;
+}
+fn command(raw const byte[:]) i32 {
+	let said, going = goal(raw); let to = map_net::mn_low(said[..]); let whole = str(trim(raw)); let all = if going { map_net::mn_low(whole[..]) } else { copy(to) };
+	if going && any(to[..],["home","my home","my house","the house","back home"]) { HOME }
+	else if going && any(to[..],["work","my work","the office","my office","my job"]) { WORK }
+	else if any(all[..],["mute","mute directions","mute voice","voice off","turn off voice","be quiet","stop talking","quiet"]) { MUTE }
+	else if any(all[..],["unmute","unmute directions","unmute voice","voice on","turn on voice"]) { UNMUTE }
+	else if any(all[..],["stop navigation","end navigation","cancel navigation","stop route","end route","cancel route","stop directions","cancel directions","end trip"]) { STOP }
+	else { 0 }
+}
+fn quiet() { TRACK = -1; STEP = -1; SAID = 0; voice::hush(); }
+```

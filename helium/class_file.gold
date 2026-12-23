@@ -1,0 +1,41 @@
+into class_file.amni
+```amni
+import std;
+import os;
+var pool byte[>..] = [];
+var count int = 1;
+var methods byte[>..] = [];
+var method_count int = 0;
+fn word(b byte[>..]&, v int) { b.push(((v >> 8) & 255) as! byte); b.push((v & 255) as! byte); }
+fn entry(tag byte, a int, b int) int {
+	let id = count; count += 1; pool.push(tag); word(pool,a); if b >= 0 { word(pool,b); } id
+}
+fn utf(s const byte[:]) int { let id = entry(1,s.len,-1); pool.append(s); id }
+fn cls(s const byte[:]) int { entry(7,utf(s),-1) }
+fn emit(code byte[>..]&, op byte, idx int) { code.push(op); word(code,idx); }
+fn member(c byte[>..]&, op byte, owner const byte[:], name const byte[:], sig const byte[:]) {
+	let pair = entry(12,utf(name),utf(sig));
+	emit(c,op,entry(if op < 0xb6 { 9 } else { 10 },cls(owner),pair));
+}
+fn constant(c byte[>..]&, s const byte[:]) { emit(c,0x13,entry(8,utf(s),-1)); }
+fn done(c byte[>..]&, jumps int[>..]&) {
+	for pos in jumps { let off = c.len - pos; c[pos+1] = (off >> 8) as! byte; c[pos+2] = (off & 255) as! byte; }
+	jumps.clear();
+}
+var trap int = 0;
+fn method(c byte[>..]&, name const byte[:], sig const byte[:]) {
+	c.push(0xb1); let guards = if trap > 0 { 1 } else { 0 };
+	for v in [1,utf(name),utf(sig),1,utf("Code"),0,c.len+12+guards*8,5,3,0,c.len] { word(methods,v); }
+	methods.append(c[..]); word(methods,guards);
+	if guards > 0 { for v in [0,trap,trap,0] { word(methods,v); } }
+	word(methods,0); c.clear(); method_count += 1; trap = 0;
+}
+fn save_class(path const byte[:], head const int[:]) {
+	var result byte[>..] = [];
+	for v in [0xcafe,0xbabe,0,49,count] { word(result,v); }
+	result.append(pool[..]);
+	for v in head { word(result,v); }
+	word(result,method_count); result.append(methods[..]); word(result,0); assert(write_file_atomic(path,result[..]));
+	pool.clear(); count = 1; methods.clear(); method_count = 0;
+}
+```

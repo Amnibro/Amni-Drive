@@ -52,7 +52,6 @@ extern "libmediandk.so?" {
 extern "libSDL3.so.0?" {
 	fn sdl_jni() uint = "SDL_GetAndroidJNIEnv";
 	fn sdl_act() uint = "SDL_GetAndroidActivity";
-	fn sdl_req_perm(perm uint, cb uint, ud uint) bool = "SDL_RequestAndroidPermission";
 }
 let AA_GOOGLE_ROOT_SHA256 = "49e52efc13ad2ed09f204c3b10698bd84bb7105f510558aa14b8119a5c4ad17f";
 let AA_CERT_URL = "https://raw.githubusercontent.com/iscle/android-auto-certificates/main/android-auto/latest/certificate.pem";
@@ -1856,8 +1855,8 @@ fn dc_car_svc_on_start(e uint, cls uint, svc uint, intent uint) i32 {
 				let m_fg3 = android_hw::jmid(e, cs, "startForeground", "(ILandroid/app/Notification;I)V", 33);
 				if android_hw::jgood(e, m_fg3) {
 					if sdk >= 34 {
-						android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 24, 0);
-						ok_fg = android_hw::jgood(e, 1);
+						if android_hw::hw_has_perm_name("android.permission.RECORD_AUDIO") { android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 152, 0); ok_fg = android_hw::jgood(e, 1); }
+						if !ok_fg { android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 24, 0); ok_fg = android_hw::jgood(e, 1); }
 					}
 					if !ok_fg {
 						android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 16, 0);
@@ -1985,8 +1984,7 @@ fn dc_init(pref_dir const byte[:], pkg const byte[:], start bool) {
 fn dc_req_bt_perm() {
 	if !android_hw::hw_is_android() || DC_BT_PERM_ASKED { return; }
 	DC_BT_PERM_ASKED = true;
-	let p = str("android.permission.BLUETOOTH_CONNECT\0");
-	let _ = sdl_req_perm(ffi::ptr(p[..]), 0, 0);
+	android_hw::hw_ask_perms(["android.permission.BLUETOOTH_CONNECT"]);
 }
 fn dc_retry_usb() {
 	dc_req_bt_perm();

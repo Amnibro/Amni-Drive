@@ -8,7 +8,6 @@ extern "libSDL3.so.0?" {
 	fn sdl_act() uint = "SDL_GetAndroidActivity";
 	fn sdl_int_dir() uint = "SDL_GetAndroidInternalStoragePath";
 	fn sdl_ext_dir() uint = "SDL_GetAndroidExternalStoragePath";
-	fn sdl_req_perm(perm uint, cb uint, ud uint) bool = "SDL_RequestAndroidPermission";
 	fn sdl_toast(msg uint, dur i32, grav i32, xo i32, yo i32) bool = "SDL_ShowAndroidToast";
 	fn sdl_open_url(url uint) bool = "SDL_OpenURL";
 	fn sdl_set_hint(name uint, val uint) bool = "SDL_SetHint";
@@ -215,13 +214,25 @@ fn hw_has_perm_name(perm_name const byte[:]) bool {
 	c_call<uint>(japi(e, 20), e, 0 as uint);
 	ok
 }
+fn hw_ask_perms(names const byte[:][:]) {
+	var missing int[>..] = [];
+	for n, i in names { if !hw_has_perm_name(n) { missing.push(i); } }
+	let e = if HW_ANDROID && missing.len > 0 { sdl_jni() } else { 0 }; let act = if e == 0 { 0 } else { sdl_act() };
+	if act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return; }
+	let sc = jcls(e, "java/lang/String"); let list = if jgood(e, sc) { c_call<uint>(japi(e, 172), e, missing.len as i32, sc, 0 as uint) } else { 0 };
+	if jgood(e, list) {
+		for at, i in missing { c_call(japi(e, 174), e, list, i as i32, jstr(e, names[at])); }
+		let m = jmid(e, jobj_cls(e, act), "requestPermissions", "([Ljava/lang/String;I)V", 33);
+		if jgood(e, m) { jcall_void(e, 63, act, m, list, 7733, 0, 0); let _ = jgood(e, 1); }
+	}
+	c_call<uint>(japi(e, 20), e, 0 as uint);
+}
 fn hw_has_loc_perm() bool { hw_has_perm_name("android.permission.ACCESS_FINE_LOCATION") }
 fn hw_has_mic_perm() bool { hw_has_perm_name("android.permission.RECORD_AUDIO") }
 fn hw_request_loc_perm() {
 	if !HW_ANDROID || HW_PERM_ASKED || hw_has_loc_perm() { return; }
 	HW_PERM_ASKED = true;
-	let p = str("android.permission.ACCESS_FINE_LOCATION\0");
-	sdl_req_perm(ffi::ptr(p[..]), 0, 0);
+	hw_ask_perms(["android.permission.ACCESS_FINE_LOCATION"]);
 }
 fn hw_set_poll_ms(ms i32) {
 	let clamped = clamp(ms, 1000, 7000);
@@ -478,17 +489,9 @@ fn hw_pre_open() {
 	hw_set_hint("SDL_ANDROID_TRAP_BACK_BUTTON", "1");
 	hw_set_hint("SDL_ANDROID_ALLOW_RECREATE_ACTIVITY", "1");
 }
-fn hw_req_perm_name(name const byte[:]) {
-	let p = str(name, "\0");
-	let _ = sdl_req_perm(ffi::ptr(p[..]), 0, 0);
-}
 fn hw_request_setup_perms() {
 	if !HW_ANDROID { return; }
-	hw_req_perm_name("android.permission.ACCESS_FINE_LOCATION");
-	hw_req_perm_name("android.permission.ACCESS_COARSE_LOCATION");
-	hw_req_perm_name("android.permission.RECORD_AUDIO");
-	hw_req_perm_name("android.permission.BLUETOOTH_CONNECT");
-	hw_req_perm_name("android.permission.POST_NOTIFICATIONS");
+	hw_ask_perms(["android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION", "android.permission.RECORD_AUDIO", "android.permission.BLUETOOTH_CONNECT", "android.permission.POST_NOTIFICATIONS"]);
 }
 fn hw_start_settings_action(act_name const byte[:], uri_str const byte[:]) bool {
 	if !HW_ANDROID { return false; }
