@@ -46,12 +46,17 @@ struct Slot {
 	vd_ref uint = 0,
 	down_ms i64 = 0,
 	empty_frames i32 = 0,
-	framed bool = false
+	framed bool = false,
+	home bool = false,
+	away i32 = 0,
+	look_ms i64 = 0,
+	back_ms i64 = 0
 }
 var ENV uint = 0;
 var CTX uint = 0;
 var DM uint = 0;
 var IM uint = 0;
+var AM uint = 0;
 var SLOTS Slot[4];
 var FRAME_BUF byte[>..] = [];
 fn rdptr(a uint) uint { var b uint[1] = [0]; ffi::read(a, bytes_of(b)); b[0] }
@@ -84,6 +89,7 @@ fn jfid(c uint, name const byte[:], sig const byte[:]) uint {
 	let n = str(name, "\0"); let d = str(sig, "\0");
 	c_call<uint>(japi(94), ENV, c, ffi::ptr(n[..]), ffi::ptr(d[..]))
 }
+fn jdref_local(o uint) { if o != 0 { c_call(japi(23), ENV, o); } }
 fn jset_o(o uint, fid uint, v uint) { if fid != 0 { c_call(japi(104), ENV, o, fid, v); } }
 fn jobj_cls(o uint) uint { c_call<uint>(japi(31), ENV, o) }
 fn jgref(o uint) uint { c_call<uint>(japi(21), ENV, o) }
@@ -175,6 +181,9 @@ fn boot_android() bool {
 			let si = jstr("input");
 			let im = if jgood(m_gs) && jgood(si) { jcall_o(36, ctx, m_gs, si, 0, 0, 0) } else { 0 };
 			if jgood(im) { IM = jgref(im); }
+			let sa = jstr("activity");
+			let am = if jgood(m_gs) && jgood(sa) { jcall_o(36, ctx, m_gs, sa, 0, 0, 0) } else { 0 };
+			if jgood(am) { AM = jgref(am); }
 			let f_bp = jfid(c_u, "mBasePackageName", "Ljava/lang/String;");
 			if jgood(f_bp) && jgood(s_sh) { jset_o(ctx, f_bp, s_sh); }
 			let f_op = jfid(c_u, "mOpPackageName", "Ljava/lang/String;");
@@ -212,6 +221,8 @@ fn close_slot(si int) {
 	SLOTS[si].pkg.clear();
 	SLOTS[si].empty_frames = 0;
 	SLOTS[si].framed = false;
+	SLOTS[si].home = false;
+	SLOTS[si].away = 0;
 }
 fn lock_slot_orientation(id i32) {
 	if id <= 0 { return; }
@@ -371,6 +382,62 @@ fn launch_on_display(disp_id i32, pkg const byte[:], uri const byte[:]) {
 		c_call<uint>(japi(20), ENV, 0 as uint);
 	}
 	if comp.len > 0 { run_cmd_start(disp_id, comp[..], pkg, ""); }
+}
+fn app_spot(si int) i32 {
+	if AM == 0 || c_call<i32>(japi(19), ENV, 48 as i32) < 0 { return 0; }
+	var spot i32 = 0;
+	let c_t = jcls("android/app/ActivityManager$RunningTaskInfo");
+	let f_d = if jgood(c_t) { jfid(c_t, "displayId", "I") } else { 0 };
+	let m_rt = if jgood(f_d) { jmid(jobj_cls(AM), "getRunningTasks", "(I)Ljava/util/List;", 33) } else { 0 };
+	let list = if jgood(m_rt) { jcall_o(36, AM, m_rt, 100, 0, 0, 0) } else { 0 };
+	if jgood(list) {
+		let c_l = jcls("java/util/List");
+		let m_n = jmid(c_l, "size", "()I", 33);
+		let m_g = jmid(c_l, "get", "(I)Ljava/lang/Object;", 33);
+		let f_v = jfid(c_t, "isVisible", "Z"); let sees = jgood(f_v);
+		let f_b = jfid(c_t, "baseActivity", "Landroid/content/ComponentName;");
+		let m_p = if jgood(f_b) { jmid(jcls("android/content/ComponentName"), "getPackageName", "()Ljava/lang/String;", 33) } else { 0 };
+		let n = if jgood(m_n) && jgood(m_g) && jgood(m_p) { jcall_i(51, list, m_n, 0, 0) } else { 0 };
+		var name byte[>..] = [];
+		var guest = false; var found = false;
+		spot = if n > 0 { 2 } else { 0 };
+		for i in n {
+			let t = jcall_o(36, list, m_g, i as uint, 0, 0, 0);
+			if !jgood(t) { continue; }
+			let here = c_call<i32>(japi(100), ENV, t, f_d) == SLOTS[si].disp_id;
+			let b = c_call<uint>(japi(95), ENV, t, f_b);
+			let p = if jgood(b) { jcall_o(36, b, m_p, 0, 0, 0, 0) } else { 0 };
+			jstr_to_buf(if jgood(p) { p } else { 0 }, name);
+			let same = name[..] == SLOTS[si].pkg[..];
+			if same && here { spot = 0; break; }
+			if same && (if sees { c_call<u8>(japi(96), ENV, t, f_v) != 0 } else { i == 0 }) { spot = 1; }
+			guest = guest || here; found = found || same;
+			jdref_local(p); jdref_local(b);
+			jdref_local(t);
+		}
+		spot = if guest && !found { 0 } else { spot };
+	}
+	c_call<uint>(japi(20), ENV, 0 as uint);
+	spot
+}
+fn watch_slot(si int, now bool) {
+	let ms = (clock_ns() / 1000000) as i64;
+	if !SLOTS[si].active || SLOTS[si].pkg.len == 0 || (!now && ms < SLOTS[si].look_ms) { return; }
+	let spot = app_spot(si);
+	SLOTS[si].look_ms = ms + 1000;
+	if spot == 2 && SLOTS[si].home && SLOTS[si].away == 2 && ms >= SLOTS[si].back_ms { show_app(si); return; }
+	SLOTS[si].away = spot;
+	if spot == 0 { SLOTS[si].home = true; }
+}
+fn show_app(si int) {
+	let ms = (clock_ns() / 1000000) as i64;
+	SLOTS[si].empty_frames = 0; SLOTS[si].framed = false; SLOTS[si].home = false;
+	SLOTS[si].look_ms = ms + 3000; SLOTS[si].back_ms = ms + 7000;
+	launch_on_display(SLOTS[si].disp_id, SLOTS[si].pkg[..], "");
+	if c_call<i32>(japi(19), ENV, 16 as i32) >= 0 {
+		lock_slot_orientation(SLOTS[si].disp_id);
+		c_call<uint>(japi(20), ENV, 0 as uint);
+	}
 }
 fn inject_key(si int, kc i32) {
 	if !SLOTS[si].active || SLOTS[si].disp_id <= 0 || IM == 0 { return; }
@@ -532,9 +599,9 @@ fn handle_client(srv int, fd int) int {
 		let cmd = tok_at(line[..], 0);
 		if cmd == "AUTH" {
 			authed = check_token(tok_at(line[..], 1));
-			let _ = send_all(fd, if authed { "OK 23\n" } else { "ERR AUTH\n" });
+			let _ = send_all(fd, if authed { "OK 24\n" } else { "ERR AUTH\n" });
 		} else if cmd == "HELLO" {
-			let _ = send_all(fd, "OK 23\n");
+			let _ = send_all(fd, "OK 24\n");
 		} else if !authed {
 			let _ = send_all(fd, "ERR AUTH\n");
 		} else if cmd == "OPEN" {
@@ -551,13 +618,8 @@ fn handle_client(srv int, fd int) int {
 			if SLOTS[si].disp_id > 0 {
 				if SLOTS[si].pkg[..] != pkg || fo != 0 || (!SLOTS[si].framed && SLOTS[si].empty_frames >= 45) {
 					SLOTS[si].pkg.clear(); SLOTS[si].pkg.append(pkg[..min(pkg.len, 127)]);
-					SLOTS[si].empty_frames = 0;
-					SLOTS[si].framed = false;
-					launch_on_display(SLOTS[si].disp_id, pkg, "");
-					if c_call<i32>(japi(19), ENV, 16 as i32) >= 0 {
-						lock_slot_orientation(SLOTS[si].disp_id);
-						c_call<uint>(japi(20), ENV, 0 as uint);
-					}
+					SLOTS[si].away = 0;
+					show_app(si);
 				}
 				let _ = send_all(fd, str("OK ", SLOTS[si].disp_id, "\n")[..]);
 			} else { let _ = send_all(fd, "ERR VD\n"); }
@@ -569,14 +631,16 @@ fn handle_client(srv int, fd int) int {
 		} else if cmd == "FRAME" {
 			let si = slot_idx(tok_at(line[..], 1));
 			hdr.clear();
-			if grab_frame(si, FRAME_BUF) {
+			let got = grab_frame(si, FRAME_BUF);
+			watch_slot(si, got && SLOTS[si].away != 0);
+			if got && SLOTS[si].away == 0 {
 				SLOTS[si].empty_frames = 0;
 				SLOTS[si].framed = true;
 				put_u32_le(hdr, SLOTS[si].w as u32); put_u32_le(hdr, SLOTS[si].h as u32); put_u32_le(hdr, FRAME_BUF.len as u32);
 				if !send_all(fd, hdr[..]) || !send_all(fd, FRAME_BUF[..]) { break; }
 			} else {
 				if !SLOTS[si].framed { SLOTS[si].empty_frames += 1; }
-				put_u32_le(hdr, 0); put_u32_le(hdr, 0); put_u32_le(hdr, 0);
+				put_u32_le(hdr, SLOTS[si].away as u32); put_u32_le(hdr, 0); put_u32_le(hdr, 0);
 				if !send_all(fd, hdr[..]) { break; }
 			}
 		} else if cmd == "TOUCH" {
@@ -647,7 +711,7 @@ fn main() {
 	let srv = net::listen_raw(0x7F000001, 37717, 16);
 	if srv < 0 { print("amni_angel bind failed\n"); c_exit(2); }
 	let _ = net::blocking(srv, true);
-	print("amni_angel v23 pure-helium listening on 127.0.0.1:37717\n");
+	print("amni_angel v24 pure-helium listening on 127.0.0.1:37717\n");
 	var cur = -1;
 	loop {
 		if cur < 0 { cur = net::accept(srv); }

@@ -2407,7 +2407,7 @@ fn ui_tick(dt f32) i32 {
 		UI.window_clock += dt;
 		if UI.window_clock >= 7.0 && UI.pending_action == 0 && !UI.dragging && UI.nav_hold <= 0.0 {
 			UI.window_clock = 0.0;
-			emit_action(if (UI.embed_flags & 2) != 0 { 39 } else { 37 }, 0);
+			emit_action(39, 0);
 		}
 	}
 	if UI.nav_hold > 0.0 && !UI.moved { UI.nav_hold += dt; }

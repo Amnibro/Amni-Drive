@@ -49,6 +49,7 @@ var DA_REQ_W i32[4] = [0, 0, 0, 0];
 var DA_REQ_H i32[4] = [0, 0, 0, 0];
 var DA_SLOT_SEQ i32[4] = [0, 0, 0, 0];
 var DA_SLOT_DISP i32[4] = [-1, -1, -1, -1];
+var DA_SLOT_AWAY i32[4] = [0, 0, 0, 0];
 var DA_SLOT_PKG byte[..127][4];
 var DA_SLOT_DIRTY bool[4] = [false, false, false, false];
 var DA_FRAME_0 byte[>..] = [];
@@ -309,6 +310,7 @@ thread_fn da_worker() {
 	var fd = -1;
 	var open_slots bool[4] = [false, false, false, false];
 	var pending i32[3] = [0, 0, 0];
+	var away i32[4] = [0, 0, 0, 0];
 	var paused = false;
 	var delay_ms = 0;
 	var seq i32 = 1;
@@ -319,13 +321,13 @@ thread_fn da_worker() {
 	var last_probe = -10.0;
 	var last_spawn = -10.0;
 	var rev i32 = 0;
-	var upgrade = drive_adb::DADB_PAIRED;
+	var upgrade = true;
 	loop {
 		let now = clock();
 		if !closing && !paused && fd < 0 && now - last_probe > 0.5 {
 			last_probe = now;
 			fd = da_connect(tok[..], rev);
-			if fd >= 0 && rev == 22 && upgrade { upgrade = false; let _ = net::close(fd); fd = -1; }
+			if fd >= 0 && rev < 24 && upgrade && DA_VM != 0 { upgrade = false; let _ = net::close(fd); fd = -1; }
 			if fd < 0 && DA_VM != 0 && (drive_adb::DADB_FORCE || now - last_spawn > 4.0) {
 				last_spawn = now;
 				let _ = drive_adb::dadb_try_spawn(DA_VM, DA_ACT_REF, cdir[..], DA_EXT[..], tok[..]);
@@ -353,7 +355,7 @@ thread_fn da_worker() {
 				let s = str("OPEN ", sn, " ", cmd.pkg[..], " ", cmd.w, " ", cmd.h, " ", cmd.dpi, " ", cmd.secure, " ", cmd.act, "\n");
 				if da_send_all(fd, s[..]) && da_read_line(fd, ln) && find(ln[..], "OK ") == 0 {
 					let did, _ = parse_int(ln[3..]);
-					open_slots[si] = true;
+					open_slots[si] = true; away[si] = 0;
 					qput(AngelEv { kind: 2, slot: cmd.slot, w: cmd.w, h: cmd.h, seq: 0, ready: 1, disp_id: did as i32, ptr: 0, len: 0 });
 				} else { da_drop(fd, open_slots); break; }
 			} else if cmd.kind == 2 {
@@ -408,7 +410,11 @@ thread_fn da_worker() {
 				let fw = da_u32_le(hdr[..], 0) as i32;
 				let fh = da_u32_le(hdr[..], 4) as i32;
 				let flen = da_u32_le(hdr[..], 8) as int;
-				if flen == 0 { continue; }
+				if flen == 0 {
+					if fw != away[si] { away[si] = fw; qput(AngelEv { kind: 4, slot: si as i32, w: 0, h: 0, seq: 0, ready: fw, disp_id: 0, ptr: 0, len: 0 }); }
+					continue;
+				}
+				away[si] = 0;
 				if fw < 1 || fh < 1 || fw > 1280 || fh > 1600 || flen != (fw as int) * (fh as int) * 4 { da_drop(fd, open_slots); break; }
 				if fbuf[si].len != flen { fbuf[si].resize(flen,0); }
 				if !da_recv_exact(fd, fbuf[si][..]) { da_drop(fd, open_slots); break; }
@@ -501,7 +507,7 @@ fn da_open_ex(slot i32, pkg const byte[:], w i32, h i32, secure i32, force i32) 
 	let sw, sh = da_size(w, h);
 	let dpi = phone_tile_dpi(sw, sh);
 	if force == 0 && DA_SLOT_PKG[si][..] == pkg && DA_REQ_W[si] == sw && DA_REQ_H[si] == sh && DA_SLOT_DISP[si] >= 0 { return; }
-	DA_SLOT_DISP[si] = 0; DA_SLOT_SEQ[si] = 0;
+	DA_SLOT_DISP[si] = 0; DA_SLOT_SEQ[si] = 0; DA_SLOT_AWAY[si] = 0;
 	DA_SLOT_PKG[si].clear(); DA_SLOT_PKG[si].append(pkg[..min(pkg.len, 127)]);
 	DA_REQ_W[si] = sw; DA_REQ_H[si] = sh;
 	var c = AngelCmd { kind: 1, slot: slot, w: sw, h: sh, dpi: dpi, secure: secure, act: force, x: 0.0, y: 0.0, pkg: [], text: [] };
@@ -532,6 +538,7 @@ fn da_text(slot i32, txt const byte[:]) {
 }
 fn da_close(slot i32) {
 	let si = clamp(slot, 0, 2) as int;
+	DA_SLOT_AWAY[si] = 0;
 	DA_SLOT_PKG[si].clear(); DA_SLOT_DISP[si] = -1; DA_SLOT_SEQ[si] = 0;
 	if DA_READY { qput(AngelCmd { kind: 5, slot: slot, w: 0, h: 0, dpi: 0, secure: 0, act: 0, x: 0.0, y: 0.0, pkg: [], text: [] }); }
 }
@@ -597,7 +604,7 @@ fn da_pump() bool {
 			let nr = ev.ready != 0;
 			if nr != DA_READY {
 				DA_READY = nr;
-				for i in 3 { DA_SLOT_DISP[i] = -1; if !nr { DA_SLOT_SEQ[i] = 0; } }
+				for i in 3 { DA_SLOT_DISP[i] = -1; DA_SLOT_AWAY[i] = 0; if !nr { DA_SLOT_SEQ[i] = 0; } }
 				chg = true;
 			}
 		} else if ev.kind == 2 {
@@ -609,9 +616,13 @@ fn da_pump() bool {
 			if DA_READY && ev.ptr != 0 && DA_SLOT_DISP[si] > 0 && ev.w == DA_REQ_W[si] && ev.h == DA_REQ_H[si] && (ev.len as int) == need {
 				let fresh = if si == 0 { drive_frames::refresh(DA_FRAME_0,ev.ptr,need) } else if si == 1 { drive_frames::refresh(DA_FRAME_1,ev.ptr,need) } else { drive_frames::refresh(DA_FRAME_2,ev.ptr,need) };
 				if fresh || DA_SLOT_SEQ[si] == 0 || DA_SLOT_W[si] != ev.w || DA_SLOT_H[si] != ev.h { chg = true; DA_SLOT_DIRTY[si] = true; }
-				DA_SLOT_W[si] = ev.w; DA_SLOT_H[si] = ev.h; DA_SLOT_SEQ[si] = ev.seq;
+				DA_SLOT_W[si] = ev.w; DA_SLOT_H[si] = ev.h; DA_SLOT_SEQ[si] = ev.seq; DA_SLOT_AWAY[si] = 0;
 			}
 			qput(AngelFlow { slot: ev.slot, seq: ev.seq });
+		} else if ev.kind == 4 {
+			let si = clamp(ev.slot, 0, 2) as int;
+			DA_SLOT_AWAY[si] = ev.ready; chg = true;
+			if ev.ready != 0 { DA_SLOT_SEQ[si] = 0; }
 		}
 	}
 	chg

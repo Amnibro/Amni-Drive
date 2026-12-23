@@ -95,6 +95,18 @@ fn check_frames() {
 	qput(drive_apps::AngelEv { kind: 3, slot: 0, w: cmd.w, h: cmd.h, seq: 19, ptr: ffi::ptr(frame[..]), len: frame.len as i32, .. });
 	assert(drive_apps::da_pump() && drive_apps::DA_SLOT_DIRTY[0]);
 	let changed, delivered = qpoll<drive_apps::AngelFlow>(); assert(delivered && changed.seq == 19);
+	for spot in [1, 2] {
+		qput(drive_apps::AngelEv { kind: 4, slot: 0, ready: spot as i32, .. });
+		assert(drive_apps::da_pump() && drive_apps::DA_SLOT_SEQ[0] == 0 && drive_apps::DA_SLOT_AWAY[0] == spot as i32);
+	}
+	drive_apps::da_open_ex(0, "com.spotify.music", drive_apps::DA_REQ_W[0], drive_apps::DA_REQ_H[0], 0, 1);
+	let back, asked = qpoll<drive_apps::AngelCmd>();
+	assert(asked && back.kind == 1 && back.act == 1 && back.w == cmd.w && back.h == cmd.h && drive_apps::DA_SLOT_AWAY[0] == 0);
+	qput(drive_apps::AngelEv { kind: 2, w: cmd.w, h: cmd.h, disp_id: 18, slot: 0, .. });
+	qput(drive_apps::AngelEv { kind: 4, slot: 0, ready: 1, .. });
+	qput(drive_apps::AngelEv { kind: 3, slot: 0, w: cmd.w, h: cmd.h, seq: 20, ptr: ffi::ptr(frame[..]), len: frame.len as i32, .. });
+	assert(drive_apps::da_pump() && drive_apps::DA_SLOT_SEQ[0] == 20 && drive_apps::DA_SLOT_AWAY[0] == 0);
+	let home, seen = qpoll<drive_apps::AngelFlow>(); assert(seen && home.seq == 20);
 	drive_apps::da_open(0, "com.spotify.music", 675, 665, 0);
 	assert(drive_apps::DA_SLOT_SEQ[0] == 0);
 	for state in [true, false] {
@@ -348,7 +360,7 @@ fn check_navigation() {
 	route.steps.push(map_net::RouteStep { along: 0.0,dist_m: 150.0, .. });
 	route.steps.push(map_net::RouteStep { along: 150.0,dist_m: 1100.0,kind: 2, .. });
 	route.steps.push(map_net::RouteStep { along: 1250.0,dist_m: 750.0,kind: 4, .. });
-	assert(ds_next_turn(route.steps[..],0.0,0) == 1 && ds_next_turn(route.steps[..],170.0,0) == 2);
+	assert(guide::next_turn(route.steps[..],0.0,0) == 1 && guide::next_turn(route.steps[..],170.0,0) == 2);
 	DS_ALTS.push(copy(route)); ds_activate_route(false); DS.along = 2000.0;
 	DS_HITS.clear();
 	for lat in [40.049,40.009,40.025] { DS_HITS.push(map_net::SearchHit { lat: lat,lon: -74.0, .. }); }

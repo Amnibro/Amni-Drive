@@ -1341,7 +1341,6 @@ fn draw_live_preview_box(c Canvas&, pal Palette, ax f32, ay f32, aw f32, ah f32)
 	let preview = draw_cockpit_full(iw, ih, key[..], UI.layout_id, UI.dock_mode, 64, 72, 0, UI.roll_deg, true, true, true, 350, 90, UI.time_txt[..], UI.media_app[..], UI.media_title[..], UI.media_artist[..], UI.nav_line[..], UI.map_hint[..], UI.swap_map_media != 0, UI.focus_mode != 0, UI.high_contrast != 0, false, false, UI.dock_mask, UI.custom_acc);
 	copy_canvas_at(c, preview, (px + 3.0 * s) as i32, (py + 3.0 * s) as i32);
 	if UI.layout_id == 10 { add_hit(px, py, pw, ph, 15, 0); }
-
 }
 fn draw_look_controls(c Canvas&, pal Palette, top f32, bottom f32, right_top f32) {
 	let s f32 = ui_dp(c.w, c.h);
@@ -1463,7 +1462,7 @@ fn draw_tutorial_screen(c Canvas&, pal Palette) {
 		let h1 f32 = if landscape { max(body_bot - body_top, 130.0 * s) } else { 170.0 * s };
 		fill_round_rect(c, margin, body_top, c1w, h1, 15.0 * s, pal.panel, 0, 0.0);
 		fill_round_rect(c, margin + 13.0 * s, body_top + 14.0 * s, 4.0 * s, 18.0 * s, 2.0 * s, if angel_ok { pal.ok } else { pal.acc }, 0, 0.0);
-		let h1_title const byte[:] = if angel_ok { "Live Apps Active — No Computer Needed" } else { "Enable Live Apps on Phone" };
+		let h1_title const byte[:] = if angel_ok { "Live Apps Active: No Computer Needed" } else { "Enable Live Apps on Phone" };
 		draw_ui_label(c, h1_title, margin + 24.0 * s, body_top + 23.0 * s, 17.0 * s, c1w - 38.0 * s, pal.ink, false);
 		let h1_sub const byte[:] = if angel_ok { "Real Spotify, YouTube Music, Netflix, and Google Maps run directly inside your dashboard." } else if UI.perm_txt.len > 0 { UI.perm_txt[..] } else { "Tap Pair on Phone, open Wireless debugging -> Pair device with pairing code, and enter the code in the notification." };
 		draw_wrapped(c, h1_sub, margin + 24.0 * s, body_top + 40.0 * s, c1w - 38.0 * s, 12.5 * s, 17.0 * s, pal.soft, true);
@@ -2075,7 +2074,7 @@ fn draw_quick_theme_drawer(c Canvas&, pal Palette) {
 	fill_round_rect(c, mx + inset, hy + 13.0 * s, 3.5 * s, 22.0 * s, 2.0 * s, pal.acc, 0, 0.0);
 	let title_w f32 = max(right - (mx + inset + 12.0 * s) - gap, 40.0 * s);
 	draw_ui_label(c, preset_name(active_idx), mx + inset + 12.0 * s, hy + 16.0 * s, 17.5 * s, title_w, pal.ink, false);
-	draw_ui_label(c, "QUICK THEME · 39 LIVE PRESETS", mx + inset + 12.0 * s, hy + 36.0 * s, 11.0 * s, title_w, pal.soft, false);
+	draw_ui_label(c, "QUICK THEME: 39 LIVE PRESETS", mx + inset + 12.0 * s, hy + 36.0 * s, 11.0 * s, title_w, pal.soft, false);
 	let fy f32 = hy + hdr_h + gap;
 	let has_pg = pw >= 440.0 * s && UI.quick_theme_content_h > UI.quick_theme_view_h + 4.0;
 	let pg_res f32 = if has_pg { 88.0 * s } else { 0.0 };
@@ -2319,7 +2318,7 @@ fn draw_call_banner(c Canvas&, pal Palette) {
 	var sub byte[>..] = [];
 	if UI.call_sub.len > 0 { sub.append(UI.call_sub[..]); }
 	if !ring {
-		if sub.len > 0 { sub.append(" · "); }
+		if sub.len > 0 { sub.append(" - "); }
 		append_call_dur(sub, UI.call_secs);
 	} else if sub.len == 0 {
 		sub.append("Ringing...");
@@ -2344,8 +2343,8 @@ fn draw_voice_overlay(c Canvas&, pal Palette) {
 	let tx f32 = cx + 82.0 * s;
 	let tw f32 = max(cw - 98.0 * s, 60.0 * s);
 	let spoken const byte[:] = if UI.voice_text.len > 0 { UI.voice_text[..] } else { "Listening... speak a command" };
-	draw_ui_label(c, spoken, tx, cy + 38.0 * s, 18.0 * s, tw, pal.ink, false);
-	draw_ui_label(c, "Try: Call Mom · Play Spotify · Navigate to ... · Dark theme", tx, cy + 68.0 * s, 12.0 * s, tw, pal.soft, false);
+	draw_ui_label(c, spoken, tx, cy + 38.0 * s, (if spoken.len > 44 { 14.0 } else { 18.0 }) * s, tw, pal.ink, false);
+	draw_ui_label(c, "Try: Take me home, Find gas, Play music, Mute", tx, cy + 68.0 * s, 12.0 * s, tw, pal.soft, false);
 	let gap f32 = 10.0 * s;
 	let bw f32 = (cw - 32.0 * s - gap) * 0.5;
 	let by f32 = cy + ch - 54.0 * s;
@@ -2410,7 +2409,7 @@ fn ui_tick(dt f32) i32 {
 		UI.window_clock += dt;
 		if UI.window_clock >= 7.0 && UI.pending_action == 0 && !UI.dragging && UI.nav_hold <= 0.0 {
 			UI.window_clock = 0.0;
-			emit_action(if (UI.embed_flags & 2) != 0 { 39 } else { 37 }, 0);
+			emit_action(39, 0);
 		}
 	}
 	if UI.nav_hold > 0.0 && !UI.moved { UI.nav_hold += dt; }
