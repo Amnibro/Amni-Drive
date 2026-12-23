@@ -1,0 +1,56 @@
+import std;
+import os;
+import math;
+import gfx;
+import net.tls;
+import mvt;
+import map_styles;
+import map_mesh;
+import map_gpu;
+let W = 430;
+let H = 780;
+var RT gfx::Texture;
+fn draw(zoom real, pitch real, globe i32, out byte[>..]&) {
+	let none real[0] = [];
+	let cam = map_gpu::MapCam { lat: 42.6526, lon: -73.7562, zoom: zoom, pitch: pitch, bearing: 0.0, pad_y: 0.17, globe_on: globe, theme_idx: 0, ride_idx: 0, time_s: gfx::time() };
+	let _ = gfx::frame(); let _ = mvt::mvt_pump();
+	map_gpu::mg_render(RT, 0, 0, W as i32, H as i32, cam, 42.6526, -73.7562, 0.0, 0.0, none, none, 1766511900, 0.0, true, false);
+	gfx::flush(); out.resize(W * H * 4, 0); assert(gfx::read_texture(RT, gfx::Region{}, out[..]));
+}
+fn horizon(globe bool) int {
+	let c = map_gpu::MG_CAMS[0]; let flat = max(0.001, sqrt(c.look.x * c.look.x + c.look.z * c.look.z)); let hx = c.look.x / flat; let hz = c.look.z / flat;
+	var best = -9.0; var s = 47.0;
+	while s < 500000.0 {
+		let x = c.eye.x as real + hx as real * s; let z = c.eye.z as real + hz as real * s;
+		let y = -(map_gpu::mg_sink(x as! f32, z as! f32, c.eye.w) as real) - c.eye.y as real;
+		let d = s * flat as real + y * c.look.y as real; let u = s * (hx * c.up.x + hz * c.up.z) as real + y * c.up.y as real;
+		if d > 1.0 { best = max(best, u * c.up.w as real / d); } s *= 1.01;
+	}
+	clamp(ceil((0.5 - best * 0.5) * H as real) as int, 0, H)
+}
+fn main() {
+	let av = args(); let dir const byte[:] = if av.len > 1 { av[1][..] } else { "/tmp" };
+	assert(gfx::open_headless(W, H)); map_gpu::mg_init(embed_file("assets/AtkinsonHyperlegible-Bold.ttf")); let _ = net::tls_system_roots(); mvt::mvt_init(str(dir, "/tiles")[..]);
+	RT = gfx::texture(gfx::TextureDesc { format: gfx::texture_info(gfx::screen()).format, usage: gfx::COLOR_TARGET | gfx::SAMPLED, width: W as i32, height: H as i32, samples: 1, .. });
+	let zooms = [16.0, 14.3, 12.2, 9.2, 14.3, 11.2]; let tilts = [70.0, 63.0, 57.0, 50.0, 70.0, 63.0]; var bad = 0;
+	let pick, one = parse_int(if av.len > 2 { av[2][..] } else { "" });
+	for i in zooms.len {
+		if one && i != pick { continue; }
+		let globe i32 = if i < 4 { 1 } else { 0 }; var a byte[>..] = []; var b byte[>..] = []; let start = clock(); var quiet = 0;
+		while quiet < 7 && clock() - start < 47.0 {
+			draw(zooms[i], tilts[i], globe, a); var ready = map_gpu::MG_TILES.len >= 9;
+			for t in map_gpu::MG_TILES { if t.asked && t.seen == map_gpu::MG_TICK { ready = false; } }
+			quiet = if ready { quiet + 1 } else { 0 }; sleep_ms(30);
+		}
+		let _ = gfx::save_png(RT, str(dir, "/globe", i, ".png")[..]);
+		var counts i32[>..] = []; for t in map_gpu::MG_TILES { counts.push(t.count); }
+		for t, k in map_gpu::MG_TILES { map_gpu::MG_TILES[k].count = 0; }
+		map_gpu::mg_ground(float4 { 1.0, 0.0, 0.0, 1.0 }); draw(zooms[i], tilts[i], globe, a); map_gpu::mg_ground(float4 { 0.0, 0.0, 1.0, 1.0 }); draw(zooms[i], tilts[i], globe, b);
+		let top = horizon(globe != 0); var gap = 0; var rows = 0;
+		for y in min(H, top + 3)..H { rows += 1; var open = 0; for x in [17, W / 2 - 70, W - 17] { let p = (y * W + x) * 4; open += if a[p] == b[p] && a[p + 2] == b[p + 2] { 1 } else { 0 }; } gap += if open == 3 { 1 } else { 0 }; }
+		for n, k in counts { if k < map_gpu::MG_TILES.len { map_gpu::MG_TILES[k].count = n; } }
+		map_gpu::mg_ground(mg_rgba(style_at(0).land, 1.0, 1.0));
+		print(if globe != 0 { "globe" } else { "tilted" }, " zoom ", zooms[i], " tiles ", map_gpu::MG_TILES.len, " horizon row ", top, " open rows ", gap, " of ", rows, "\n"); bad += if gap > 0 { 1 } else { 0 };
+	}
+	gfx::close(); assert(bad == 0); print("globe ground ok\n");
+}
