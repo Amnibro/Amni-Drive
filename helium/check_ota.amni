@@ -27,5 +27,12 @@ fn main() {
 		net::http_client_close(cl);
 	}
 	dispatch_hit(97, 0); assert(ui_poll_action() >> 16 == 97, "a tap on the update banner reaches the updater");
+	drive_ota::STARTED = true; drive_ota::STATE = drive_ota::READY; drive_ota::WAIT = 0.0;
+	drive_ota::rest(1.0, false); drive_ota::rest(7.0, true); let _, early = qpoll<drive_ota::Job>(); assert(!early, "waits seven seconds after a car or route");
+	drive_ota::rest(8.1, true); let job, due = qpoll<drive_ota::Job>(); assert(due && job.kind == drive_ota::QUIET, "updates on its own once left alone");
+	qput(drive_ota::Note { kind: drive_ota::QUIET, state: drive_ota::STAGED, name: [] }); drive_ota::rest(8.2, false); let held, told = qpoll<drive_ota::Go>(); assert(told && !held.ok, "a car plugged in stops the install");
+	qput(drive_ota::Note { kind: drive_ota::QUIET, state: drive_ota::READY, name: [] }); drive_ota::rest(8.3, true); drive_ota::rest(99.0, true); let _, again = qpoll<drive_ota::Job>(); assert(!again, "a stopped update rests until the app is used again");
+	drive_ota::WAIT = 0.0; drive_ota::rest(107.0, true); let _, retry = qpoll<drive_ota::Job>(); assert(retry, "tries again after the next use");
+	qput(drive_ota::Note { kind: drive_ota::QUIET, state: drive_ota::STAGED, name: [] }); drive_ota::rest(107.1, true); let clear, asked = qpoll<drive_ota::Go>(); assert(asked && clear.ok, "installs when nothing is connected");
 	print("ota ok\n");
 }

@@ -1601,7 +1601,7 @@ fn ds_step_motion(dt real, now_s real) {
 			DS.hud_dirty = true; UI.dirty = true;
 			if was_live {
 				DS_CAR_GRACE = clock() + drive_car::DC_RETRY_WINDOW;
-				if DS_PHONE_BG { android_hw::hw_pause_location(); android_hw::hw_set_compass(false); drive_ota::leave(ds_idle()); ds_save_all(); }
+				if DS_PHONE_BG { android_hw::hw_pause_location(); android_hw::hw_set_compass(false); ds_save_all(); }
 			}
 		}
 		if cev.kind == 9 {
@@ -1981,8 +1981,8 @@ fn main() {
 		let in_bg = DS_PHONE_BG || gfx::in_background() || DS_UNCLAIMED;
 		drive_apps::DA_PAUSED = UI.saver || UI.alerts_open || (in_bg && !car_on) || (UI.screen != 0 && UI.screen != 5);
 		android_hw::hw_set_imu(!in_bg || car_on);
-		if android_hw::hw_is_android() && !in_bg && drive_ota::tick(frame_t0, DS_PREF[..], !ds_idle()) { UI.dirty = true; ds_rebuild_settings(); }
-		if !car_on && ((!was_bg && DS_PHONE_BG) || gfx::backgrounded()) { android_hw::hw_pause_location(); android_hw::hw_set_compass(false); drive_ota::leave(ds_idle()); ds_save_all(); }
+		if android_hw::hw_is_android() && in_bg { drive_ota::rest(frame_t0, ds_idle()); } else if android_hw::hw_is_android() && drive_ota::tick(frame_t0, DS_PREF[..], !ds_idle()) { UI.dirty = true; ds_rebuild_settings(); }
+		if !car_on && ((!was_bg && DS_PHONE_BG) || gfx::backgrounded()) { android_hw::hw_pause_location(); android_hw::hw_set_compass(false); ds_save_all(); }
 		if (was_bg && !DS_PHONE_BG) || gfx::foregrounded() { android_hw::hw_set_poll_ms(1000); DS.hud_dirty = true; UI.dirty = true; }
 		if in_bg && clock() > DS_HIDE_UNTIL { DS_CAR_HIDE = false; }
 		if DS_CAR_HIDE && !in_bg { DS_CAR_HIDE = ds_phone_active(true); next_activity_poll = 0.0; }

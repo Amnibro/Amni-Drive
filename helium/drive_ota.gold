@@ -17,12 +17,14 @@ let CHECK = 1;
 let INSTALL = 2;
 let QUIET = 3;
 let FAILED = -1;
+let STAGED = 7;
 let NONE = 0;
 let READY = 1;
 let CHECKING = 2;
 let INSTALLING = 3;
 let CURRENT = 4;
 struct Job { kind int, code int, drm bool, path byte[>..] }
+struct Go { ok bool }
 struct Note { kind int, state int, name byte[>..] }
 struct Release { code int = 0, name byte[>..] = [], url byte[>..] = [], sha byte[>..] = [], size int = 0 }
 var STATE int = 0;
@@ -30,9 +32,9 @@ var NAME byte[>..] = [];
 var PATH byte[>..] = [];
 var CODE int = 0;
 var DRM = false;
-var AWAY = false;
+var WAIT real = 0.0;
+var KIN uint = 0;
 var TRIED = false;
-fn clear() bool { AWAY && !drive_car::DC_USB_HELD && !drive_car::DC_VIDEO_LIVE && drive_car::DC_STATE < 5 }
 var STARTED = false;
 var NEXT real = -1.0;
 var LOOK real = 0.0;
@@ -79,6 +81,7 @@ fn sender(e uint, act uint, sdk i32, ask bool) uint {
 	let p = android_hw::jcall_obj(e, 116, c, get, act, 7, intent, if sdk >= 31 { 0x0A000000 } else { 0x08000000 });
 	if android_hw::jgood(e, p) { drive_status::obj_call(e, p, "getIntentSender", "()Landroid/content/IntentSender;", 0) } else { 0 }
 }
+fn cleared() bool { qput(Note { kind: QUIET, state: STAGED, name: [] }); let go = qget<Go>(); go.ok }
 fn send(e uint, act uint, session uint, raw const byte[:], sdk i32, ask bool) bool {
 	let open = drive_status::method(e, session, "openWrite", "(Ljava/lang/String;JJ)Ljava/io/OutputStream;"); if open == 0 { return false; }
 	let out = android_hw::jcall_obj(e, 36, session, open, android_hw::jstr(e, "drive"), 0, raw.len as uint, 0); if !android_hw::jgood(e, out) { return false; }
@@ -91,7 +94,7 @@ fn send(e uint, act uint, session uint, raw const byte[:], sdk i32, ask bool) bo
 	}
 	ok = ok && act_on(e, session, "fsync", "(Ljava/io/OutputStream;)V", out, 0, 0);
 	let shut = act_on(e, out, "close", "()V", 0, 0, 0); let to = sender(e, act, sdk, ask);
-	ok && shut && to != 0 && (ask || clear()) && act_on(e, session, "commit", "(Landroid/content/IntentSender;)V", to, 0, 0)
+	ok && shut && to != 0 && (ask || cleared()) && act_on(e, session, "commit", "(Landroid/content/IntentSender;)V", to, 0, 0)
 }
 fn install(path const byte[:], ask bool) bool {
 	let e = android_hw::sdl_jni(); let act = android_hw::sdl_act(); var raw byte[>..] = [];
@@ -117,8 +120,7 @@ thread_fn worker() {
 	loop {
 		var job = qget<Job>();
 		if job.kind == CHECK { qput(fetch(cl, job)); continue; }
-		if job.kind == QUIET { sleep_ms(7000); }
-		let sent = (job.kind == INSTALL || clear()) && install(job.path[..], job.kind == INSTALL);
+		let sent = install(job.path[..], job.kind == INSTALL);
 		qput(Note { kind: job.kind, state: if sent { INSTALLING } else { READY }, name: [] });
 	}
 }
@@ -135,24 +137,36 @@ fn identify() bool {
 }
 fn outcome(key const byte[:]) i32 {
 	let e = android_hw::sdl_jni(); if e == 0 { return 0; }
-	let c = android_hw::jcls(e, "com/amni/drive/DriveUpdate"); if !android_hw::jgood(e, c) { return 0; }
-	let v = drive_car::dc_j_sfield_i32(e, c, key, "I"); c_call(android_hw::japi(e, 23), e, c); v
+	if KIN == 0 && c_call<i32>(android_hw::japi(e, 19), e, 17 as i32) >= 0 {
+		let loader = drive_status::obj_call(e, android_hw::sdl_act(), "getClassLoader", "()Ljava/lang/ClassLoader;", 0);
+		let found = drive_status::obj_call(e, loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", android_hw::jstr(e, "com.amni.drive.DriveUpdate"));
+		KIN = if android_hw::jgood(e, found) { drive_car::dc_j_gref(e, found) } else { 0 }; c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+	}
+	if KIN == 0 { 0 } else { drive_car::dc_j_sfield_i32(e, KIN, key, "I") }
 }
 fn ask(kind int) { qput(Job { kind: kind, code: CODE, drm: DRM, path: copy(PATH) }); }
 fn tap() {
 	if !STARTED || STATE == CHECKING || STATE == INSTALLING { return; }
 	SEEN = outcome("events"); LIMIT = clock() + 177.0; let go = STATE == READY; STATE = if go { INSTALLING } else { CHECKING }; ask(if go { INSTALL } else { CHECK });
 }
-fn leave(idle bool) { AWAY = true; if idle && STARTED && STATE == READY && !TRIED { TRIED = true; ask(QUIET); } }
+fn hear(now real, go bool) {
+	let n, ok = qpoll<Note>(); if !ok { return; }
+	if n.kind == CHECK && STATE != INSTALLING { if STATE != READY || n.state != FAILED { STATE = n.state; NAME.clear(); NAME.append(n.name[..]); } if n.state == FAILED { NEXT = now + 1020.0; } }
+	if n.kind == QUIET && n.state == STAGED { qput(Go { ok: go }); }
+	if n.kind == QUIET && n.state == READY { TRIED = false; WAIT = 1.0e18; }
+	if n.kind == INSTALL && n.state == READY { STATE = READY; android_hw::hw_toast("The update did not start. Tap it to try again."); }
+}
+fn rest(now real, idle bool) {
+	if !STARTED { return; }
+	hear(now, idle); if !idle { WAIT = now + 7.0; }
+	if STATE == READY && !TRIED && now >= WAIT { TRIED = true; ask(QUIET); }
+}
 fn tick(now real, dir const byte[:], busy bool) bool {
-	let was = STATE; AWAY = false;
+	let was = STATE; WAIT = now + 7.0;
 	if NEXT < 0.0 { NEXT = now + 7.0; return false; }
 	if !STARTED && now >= NEXT { NEXT = now + 77.0; if identify() { PATH.clear(); PATH.append(dir); PATH.append("/update.apk"); STARTED = true; let _ = thread_spawn(worker); NEXT = now; } }
 	if STARTED && now >= NEXT && !busy && STATE != INSTALLING && STATE != CHECKING { NEXT = now + 14400.0; if STATE != READY { STATE = CHECKING; } ask(CHECK); }
-	let n, ok = qpoll<Note>();
-	if ok && n.kind == CHECK && STATE != INSTALLING { if STATE != READY || n.state != FAILED { STATE = n.state; NAME.clear(); NAME.append(n.name[..]); } if n.state == FAILED { NEXT = now + 1020.0; } }
-	if ok && n.kind == QUIET && n.state == READY { TRIED = false; }
-	if ok && n.kind == INSTALL && n.state == READY { STATE = READY; android_hw::hw_toast("The update did not start. Tap it to try again."); }
+	hear(now, false);
 	if STATE == INSTALLING && now >= LOOK {
 		LOOK = now + 0.7;
 		if outcome("events") != SEEN { SEEN = outcome("events"); let s = outcome("status"); if s > 0 { STATE = READY; if s != 3 { android_hw::hw_toast("The update did not install. Tap it to try again."); } } }
