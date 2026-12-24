@@ -1290,6 +1290,7 @@ fn ds_hud_action(hid i32) {
 	else if hid == 60 { ds_saved(-1); }
 	else if hid == 62 { ds_mute(DS.voice_mute == 0); }
 	else if hid == 63 { ds_mic(); }
+	else if hid == 65 { UI.quick_theme_open = 1; UI.quick_theme_scroll = 0.0; UI.dirty = true; }
 	else if hid == 61 { let nm = str("///", DS_WORDS[..]); let _ = places::pl_put(3, DS.car_lat, DS.car_lon, nm[..min(nm.len, 79)], "Saved spot"); ds_saved(places::pl_slot(3)); }
 	else if hid >= 80 && hid <= 83 { ds_choose((drive_hud::D.first+hid-80) as int, true); }
 	else if hid >= 10 && hid < 19 {

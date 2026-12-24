@@ -226,9 +226,9 @@ fn main() {
 	var app byte[>..] = [];
 	var reasm Reassembler;
 	var comp byte[>..] = [];
-	var touched = false;
+	var touched = false; var piece = 0; var big = 0; var themes = 0; let themed = av.len > 7 && av[7][..] == "theme";
 	let t2 = clock();
-	while clock() - t2 < 30.0 && !(got_sps && vframes >= want_frames && touched) {
+	while clock() - t2 < (if themed { 77.0 } else { 30.0 }) && !(got_sps && vframes >= want_frames && touched) {
 		let ev = net::wait_one(fd, 1, 50);
 		if (ev & 1) != 0 {
 			let n = net::recv_into(fd, tmp[..]);
@@ -236,6 +236,7 @@ fn main() {
 		}
 		while pop_frame(rx, ch, fl, tlen, pl) {
 			if (fl & 8) != 0 {
+				piece = max(piece, pl.len);
 				let _ = send_all(side_fd, pl[..]);
 				let _ = net::tls_pump(t);
 				app.clear();
@@ -275,6 +276,12 @@ fn main() {
 						last_pts = pts;
 						if vframes == 25 { warm = clock(); }
 						video_bytes += body.len - 8;
+						if vframes > 7 { big = max(big, body.len - 8); }
+						if themed && vframes >= 37 && (vframes - 37) % 21 == 0 && themes <= 16 {
+							let k = max(0, themes - 1); let x = if themes == 0 { 923 } else { 351 + 401 * (k % 4) }; let y = if themes == 0 { 518 } else { 278 + 117 * (k / 4) };
+							for act in 2 { assert(tx_aap_tls(t, fd, side_fd, 2, false, 0x8001, make_touch_msg(act as u32, x as u32, y as u32)[..])); }
+							print("Theme tap ", themes, " at frame ", vframes, " biggest frame so far ", big, "\n"); themes += 1; touched = themes > 16;
+						}
 						h264_out.append(body[8..]);
 						var ack byte[>..] = []; aapx_pb_u32(ack, 1, 0); aapx_pb_u32(ack, 2, 1);
 						let _ = tx_aap_tls(t, fd, side_fd, 1, false, 0x8004, ack[..]);
@@ -292,7 +299,7 @@ fn main() {
 								for act in 2 { assert(tx_aap_tls(t,fd,side_fd,2,false,0x8001,make_touch_msg(act as u32,x,y)[..])); }
 								print("Clock tap sent at frame ",vframes,"\n");
 							}
-						} else if !touched {
+						} else if !touched && !themed {
 							touched = true;
 							for act in 2 { let _ = tx_aap_tls(t, fd, side_fd, 2, false, 0x8001, make_touch_msg(act as u32,400,240)[..]); }
 							print("PASS: H.264 MEDIA_DATA Annex-B ", body.len - 8, " B + touch tx\n");
@@ -307,7 +314,8 @@ fn main() {
 	assert(got_auth && got_sd && got_setup && got_start && got_sps && got_idr && vframes >= want_frames);
 	if vframes > 25 { print("Received FPS ", (vframes-25) as real / (clock()-warm), " timestamp FPS ", (vframes-1) as real * 1000000.0 / ((last_pts-first_pts) as real), "\n"); }
 	if out_h264.len > 0 && h264_out.len > 0 { let _ = write_file_atomic(out_h264[..], h264_out[..]); }
-	print("ALL PASS: frames=", vframes, " video_bytes=", video_bytes, "\n");
+	assert(!themed || (themes == 17 && piece <= 16376));
+	print("ALL PASS: frames=", vframes, " video_bytes=", video_bytes, " biggest frame=", big, " biggest piece=", piece, "\n");
 	let _ = net::close(side_fd);
 	net::tls_close(t);
 	let _ = net::close(fd);

@@ -63,12 +63,14 @@ struct CarCmd { kind i32, port i32, arg i32, host byte[..127] }
 struct CarBtEv { port i32, host byte[..127], seen real }
 struct CarFrame { ptr uint, w i32, h i32, len i32, fmt i32, seq i32 }
 struct CarEv { kind i32, a i32, b i32, c i32, x f32, y f32, lat real, lon real, spd real, brg f32, text byte[..127] }
-struct CarIo { kind i32, fd i32, gen i32, alive bool, reading bool, stopped bool, act uint, fault bool, seen real, since real, why byte[..95] }
+struct CarIo { kind i32, fd i32, gen i32, alive bool, reading bool, stopped bool, act uint, fault bool, seen real, since real, last i32, peak i32, peak_at real, slow real, why byte[..271] }
 struct CarStop { stop bool }
 let DC_RETRY_WINDOW = 17.0;
 var DC_USB_HELD = false;
 let DC_FREE_WAIT = 7.0;
 let DC_ACK_WAIT = 1.5;
+let DC_PIECE = 16000;
+let DC_FINEST i32 = 21;
 fn dc_log(e uint, msg const byte[:]) {
 	if e == 0 { return; }
 	let tag = str("AmniDrive\0"); let line = str(msg, "\0");
@@ -79,7 +81,7 @@ fn dc_log(e uint, msg const byte[:]) {
 	let _ = write_file_atomic(path, str(old[max(0, old.len - 14000)..], time_ns() / 1000000, " ", msg, "\n")[..]);
 }
 fn dc_end(io CarIo&, fault bool, why const byte[:]) {
-	if io.alive && io.why.len == 0 { io.why.append(why[..min(why.len, 95)]); }
+	if io.alive && io.why.len == 0 { io.why.append(why[..min(why.len, 271)]); }
 	io.fault = io.fault || (io.alive && fault);
 	io.alive = false;
 }
@@ -97,7 +99,7 @@ struct UsbRxStart { fd i32, gen i32 }
 struct UsbRxStop { gen i32 }
 struct UsbRxTid { tid i32 }
 struct UsbRxChunk { gen i32, ptr uint, len i32 }
-struct CarSsl { eng uint, app_in uint, app_out uint, net_in uint, net_out uint, app_in_p uint, app_out_p uint, net_in_p uint, net_out_p uint, cap i32, carry byte[>..] }
+struct CarSsl { eng uint, app_in uint, app_out uint, net_in uint, net_out uint, app_in_p uint, app_out_p uint, net_in_p uint, net_out_p uint, cap i32, carry byte[>..], why byte[..239] }
 struct CarEnc { codec uint, w i32, h i32, wm i32, hm i32, stride i32, vstride i32, color_fmt i32, yuv byte[>..], cfg byte[>..], pts_us u64 }
 struct JniMeth { name uint, sig uint, fp uint }
 struct CarWorkerCfg { vm uint, act_ref uint, pref byte[..127], pkg byte[..127], p12_ptr uint, p12_len i32 }
@@ -543,7 +545,7 @@ fn dc_ssl_free(e uint, ssl CarSsl&) {
 	ssl.carry.clear();
 }
 fn dc_ssl_new(e uint, pref const byte[:], p12_bytes const byte[:]) CarSsl {
-	var ssl = CarSsl { eng: 0, app_in: 0, app_out: 0, net_in: 0, net_out: 0, app_in_p: 0, app_out_p: 0, net_in_p: 0, net_out_p: 0, cap: 65536, carry: [] };
+	var ssl = CarSsl { eng: 0, app_in: 0, app_out: 0, net_in: 0, net_out: 0, app_in_p: 0, app_out_p: 0, net_in_p: 0, net_out_p: 0, cap: 65536, carry: [], why: [] };
 	if e == 0 || c_call<i32>(android_hw::japi(e, 19), e, 64 as i32) < 0 { return ssl; }
 	let km = dc_ssl_build_km(e, pref, p12_bytes);
 	if km != 0 {
@@ -622,11 +624,11 @@ fn dc_ssl_run_tasks(e uint, eng uint) {
 		let _ = android_hw::jgood(e, 1);
 	}
 }
-fn dc_enum_name(e uint, o uint, out byte[>..]&) {
+fn dc_text_of(e uint, o uint, how const byte[:], out byte[>..]&) {
 	out.clear();
 	if o == 0 { return; }
 	let c = android_hw::jobj_cls(e, o);
-	let m = android_hw::jmid(e, c, "name", "()Ljava/lang/String;", 33);
+	let m = android_hw::jmid(e, c, how, "()Ljava/lang/String;", 33);
 	let s = if android_hw::jgood(e, m) { android_hw::jcall_obj(e, 36, o, m, 0, 0, 0, 0) } else { 0 };
 	if android_hw::jgood(e, s) { dc_j_str_get(e, s, out); }
 }
@@ -649,8 +651,8 @@ fn dc_ssl_wrap(e uint, ssl CarSsl&, plain const byte[:], out byte[>..]&) bool {
 		dc_buf_clear(e, ssl.net_out);
 		let res = android_hw::jcall_obj(e, 36, ssl.eng, m_wrap, ssl.app_in, ssl.net_out, 0, 0);
 		if !android_hw::jgood(e, res) { ok = false; break; }
-		dc_enum_name(e, android_hw::jcall_obj(e, 36, res, m_st, 0, 0, 0, 0), st);
-		dc_enum_name(e, android_hw::jcall_obj(e, 36, res, m_hs, 0, 0, 0, 0), hs);
+		dc_text_of(e, android_hw::jcall_obj(e, 36, res, m_st, 0, 0, 0, 0), "name", st);
+		dc_text_of(e, android_hw::jcall_obj(e, 36, res, m_hs, 0, 0, 0, 0), "name", hs);
 		let prod = dc_buf_pos(e, ssl.net_out) as int;
 		if prod > 0 { tmp.resize(prod, 0); ffi::read(ssl.net_out_p, tmp[..]); out.append(tmp[..]); }
 		if st[..] == "CLOSED" { ok = false; break; }
@@ -685,11 +687,12 @@ fn dc_ssl_unwrap(e uint, ssl CarSsl&, cipher const byte[:], out byte[>..]&) bool
 		dc_buf_prep(e, ssl.net_in, ssl.net_in_p, inp[off..off + chunk_n]);
 		dc_buf_clear(e, ssl.app_out);
 		let res = android_hw::jcall_obj(e, 36, ssl.eng, m_un, ssl.net_in, ssl.app_out, 0, 0);
-		if !android_hw::jgood(e, res) { ok = false; break; }
-		dc_enum_name(e, android_hw::jcall_obj(e, 36, res, m_st, 0, 0, 0, 0), st);
-		dc_enum_name(e, android_hw::jcall_obj(e, 36, res, m_hs, 0, 0, 0, 0), hs);
+		let ex = c_call<uint>(android_hw::japi(e, 15), e);
+		if !android_hw::jgood(e, res) { dc_text_of(e, ex, "toString", tmp); ssl.why.clear(); ssl.why.append(tmp[max(0, tmp.len - 239)..]); ok = false; break; }
+		dc_text_of(e, android_hw::jcall_obj(e, 36, res, m_st, 0, 0, 0, 0), "name", st);
+		dc_text_of(e, android_hw::jcall_obj(e, 36, res, m_hs, 0, 0, 0, 0), "name", hs);
 		if st[..] == "BUFFER_UNDERFLOW" { ssl.carry.append(inp[off..]); break; }
-		if st[..] == "CLOSED" { ok = false; break; }
+		if st[..] == "CLOSED" { ssl.why.clear(); ssl.why.append("the car closed the secure link"); ok = false; break; }
 		let prod = dc_buf_pos(e, ssl.app_out) as int;
 		if prod > 0 { tmp.resize(prod, 0); ffi::read(ssl.app_out_p, tmp[..]); out.append(tmp[..]); }
 		if hs[..] == "NEED_TASK" { dc_ssl_run_tasks(e, ssl.eng); }
@@ -706,7 +709,7 @@ fn dc_ssl_hs_step(e uint, ssl CarSsl&, hs_out byte[>..]&) {
 	let ce = android_hw::jobj_cls(e, ssl.eng);
 	let m_hs = android_hw::jmid(e, ce, "getHandshakeStatus", "()Ljavax/net/ssl/SSLEngineResult$HandshakeStatus;", 33);
 	let ho = android_hw::jcall_obj(e, 36, ssl.eng, m_hs, 0, 0, 0, 0);
-	if android_hw::jgood(e, ho) { dc_enum_name(e, ho, hs_out); }
+	if android_hw::jgood(e, ho) { dc_text_of(e, ho, "name", hs_out); }
 	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 }
 fn dc_rx_pop_aap(rx byte[>..]&, ch i32&, flags i32&, total_len u32&, out_pl byte[>..]&) bool {
@@ -842,13 +845,14 @@ fn dc_enc_open(w i32, h i32, wm i32, hm i32, fps i32) CarEnc {
 		let f = mf_new();
 		if f == 0 { let _ = mc_del(c); continue; }
 		let km = str("mime\0"); let kw = str("width\0"); let kh = str("height\0");
-		let kb = str("bitrate\0"); let kf = str("frame-rate\0"); let ki = str("i-frame-interval\0"); let kc = str("color-format\0");
+		let kb = str("bitrate\0"); let kf = str("frame-rate\0"); let ki = str("i-frame-interval\0"); let kc = str("color-format\0"); let kq = str("video-qp-min\0");
 		mf_str(f, ffi::ptr(km[..]), ffi::ptr(mime[..]));
 		mf_i32(f, ffi::ptr(kw[..]), ew);
 		mf_i32(f, ffi::ptr(kh[..]), eh);
 		mf_i32(f, ffi::ptr(kb[..]), max(4700000, ew * eh * 5));
 		mf_i32(f, ffi::ptr(kf[..]), clamp(fps, 10, 60));
 		mf_i32(f, ffi::ptr(ki[..]), 1);
+		mf_i32(f, ffi::ptr(kq[..]), DC_FINEST);
 		mf_i32(f, ffi::ptr(kc[..]), cf);
 		let r1 = mc_cfg(c, f, 0, 0, 1 as u32);
 		let _ = mf_del(f);
@@ -1002,6 +1006,7 @@ fn dc_pick_vspec(specs CarVSpec[12], cnt i32, mc const i32[:], limit i32) i32 {
 	if best >= 0 || limit < 60 { best } else if has_list && mc[3] >= 0 && mc[3] < cnt { mc[3] } else { 0 }
 }
 fn dc_tx_enc(e uint, io CarIo&, ssl CarSsl&, ch i32, control bool, msg_id i32, body const byte[:]) bool {
+	let t0 = clock();
 	var plain byte[>..] = [];
 	dc_put_u16_be(plain, msg_id);
 	plain.append(body);
@@ -1010,7 +1015,7 @@ fn dc_tx_enc(e uint, io CarIo&, ssl CarSsl&, ch i32, control bool, msg_id i32, b
 	var cipher byte[>..] = [];
 	var frame byte[>..] = [];
 	while off < plain.len || plain.len == 0 {
-		let cn = min(16384, plain.len - off);
+		let cn = min(DC_PIECE, plain.len - off);
 		let first = off == 0;
 		let last = off + cn == plain.len;
 		let fl = base_fl | (if first { 1 } else { 0 }) | (if last { 2 } else { 0 });
@@ -1022,6 +1027,9 @@ fn dc_tx_enc(e uint, io CarIo&, ssl CarSsl&, ch i32, control bool, msg_id i32, b
 		off += cn;
 		if plain.len == 0 { break; }
 	}
+	io.last = plain.len as i32;
+	if io.last >= io.peak || clock() - io.peak_at > 3.0 { io.peak = io.last; io.peak_at = clock(); }
+	io.slow = max(io.slow, clock() - t0);
 	true
 }
 fn dc_enc_drain(e uint, io CarIo&, ssl CarSsl&, av_ch i32, enc CarEnc&, vlive bool, unacked i32&, wait_us i64) {
@@ -1153,7 +1161,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 		var ch i32 = 0; var fl i32 = 0; var tlen u32 = 0;
 		while dc_rx_pop_aap(rx, ch, fl, tlen, pl) {
 			if (fl & 8) != 0 {
-				if !dc_ssl_unwrap(e, ssl, pl[..], dec) { dc_end(io, false, "decrypt failed"); break; }
+				if !dc_ssl_unwrap(e, ssl, pl[..], dec) { dc_end(io, false, str("decrypt failed: ", ssl.why[..])[..]); break; }
 			} else { dec.clear(); dec.append(pl[..]); }
 			let hdr = FrameHeader { channel: ch as! byte, flags: fl as! byte, length: dec.len as! u16, total_length: tlen, header_size: 4 };
 			if !reassemble_push(reasm, hdr, dec[..], comp) || comp.len < 2 { continue; }
@@ -1315,7 +1323,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 		}
 		if vlive { dc_enc_drain(e, io, ssl, av_ch, enc, vlive, unacked, 0); }
 	}
-	dc_log(e, str("session end ", via, " after ", (clock() - setup_start) as int, "s live ", vlive, " quiet ", ((clock() - last_rx) * 1000.0) as int, "ms waiting ", unacked, " stalls ", stalls, ": ", if io.stopped { "stopped" } else if io.why.len > 0 { io.why[..] } else { "asked to close" })[..]);
+	dc_log(e, str("session end ", via, " after ", (clock() - setup_start) as int, "s live ", vlive, " quiet ", ((clock() - last_rx) * 1000.0) as int, "ms waiting ", unacked, " stalls ", stalls, " last sent ", io.last, " biggest ", io.peak, " slowest send ", (io.slow * 1000.0) as int, "ms: ", if io.stopped { "stopped" } else if io.why.len > 0 { io.why[..] } else { "asked to close" })[..]);
 	dc_enc_free(enc);
 	dc_ssl_free(e, ssl);
 	dc_emit_state(0, 0, 0, "Car disconnected - waiting for USB or Wi-Fi");

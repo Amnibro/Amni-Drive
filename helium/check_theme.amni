@@ -1,0 +1,43 @@
+import drive_app;
+import drive_hud;
+import drive_ui;
+import cockpit_render;
+import places;
+import map_net;
+import std;
+import os;
+fn spot(id i32) int { for h, i in drive_hud::DH_HITS { if h.id == id { return i; } } -1 }
+fn alone(id i32) bool {
+	let at = spot(id); if at < 0 { return false; }
+	let a = drive_hud::DH_HITS[at];
+	for h, i in drive_hud::DH_HITS { if i != at && a.x < h.x + h.w - 0.5 && h.x < a.x + a.w - 0.5 && a.y < h.y + h.h - 0.5 && h.y < a.y + a.h - 0.5 { print("overlap ", id, " ", h.id, "\n"); return false; } }
+	true
+}
+fn main() {
+	DS_PREF.clear(); DS_PREF.append("/tmp/amni-drive-check-theme"); make_dir(DS_PREF[..]); assert(write_file(str(DS_PREF[..], "/places.txt")[..], ""));
+	map_net::mn_init(DS_PREF[..]); places::pl_init(DS_PREF[..]); DS.car_lat = 42.6526; DS.car_lon = -73.7562;
+	let av = args(); var shots = 0;
+	for v in [float2 { 1092.0, 470.0 }, float2 { 1010.0, 1150.0 }, float2 { 450.0, 335.0 }, float2 { 1900.0, 570.0 }, float2 { 470.0, 360.0 }, float2 { 500.0, 700.0 }] {
+		for nav in 2 {
+			for engine in 3 {
+				let c = drive_hud::dh_render(v.x as i32, v.y as i32, nav == 0, engine as i32, 2, true, 52, "", nav == 1, "500 ft", "Turn right onto Main St", "7 min - 2.7 mi", []);
+				if !alone(65) { print("no clear theme button at ", v.x, "x", v.y, " nav ", nav, " engine ", engine, "\n"); exit(1); }
+				let a = drive_hud::DH_HITS[spot(65)]; assert(a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= v.x && a.y + a.h <= v.y);
+				if av.len > 1 && engine != 1 { let _ = write_file(str(av[1][..], "/hud", shots, "-", c.w, "x", c.h, ".rgba")[..], c.px[..]); shots += 1; }
+			}
+		}
+	}
+	for v in [float2 { 1920.0, 720.0 }, float2 { 1080.0, 2400.0 }, float2 { 800.0, 480.0 }] {
+		let w = v.x as i32; let h = v.y as i32; UI.screen = 0; UI.quick_theme_open = 0; let _ = ui_render_rgba(w, h);
+		let _ = drive_hud::dh_render(ui_get_pref(14), ui_get_pref(15), true, 0, 2, true, 52, "", true, "500 ft", "Turn right onto Main St", "7 min - 2.7 mi", []);
+		let a = drive_hud::DH_HITS[spot(65)]; let x = ui_get_pref(12) as f32 + a.x + a.w * 0.5; let y = ui_get_pref(13) as f32 + a.y + a.h * 0.5;
+		ds_pointer(0, x, y, w, h, 0.0, 0.0); ds_pointer(2, x, y, w, h, 0.0, 0.0); assert(UI.quick_theme_open == 1);
+		if av.len > 1 { print("map button ", x as int, ",", y as int, "\n"); }
+		let _ = ui_render_rgba(w, h); assert(has_hit(12) && has_hit(57) && (has_hit(58) || w < h));
+		if av.len > 1 { for z in UI.hits { if z.kind == 12 { print("theme ", z.arg, " at ", (z.x + z.w * 0.5) as int, ",", (z.y + z.h * 0.5) as int, " "); } } }
+		for i in presets().len { dispatch_hit(12, i as i32); ds_handle_actions(); assert(DS.preset_idx == i as i32 && UI.quick_theme_open == 1); let _ = ui_render_rgba(w, h); }
+		assert(preset_is_light(DS.preset_idx) != style_at(DS.map_theme).dark);
+		dispatch_hit(57, -1); assert(UI.quick_theme_open == 0);
+	}
+	print("theme button and all ", presets().len, " themes ok\n");
+}
