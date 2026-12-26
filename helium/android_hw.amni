@@ -86,6 +86,14 @@ fn jcall_void(e uint, slot int, o uint, m uint, a uint, b uint, c uint, d uint) 
 	let args uint[4] = [a, b, c, d];
 	c_call(japi(e, slot), e, o, m, ffi::ptr(bytes_of(args)));
 }
+fn hw_close_frame(e uint) { if e != 0 { c_call<uint>(japi(e, 20), e, 0 as uint); } }
+fn hw_open_frame(cap i32, e_out uint&, act_out uint&) bool {
+	let e = sdl_jni();
+	if e == 0 || c_call<i32>(japi(e, 19), e, cap) < 0 { e_out = 0; act_out = 0; return false; }
+	let act = sdl_act();
+	if jgood(e, act) { e_out = e; act_out = act; return true; }
+	hw_close_frame(e); e_out = 0; act_out = 0; false
+}
 fn f32_bits_le(b const byte[:], off int) f32 {
 	let u u32 = (b[off] as u32) | ((b[off + 1] as u32) << 8) | ((b[off + 2] as u32) << 16) | ((b[off + 3] as u32) << 24);
 	var arr u32[1] = [u]; var out f32[1] = [0.0];
@@ -206,27 +214,27 @@ fn hw_poll_sensors(dt real) HwSensors {
 }
 fn hw_has_perm_name(perm_name const byte[:]) bool {
 	if !HW_ANDROID { return true; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 17 as i32) < 0 { return false; }
+	var e uint = 0; var act uint = 0;
+	if !hw_open_frame(17, e, act) { return false; }
 	let c = jobj_cls(e, act);
 	let m = jmid(e, c, "checkSelfPermission", "(Ljava/lang/String;)I", 33);
 	let p = jstr(e, perm_name);
 	let ok = jgood(e, m) && jgood(e, p) && jcall_i32(e, 51, act, m, p, 0) == 0;
-	c_call<uint>(japi(e, 20), e, 0 as uint);
+	hw_close_frame(e);
 	ok
 }
 fn hw_ask_perms(names const byte[:][:]) {
 	var missing int[>..] = [];
 	for n, i in names { if !hw_has_perm_name(n) { missing.push(i); } }
-	let e = if HW_ANDROID && missing.len > 0 { sdl_jni() } else { 0 }; let act = if e == 0 { 0 } else { sdl_act() };
-	if act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return; }
+	var e uint = 0; var act uint = 0;
+	if !HW_ANDROID || missing.len == 0 || !hw_open_frame(27, e, act) { return; }
 	let sc = jcls(e, "java/lang/String"); let list = if jgood(e, sc) { c_call<uint>(japi(e, 172), e, missing.len as i32, sc, 0 as uint) } else { 0 };
 	if jgood(e, list) {
 		for at, i in missing { c_call(japi(e, 174), e, list, i as i32, jstr(e, names[at])); }
 		let m = jmid(e, jobj_cls(e, act), "requestPermissions", "([Ljava/lang/String;I)V", 33);
 		if jgood(e, m) { jcall_void(e, 63, act, m, list, 7733, 0, 0); let _ = jgood(e, 1); }
 	}
-	c_call<uint>(japi(e, 20), e, 0 as uint);
+	hw_close_frame(e);
 }
 fn hw_has_loc_perm() bool { hw_has_perm_name("android.permission.ACCESS_FINE_LOCATION") }
 fn hw_has_mic_perm() bool { hw_has_perm_name("android.permission.RECORD_AUDIO") }
@@ -238,8 +246,8 @@ fn hw_request_loc_perm() {
 fn hw_set_poll_ms(ms i32) {
 	let clamped = clamp(ms, 1000, 7000);
 	if !HW_ANDROID || clamped == HW_LAST_POLL_MS || !hw_has_loc_perm() { return; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 32 as i32) < 0 { return; }
+	var e uint = 0; var act uint = 0;
+	if !hw_open_frame(35, e, act) { return; }
 	let ac = jobj_cls(e, act);
 	let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
 	let s_loc = jstr(e, "location");
@@ -272,7 +280,7 @@ fn hw_set_poll_ms(ms i32) {
 			}
 		}
 	}
-	c_call<uint>(japi(e, 20), e, 0 as uint);
+	hw_close_frame(e);
 }
 fn hw_poll_location(now_s real) HwFix {
 	if !HW_ANDROID { return HW_LAST_FIX; }
@@ -281,8 +289,8 @@ fn hw_poll_location(now_s real) HwFix {
 	HW_LAST_LOC_CHECK = now_s;
 	if !hw_has_loc_perm() { return HW_LAST_FIX; }
 	if HW_LAST_POLL_MS == 0 { hw_set_poll_ms(1000); }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 32 as i32) < 0 { return HW_LAST_FIX; }
+	var e uint = 0; var act uint = 0;
+	if !hw_open_frame(35, e, act) { return HW_LAST_FIX; }
 	let ac = jobj_cls(e, act);
 	let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
 	let s_loc = jstr(e, "location");
@@ -328,13 +336,13 @@ fn hw_poll_location(now_s real) HwFix {
 		}
 		HW_LAST_FIX = best;
 	}
-	c_call<uint>(japi(e, 20), e, 0 as uint);
+	hw_close_frame(e);
 	HW_LAST_FIX
 }
 fn hw_launch_pkg(pkg const byte[:]) bool {
 	if !HW_ANDROID || pkg.len == 0 { return false; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return false; }
+	var e uint = 0; var act uint = 0;
+	if !hw_open_frame(27, e, act) { return false; }
 	var ok = false;
 	let ac = jobj_cls(e, act);
 	let m_pm = jmid(e, ac, "getPackageManager", "()Landroid/content/pm/PackageManager;", 33);
@@ -352,13 +360,13 @@ fn hw_launch_pkg(pkg const byte[:]) bool {
 			if jgood(e, m_st) { jcall_void(e, 63, act, m_st, intent, 0, 0, 0); ok = jgood(e, 1); }
 		}
 	}
-	c_call<uint>(japi(e, 20), e, 0 as uint);
+	hw_close_frame(e);
 	ok
 }
 fn hw_pause_location() {
 	if !HW_ANDROID || HW_LAST_POLL_MS == 0 || !hw_has_loc_perm() { return; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 32 as i32) < 0 { return; }
+	var e uint = 0; var act uint = 0;
+	if !hw_open_frame(35, e, act) { return; }
 	let ac = jobj_cls(e, act);
 	let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
 	let s_loc = jstr(e, "location");
@@ -383,12 +391,12 @@ fn hw_pause_location() {
 		}
 	}
 	HW_LAST_POLL_MS = 0;
-	c_call<uint>(japi(e, 20), e, 0 as uint);
+	hw_close_frame(e);
 }
 fn hw_dial(num const byte[:]) bool {
 	if !HW_ANDROID { return false; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return false; }
+	var e uint = 0; var act uint = 0;
+	if !hw_open_frame(27, e, act) { return false; }
 	var ok = false;
 	let c_uri = jcls(e, "android/net/Uri");
 	let m_up = jmid(e, c_uri, "parse", "(Ljava/lang/String;)Landroid/net/Uri;", 113);
@@ -406,13 +414,13 @@ fn hw_dial(num const byte[:]) bool {
 		let m_st = jmid(e, ac, "startActivity", "(Landroid/content/Intent;)V", 33);
 		if jgood(e, m_st) { jcall_void(e, 63, act, m_st, intent, 0, 0, 0); ok = jgood(e, 1); }
 	}
-	c_call<uint>(japi(e, 20), e, 0 as uint);
+	hw_close_frame(e);
 	ok
 }
 fn hw_media_key(kc i32) bool {
 	if !HW_ANDROID || kc <= 0 { return false; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return false; }
+	var e uint = 0; var act uint = 0;
+	if !hw_open_frame(27, e, act) { return false; }
 	var ok = false;
 	let ac = jobj_cls(e, act);
 	let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
@@ -430,13 +438,13 @@ fn hw_media_key(kc i32) bool {
 			}
 		}
 	}
-	c_call<uint>(japi(e, 20), e, 0 as uint);
+	hw_close_frame(e);
 	ok
 }
 fn hw_is_music_active() bool {
 	if !HW_ANDROID { return false; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 17 as i32) < 0 { return false; }
+	var e uint = 0; var act uint = 0;
+	if !hw_open_frame(17, e, act) { return false; }
 	var on = false;
 	let ac = jobj_cls(e, act);
 	let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
@@ -447,13 +455,13 @@ fn hw_is_music_active() bool {
 		let m_act = jmid(e, c_am, "isMusicActive", "()Z", 33);
 		if jgood(e, m_act) { on = jcall_bool(e, 39, am, m_act, 0, 0); let _ = jgood(e, 1); }
 	}
-	c_call<uint>(japi(e, 20), e, 0 as uint);
+	hw_close_frame(e);
 	on
 }
 fn hw_set_wakelock(on bool) {
 	if !HW_ANDROID { return; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return; }
+	var e uint = 0; var act uint = 0;
+	if !hw_open_frame(27, e, act) { return; }
 	if on && HW_WL_REF == 0 {
 		let ac = jobj_cls(e, act);
 		let m_svc = jmid(e, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
@@ -477,7 +485,7 @@ fn hw_set_wakelock(on bool) {
 		c_call(japi(e, 22), e, HW_WL_REF);
 		HW_WL_REF = 0;
 	}
-	c_call<uint>(japi(e, 20), e, 0 as uint);
+	hw_close_frame(e);
 }
 fn hw_set_hint(k const byte[:], v const byte[:]) {
 	let hk = str(k, "\0"); let hv = str(v, "\0");
@@ -501,8 +509,8 @@ fn hw_request_setup_perms() {
 }
 fn hw_start_settings_action(act_name const byte[:], uri_str const byte[:]) bool {
 	if !HW_ANDROID { return false; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(japi(e, 19), e, 24 as i32) < 0 { return false; }
+	var e uint = 0; var act uint = 0;
+	if !hw_open_frame(27, e, act) { return false; }
 	var ok = false;
 	let c_int = jcls(e, "android/content/Intent");
 	let m_ic = jmid(e, c_int, "<init>", "(Ljava/lang/String;)V", 33);
@@ -523,7 +531,7 @@ fn hw_start_settings_action(act_name const byte[:], uri_str const byte[:]) bool 
 		let m_sa = jmid(e, ac, "startActivity", "(Landroid/content/Intent;)V", 33);
 		if jgood(e, m_sa) { jcall_void(e, 63, act, m_sa, intent, 0, 0, 0); ok = jgood(e, 1); }
 	}
-	c_call<uint>(japi(e, 20), e, 0 as uint);
+	hw_close_frame(e);
 	ok
 }
 fn hw_open_aa_info() {

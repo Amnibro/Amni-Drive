@@ -7,7 +7,6 @@ import net.http_client;
 import android_hw;
 import drive_car;
 import drive_net;
-import drive_car;
 import drive_status;
 namespace drive_ota;
 let FEED = "https://amni-scient.com/drive/android-latest.json";
@@ -97,8 +96,8 @@ fn send(e uint, act uint, session uint, raw const byte[:], sdk i32, ask bool) bo
 	ok && shut && to != 0 && (ask || cleared()) && act_on(e, session, "commit", "(Landroid/content/IntentSender;)V", to, 0, 0)
 }
 fn install(path const byte[:], ask bool) bool {
-	let e = android_hw::sdl_jni(); let act = android_hw::sdl_act(); var raw byte[>..] = [];
-	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 47 as i32) < 0 { return false; }
+	var e uint = 0; var act uint = 0; var raw byte[>..] = [];
+	if !android_hw::hw_open_frame(47, e, act) { return false; }
 	var ok = false; let ver = android_hw::jcls(e, "android/os/Build$VERSION"); let sdk = if android_hw::jgood(e, ver) { drive_car::dc_j_sfield_i32(e, ver, "SDK_INT", "I") } else { 26 };
 	let pm = drive_status::obj_call(e, act, "getPackageManager", "()Landroid/content/pm/PackageManager;", 0);
 	let can = drive_status::method(e, pm, "canRequestPackageInstalls", "()Z"); let allowed = can != 0 && android_hw::jcall_bool(e, 39, pm, can, 0, 0) && android_hw::jgood(e, 1);
@@ -113,7 +112,7 @@ fn install(path const byte[:], ask bool) bool {
 		let session = if android_hw::jgood(e, 1) && id >= 0 { drive_status::obj_call(e, tool, "openSession", "(I)Landroid/content/pm/PackageInstaller$Session;", id as uint) } else { 0 };
 		if session != 0 { ok = send(e, act, session, raw[..], sdk, ask); if !ok { let _ = act_on(e, session, "abandon", "()V", 0, 0, 0); } let _ = act_on(e, session, "close", "()V", 0, 0, 0); }
 	}
-	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint); ok
+	android_hw::hw_close_frame(e); ok
 }
 thread_fn worker() {
 	var cl = net::http_client_new(); cl.user_agent.clear(); cl.user_agent.append("Amni-Drive (Helium)");
@@ -125,15 +124,15 @@ thread_fn worker() {
 	}
 }
 fn identify() bool {
-	let e = android_hw::sdl_jni(); let act = android_hw::sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 17 as i32) < 0 { return false; }
+	var e uint = 0; var act uint = 0;
+	if !android_hw::hw_open_frame(17, e, act) { return false; }
 	let pm = drive_status::obj_call(e, act, "getPackageManager", "()Landroid/content/pm/PackageManager;", 0); let own = drive_status::obj_call(e, act, "getPackageName", "()Ljava/lang/String;", 0);
 	let get = drive_status::method(e, pm, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;"); let info = if get != 0 { android_hw::jcall_obj(e, 36, pm, get, own, 0, 0, 0) } else { 0 };
 	if android_hw::jgood(e, info) {
 		let field = android_hw::jmid(e, android_hw::jobj_cls(e, info), "versionCode", "I", 94); if android_hw::jgood(e, field) { CODE = c_call<i32>(android_hw::japi(e, 100), e, info, field) as int; }
 		let tail = drive_status::method(e, own, "endsWith", "(Ljava/lang/String;)Z"); DRM = tail != 0 && android_hw::jcall_bool(e, 39, own, tail, android_hw::jstr(e, ".drm"), 0);
 	}
-	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint); CODE > 0
+	android_hw::hw_close_frame(e); CODE > 0
 }
 fn outcome(key const byte[:]) i32 {
 	let e = android_hw::sdl_jni(); if e == 0 { return 0; }

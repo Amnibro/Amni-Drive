@@ -1,0 +1,114 @@
+import std;
+import os;
+import ffi;
+import net.sock;
+import aap;
+import drive_car;
+extern "libc.so.6?" {
+	fn cmd_socketpair(d i32, t i32, p i32, sv uint) i32 = "socketpair";
+}
+struct PeerCfg { fd i32, count i32 }
+struct PeerRes { rx_bytes int, sent int, fail bool }
+thread_fn peer_worker() {
+	let cfg = qget<PeerCfg>();
+	let fd = cfg.fd as int;
+	var rx byte[16384];
+	var tx byte[17] = [7; 17];
+	var got = 0;
+	var sent = 0;
+	var fail = false;
+	while sent < cfg.count {
+		let ev = net::wait_one(fd, 5, 150);
+		if ev < 0 { fail = true; break; }
+		if (ev & 1) != 0 {
+			let n = net::recv_into(fd, rx[..]);
+			if n > 0 { got += n; }
+		}
+		tx[0] = (sent & 255) as! byte;
+		tx[1] = ((sent >> 8) & 255) as! byte;
+		let w = net::send(fd, tx[..]);
+		if w == 17 { sent += 1; }
+		else if w != net::AGAIN { fail = true; break; }
+		else {
+			let wev = net::wait_one(fd, 4, 150);
+			if (wev & 4) == 0 { fail = true; break; }
+		}
+	}
+	let deadline = clock() + 2.0;
+	while clock() < deadline {
+		let ev = net::wait_one(fd, 1, 20);
+		if (ev & 1) == 0 { break; }
+		let n = net::recv_into(fd, rx[..]);
+		if n <= 0 { break; }
+		got += n;
+	}
+	let _ = net::close(fd);
+	qput(PeerRes { rx_bytes: got, sent: sent, fail: fail });
+}
+fn check_reasm() {
+	var slots Reassembler[257];
+	var out byte[>..] = [];
+	let a0 byte[5] = [0, 7, 1, 2, 3];
+	let a1 byte[5] = [4, 5, 7, 8, 9];
+	let b0 byte[4] = [0, 9, 11, 12];
+	let b1 byte[4] = [13, 14, 15, 17];
+	let ack byte[2] = [0x80, 0x04];
+	let gps byte[3] = [0x80, 0x03, 1];
+	assert(!reassemble_push(slots[0], FrameHeader { channel: 0, flags: FLAG_FIRST, length: 5, total_length: 10, header_size: 8 }, a0[..], out));
+	assert(!reassemble_push(slots[4], FrameHeader { channel: 4, flags: FLAG_FIRST, length: 4, total_length: 8, header_size: 8 }, b0[..], out));
+	assert(reassemble_push(slots[1], FrameHeader { channel: 1, flags: FLAG_SINGLE, length: 2, total_length: 2, header_size: 4 }, ack[..], out) && out.len == 2);
+	assert(reassemble_push(slots[3], FrameHeader { channel: 3, flags: FLAG_SINGLE, length: 3, total_length: 3, header_size: 4 }, gps[..], out) && out.len == 3);
+	assert(reassemble_push(slots[0], FrameHeader { channel: 0, flags: FLAG_LAST, length: 5, total_length: 5, header_size: 4 }, a1[..], out) && out.len == 10 && out[0] == 0 && out[9] == 9);
+	assert(reassemble_push(slots[4], FrameHeader { channel: 4, flags: FLAG_LAST, length: 4, total_length: 4, header_size: 4 }, b1[..], out) && out.len == 8 && out[1] == 9 && out[7] == 17);
+	print("PASS: Reassembler[257] interleaved multi-channel\n");
+}
+fn check_usb_duplex() {
+	var sv i32[2] = [-1, -1];
+	assert(cmd_socketpair(1, 1, 0, ffi::ptr(bytes_of(sv))) == 0);
+	let _ = thread_spawn(drive_car::dc_usb_rx_worker);
+	let _ = thread_spawn(peer_worker);
+	let count i32 = 2570;
+	qput(PeerCfg { fd: sv[1], count: count });
+	var io = drive_car::CarIo { kind: 1, fd: sv[0], gen: 1, alive: true, reading: false, stopped: false, act: 0, fault: false, seen: 0.0, since: 0.0, last: 0, peak: 0, peak_at: 0.0, slow: 0.0, why: [] };
+	var burst byte[32770] = [5; 32770];
+	var rx byte[>..] = [];
+	var rb byte[16384];
+	var seq = 0;
+	var bursts = 0;
+	let t0 = clock();
+	while seq < (count as int) && clock() - t0 < 15.0 {
+		if bursts < 7 { assert(drive_car::dc_io_write_all(io, burst[..])); bursts += 1; }
+		var wait_ms i32 = 15;
+		while rx.len < 131072 {
+			let n = drive_car::dc_io_read(io, rb[..], wait_ms);
+			if n <= 0 { break; }
+			rx.append(rb[..n]);
+			wait_ms = 0;
+		}
+		while rx.len >= 17 {
+			let got_seq = (rx[0] as int) | ((rx[1] as int) << 8);
+			assert(got_seq == (seq & 0xFFFF));
+			var rem byte[>..] = [];
+			if rx.len > 17 { rem.append(rx[17..]); }
+			rx = copy(rem);
+			seq += 1;
+		}
+	}
+	assert(seq == (count as int));
+	drive_car::dc_io_close(io);
+	let pr = qget<PeerRes>();
+	assert(!pr.fail && pr.sent == (count as int) && pr.rx_bytes == bursts * 32770);
+	qput(drive_car::UsbRxStart { fd: -1, gen: 0 });
+	print("PASS: continuous USB AOA duplex packets=", seq, " burst_bytes=", pr.rx_bytes, "\n");
+}
+fn main() {
+	check_reasm();
+	check_usb_duplex();
+	assert(drive_car::dc_usb_may_hold(1, 5.0));
+	assert(drive_car::dc_usb_may_hold(-1, 5.0));
+	assert(!drive_car::dc_usb_may_hold(0, 5.0));
+	assert(drive_car::dc_send_gate(1, 4, 0.1) == 0);
+	assert(drive_car::dc_send_gate(4, 4, 0.1) == 1);
+	assert(drive_car::dc_send_gate(4, 4, 2.0) == 2);
+	print("ALL PASS: check_mid_drive\n");
+}

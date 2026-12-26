@@ -10,6 +10,7 @@ import drive_logic;
 import nav_engine;
 import drive_adb;
 import drive_frames;
+import android_hw;
 namespace drive_apps;
 extern "libSDL3.so.0?" {
 	fn sdl_jni() uint = "SDL_GetAndroidJNIEnv";
@@ -161,8 +162,8 @@ fn da_load_cache() bool {
 }
 fn da_scan_apps() {
 	APPS.clear();
-	let e = sdl_jni(); let act = sdl_act();
-	if e != 0 && act != 0 && c_call<i32>(japi(e, 19), e, 64 as i32) >= 0 {
+	var e uint = 0; var act uint = 0;
+	if android_hw::hw_open_frame(75, e, act) {
 		let ac = jobj_cls(e, act);
 		let m_pm = jmid(e, ac, "getPackageManager", "()Landroid/content/pm/PackageManager;", 33);
 		let pm = if jgood(e, m_pm) { jcall_o(e, 36, act, m_pm, 0, 0) } else { 0 };
@@ -223,7 +224,7 @@ fn da_scan_apps() {
 				}
 			}
 		}
-		c_call<uint>(japi(e, 20), e, 0 as uint);
+		android_hw::hw_close_frame(e);
 	}
 	for i in APPS.len {
 		var best = i;
@@ -437,10 +438,14 @@ fn da_hex(b const byte[:]) byte[>..] {
 }
 fn da_init(cache_dir const byte[:], start bool) {
 	if DA_INITED {
-		let e2 = sdl_jni(); let act2 = sdl_act();
-		if e2 != 0 && act2 != 0 {
-			let nr = c_call<uint>(japi(e2, 21), e2, act2);
+		var e2 uint = 0; var act2 uint = 0;
+		if DA_ACT_REF == 0 && android_hw::hw_open_frame(17, e2, act2) {
+			let ac2 = jobj_cls(e2, act2);
+			let m_ac2 = jmid(e2, ac2, "getApplicationContext", "()Landroid/content/Context;", 33);
+			let appc2 = if jgood(e2, m_ac2) { jcall_o(e2, 36, act2, m_ac2, 0, 0) } else { 0 };
+			let nr = c_call<uint>(japi(e2, 21), e2, if jgood(e2, appc2) { appc2 } else { act2 });
 			if nr != 0 { DA_ACT_REF = nr; drive_adb::DADB_ACT = nr; }
+			android_hw::hw_close_frame(e2);
 		}
 		for i in 3 { if DA_SLOT_W[i] > 0 { DA_SLOT_DIRTY[i] = true; } }
 		return;
@@ -469,25 +474,21 @@ fn da_init(cache_dir const byte[:], start bool) {
 	}
 	let _ = write_file_atomic(str(cache_dir, "/angel.tok")[..], str(DA_TOKEN[..], "\n")[..]);
 	if DA_EXT.len > 0 { let _ = write_file_atomic(str(DA_EXT[..], "/angel.tok")[..], str(DA_TOKEN[..], "\n")[..]); }
-	let e = sdl_jni(); let act = sdl_act();
-	if e != 0 && act != 0 {
+	var e uint = 0; var act uint = 0;
+	if android_hw::hw_open_frame(17, e, act) {
 		var vm_a uint[1] = [0];
 		let _ = c_call<i32>(japi(e, 219), e, ffi::ptr(bytes_of(vm_a)));
 		DA_VM = vm_a[0];
-		var ctx_obj = act;
 		var rpkg byte[>..] = [];
-		if c_call<i32>(japi(e, 19), e, 8 as i32) >= 0 {
-			let ac = jobj_cls(e, act);
-			let m_ac = jmid(e, ac, "getApplicationContext", "()Landroid/content/Context;", 33);
-			let appc = if jgood(e, m_ac) { jcall_o(e, 36, act, m_ac, 0, 0) } else { 0 };
-			if jgood(e, appc) { ctx_obj = appc; }
-			let m_pn = jmid(e, ac, "getPackageName", "()Ljava/lang/String;", 33);
-			let jpn = if jgood(e, m_pn) { jcall_o(e, 36, act, m_pn, 0, 0) } else { 0 };
-			if jgood(e, jpn) { jstr_bytes(e, jpn, rpkg); }
-			DA_ACT_REF = c_call<uint>(japi(e, 21), e, ctx_obj);
-			c_call<uint>(japi(e, 20), e, 0 as uint);
-		}
-		if DA_ACT_REF == 0 { DA_ACT_REF = c_call<uint>(japi(e, 21), e, act); }
+		let ac = jobj_cls(e, act);
+		let m_ac = jmid(e, ac, "getApplicationContext", "()Landroid/content/Context;", 33);
+		let appc = if jgood(e, m_ac) { jcall_o(e, 36, act, m_ac, 0, 0) } else { 0 };
+		let ctx_obj = if jgood(e, appc) { appc } else { act };
+		let m_pn = jmid(e, ac, "getPackageName", "()Ljava/lang/String;", 33);
+		let jpn = if jgood(e, m_pn) { jcall_o(e, 36, act, m_pn, 0, 0) } else { 0 };
+		if jgood(e, jpn) { jstr_bytes(e, jpn, rpkg); }
+		DA_ACT_REF = c_call<uint>(japi(e, 21), e, ctx_obj);
+		android_hw::hw_close_frame(e);
 		drive_adb::dadb_configure(DA_VM, DA_ACT_REF, cache_dir, DA_EXT[..], if rpkg.len > 0 { rpkg[..] } else { "com.amni.drive" }, DA_TOKEN[..]);
 	}
 	if !da_load_cache() { DA_NEEDS_SCAN = true; }

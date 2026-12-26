@@ -860,12 +860,12 @@ fn ds_car_power() {
 		UI.dirty = true; DS.hud_dirty = true;
 	}
 	if busy != drive_car::DC_SVC_ON && now >= DS_FGS_RETRY {
-		drive_car::dc_set_fgs(busy); DS_FGS_RETRY = now + 2.0;
+		drive_car::dc_set_fgs(busy, DS_PHONE_BG || gfx::in_background()); DS_FGS_RETRY = now + 2.0;
 	}
 }
 fn ds_usb_attach(serial i32) {
 	if serial == 0 || serial == DS_USB_SERIAL { return; }
-	DS_USB_SERIAL = serial; DS_CAR_GRACE = clock() + drive_car::DC_RETRY_WINDOW;
+	DS_USB_SERIAL = serial; DS_CAR_GRACE = clock() + 77.0;
 	ds_car_power();
 	drive_car::dc_usb_attach();
 	DS_CAR_HIDE = true; DS_HIDE_UNTIL = clock() + 7.0;
@@ -1603,7 +1603,7 @@ fn ds_step_motion(dt real, now_s real) {
 			DS.touch_target = 0; DS_FX_LAYER = 0; DS_CAR_HIDE = drive_car::DC_VIDEO_LIVE; DS_HIDE_UNTIL = clock() + 7.0;
 			DS.hud_dirty = true; UI.dirty = true;
 			if was_live {
-				DS_CAR_GRACE = clock() + drive_car::DC_RETRY_WINDOW;
+				DS_CAR_GRACE = clock() + 77.0;
 				if DS_PHONE_BG { android_hw::hw_pause_location(); android_hw::hw_set_compass(false); ds_save_all(); }
 			}
 		}
@@ -2164,7 +2164,7 @@ fn main() {
 		qput(drive_apps::AngelFlow { slot: -1, seq: 1 });
 		android_hw::hw_pause_location(); android_hw::hw_set_imu(false); android_hw::hw_set_compass(false);
 		if android_hw::HW_Q != 0 { let _ = ds_destroy_sensors(android_hw::as_mgr(),android_hw::HW_Q); android_hw::HW_Q = 0; }
-		android_hw::hw_set_wakelock(false); drive_car::dc_set_fgs(false);
+		android_hw::hw_set_wakelock(false); drive_car::dc_set_fgs(false, false);
 		gfx::s_quit(0x2000);
 	}
 	gfx::close();

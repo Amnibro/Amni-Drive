@@ -101,7 +101,7 @@ struct UsbRxStart { fd i32, gen i32 }
 struct UsbRxStop { gen i32 }
 struct UsbRxTid { tid i32 }
 struct UsbRxChunk { gen i32, ptr uint, len i32 }
-struct CarSsl { eng uint, app_in uint, app_out uint, net_in uint, net_out uint, app_in_p uint, app_out_p uint, net_in_p uint, net_out_p uint, cap i32, carry byte[>..], why byte[..239] }
+struct CarSsl { eng uint, app_in uint, app_out uint, net_in uint, net_out uint, app_in_p uint, app_out_p uint, net_in_p uint, net_out_p uint, cap i32, carry byte[>..], why byte[..239], m_wrap uint, m_un uint, m_ghs uint, m_st uint, m_hs uint, m_bc uint, m_clr uint, m_lim uint, m_pos uint, m_ord uint }
 struct CarEnc { codec uint, w i32, h i32, wm i32, hm i32, stride i32, vstride i32, color_fmt i32, yuv byte[>..], cfg byte[>..], pts_us u64 }
 struct JniMeth { name uint, sig uint, fp uint }
 struct CarWorkerCfg { vm uint, act_ref uint, pref byte[..127], pkg byte[..127], p12_ptr uint, p12_len i32 }
@@ -116,6 +116,7 @@ var DC_PACK i32[4] = [0, 0, 0, 0];
 var DC_FPS_LIVE i32 = 0;
 var DC_SVC_REG = false;
 var DC_SVC_ON = false;
+var DC_SVC_PEND = 0.0;
 var DC_STATUS byte[>..] = [];
 var DC_CERT_SRC i32 = 0;
 var DC_CERT_OK = false;
@@ -335,17 +336,24 @@ thread_fn dc_usb_rx_worker() {
 		let st = qget<UsbRxStart>();
 		if st.fd < 0 { break; }
 		var halt = false;
-		var n = c_read(st.fd, ffi::ptr(buf[..]), buf.len as uint);
-		while n < 0 && net::err() == net::INTR {
+		var err = 0;
+		while !halt {
 			loop { let s, sok = qpoll<UsbRxStop>(); if !sok { break; } halt = halt || s.gen == st.gen; }
 			if halt { break; }
-			n = c_read(st.fd, ffi::ptr(buf[..]), buf.len as uint);
+			let n = c_read(st.fd, ffi::ptr(buf[..]), buf.len as uint);
+			if n > 0 {
+				let p = c_malloc(n as uint);
+				if p == 0 { err = 12; break; }
+				ffi::write(p, buf[..n]);
+				qput(UsbRxChunk { gen: st.gen, ptr: p, len: n as i32 });
+				continue;
+			}
+			err = if n == 0 { 5 } else { net::err() };
+			if n < 0 && err == net::INTR { continue; }
+			break;
 		}
-		let err = net::err();
 		let _ = c_close(st.fd);
-		let p = if n > 0 { c_malloc(n as uint) } else { 0 };
-		if p != 0 { ffi::write(p, buf[..n]); }
-		qput(UsbRxChunk { gen: st.gen, ptr: p, len: if p != 0 { n as i32 } else { -max(1, abs(err) as i32) } });
+		qput(UsbRxChunk { gen: st.gen, ptr: 0, len: if halt { 0 } else { -max(1, abs(err) as i32) } });
 	}
 }
 fn dc_io_read(io CarIo&, out byte[:], wait_ms i32) int {
@@ -358,12 +366,12 @@ fn dc_io_read(io CarIo&, out byte[:], wait_ms i32) int {
 			io.reading = true;
 		}
 		loop {
-			let ch, ok = qget<UsbRxChunk>(max(1, wait_ms) as int);
+			let ch, ok = if wait_ms <= 0 { qpoll<UsbRxChunk>() } else { qget<UsbRxChunk>(wait_ms as int) };
 			if !ok { return 0; }
 			if ch.gen != io.gen { if ch.ptr != 0 { c_free(ch.ptr); } continue; }
-			io.reading = false;
 			if ch.len <= 0 || (ch.len as int) > out.len {
 				if ch.ptr != 0 { c_free(ch.ptr); }
+				io.reading = ch.len > 0;
 				dc_end(io, true, str("usb read failed errno ", -ch.len)[..]); return -1;
 			}
 			ffi::read(ch.ptr, out[..ch.len as int]);
@@ -403,10 +411,17 @@ fn dc_io_close(io CarIo&) {
 			qput(UsbRxStop { gen: io.gen });
 			for _ in 107 {
 				let _ = c_tkill(c_pid(), t.tid, 12);
+				loop {
+					let ch, ok = qpoll<UsbRxChunk>();
+					if !ok { break; }
+					if ch.ptr != 0 { c_free(ch.ptr); }
+					if ch.gen == io.gen && ch.len <= 0 { io.reading = false; break; }
+				}
+				if !io.reading { break; }
 				let ch, ok = qget<UsbRxChunk>(7);
 				if !ok { continue; }
 				if ch.ptr != 0 { c_free(ch.ptr); }
-				if ch.gen == io.gen { io.reading = false; break; }
+				if ch.gen == io.gen && ch.len <= 0 { io.reading = false; break; }
 			}
 			qput(t);
 		}
@@ -547,8 +562,8 @@ fn dc_ssl_free(e uint, ssl CarSsl&) {
 	ssl.carry.clear();
 }
 fn dc_ssl_new(e uint, pref const byte[:], p12_bytes const byte[:]) CarSsl {
-	var ssl = CarSsl { eng: 0, app_in: 0, app_out: 0, net_in: 0, net_out: 0, app_in_p: 0, app_out_p: 0, net_in_p: 0, net_out_p: 0, cap: 65536, carry: [], why: [] };
-	if e == 0 || c_call<i32>(android_hw::japi(e, 19), e, 64 as i32) < 0 { return ssl; }
+	var ssl = CarSsl { eng: 0, app_in: 0, app_out: 0, net_in: 0, net_out: 0, app_in_p: 0, app_out_p: 0, net_in_p: 0, net_out_p: 0, cap: 65536, carry: [], why: [], m_wrap: 0, m_un: 0, m_ghs: 0, m_st: 0, m_hs: 0, m_bc: 0, m_clr: 0, m_lim: 0, m_pos: 0, m_ord: 0 };
+	if e == 0 || c_call<i32>(android_hw::japi(e, 19), e, 85 as i32) < 0 { return ssl; }
 	let km = dc_ssl_build_km(e, pref, p12_bytes);
 	if km != 0 {
 		let c_sc = android_hw::jcls(e, "javax/net/ssl/SSLContext");
@@ -579,6 +594,29 @@ fn dc_ssl_new(e uint, pref const byte[:], p12_bytes const byte[:]) CarSsl {
 						let _ = android_hw::jgood(e, 1);
 					}
 					if android_hw::jgood(e, m_bh) { android_hw::jcall_void(e, 63, eng, m_bh, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+					let c_res = android_hw::jcls(e, "javax/net/ssl/SSLEngineResult");
+					let c_buf = android_hw::jcls(e, "java/nio/Buffer");
+					let c_en = android_hw::jcls(e, "java/lang/Enum");
+					ssl.m_wrap = android_hw::jmid(e, ce, "wrap", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)Ljavax/net/ssl/SSLEngineResult;", 33);
+					let _ = android_hw::jgood(e, ssl.m_wrap);
+					ssl.m_un = android_hw::jmid(e, ce, "unwrap", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)Ljavax/net/ssl/SSLEngineResult;", 33);
+					let _ = android_hw::jgood(e, ssl.m_un);
+					ssl.m_ghs = android_hw::jmid(e, ce, "getHandshakeStatus", "()Ljavax/net/ssl/SSLEngineResult$HandshakeStatus;", 33);
+					let _ = android_hw::jgood(e, ssl.m_ghs);
+					ssl.m_st = if android_hw::jgood(e, c_res) { android_hw::jmid(e, c_res, "getStatus", "()Ljavax/net/ssl/SSLEngineResult$Status;", 33) } else { 0 };
+					let _ = android_hw::jgood(e, ssl.m_st);
+					ssl.m_hs = if android_hw::jgood(e, c_res) { android_hw::jmid(e, c_res, "getHandshakeStatus", "()Ljavax/net/ssl/SSLEngineResult$HandshakeStatus;", 33) } else { 0 };
+					let _ = android_hw::jgood(e, ssl.m_hs);
+					ssl.m_bc = if android_hw::jgood(e, c_res) { android_hw::jmid(e, c_res, "bytesConsumed", "()I", 33) } else { 0 };
+					let _ = android_hw::jgood(e, ssl.m_bc);
+					ssl.m_clr = if android_hw::jgood(e, c_buf) { android_hw::jmid(e, c_buf, "clear", "()Ljava/nio/Buffer;", 33) } else { 0 };
+					let _ = android_hw::jgood(e, ssl.m_clr);
+					ssl.m_lim = if android_hw::jgood(e, c_buf) { android_hw::jmid(e, c_buf, "limit", "(I)Ljava/nio/Buffer;", 33) } else { 0 };
+					let _ = android_hw::jgood(e, ssl.m_lim);
+					ssl.m_pos = if android_hw::jgood(e, c_buf) { android_hw::jmid(e, c_buf, "position", "()I", 33) } else { 0 };
+					let _ = android_hw::jgood(e, ssl.m_pos);
+					ssl.m_ord = if android_hw::jgood(e, c_en) { android_hw::jmid(e, c_en, "ordinal", "()I", 33) } else { 0 };
+					let _ = android_hw::jgood(e, ssl.m_ord);
 					ssl.app_in_p = c_malloc(ssl.cap as uint);
 					ssl.app_out_p = c_malloc(ssl.cap as uint);
 					ssl.net_in_p = c_malloc(ssl.cap as uint);
@@ -593,26 +631,22 @@ fn dc_ssl_new(e uint, pref const byte[:], p12_bytes const byte[:]) CarSsl {
 		}
 	}
 	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
-	if ssl.eng == 0 || ssl.app_in == 0 || ssl.net_in == 0 || ssl.net_out == 0 || ssl.app_out == 0 { dc_ssl_free(e, ssl); }
+	if ssl.eng == 0 || ssl.app_in == 0 || ssl.net_in == 0 || ssl.net_out == 0 || ssl.app_out == 0 || ssl.m_wrap == 0 || ssl.m_un == 0 || ssl.m_ghs == 0 || ssl.m_st == 0 || ssl.m_hs == 0 || ssl.m_bc == 0 || ssl.m_clr == 0 || ssl.m_lim == 0 || ssl.m_pos == 0 || ssl.m_ord == 0 { dc_ssl_free(e, ssl); }
 	ssl
 }
-fn dc_buf_prep(e uint, buf uint, ptr uint, data const byte[:]) {
+fn dc_buf_prep(e uint, ssl CarSsl&, buf uint, ptr uint, data const byte[:]) {
 	if data.len > 0 { ffi::write(ptr, data); }
-	let cb = android_hw::jcls(e, "java/nio/Buffer");
-	let m_clr = android_hw::jmid(e, cb, "clear", "()Ljava/nio/Buffer;", 33);
-	let m_lim = android_hw::jmid(e, cb, "limit", "(I)Ljava/nio/Buffer;", 33);
-	let _ = android_hw::jcall_obj(e, 36, buf, m_clr, 0, 0, 0, 0);
-	let _ = android_hw::jcall_obj(e, 36, buf, m_lim, data.len as uint, 0, 0, 0);
+	let _ = android_hw::jcall_obj(e, 36, buf, ssl.m_clr, 0, 0, 0, 0);
+	let _ = android_hw::jcall_obj(e, 36, buf, ssl.m_lim, data.len as uint, 0, 0, 0);
 }
-fn dc_buf_clear(e uint, buf uint) {
-	let cb = android_hw::jcls(e, "java/nio/Buffer");
-	let m_clr = android_hw::jmid(e, cb, "clear", "()Ljava/nio/Buffer;", 33);
-	let _ = android_hw::jcall_obj(e, 36, buf, m_clr, 0, 0, 0, 0);
+fn dc_buf_clear(e uint, ssl CarSsl&, buf uint) {
+	let _ = android_hw::jcall_obj(e, 36, buf, ssl.m_clr, 0, 0, 0, 0);
 }
-fn dc_buf_pos(e uint, buf uint) i32 {
-	let cb = android_hw::jcls(e, "java/nio/Buffer");
-	let m_pos = android_hw::jmid(e, cb, "position", "()I", 33);
-	android_hw::jcall_i32(e, 51, buf, m_pos, 0, 0)
+fn dc_buf_pos(e uint, ssl CarSsl&, buf uint) i32 {
+	android_hw::jcall_i32(e, 51, buf, ssl.m_pos, 0, 0)
+}
+fn dc_ssl_ord(e uint, ssl CarSsl&, o uint) i32 {
+	if o == 0 || ssl.m_ord == 0 { -1 } else { let v = android_hw::jcall_i32(e, 51, o, ssl.m_ord, 0, 0); if android_hw::jgood(e, 1) { v } else { -1 } }
 }
 fn dc_ssl_run_tasks(e uint, eng uint) {
 	let ce = android_hw::jobj_cls(e, eng);
@@ -636,82 +670,81 @@ fn dc_text_of(e uint, o uint, how const byte[:], out byte[>..]&) {
 }
 fn dc_ssl_wrap(e uint, ssl CarSsl&, plain const byte[:], out byte[>..]&) bool {
 	out.clear();
-	if e == 0 || ssl.eng == 0 || c_call<i32>(android_hw::japi(e, 19), e, 24 as i32) < 0 { return false; }
+	if e == 0 || ssl.eng == 0 || ssl.m_wrap == 0 { return false; }
 	var ok = true;
 	var off = 0;
-	let ce = android_hw::jobj_cls(e, ssl.eng);
-	let m_wrap = android_hw::jmid(e, ce, "wrap", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)Ljavax/net/ssl/SSLEngineResult;", 33);
-	let c_res = android_hw::jcls(e, "javax/net/ssl/SSLEngineResult");
-	let m_st = android_hw::jmid(e, c_res, "getStatus", "()Ljavax/net/ssl/SSLEngineResult$Status;", 33);
-	let m_hs = android_hw::jmid(e, c_res, "getHandshakeStatus", "()Ljavax/net/ssl/SSLEngineResult$HandshakeStatus;", 33);
-	let m_bc = android_hw::jmid(e, c_res, "bytesConsumed", "()I", 33);
-	var st byte[>..] = []; var hs byte[>..] = [];
+	var done = false;
 	var tmp byte[>..] = [];
-	while off < plain.len || plain.len == 0 {
+	while !done && (off < plain.len || plain.len == 0) {
+		if c_call<i32>(android_hw::japi(e, 19), e, 17 as i32) < 0 { ok = false; break; }
 		let chunk_n = min(plain.len - off, 16384);
-		dc_buf_prep(e, ssl.app_in, ssl.app_in_p, plain[off..off + chunk_n]);
-		dc_buf_clear(e, ssl.net_out);
-		let res = android_hw::jcall_obj(e, 36, ssl.eng, m_wrap, ssl.app_in, ssl.net_out, 0, 0);
-		if !android_hw::jgood(e, res) { ok = false; break; }
-		dc_text_of(e, android_hw::jcall_obj(e, 36, res, m_st, 0, 0, 0, 0), "name", st);
-		dc_text_of(e, android_hw::jcall_obj(e, 36, res, m_hs, 0, 0, 0, 0), "name", hs);
-		let prod = dc_buf_pos(e, ssl.net_out) as int;
-		if prod > 0 { tmp.resize(prod, 0); ffi::read(ssl.net_out_p, tmp[..]); out.append(tmp[..]); }
-		if st[..] == "CLOSED" { ok = false; break; }
-		if hs[..] == "NEED_TASK" { dc_ssl_run_tasks(e, ssl.eng); }
-		let cons = android_hw::jcall_i32(e, 51, res, m_bc, 0, 0) as int;
-		off += cons;
-		if plain.len == 0 || (cons == 0 && prod == 0) { break; }
+		dc_buf_prep(e, ssl, ssl.app_in, ssl.app_in_p, plain[off..off + chunk_n]);
+		dc_buf_clear(e, ssl, ssl.net_out);
+		let res = android_hw::jcall_obj(e, 36, ssl.eng, ssl.m_wrap, ssl.app_in, ssl.net_out, 0, 0);
+		if !android_hw::jgood(e, res) { ok = false; done = true; }
+		else {
+			let st_o = android_hw::jcall_obj(e, 36, res, ssl.m_st, 0, 0, 0, 0);
+			let st = if android_hw::jgood(e, st_o) { dc_ssl_ord(e, ssl, st_o) } else { -1 };
+			let hs_o = android_hw::jcall_obj(e, 36, res, ssl.m_hs, 0, 0, 0, 0);
+			let hs = if android_hw::jgood(e, hs_o) { dc_ssl_ord(e, ssl, hs_o) } else { -1 };
+			let prod = dc_buf_pos(e, ssl, ssl.net_out) as int;
+			if prod > 0 { tmp.resize(prod, 0); ffi::read(ssl.net_out_p, tmp[..]); out.append(tmp[..]); }
+			if st == 3 { ok = false; done = true; }
+			else {
+				if hs == 2 { dc_ssl_run_tasks(e, ssl.eng); }
+				let cons = android_hw::jcall_i32(e, 51, res, ssl.m_bc, 0, 0) as int;
+				off += cons;
+				if plain.len == 0 || (cons == 0 && prod == 0) { done = true; }
+			}
+		}
+		c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 	}
-	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 	ok
 }
 fn dc_ssl_unwrap(e uint, ssl CarSsl&, cipher const byte[:], out byte[>..]&) bool {
 	out.clear();
-	if e == 0 || ssl.eng == 0 { return false; }
+	if e == 0 || ssl.eng == 0 || ssl.m_un == 0 { return false; }
 	if cipher.len == 0 && ssl.carry.len == 0 { return true; }
 	var inp byte[>..] = [];
 	if ssl.carry.len > 0 { inp.append(ssl.carry[..]); ssl.carry.clear(); }
 	inp.append(cipher);
-	if c_call<i32>(android_hw::japi(e, 19), e, 24 as i32) < 0 { return false; }
 	var ok = true;
 	var off = 0;
-	let ce = android_hw::jobj_cls(e, ssl.eng);
-	let m_un = android_hw::jmid(e, ce, "unwrap", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)Ljavax/net/ssl/SSLEngineResult;", 33);
-	let c_res = android_hw::jcls(e, "javax/net/ssl/SSLEngineResult");
-	let m_st = android_hw::jmid(e, c_res, "getStatus", "()Ljavax/net/ssl/SSLEngineResult$Status;", 33);
-	let m_hs = android_hw::jmid(e, c_res, "getHandshakeStatus", "()Ljavax/net/ssl/SSLEngineResult$HandshakeStatus;", 33);
-	let m_bc = android_hw::jmid(e, c_res, "bytesConsumed", "()I", 33);
-	var st byte[>..] = []; var hs byte[>..] = [];
+	var done = false;
 	var tmp byte[>..] = [];
-	while off < inp.len {
+	while !done && off < inp.len {
+		if c_call<i32>(android_hw::japi(e, 19), e, 17 as i32) < 0 { ok = false; break; }
 		let chunk_n = min(inp.len - off, ssl.cap);
-		dc_buf_prep(e, ssl.net_in, ssl.net_in_p, inp[off..off + chunk_n]);
-		dc_buf_clear(e, ssl.app_out);
-		let res = android_hw::jcall_obj(e, 36, ssl.eng, m_un, ssl.net_in, ssl.app_out, 0, 0);
+		dc_buf_prep(e, ssl, ssl.net_in, ssl.net_in_p, inp[off..off + chunk_n]);
+		dc_buf_clear(e, ssl, ssl.app_out);
+		let res = android_hw::jcall_obj(e, 36, ssl.eng, ssl.m_un, ssl.net_in, ssl.app_out, 0, 0);
 		let ex = c_call<uint>(android_hw::japi(e, 15), e);
-		if !android_hw::jgood(e, res) { dc_text_of(e, ex, "toString", tmp); ssl.why.clear(); ssl.why.append(tmp[max(0, tmp.len - 239)..]); ok = false; break; }
-		dc_text_of(e, android_hw::jcall_obj(e, 36, res, m_st, 0, 0, 0, 0), "name", st);
-		dc_text_of(e, android_hw::jcall_obj(e, 36, res, m_hs, 0, 0, 0, 0), "name", hs);
-		if st[..] == "BUFFER_UNDERFLOW" { ssl.carry.append(inp[off..]); break; }
-		if st[..] == "CLOSED" { ssl.why.clear(); ssl.why.append("the car closed the secure link"); ok = false; break; }
-		let prod = dc_buf_pos(e, ssl.app_out) as int;
-		if prod > 0 { tmp.resize(prod, 0); ffi::read(ssl.app_out_p, tmp[..]); out.append(tmp[..]); }
-		if hs[..] == "NEED_TASK" { dc_ssl_run_tasks(e, ssl.eng); }
-		let cons = android_hw::jcall_i32(e, 51, res, m_bc, 0, 0) as int;
-		if cons == 0 && prod == 0 { break; }
-		off += cons;
+		if !android_hw::jgood(e, res) { dc_text_of(e, ex, "toString", tmp); ssl.why.clear(); ssl.why.append(tmp[max(0, tmp.len - 239)..]); ok = false; done = true; }
+		else {
+			let st_o = android_hw::jcall_obj(e, 36, res, ssl.m_st, 0, 0, 0, 0);
+			let st = if android_hw::jgood(e, st_o) { dc_ssl_ord(e, ssl, st_o) } else { -1 };
+			let hs_o = android_hw::jcall_obj(e, 36, res, ssl.m_hs, 0, 0, 0, 0);
+			let hs = if android_hw::jgood(e, hs_o) { dc_ssl_ord(e, ssl, hs_o) } else { -1 };
+			if st == 0 { ssl.carry.append(inp[off..]); done = true; }
+			else if st == 3 { ssl.why.clear(); ssl.why.append("the car closed the secure link"); ok = false; done = true; }
+			else {
+				let prod = dc_buf_pos(e, ssl, ssl.app_out) as int;
+				if prod > 0 { tmp.resize(prod, 0); ffi::read(ssl.app_out_p, tmp[..]); out.append(tmp[..]); }
+				if hs == 2 { dc_ssl_run_tasks(e, ssl.eng); }
+				let cons = android_hw::jcall_i32(e, 51, res, ssl.m_bc, 0, 0) as int;
+				if cons == 0 && prod == 0 { done = true; } else { off += cons; }
+			}
+		}
+		c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 	}
-	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 	ok
 }
 fn dc_ssl_hs_step(e uint, ssl CarSsl&, hs_out byte[>..]&) {
 	hs_out.clear();
-	if c_call<i32>(android_hw::japi(e, 19), e, 16 as i32) < 0 { return; }
-	let ce = android_hw::jobj_cls(e, ssl.eng);
-	let m_hs = android_hw::jmid(e, ce, "getHandshakeStatus", "()Ljavax/net/ssl/SSLEngineResult$HandshakeStatus;", 33);
-	let ho = android_hw::jcall_obj(e, 36, ssl.eng, m_hs, 0, 0, 0, 0);
-	if android_hw::jgood(e, ho) { dc_text_of(e, ho, "name", hs_out); }
+	if e == 0 || ssl.eng == 0 || ssl.m_ghs == 0 || c_call<i32>(android_hw::japi(e, 19), e, 17 as i32) < 0 { return; }
+	let ho = android_hw::jcall_obj(e, 36, ssl.eng, ssl.m_ghs, 0, 0, 0, 0);
+	let ord = if android_hw::jgood(e, ho) { dc_ssl_ord(e, ssl, ho) } else { -1 };
+	hs_out.append(match ord { 0 => "NOT_HANDSHAKING", 1 => "FINISHED", 2 => "NEED_TASK", 3 => "NEED_WRAP", 4 => "NEED_UNWRAP", 5 => "NEED_UNWRAP_AGAIN", _ => "" });
 	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 }
 fn dc_rx_pop_aap(rx byte[>..]&, ch i32&, flags i32&, total_len u32&, out_pl byte[>..]&) bool {
@@ -731,7 +764,7 @@ fn dc_rx_pop_aap(rx byte[>..]&, ch i32&, flags i32&, total_len u32&, out_pl byte
 	true
 }
 fn dc_negotiate_and_tls(e uint, io CarIo&, ssl CarSsl&, rx byte[>..]&) bool {
-	var reasm Reassembler;
+	var reasm Reassembler[257];
 	var msg_pl byte[>..] = [];
 	var comp byte[>..] = [];
 	var seeds byte[>..][>..] = [];
@@ -755,7 +788,7 @@ fn dc_negotiate_and_tls(e uint, io CarIo&, ssl CarSsl&, rx byte[>..]&) bool {
 		var ch i32 = 0; var fl i32 = 0; var tlen u32 = 0;
 		while dc_rx_pop_aap(rx, ch, fl, tlen, msg_pl) {
 			let hdr = FrameHeader { channel: ch as! byte, flags: fl as! byte, length: msg_pl.len as! u16, total_length: tlen, header_size: 4 };
-			if reassemble_push(reasm, hdr, msg_pl[..], comp) && comp.len >= 2 {
+			if reassemble_push(reasm[(ch & 255) as int], hdr, msg_pl[..], comp) && comp.len >= 2 {
 				let mid = dc_u16_be(comp[..], 0);
 				let body = comp[2..];
 				if mid == 1 && body.len >= 4 {
@@ -1109,7 +1142,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 	var frame_us u64 = 33333;
 	var enc_bad = false; var heals = 0; var stalls = 0; var last_sent = clock();
 	var enc = CarEnc { codec: 0, w: 800, h: 480, wm: 0, hm: 0, stride: 800, vstride: 480, color_fmt: 21, yuv: [], cfg: [], pts_us: 0 };
-	var reasm Reassembler;
+	var reasm Reassembler[257];
 	var pl byte[>..] = []; var dec byte[>..] = []; var comp byte[>..] = []; var sbuf byte[>..] = [];
 	var rb byte[32768];
 	while dc_running(io) {
@@ -1158,15 +1191,20 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 			}
 			dc_return_frame(latest);
 		}
-		let n = dc_io_read(io, rb[..], if vlive { 5 } else { 12 });
-		if n > 0 { rx.append(rb[..n]); }
+		var wait_rx i32 = if vlive { 5 } else { 12 };
+		while rx.len < 131072 {
+			let n = dc_io_read(io, rb[..], wait_rx);
+			if n <= 0 { break; }
+			rx.append(rb[..n]);
+			wait_rx = 0;
+		}
 		var ch i32 = 0; var fl i32 = 0; var tlen u32 = 0;
 		while dc_rx_pop_aap(rx, ch, fl, tlen, pl) {
 			if (fl & 8) != 0 {
-				if !dc_ssl_unwrap(e, ssl, pl[..], dec) { dc_end(io, false, str("decrypt failed: ", ssl.why[..])[..]); break; }
+				if !dc_ssl_unwrap(e, ssl, pl[..], dec) { dc_end(io, true, str("decrypt failed: ", ssl.why[..])[..]); break; }
 			} else { dec.clear(); dec.append(pl[..]); }
 			let hdr = FrameHeader { channel: ch as! byte, flags: fl as! byte, length: dec.len as! u16, total_length: tlen, header_size: 4 };
-			if !reassemble_push(reasm, hdr, dec[..], comp) || comp.len < 2 { continue; }
+			if !reassemble_push(reasm[(ch & 255) as int], hdr, dec[..], comp) || comp.len < 2 { continue; }
 			last_rx = clock();
 			let mid = dc_u16_be(comp[..], 0);
 			let body = comp[2..];
@@ -1294,11 +1332,12 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 				}
 			}
 		}
-		if io.act != 0 && clock() - last_rx > 0.7 && clock() - last_seen > 0.7 {
+		let usb_quiet = if vlive { 2.7 } else { 0.7 };
+		if io.kind == 1 && io.act != 0 && clock() - last_rx > usb_quiet && clock() - last_seen > usb_quiet {
 			var ust i32 = 1; let _ = dc_usb_open(e, io.act, "", false, true, ust); last_seen = clock();
 			if ust == 1 { dc_end(io, true, "car left the usb list"); }
 		}
-		if clock() - last_rx > 0.7 && dc_usb_gone(e, io) { break; }
+		if io.kind == 1 && clock() - last_rx > usb_quiet && dc_usb_gone(e, io) { break; }
 		if clock() - last_rx >= 12.0 { dc_end(io, true, "car silent for 12 seconds"); }
 		if !vlive && clock() - setup_start >= 15.0 { dc_end(io, false, "car never asked for video"); }
 		if !io.alive { break; }
@@ -1335,28 +1374,22 @@ fn dc_is_car_acc(mfr const byte[:], mdl const byte[:]) bool {
 	mfr == "Android" && mdl == "Android Auto"
 }
 fn dc_usb_ready(e uint, act uint) i32 {
-	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 48 as i32) < 0 { return -1; }
+	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 47 as i32) < 0 { return -1; }
 	var ready i32 = -1;
 	let ac = android_hw::jobj_cls(e, act);
 	let m_reg = android_hw::jmid(e, ac, "registerReceiver", "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;", 33);
 	let cf = android_hw::jcls(e, "android/content/IntentFilter");
 	let m_new = android_hw::jmid(e, cf, "<init>", "(Ljava/lang/String;)V", 33);
-	for pass in 2 {
-		let name = android_hw::jstr(e, if pass == 0 { "android.hardware.usb.action.USB_STATE" } else { "android.intent.action.BATTERY_CHANGED" });
-		let filter = if android_hw::jgood(e, m_new) && android_hw::jgood(e, name) { android_hw::jcall_obj(e, 30, cf, m_new, name, 0, 0, 0) } else { 0 };
-		let state = if android_hw::jgood(e, m_reg) && android_hw::jgood(e, filter) { android_hw::jcall_obj(e, 36, act, m_reg, 0, filter, 0, 0) } else { 0 };
-		if !android_hw::jgood(e, state) { continue; }
-		let ci = android_hw::jobj_cls(e, state);
-		if pass == 0 {
-			let m_flag = android_hw::jmid(e, ci, "getBooleanExtra", "(Ljava/lang/String;Z)Z", 33);
-			if !android_hw::jgood(e, m_flag) { continue; }
+	let name = android_hw::jstr(e, "android.hardware.usb.action.USB_STATE");
+	let filter = if android_hw::jgood(e, m_new) && android_hw::jgood(e, name) { android_hw::jcall_obj(e, 30, cf, m_new, name, 0, 0, 0) } else { 0 };
+	let state = if android_hw::jgood(e, m_reg) && android_hw::jgood(e, filter) { android_hw::jcall_obj(e, 36, act, m_reg, 0, filter, 0, 0) } else { 0 };
+	if android_hw::jgood(e, state) {
+		let m_flag = android_hw::jmid(e, android_hw::jobj_cls(e, state), "getBooleanExtra", "(Ljava/lang/String;Z)Z", 33);
+		if android_hw::jgood(e, m_flag) {
 			ready = 1;
 			for key in ["connected", "configured", "accessory"] {
 				if !android_hw::jcall_bool(e, 39, state, m_flag, android_hw::jstr(e, key), 0) || !android_hw::jgood(e, 1) { ready = 0; }
 			}
-		} else {
-			let m_int = android_hw::jmid(e, ci, "getIntExtra", "(Ljava/lang/String;I)I", 33);
-			if android_hw::jgood(e, m_int) && android_hw::jcall_i32(e, 51, state, m_int, android_hw::jstr(e, "plugged"), 7) == 0 && android_hw::jgood(e, 1) { ready = 0; }
 		}
 	}
 	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
@@ -1776,7 +1809,7 @@ thread_fn dc_worker() {
 	dc_detach_env(cfg.vm);
 }
 fn dc_car_svc_on_start(e uint, cls uint, svc uint, intent uint) i32 {
-	if e == 0 || svc == 0 || c_call<i32>(android_hw::japi(e, 19), e, 48 as i32) < 0 { return 2; }
+	if e == 0 || svc == 0 || c_call<i32>(android_hw::japi(e, 19), e, 57 as i32) < 0 { return 2; }
 	var stop_req = false;
 	var pair_req = false;
 	if intent != 0 {
@@ -1818,6 +1851,7 @@ fn dc_car_svc_on_start(e uint, cls uint, svc uint, intent uint) i32 {
 		if android_hw::jgood(e, m_sf) { android_hw::jcall_void(e, 63, svc, m_sf, 1, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
 		let m_ss = android_hw::jmid(e, cs, "stopSelf", "()V", 33);
 		if android_hw::jgood(e, m_ss) { android_hw::jcall_void(e, 63, svc, m_ss, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+		DC_SVC_ON = false; DC_SVC_PEND = 0.0;
 		c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
 		return 2;
 	}
@@ -1863,20 +1897,25 @@ fn dc_car_svc_on_start(e uint, cls uint, svc uint, intent uint) i32 {
 			var ok_fg = false;
 			if sdk >= 29 {
 				let m_fg3 = android_hw::jmid(e, cs, "startForeground", "(ILandroid/app/Notification;I)V", 33);
+				let m_cp = android_hw::jmid(e, cs, "checkSelfPermission", "(Ljava/lang/String;)I", 33);
+				let has_mic = android_hw::jgood(e, m_cp) && android_hw::jcall_i32(e, 51, svc, m_cp, android_hw::jstr(e, "android.permission.RECORD_AUDIO"), 0) == 0 && android_hw::jgood(e, 1);
+				let has_loc = android_hw::jgood(e, m_cp) && ((android_hw::jcall_i32(e, 51, svc, m_cp, android_hw::jstr(e, "android.permission.ACCESS_FINE_LOCATION"), 0) == 0 && android_hw::jgood(e, 1)) || (android_hw::jcall_i32(e, 51, svc, m_cp, android_hw::jstr(e, "android.permission.ACCESS_COARSE_LOCATION"), 0) == 0 && android_hw::jgood(e, 1)));
 				if android_hw::jgood(e, m_fg3) {
-					if sdk >= 34 {
-						if android_hw::hw_has_perm_name("android.permission.RECORD_AUDIO") { android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 152, 0); ok_fg = android_hw::jgood(e, 1); }
-						if !ok_fg { android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 24, 0); ok_fg = android_hw::jgood(e, 1); }
-					}
-					if !ok_fg {
-						android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 16, 0);
-						ok_fg = android_hw::jgood(e, 1);
-					}
+					if sdk >= 34 && has_mic { android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 152, 0); ok_fg = android_hw::jgood(e, 1); }
+					if !ok_fg && sdk >= 34 && has_loc { android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 24, 0); ok_fg = android_hw::jgood(e, 1); }
+					if !ok_fg { android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 16, 0); ok_fg = android_hw::jgood(e, 1); }
+					if !ok_fg && has_loc { android_hw::jcall_void(e, 63, svc, m_fg3, 7733, notif, 8, 0); ok_fg = android_hw::jgood(e, 1); }
 				}
 			}
-			if !ok_fg {
+			if !ok_fg && sdk < 34 {
 				let m_fg2 = android_hw::jmid(e, cs, "startForeground", "(ILandroid/app/Notification;)V", 33);
-				if android_hw::jgood(e, m_fg2) { android_hw::jcall_void(e, 63, svc, m_fg2, 7733, notif, 0, 0); let _ = android_hw::jgood(e, 1); }
+				if android_hw::jgood(e, m_fg2) { android_hw::jcall_void(e, 63, svc, m_fg2, 7733, notif, 0, 0); ok_fg = android_hw::jgood(e, 1); }
+			}
+			DC_SVC_PEND = 0.0; DC_SVC_ON = ok_fg;
+			if !ok_fg {
+				let m_ss = android_hw::jmid(e, cs, "stopSelf", "()V", 33);
+				if android_hw::jgood(e, m_ss) { android_hw::jcall_void(e, 63, svc, m_ss, 0, 0, 0, 0); let _ = android_hw::jgood(e, 1); }
+				dc_log(e, "fgs startForeground denied");
 			}
 		}
 	}
@@ -1904,21 +1943,22 @@ fn dc_register_service(e uint, act uint) {
 }
 fn dc_always_on() bool {
 	if !android_hw::hw_is_android() { return true; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 17 as i32) < 0 { return true; }
+	var e uint = 0; var act uint = 0;
+	if !android_hw::hw_open_frame(17, e, act) { return true; }
 	let m_svc = android_hw::jmid(e, android_hw::jobj_cls(e, act), "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", 33);
 	let s_pw = android_hw::jstr(e, "power");
 	let pm = if android_hw::jgood(e, m_svc) && android_hw::jgood(e, s_pw) { android_hw::jcall_obj(e, 36, act, m_svc, s_pw, 0, 0, 0) } else { 0 };
 	let m = if android_hw::jgood(e, pm) { android_hw::jmid(e, android_hw::jobj_cls(e, pm), "isIgnoringBatteryOptimizations", "(Ljava/lang/String;)Z", 33) } else { 0 };
 	let jp = android_hw::jstr(e, if DC_PKG.len > 0 { DC_PKG[..] } else { "com.amni.drive" });
 	let ok = !android_hw::jgood(e, m) || !android_hw::jgood(e, jp) || android_hw::jcall_bool(e, 39, pm, m, jp, 0);
-	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+	android_hw::hw_close_frame(e);
 	ok
 }
-fn dc_set_fgs(on bool) {
+fn dc_set_fgs(on bool, in_bg bool) {
 	if !android_hw::hw_is_android() || !DC_SVC_REG || on == DC_SVC_ON { return; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 || c_call<i32>(android_hw::japi(e, 19), e, 24 as i32) < 0 { return; }
+	if !on && DC_SVC_PEND > 0.0 && clock() < DC_SVC_PEND { return; }
+	var e uint = 0; var act uint = 0;
+	if !android_hw::hw_open_frame(27, e, act) { return; }
 	let c_int = android_hw::jcls(e, "android/content/Intent");
 	let m_ic = android_hw::jmid(e, c_int, "<init>", "()V", 33);
 	let intent = if android_hw::jgood(e, m_ic) { android_hw::jcall_obj(e, 30, c_int, m_ic, 0, 0, 0, 0) } else { 0 };
@@ -1932,19 +1972,21 @@ fn dc_set_fgs(on bool) {
 			if on {
 				let c_ver = android_hw::jcls(e, "android/os/Build$VERSION");
 				let sdk = dc_j_sfield_i32(e, c_ver, "SDK_INT", "I");
-				let m_sf = if sdk >= 26 { android_hw::jmid(e, ac, "startForegroundService", "(Landroid/content/Intent;)Landroid/content/ComponentName;", 33) } else { android_hw::jmid(e, ac, "startService", "(Landroid/content/Intent;)Landroid/content/ComponentName;", 33) };
-				if android_hw::jgood(e, m_sf) {
-					let r = android_hw::jcall_obj(e, 36, act, m_sf, intent, 0, 0, 0);
-					if android_hw::jgood(e, r) { DC_SVC_ON = true; }
+				if !(sdk >= 31 && in_bg && !DC_USB_HELD && !dc_always_on()) {
+					let m_sf = if sdk >= 26 { android_hw::jmid(e, ac, "startForegroundService", "(Landroid/content/Intent;)Landroid/content/ComponentName;", 33) } else { android_hw::jmid(e, ac, "startService", "(Landroid/content/Intent;)Landroid/content/ComponentName;", 33) };
+					if android_hw::jgood(e, m_sf) {
+						let r = android_hw::jcall_obj(e, 36, act, m_sf, intent, 0, 0, 0);
+						if android_hw::jgood(e, r) { DC_SVC_ON = true; DC_SVC_PEND = clock() + 4.5; }
+					}
 				}
 			} else {
 				let m_st = android_hw::jmid(e, ac, "stopService", "(Landroid/content/Intent;)Z", 33);
 				if android_hw::jgood(e, m_st) { let _ = android_hw::jcall_bool(e, 39, act, m_st, intent, 0); let _ = android_hw::jgood(e, 1); }
-				DC_SVC_ON = false;
+				DC_SVC_ON = false; DC_SVC_PEND = 0.0;
 			}
 		}
 	}
-	c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
+	android_hw::hw_close_frame(e);
 }
 fn dc_init(pref_dir const byte[:], pkg const byte[:], start bool) {
 	if DC_INITED { return; }
@@ -1954,28 +1996,26 @@ fn dc_init(pref_dir const byte[:], pkg const byte[:], start bool) {
 	DC_STATUS.clear(); DC_STATUS.append("Waiting for car USB or Wi-Fi :5277");
 	DC_CERT_INFO.clear(); DC_CERT_INFO.append("Self-signed fallback");
 	if !android_hw::hw_is_android() { return; }
-	let e = sdl_jni(); let act = sdl_act();
-	if e == 0 || act == 0 { return; }
+	var e uint = 0; var act uint = 0;
+	if !android_hw::hw_open_frame(27, e, act) { return; }
 	dc_register_service(e, act);
 	var real_pkg byte[>..] = [];
 	var ctx_ref uint = 0;
-	if c_call<i32>(android_hw::japi(e, 19), e, 8 as i32) >= 0 {
-		let ac = android_hw::jobj_cls(e, act);
-		let m_ac = android_hw::jmid(e, ac, "getApplicationContext", "()Landroid/content/Context;", 33);
-		let appc = if android_hw::jgood(e, m_ac) { android_hw::jcall_obj(e, 36, act, m_ac, 0, 0, 0, 0) } else { 0 };
-		if start && android_hw::jgood(e, appc) { ctx_ref = dc_j_gref(e, appc); }
-		let m_pn = android_hw::jmid(e, ac, "getPackageName", "()Ljava/lang/String;", 33);
-		let jpn = if android_hw::jgood(e, m_pn) { android_hw::jcall_obj(e, 36, act, m_pn, 0, 0, 0, 0) } else { 0 };
-		if android_hw::jgood(e, jpn) { dc_j_str_get(e, jpn, real_pkg); }
-		c_call<uint>(android_hw::japi(e, 20), e, 0 as uint);
-	}
+	let ac = android_hw::jobj_cls(e, act);
+	let m_ac = android_hw::jmid(e, ac, "getApplicationContext", "()Landroid/content/Context;", 33);
+	let appc = if android_hw::jgood(e, m_ac) { android_hw::jcall_obj(e, 36, act, m_ac, 0, 0, 0, 0) } else { 0 };
+	if start && android_hw::jgood(e, appc) { ctx_ref = dc_j_gref(e, appc); }
+	let m_pn = android_hw::jmid(e, ac, "getPackageName", "()Ljava/lang/String;", 33);
+	let jpn = if android_hw::jgood(e, m_pn) { android_hw::jcall_obj(e, 36, act, m_pn, 0, 0, 0, 0) } else { 0 };
+	if android_hw::jgood(e, jpn) { dc_j_str_get(e, jpn, real_pkg); }
 	if real_pkg.len > 0 { DC_PKG.clear(); DC_PKG.append(real_pkg[..]); }
-	if !start { qput(CarCmd { kind: 9, .. }); qput(CarCmd { kind: 7, .. }); return; }
+	if !start { android_hw::hw_close_frame(e); qput(CarCmd { kind: 9, .. }); qput(CarCmd { kind: 7, .. }); return; }
 	var vm_arr uint[1] = [0];
 	let _ = c_call<i32>(android_hw::japi(e, 219), e, ffi::ptr(bytes_of(vm_arr)));
 	DC_VM = vm_arr[0];
 	DC_ACT_REF = if ctx_ref != 0 { ctx_ref } else { dc_j_gref(e, act) };
 	let bt_ref = if ctx_ref != 0 { dc_j_gref(e, ctx_ref) } else { dc_j_gref(e, act) };
+	android_hw::hw_close_frame(e);
 	let p12 = embed_file("assets/amni_aa_host.p12");
 	let p12_p = if p12.len > 0 { c_malloc(p12.len as uint) } else { 0 };
 	if p12_p != 0 { ffi::write(p12_p, p12); }

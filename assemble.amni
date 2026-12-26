@@ -20,14 +20,14 @@ fn main() {
 	let b = "build_pure";
 	run(str("rm -rf ", b, " && mkdir -p ", b, "/java ", b, "/stage/lib/arm64-v8a ", b, "/stage/lib/x86_64 release"));
 	run(str("cd helium && ", HC, " build drive_app.amni --c --static -o ../", b, "/drive_app.c"));
-	run(str("grep -q mkdev ", b, "/drive_app.c"));
+	run(str("grep -q SDL_CreateGPUDevice ", b, "/drive_app.c"));
 	run(str("cd helium && ", HC, " build amni_angel.amni --c --static -o ../", b, "/amni_angel.c"));
 	run(str("cc -O2 -w -fwrapv -I", HC_INC, " ", b, "/drive_app.c -lSDL3 -lm -lpthread -ldl -o release/amni-drive-desktop"));
 	run(str("cp ", SDL_CACHE, "/arm64-v8a/libSDL3.so ", b, "/stage/lib/arm64-v8a/ && cp ", SDL_CACHE, "/x86_64/libSDL3.so ", b, "/stage/lib/x86_64/"));
-	run(str(NDK_BIN, "/aarch64-linux-android26-clang -O2 -fPIC -w -fwrapv -Dmain=SDL_main -DHR_LOGCAT -I", HC_INC, " -I", SDL, "/include -shared -Wl,-z,max-page-size=16384 -Wl,--no-undefined ", b, "/drive_app.c -L", b, "/stage/lib/arm64-v8a -lSDL3 -lmediandk -landroid -llog -ldl -lm -o ", b, "/stage/lib/arm64-v8a/libmain.so"));
-	run(str(NDK_BIN, "/x86_64-linux-android26-clang -O2 -fPIC -w -fwrapv -Dmain=SDL_main -DHR_LOGCAT -I", HC_INC, " -I", SDL, "/include -shared -Wl,-z,max-page-size=16384 -Wl,--no-undefined ", b, "/drive_app.c -L", b, "/stage/lib/x86_64 -lSDL3 -lmediandk -landroid -llog -ldl -lm -o ", b, "/stage/lib/x86_64/libmain.so"));
-	run(str(NDK_BIN, "/aarch64-linux-android28-clang -O2 -w -fwrapv -fPIE -pie -Wl,-z,max-page-size=16384 -I", HC_INC, " ", b, "/amni_angel.c -lmediandk -landroid -llog -lm -ldl -o ", b, "/stage/lib/arm64-v8a/libamni_angel.so"));
-	run(str(NDK_BIN, "/x86_64-linux-android28-clang -O2 -w -fwrapv -fPIE -pie -Wl,-z,max-page-size=16384 -I", HC_INC, " ", b, "/amni_angel.c -lmediandk -landroid -llog -lm -ldl -o ", b, "/stage/lib/x86_64/libamni_angel.so"));
+	run(str(NDK_BIN, "/aarch64-linux-android26-clang -O2 -fPIC -w -fwrapv -Dmain=SDL_main -DHR_LOGCAT -DGS_STACK_RESERVE=75497472 -I", HC_INC, " -I", SDL, "/include -shared -Wl,-z,max-page-size=16384 -Wl,--no-undefined ", b, "/drive_app.c -L", b, "/stage/lib/arm64-v8a -lSDL3 -lmediandk -landroid -llog -ldl -lm -o ", b, "/stage/lib/arm64-v8a/libmain.so"));
+	run(str(NDK_BIN, "/x86_64-linux-android26-clang -O2 -fPIC -w -fwrapv -Dmain=SDL_main -DHR_LOGCAT -DGS_STACK_RESERVE=75497472 -I", HC_INC, " -I", SDL, "/include -shared -Wl,-z,max-page-size=16384 -Wl,--no-undefined ", b, "/drive_app.c -L", b, "/stage/lib/x86_64 -lSDL3 -lmediandk -landroid -llog -ldl -lm -o ", b, "/stage/lib/x86_64/libmain.so"));
+	run(str(NDK_BIN, "/aarch64-linux-android28-clang -O2 -w -fwrapv -fPIE -pie -DGS_STACK_RESERVE=75497472 -Wl,-z,max-page-size=16384 -I", HC_INC, " ", b, "/amni_angel.c -lmediandk -landroid -llog -lm -ldl -o ", b, "/stage/lib/arm64-v8a/libamni_angel.so"));
+	run(str(NDK_BIN, "/x86_64-linux-android28-clang -O2 -w -fwrapv -fPIE -pie -DGS_STACK_RESERVE=75497472 -Wl,-z,max-page-size=16384 -I", HC_INC, " ", b, "/amni_angel.c -lmediandk -landroid -llog -lm -ldl -o ", b, "/stage/lib/x86_64/libamni_angel.so"));
 	run(str(NDK_BIN, "/llvm-strip ", b, "/stage/lib/arm64-v8a/libmain.so ", b, "/stage/lib/x86_64/libmain.so ", b, "/stage/lib/arm64-v8a/libamni_angel.so ", b, "/stage/lib/x86_64/libamni_angel.so"));
 	run(str("javac -source 8 -target 8 -bootclasspath ", JAR, " -d ", b, "/java ", SDL, "/android-project/app/src/main/java/org/libsdl/app/*.java"));
 	run(str(HC, " run helium/usb_activity_bin.amni -- ", b, "/java/DriveActivity.class ", b, "/java/DriveAlerts.class"));
@@ -37,8 +37,8 @@ fn main() {
 	run(str(BT, "/d8 --min-api 26 --lib ", JAR, " --output ", b, "/stage ", b, "/sdl.jar"));
 	run(str(HC, " run helium/car_service_bin.amni -- ", b, "/stage/classes2.dex"));
 	run(str(BT, "/aapt2 compile --dir res -o ", b, "/res.zip"));
-	build_apk(b, "AndroidManifest.xml", "release/Amni-Drive-4.1.24.apk");
-	build_apk(b, "AndroidManifestDrm.xml", "release/Amni-Drive-DRM-4.1.24.apk");
+	build_apk(b, "AndroidManifest.xml", "release/Amni-Drive-4.1.25.apk");
+	build_apk(b, "AndroidManifestDrm.xml", "release/Amni-Drive-DRM-4.1.25.apk");
 	run(str("rm -rf ", b));
-	print("Amni-Drive 4.1.24 Standard + DRM pure-Helium APKs built cleanly\n");
+	print("Amni-Drive 4.1.25 Standard + DRM pure-Helium APKs built cleanly\n");
 }

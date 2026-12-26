@@ -222,7 +222,7 @@ fn main() {
 	if av.len >= 4 { out_h264.append(av[3][..]); }
 	if av.len >= 5 { let wf, ok = parse_int(av[4][..]); if ok && wf > 1 { want_frames = wf; } }
 	var app byte[>..] = [];
-	var reasm Reassembler;
+	var reasm Reassembler[257];
 	var comp byte[>..] = [];
 	var touched = false; var piece = 0; var big = 0; var themes = 0; let themed = av.len > 7 && av[7][..] == "theme";
 	let t2 = clock();
@@ -241,7 +241,7 @@ fn main() {
 				let _ = net::tls_read(t, app);
 				if app.len == 0 { continue; }
 				let h = FrameHeader { channel: ch as! byte, flags: fl as! byte, length: app.len as! u16, total_length: tlen, header_size: 4 };
-				if !reassemble_push(reasm, h, app[..], comp) || comp.len < 2 { continue; }
+				if !reassemble_push(reasm[(h.channel as int) & 255], h, app[..], comp) || comp.len < 2 { continue; }
 				let mid = u16_be(comp[..], 0);
 				let body = comp[2..];
 				if ch == 0 && mid == 4 { got_auth = true; print("PASS: AuthComplete rx\n"); }
