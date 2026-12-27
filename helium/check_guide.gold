@@ -28,6 +28,8 @@ fn main() {
 	let lines const byte[:][9] = ["Take me home.","navigate to work","drive to the office","go home","mute","voice on","Cancel route","find coffee","home improvement store"]; let kinds = [1,2,2,1,3,4,5,0,0];
 	for line, i in lines { check(line,guide::command(line) == kinds[i]); }
 	let to, going = guide::goal("Take me to Main Street Cafe"); check("goal",going && to[..] == "Main Street Cafe"); let what, trip = guide::goal("Find gas near me."); check("find",!trip && what[..] == "gas near me");
+	var lost i32 = 0; for off in [12.0,57.0,57.0,57.0] { lost = guide::astray(off,9.0,lost); } check("off the road three times",lost == 3); check("back on the road",guide::astray(20.0,9.0,lost) == 0); check("a blurry fix waits",guide::astray(57.0,50.0,2) == 0);
+	check("plans again",guide::replan(3,100.0,900.0,20.0)); check("waits for a third fix",!guide::replan(2,100.0,900.0,20.0)); check("quiet while parked",!guide::replan(9,20.0,900.0,99.0)); check("quiet at the door",!guide::replan(9,100.0,90.0,99.0)); check("one request at a time",!guide::replan(9,100.0,900.0,5.0));
 	print(if BAD == 0 { "check_guide ok" } else { "check_guide FAILED" }); exit(BAD);
 }
 ```

@@ -544,8 +544,8 @@ fn mn_rank(body const byte[:], q const byte[:], lat real, lon real, out SearchHi
 }
 fn mn_route_path(req NetReq) byte[>..] {
 	let prof = if req.walk != 0 { "foot" } else { "driving" };
-	let via = if req.via { str(req.via_lon,",",req.via_lat,";") } else { str("") };
-	str("/route/v1/",prof,"/",req.lon0,",",req.lat0,";",via[..],req.lon1,",",req.lat1,"?alternatives=3&steps=true&geometries=polyline6&overview=full")
+	let via = if req.via { str(req.via_lon,",",req.via_lat,";") } else { str("") }; let face = if req.hdg >= 0 { str("&bearings=",req.hdg,",77;",if req.via { ";" } else { "" }) } else { str("") };
+	str("/route/v1/",prof,"/",req.lon0,",",req.lat0,";",via[..],req.lon1,",",req.lat1,"?alternatives=3&steps=true&geometries=polyline6&overview=full",face[..])
 }
 fn mn_note_body(lat real,lon real,note const byte[:]) byte[>..] {
 	str("lat=",lat,"&lon=",lon,"&text=",net::url_encode(note)[..],"%20%28Amni-Drive%29")
@@ -676,10 +676,10 @@ fn mn_probe() {
 	let r = NetReq { kind: 7, seq: 0, lat0: 0.0, lon0: 0.0, lat1: 0.0, lon1: 0.0, avoid_mask: 0, walk: 0, query: [], out_path: [], .. };
 	qput(r);
 }
-fn mn_req_route(lat0 real, lon0 real, lat1 real, lon1 real, avoid_mask i32, walk i32) i32 { mn_route(lat0,lon0,lat1,lon1,avoid_mask,walk,false,0.0,0.0) }
-fn mn_route(lat0 real, lon0 real, lat1 real, lon1 real, avoid_mask i32, walk i32,via bool,via_lat real,via_lon real) i32 {
+fn mn_req_route(lat0 real, lon0 real, lat1 real, lon1 real, avoid_mask i32, walk i32) i32 { mn_route(lat0,lon0,lat1,lon1,avoid_mask,walk,false,0.0,0.0,-1) }
+fn mn_route(lat0 real, lon0 real, lat1 real, lon1 real, avoid_mask i32, walk i32,via bool,via_lat real,via_lon real,hdg i32) i32 {
 	MN_SEQ += 1;
-	var r = NetReq { via: via, via_lat: via_lat, via_lon: via_lon, kind: 2, seq: MN_SEQ, lat0: lat0, lon0: lon0, lat1: lat1, lon1: lon1, avoid_mask: avoid_mask, walk: walk, query: [], out_path: [], .. };
+	var r = NetReq { hdg: hdg, via: via, via_lat: via_lat, via_lon: via_lon, kind: 2, seq: MN_SEQ, lat0: lat0, lon0: lon0, lat1: lat1, lon1: lon1, avoid_mask: avoid_mask, walk: walk, query: [], out_path: [], .. };
 	let p = str(MN_DIR[..], "/net_route.json");
 	r.out_path.append(p[..min(p.len, 255)]);
 	qput(r);

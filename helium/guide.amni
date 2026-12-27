@@ -18,6 +18,8 @@ fn next_turn(steps const map_net::RouteStep[:], at real, idx i32) i32 {
 	if i == 0 && steps.len > 1 && steps[0].along == 0.0 { i = 1; }
 	i as i32
 }
+fn astray(off real, error real, count i32) i32 { if off > max(50.0,error * 1.5) { count + 1 } else { 0 } }
+fn replan(count i32, moved real, left real, since real) bool { count >= 3 && moved > 70.0 && left > 150.0 && since > 7.0 }
 fn far(m real) byte[>..] {
 	let mi = m / MILE; let feet = max(1.0,floor(m * 3.28084 / 50.0 + 0.5)) as int * 50;
 	str(if mi < 0.18 { str(feet," feet") } else if mi < 0.32 { str("a quarter mile") } else if mi < 0.65 { str("half a mile") } else if mi < 0.88 { str("three quarters of a mile") }
