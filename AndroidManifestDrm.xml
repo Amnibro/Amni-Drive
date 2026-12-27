@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.amni.drive.drm" android:versionCode="197" android:versionName="4.1.25">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.amni.drive.drm" android:versionCode="198" android:versionName="4.1.26">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
@@ -42,6 +42,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity-alias>
+        <activity android:name="android.app.Activity" android:exported="true" android:permission="android.permission.DUMP" android:launchMode="singleTask" android:taskAffinity="com.amni.drive.car" android:excludeFromRecents="true" android:resizeableActivity="true" android:theme="@android:style/Theme.Black.NoTitleBar" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|navigation|uiMode|density|touchscreen|locale|layoutDirection|fontScale"/>
         <service android:name="com.amni.drive.DriveAlerts" android:exported="false" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService"/>

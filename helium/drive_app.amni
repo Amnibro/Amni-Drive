@@ -202,6 +202,8 @@ var DS_CAR_RTH i32 = 0;
 var DS_CAR_HIDE = false;
 var DS_HIDE_UNTIL = 0.0;
 var DS_HEAT i32 = 0;
+var DS_SLOWED = false;
+var DS_GROUP byte[>..] = [];
 var DS_LOAD = 0.0;
 var DS_EASE_UNTIL = 0.0;
 var DS_STILL = 0;
@@ -1993,7 +1995,7 @@ fn main() {
 			next_activity_poll = frame_t0 + 0.17;
 			DS_PHONE_BG = !ds_phone_active(false);
 		}
-		if android_hw::hw_is_android() && frame_t0 >= next_heat { next_heat = frame_t0 + 7.0; DS_HEAT = ds_heat(); }
+		if android_hw::hw_is_android() && frame_t0 >= next_heat { next_heat = frame_t0 + 7.0; DS_HEAT = ds_heat(); DS_SLOWED = DS_CAR_WL_ON && drive_car::dc_phone_group(DS_GROUP); }
 		let car_on = drive_car::DC_VIDEO_LIVE && drive_car::DC_VIDEO_W >= 320 && drive_car::DC_VIDEO_H >= 240;
 		if DS_UNCLAIMED || (car_on && DS_PHONE_BG && was_bg) { gfx::submit_paced(); gfx::check(); }
 		if !(car_on && DS_PHONE_BG && was_bg) && !gfx::frame() { break; }
@@ -2001,6 +2003,7 @@ fn main() {
 		ds_phone_surface(DS_PHONE_BG || gfx::in_background());
 		let in_bg = DS_PHONE_BG || gfx::in_background() || DS_UNCLAIMED;
 		drive_apps::DA_PAUSED = UI.saver || UI.alerts_open || (in_bg && !car_on) || (UI.screen != 0 && UI.screen != 5);
+		drive_apps::da_hold(DS_CAR_WL_ON, DS_SLOWED, if drive_car::DC_PKG.len > 0 { drive_car::DC_PKG[..] } else { "com.amni.drive" }, frame_t0);
 		android_hw::hw_set_imu(!in_bg || car_on);
 		if android_hw::hw_is_android() && in_bg { drive_ota::rest(frame_t0, ds_idle()); } else if android_hw::hw_is_android() && drive_ota::tick(frame_t0, DS_PREF[..], !ds_idle()) { UI.dirty = true; ds_rebuild_settings(); }
 		if !car_on && ((!was_bg && DS_PHONE_BG) || gfx::backgrounded()) { android_hw::hw_pause_location(); android_hw::hw_set_compass(false); ds_save_all(); }

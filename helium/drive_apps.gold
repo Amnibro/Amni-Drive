@@ -54,6 +54,8 @@ var DA_SLOT_SEQ i32[4] = [0, 0, 0, 0];
 var DA_SLOT_DISP i32[4] = [-1, -1, -1, -1];
 var DA_SLOT_AWAY i32[4] = [0, 0, 0, 0];
 var DA_SLOT_PKG byte[..127][4];
+var DA_HELD = false;
+var DA_HELD_AT = 0.0;
 var DA_SLOT_DIRTY bool[4] = [false, false, false, false];
 var DA_FRAME_0 byte[>..] = [];
 var DA_FRAME_1 byte[>..] = [];
@@ -330,7 +332,7 @@ thread_fn da_worker() {
 		if !closing && !paused && fd < 0 && now - last_probe > 0.5 {
 			last_probe = now;
 			fd = da_connect(tok[..], rev);
-			if fd >= 0 && rev < 24 && upgrade && DA_VM != 0 { upgrade = false; let _ = net::close(fd); fd = -1; }
+			if fd >= 0 && rev < 25 && upgrade && DA_VM != 0 { upgrade = false; let _ = net::close(fd); fd = -1; }
 			if fd < 0 && DA_VM != 0 && (drive_adb::DADB_FORCE || now - last_spawn > 4.0) {
 				last_spawn = now;
 				let _ = drive_adb::dadb_try_spawn(DA_VM, DA_ACT_REF, cdir[..], DA_EXT[..], tok[..]);
@@ -356,11 +358,12 @@ thread_fn da_worker() {
 			let sn = slot_name(cmd.slot);
 			if cmd.kind == 1 {
 				let s = str("OPEN ", sn, " ", cmd.pkg[..], " ", cmd.w, " ", cmd.h, " ", cmd.dpi, " ", cmd.secure, " ", cmd.act, "\n");
-				if da_send_all(fd, s[..]) && da_read_line(fd, ln) && find(ln[..], "OK ") == 0 {
+				let got = da_send_all(fd, s[..]) && da_read_line(fd, ln);
+				if got && find(ln[..], "OK ") == 0 {
 					let did, _ = parse_int(ln[3..]);
 					open_slots[si] = true; away[si] = 0;
-					qput(AngelEv { kind: 2, slot: cmd.slot, w: cmd.w, h: cmd.h, seq: 0, ready: 1, disp_id: did as i32, ptr: 0, len: 0 });
-				} else { da_drop(fd, open_slots); break; }
+					if si < 3 { qput(AngelEv { kind: 2, slot: cmd.slot, w: cmd.w, h: cmd.h, seq: 0, ready: 1, disp_id: did as i32, ptr: 0, len: 0 }); }
+				} else if !got || si != 3 { da_drop(fd, open_slots); break; }
 			} else if cmd.kind == 2 {
 				let s = str("TOUCH ", sn, " ", cmd.act, " ", cmd.x, " ", cmd.y, "\n");
 				if !da_send_all(fd, s[..]) || !da_read_line(fd, ln) { da_drop(fd, open_slots); break; }
@@ -545,6 +548,15 @@ fn da_close(slot i32) {
 	DA_SLOT_PKG[si].clear(); DA_SLOT_DISP[si] = -1; DA_SLOT_SEQ[si] = 0;
 	if DA_READY { qput(AngelCmd { kind: 5, slot: slot, w: 0, h: 0, dpi: 0, secure: 0, act: 0, x: 0.0, y: 0.0, pkg: [], text: [] }); }
 }
+fn da_hold(on bool, slow bool, pkg const byte[:], now real) {
+	let want = on && DA_READY;
+	if want == DA_HELD && !(want && slow && now >= DA_HELD_AT) { return; }
+	DA_HELD = want; DA_HELD_AT = now + 14.0;
+	if !DA_READY { return; }
+	var c = AngelCmd { kind: if want { 1 } else { 5 }, slot: 3, w: 270, h: 270, dpi: 160, secure: 0, act: 1, x: 0.0, y: 0.0, pkg: [], text: [] };
+	c.pkg.append(str(pkg, "/android.app.Activity")[..]);
+	qput(c);
+}
 fn da_uri(slot i32, pkg const byte[:], uri const byte[:]) {
 	if !DA_READY || pkg.len == 0 || uri.len == 0 { return; }
 	var c = AngelCmd { kind: 7, slot: slot, w: 0, h: 0, dpi: 0, secure: 0, act: 0, x: 0.0, y: 0.0, pkg: [], text: [] };
@@ -606,7 +618,7 @@ fn da_pump() bool {
 		if ev.kind == 1 {
 			let nr = ev.ready != 0;
 			if nr != DA_READY {
-				DA_READY = nr;
+				DA_READY = nr; DA_HELD = false;
 				for i in 3 { DA_SLOT_DISP[i] = -1; DA_SLOT_AWAY[i] = 0; if !nr { DA_SLOT_SEQ[i] = 0; } }
 				chg = true;
 			}

@@ -80,6 +80,15 @@ fn dc_log(e uint, msg const byte[:]) {
 	let _ = read_file(path, old);
 	let _ = write_file_atomic(path, str(old[max(0, old.len - 14000)..], time_ns() / 1000000, " ", msg, "\n")[..]);
 }
+fn dc_phone_group(out byte[>..]&) bool {
+	var raw byte[>..] = []; out.clear();
+	let _ = read_file("/proc/self/cgroup", raw);
+	for key in [":freezer:", ":cpuset:", ":cpu:"] {
+		let at = find(raw[..], key);
+		if at >= 0 { for c in raw[at + key.len..] { if c == '\n' { break; } out.push(c); } out.push(' '); }
+	}
+	find(out[..], "/abnormal") >= 0
+}
 fn dc_end(io CarIo&, fault bool, why const byte[:]) {
 	if io.alive && io.why.len == 0 { io.why.append(why[..min(why.len, 271)]); }
 	io.fault = io.fault || (io.alive && fault);
@@ -1135,6 +1144,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 	var tw i32 = 0; var th i32 = 0;
 	var vis_w i32 = 800; var vis_h i32 = 480; var rate i32 = 30;
 	var vlive = false; var unacked i32 = 0; var max_unacked i32 = 4;
+	var grp byte[>..] = []; var grp_now byte[>..] = [];
 	var fps_cnt i32 = 0; var fps_t = clock(); var last_ping = clock(); var last_rx = clock(); var last_ack = clock(); var last_seen = clock();
 	let setup_start = clock();
 	var frame_us u64 = 33333;
@@ -1357,6 +1367,7 @@ fn dc_run_session(e uint, io CarIo&, pref const byte[:], p12 const byte[:], via 
 		}
 		if clock() - fps_t >= 1.0 {
 			fps_t = clock();
+			let _ = dc_phone_group(grp_now); if vlive && grp_now[..] != grp[..] { grp.clear(); grp.append(grp_now[..]); dc_log(e, str("phone group ", grp[..])[..]); }
 			if vlive { dc_emit_state(9, 1, fps_cnt, str("LIVE ", via, " ", enc.w, "x", enc.h, " ", fps_cnt, "fps")[..]); }
 			fps_cnt = 0;
 		}
