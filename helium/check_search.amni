@@ -1,0 +1,38 @@
+import std;
+import os;
+import net.tls;
+import crypto.ecc;
+import math;
+import map_net;
+fn wait(seq i32) map_net::NetRes, real {
+	let t0 = clock(); var r = map_net::NetRes { kind: 0, seq: 0, ok: 0, out_path: [], .. };
+	while clock() - t0 < 20.0 { if map_net::mn_poll(r) && r.seq == seq { return copy(r), clock() - t0; } sleep_ms(7); }
+	return r, -1.0;
+}
+fn main() {
+	let dir = "/tmp/amni-drive-check-search"; make_dir(dir); assert(net::tls_system_roots() > 0); crypto::curves(); map_net::mn_init(dir); var bad = 0; let la = 40.7580; let lo = -73.9855;
+	for q in ["starbucks", "home depot", "1600 pennsylvania ave", "yankee stadium", "starbucks"] {
+		for go in 2 {
+			let seq = map_net::mn_search(q, la, lo, 0, go == 1); let r, s = wait(seq); var body byte[>..] = []; var hits map_net::SearchHit[>..] = [];
+			if r.ok == 1 && read_file(r.out_path[..], body) { map_net::mn_rank(body[..], q, la, lo, hits); }
+			print(if go == 1 { "search " } else { "typing " }, q, ": ", (s * 1000.0) as int, " ms, ", hits.len, " places", if hits.len > 0 { ", first " } else { "" }, if hits.len > 0 { hits[0].name[..] } else { "" }, "\n");
+			if hits.len == 0 { bad += 1; }
+		}
+	}
+	let asks const byte[:][] = ["350 5th Ave New York", "350 5th ave", "100 State St Albany", "100 state street, albany ny 12207", "214 Main St Middleburgh NY", "1600 Pennsylvania Ave NW Washington DC", "7 eleven", "20 west 34th street"];
+	let wla real[8] = [40.7484, 40.7484, 42.6500, 42.6500, 42.5942, 38.8977, 0.0, 40.7484]; let wlo real[8] = [-73.9857, -73.9857, -73.7534, -73.7534, -74.3273, -77.0365, 0.0, -73.9857];
+	for q, i in asks {
+		let seq = map_net::mn_search(q, la, lo, 0, true); let r, s = wait(seq); var body byte[>..] = []; var hits map_net::SearchHit[>..] = [];
+		if r.ok == 1 && read_file(r.out_path[..], body) { map_net::mn_rank(body[..], q, la, lo, hits); }
+		let off = if hits.len == 0 { 9999999.0 } else if wla[i] == 0.0 { 0.0 } else { hypot((hits[0].lat - wla[i]) * 111000.0, (hits[0].lon - wlo[i]) * 84000.0) };
+		print(if off < 270.0 { "ok   " } else { "MISS " }, q, " -> ", if hits.len > 0 { hits[0].name[..] } else { "" }, " | ", if hits.len > 0 { hits[0].detail[..] } else { "" }, " | ", (off * 3.28084) as int, " ft off, at ", if hits.len > 0 { hits[0].lat } else { 0.0 }, " ", if hits.len > 0 { hits[0].lon } else { 0.0 }, " ", (s * 1000.0) as int, " ms, sure ", map_net::mn_named(q, hits[..], la, lo), "\n"); if off >= 270.0 { bad += 1; }
+	}
+	var last i32 = 0; for q in ["b", "br", "bro", "broo", "brook", "brooklyn"] { last = map_net::mn_search(q, la, lo, 0, false); sleep_ms(70); }
+	let r, s = wait(last); print("fast typing settles in ", (s * 1000.0) as int, " ms\n"); if s < 0.0 || r.ok != 1 { bad += 1; }
+	let a = map_net::mn_others(la, lo, -1, 40.6413, -73.7781); let o, os_ = wait(a); var body byte[>..] = []; var alts map_net::RouteAlt[>..] = [];
+	if o.ok == 1 && read_file(o.out_path[..], body) { map_net::mn_parse_osrm(body[..], alts); }
+	print("other routes: ", alts.len, " in ", (os_ * 1000.0) as int, " ms\n");
+	for t in alts { print("  ", (t.dur_s / 60.0) as int, " min, ", t.dist_m as int, " m, ", t.steps.len, " steps, ", t.lats.len, " points, via ", t.summary[..], "\n"); if t.steps.len < 2 || t.lats.len < 7 { bad += 1; } }
+	if alts.len < 2 { bad += 1; }
+	print(if bad == 0 { "check_search ok\n" } else { "check_search FAILED\n" }); exit(bad as i32);
+}

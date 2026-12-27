@@ -25,6 +25,9 @@ fn main() {
 				let c = drive_hud::dh_render(v.x as i32, v.y as i32, nav == 0, engine as i32, 2, true, 52, "", nav == 1, "500 ft", "Turn right onto Main St", "7 min - 2.7 mi", []);
 				if !alone(65) { print("no clear theme button at ", v.x, "x", v.y, " nav ", nav, " engine ", engine, "\n"); exit(1); }
 				let a = drive_hud::DH_HITS[spot(65)]; assert(a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= v.x && a.y + a.h <= v.y);
+				for id in [4, 5, 7, 65, 3, 22, 60, 21] { if engine != 2 && !alone(id as i32) { print("button ", id, " missing or covered at ", v.x, "x", v.y, " nav ", nav, "\n"); exit(1); } }
+				for id in [66, 67, 62] { if engine == 2 { break; } if (nav == 1) != (spot(id as i32) >= 0) || (nav == 1 && !alone(id as i32)) { print("route button ", id, " wrong at ", v.x, "x", v.y, " nav ", nav, "\n"); exit(1); } }
+				for h in drive_hud::DH_HITS { if h.x < 0.0 || h.y < 0.0 || h.x + h.w > v.x + 0.5 || h.y + h.h > v.y + 0.5 { print("button ", h.id, " off screen at ", v.x, "x", v.y, "\n"); exit(1); } }
 				if av.len > 1 && engine != 1 { let _ = write_file(str(av[1][..], "/hud", shots, "-", c.w, "x", c.h, ".rgba")[..], c.px[..]); shots += 1; }
 			}
 		}

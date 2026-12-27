@@ -120,6 +120,10 @@ struct Sheet {
 	box float4 = float4 { 0.0, 0.0, 0.0, 0.0 },
 	marks byte[..35],
 	muted bool = false,
+	tour bool = false,
+	ride i32 = 0,
+	held bool = false,
+	grip float3 = float3 { 0.0, 0.0, 0.0 },
 }
 var D = Sheet { .. };
 fn dh_ring(c Canvas&, x f32,y f32,r f32,th f32,col u32) {
@@ -174,11 +178,28 @@ fn dh_glyph(c Canvas&, id i32,x f32,y f32,s f32,col u32) {
 			let u = i as f32;
 			draw_line(c,x-7.0*s,y+(u-11.0)*s,x+(10.0-abs(5.0-u))*s,y+(u-11.0)*s,s,col);
 		}
+	} else if id == 72 {
+		dh_rrect(c,x-12.0*s,y-2.0*s,24.0*s,9.0*s,3.0*s,col,0,0.0);
+		draw_line(c,x-9.0*s,y-2.0*s,x-5.5*s,y-9.0*s,2.3*s,col); draw_line(c,x+9.0*s,y-2.0*s,x+5.5*s,y-9.0*s,2.3*s,col); draw_line(c,x-5.5*s,y-9.0*s,x+5.5*s,y-9.0*s,2.3*s,col);
+		for k in [-1.0,1.0] { let u = k as f32; dh_rrect(c,x+u*8.5*s-2.5*s,y+5.0*s,5.0*s,6.0*s,1.5*s,col,0,0.0); fill_circle_pod(c,x+u*8.0*s,y+2.0*s,1.9*s,0xFFFFC75E,0,0.0,false); }
 	} else if id == 62 {
 		dh_rrect(c,x-11.0*s,y-4.0*s,6.0*s,8.0*s,s,col,0,0.0);
 		for i in 7 { let u = i as f32; draw_line(c,x+(u-5.0)*s,y-(3.0+u)*s,x+(u-5.0)*s,y+(3.0+u)*s,1.3*s,col); }
 		if D.muted { draw_line(c,x+5.0*s,y-4.0*s,x+13.0*s,y+4.0*s,2.0*s,col); draw_line(c,x+5.0*s,y+4.0*s,x+13.0*s,y-4.0*s,2.0*s,col); }
 		else { for k in [5.0,9.0] { let u = k as f32; let h = (u-1.0)*s; draw_line(c,x+u*s,y-h,x+(u+2.0)*s,y,1.7*s,col); draw_line(c,x+(u+2.0)*s,y,x+u*s,y+h,1.7*s,col); } }
+	} else if id == 66 {
+		for k in [-1.0,1.0] { for j in [-1.0,1.0] {
+			let cx = x+k as f32*13.0*s; let cy = y+j as f32*11.0*s;
+			draw_line(c,cx,cy,cx-k as f32*7.0*s,cy,t,col); draw_line(c,cx,cy,cx,cy-j as f32*5.0*s,t,col);
+		} }
+		draw_line(c,x-7.0*s,y+5.0*s,x-2.0*s,y-3.0*s,2.0*s,col); draw_line(c,x-2.0*s,y-3.0*s,x+3.0*s,y+2.0*s,2.0*s,col); draw_line(c,x+3.0*s,y+2.0*s,x+7.0*s,y-5.0*s,2.0*s,col);
+	} else if id == 67 {
+		draw_line(c,x,y+13.0*s,x,y+4.0*s,2.0*s,col);
+		for k in [-1.0,1.0] {
+			let u = k as f32; let ex = x+u*9.0*s;
+			draw_line(c,x,y+4.0*s,ex,y-4.0*s,2.0*s,col); draw_line(c,ex,y-4.0*s,ex,y-12.0*s,2.0*s,col);
+			draw_line(c,ex-4.0*s,y-8.0*s,ex,y-13.0*s,1.7*s,col); draw_line(c,ex+4.0*s,y-8.0*s,ex,y-13.0*s,1.7*s,col);
+		}
 	} else if id == 60 { dh_star(c, x, y, 13.0*s, 0xFFFFC75E, true);
 	} else if id == 1 {
 		dh_ring(c,x-2.0*s,y-2.0*s,9.0*s,2.7*s,col);
@@ -244,6 +265,21 @@ fn dh_action(c Canvas&,x f32,y f32,w f32,s f32,icon i32,label const byte[:],id i
 	dh_text(c,label,x+41.0*s,y+h*0.5,17.0*s,fg,false,w-51.0*s);
 	dh_push(x,y,w,h,id);
 }
+fn dh_ride(i i32) const byte[:] {
+	match clamp(i, 0, 10) {
+		0 => "Holo Arrow",
+		1 => "Sport Coupe",
+		2 => "Muscle Car",
+		3 => "Hypercar",
+		4 => "Cyber Truck",
+		5 => "Stealth SUV",
+		6 => "Pickup",
+		7 => "Roadster",
+		8 => "Rally Hatch",
+		9 => "Sportbike",
+		_ => "Cruiser"
+	}
+}
 fn dh_choice(id i32) const byte[:] {
 	match id {
 		30 => "Gas", 31 => "EV charging", 32 => "Food", 33 => "Coffee", 34 => "Restrooms", 35 => "Search...",
@@ -254,9 +290,9 @@ fn dh_choice(id i32) const byte[:] {
 }
 fn dh_sheet(c Canvas&, s f32, nav bool, query const byte[:], hits const map_net::SearchHit[:], bg u32, fg u32, soft u32, tile u32) {
 	let p = D.page;
-	let list = p == 3 || p == 13; let cw = c.w as f32; let ch = c.h as f32; let side = list && cw > ch*1.15;
-	let w = if side { min(350.0*s,cw*0.52) } else { min(510.0*s,cw-20.0*s) }; let maxh = ch-20.0*s;
-	let h = if side { maxh } else { min(maxh,if list { max(245.0*s,ch*0.52) } else { 285.0*s }) };
+	let list = p == 3 || p == 13 || p == 14; let cw = c.w as f32; let ch = c.h as f32; let side = list && cw > ch*1.15;
+	let cars = p == 15; let w = if side { min(350.0*s,cw*0.52) } else { min(510.0*s,cw-20.0*s) }; let maxh = ch-20.0*s;
+	let h = if side { maxh } else { min(maxh,if list { max(245.0*s,ch*0.52) } else if cars { 219.0*s } else { 285.0*s }) };
 	let x = if side { 10.0*s } else { (cw-w)*0.5 }; let y = if list && !side { ch-h-10.0*s } else { 10.0*s };
 	D.box = float4 { x,y,w,h }; D.rows = clamp(((h-131.0*s)/(53.0*s)) as i32,2,4);
 	let ink u32 = 0xFF091525; let gold u32 = 0xFFFFC75E;
@@ -266,7 +302,7 @@ fn dh_sheet(c Canvas&, s f32, nav bool, query const byte[:], hits const map_net:
 	let title = match p {
 		1 => if nav { "Find a stop along the route" } else { "Find a stop nearby" },
 		2 => "Report here", 3 => if D.via { "Add a stop" } else if D.save == 1 { "Which one is home?" } else if D.save == 2 { "Which one is work?" } else { "Places near you" },
-		13 => "Saved places",
+		13 => "Saved places", 14 => "Choose a route", 15 => "Choose your car",
 		4 => "Search", 5 => "Add an OpenStreetMap note", 7 => "Public OpenStreetMap note",
 		12 => "Driver report", 8 => "My reports", 9 => "OpenStreetMap", 10 => "Working...", _ => "Map"
 	};
@@ -275,7 +311,11 @@ fn dh_sheet(c Canvas&, s f32, nav bool, query const byte[:], hits const map_net:
 	dh_btn(c,x+w-inset-73.0*s,y+10.0*s,73.0*s,43.0*s,17.0*s,tile,0,"Close",15.0*s,fg,19);
 	let bottom = y+h-inset-47.0*s;
 	let half = (iw-9.0*s)*0.5;
-	if p == 1 || p == 2 || p == 5 {
+	if cars {
+		let cell = (iw-17.0*s)/3.0; let row = (h-59.0*s-inset)/4.0;
+		for i in 11 { let hot = D.ride == i as i32; dh_btn(c,left+(i%3) as f32*(cell+8.5*s),y+59.0*s+(i/3) as f32*row,cell,row-7.0*s,13.0*s,if hot { gold } else { tile },0,dh_ride(i as i32),16.0*s,if hot { ink } else { fg },130+i as i32); }
+		dh_btn(c,left+2.0*(cell+8.5*s),y+59.0*s+3.0*row,cell,row-7.0*s,13.0*s,0xFF1F6FEB,0,"Done",16.0*s,0xFFFFFFFF,19);
+	} else if p == 1 || p == 2 || p == 5 {
 		let hint = if p == 1 { if nav { "Keeps your final destination" } else { "Choose a category or type a place" } } else if p == 2 { if D.sharing { "Road reports share a rounded pin with other drivers" } else { "Community alerts off. Road reports stay here." } } else { "Missing feature at your GPS pin? Review before posting." };
 		dh_text(c,hint,left+5.0*s,y+71.0*s,15.0*s,soft,false,iw-10.0*s);
 		let rows = if p == 5 { 2 } else { 3 };
@@ -294,21 +334,23 @@ fn dh_sheet(c Canvas&, s f32, nav bool, query const byte[:], hits const map_net:
 			let j = D.first as int+i; let hit = &hits[j]; let mark = if p == 13 && j < D.marks.len { D.marks[j] } else { '#' as byte };
 			let ry = y+59.0*s+(i as f32)*slot; let rh = slot-5.0*s; let my = ry+rh*0.5; let kept = places::pl_kind(hit.lat,hit.lon);
 			dh_rrect(c,left,ry,iw,rh,13.0*s,tile,if D.pick == j as i32 { gold } else { 0 },if D.pick == j as i32 { 2.0*s } else { 0.0 });
-			fill_circle_pod(c,left+22.0*s,my,14.0*s,if p == 3 { 0xFF1F6FEB } else if mark == 'R' { 0xFF5B6B80 } else { 0xFFB97A00 },0,0.0,false);
-			if p == 3 { let t = str(j+1); dh_text(c,t[..],left+22.0*s,my,16.0*s,0xFFFFFFFF,true,27.0*s); } else if mark == 'S' { dh_star(c,left+22.0*s,my,9.0*s,0xFFFFFFFF,true); } else { let t = [mark]; dh_text(c,t[..],left+22.0*s,my,16.0*s,0xFFFFFFFF,true,27.0*s); }
+			fill_circle_pod(c,left+22.0*s,my,14.0*s,if p == 3 || p == 14 { 0xFF1F6FEB } else if mark == 'R' { 0xFF5B6B80 } else { 0xFFB97A00 },0,0.0,false);
+			if p == 3 || p == 14 { let t = str(j+1); dh_text(c,t[..],left+22.0*s,my,16.0*s,0xFFFFFFFF,true,27.0*s); } else if mark == 'S' { dh_star(c,left+22.0*s,my,9.0*s,0xFFFFFFFF,true); } else { let t = [mark]; dh_text(c,t[..],left+22.0*s,my,16.0*s,0xFFFFFFFF,true,27.0*s); }
 			let empty = hit.lat == 0.0 && hit.lon == 0.0; let away = if D.via || empty { str("") } else { dist_text(haversine_m(D.lat,D.lon,hit.lat,hit.lon)) };
 			let tx = left+43.0*s; let tw = iw-91.0*s;
 			dh_text(c,hit.name[..],tx,ry+rh*0.32,17.5*s,fg,false,tw-(if away.len > 0 { 59.0*s } else { 0.0 }));
 			if away.len > 0 { dh_text(c,away[..],left+iw-76.0*s,ry+rh*0.32,14.5*s,soft,true,57.0*s); }
 			dh_text(c,hit.detail[..],tx,ry+rh*0.72,14.0*s,soft,false,tw);
 			dh_push(left,ry,iw,rh,10+i as i32);
+			if p == 14 { continue; }
 			let bx = left+iw-45.0*s;
 			if mark == 'H' || mark == 'W' { dh_text(c,if empty { "Set" } else { "Edit" },bx+22.0*s,my,15.0*s,soft,true,43.0*s); } else { dh_star(c,bx+22.0*s,my,11.0*s,if kept > 0 && kept < 4 { 0xFFFFB020 } else { soft },kept > 0 && kept < 4); }
 			dh_push(bx,ry,45.0*s,rh,80+i as i32);
 		}
 		let more = hits.len > D.rows as int;
-		dh_btn(c,left,bottom,half,47.0*s,15.0*s,tile,0,if more { "More" } else { "Search" },15.5*s,fg,if more { 25 } else { 23 });
-		dh_btn(c,left+half+9.0*s,bottom,half,47.0*s,15.0*s,gold,0,if p == 13 { "Save this spot" } else { "Google Maps" },15.5*s,ink,if p == 13 { 61 } else { 24 });
+		if p != 14 || more { dh_btn(c,left,bottom,half,47.0*s,15.0*s,tile,0,if more { "More" } else { "Search" },15.5*s,fg,if more { 25 } else { 23 }); }
+		let gx = if p == 14 && !more { left } else { left+half+9.0*s };
+		dh_btn(c,gx,bottom,left+iw-gx,47.0*s,15.0*s,gold,0,if p == 13 { "Save this spot" } else if p == 14 { "Drive this route" } else { "Google Maps" },15.5*s,ink,if p == 13 { 61 } else if p == 14 { 19 } else { 24 });
 	} else {
 		dh_text(c,D.message[..],left+5.0*s,y+89.0*s,19.0*s,fg,false,iw-10.0*s);
 		if p == 7 {
@@ -374,44 +416,53 @@ fn dh_render(w i32,h i32,dark bool,nav_engine i32,view_mode i32,follow bool,mph 
 		dh_theme(c,wf-193.0*s,hf-57.0*s,47.0*s,45.0*s,s,bg,fg);
 		return c;
 	}
-	let edge = wf-mg;
+	let edge = wf-mg; let wide = wf >= 470.0*s;
+	let bar = if wide { clamp(wf*0.6,370.0*s,430.0*s) } else { wf-mg*2.0 }; let end = mg+bar;
 	if nav_active {
 		let white u32 = 0xFFFFFFFF;
-		dh_rrect(c,mg,mg,wf-mg*2.0,83.0*s,21.0*s,0xFC08735E,0,0.0);
+		dh_rrect(c,mg,mg,bar,83.0*s,21.0*s,0xFC08735E,0,0.0);
 		dh_turn(c,mg+35.0*s,mg+41.0*s,s);
-		let tx = mg+71.0*s; let tw = edge-78.0*s-tx;
+		let tx = mg+71.0*s; let tw = end-78.0*s-tx;
 		dh_text(c,turn_dist,tx,mg+25.0*s,27.0*s,white,false,tw*0.45);
 		dh_text(c,eta_txt,tx+tw*0.47,mg+25.0*s,15.0*s,0xFFC2FFEA,false,tw*0.53);
-		dh_text(c,turn_instr,tx,mg+57.0*s,22.0*s,white,false,tw);
-		dh_btn(c,edge-71.0*s,mg+18.0*s,59.0*s,47.0*s,15.0*s,0xFF073F3A,0,"End",17.0*s,white,9);
+		dh_text(c,turn_instr,tx,mg+57.0*s,if wide { 19.0*s } else { 22.0*s },white,false,tw);
+		dh_btn(c,end-71.0*s,mg+18.0*s,59.0*s,47.0*s,15.0*s,0xFF073F3A,0,"End",17.0*s,white,9);
 	} else {
-		let wide = wf-2.0*mg-131.0*s;
-		dh_rrect(c,mg,mg,wide,49.0*s,24.5*s,bg,0,0.0);
+		let field = bar-131.0*s;
+		dh_rrect(c,mg,mg,field,49.0*s,24.5*s,bg,0,0.0);
 		dh_glyph(c,1,mg+25.0*s,mg+24.5*s,0.85*s,fg);
-		dh_text(c,if search_q.len > 0 { search_q } else { "Where to?" },mg+47.0*s,mg+24.5*s,18.5*s,fg,false,wide-101.0*s);
-		dh_push(mg,mg,wide-47.0*s,49.0*s,1);
-		draw_hud_icon(c,4,mg+wide-25.0*s,mg+24.5*s,11.0*s,fg);
-		dh_push(mg+wide-47.0*s,mg,47.0*s,49.0*s,63);
-		dh_btn(c,edge-121.0*s,mg,121.0*s,49.0*s,24.5*s,bg,0,if nav_engine == 1 { "Cancel Maps" } else { "Google Maps" },15.7*s,fg,2);
+		dh_text(c,if search_q.len > 0 { search_q } else { "Where to?" },mg+47.0*s,mg+24.5*s,18.5*s,fg,false,field-101.0*s);
+		dh_push(mg,mg,field-47.0*s,49.0*s,1);
+		draw_hud_icon(c,4,mg+field-25.0*s,mg+24.5*s,11.0*s,fg);
+		dh_push(mg+field-47.0*s,mg,47.0*s,49.0*s,63);
+		dh_btn(c,end-121.0*s,mg,121.0*s,49.0*s,24.5*s,bg,0,if nav_engine == 1 { "Cancel Maps" } else { "Google Maps" },15.7*s,fg,2);
 	}
 	let by = hf-mg-47.0*s;
 	let btn = 47.0*s;
-	let zoom = by-top >= (if nav_active { 339.0 } else { 285.0 })*s;
-	var ry = top+10.0*s;
-	let rx = edge-btn;
-	for id in [62,3,4,5,7,8] {
-		if (!nav_active && id == 62) || (!zoom && (id == 4 || id == 5 || (nav_active && id == 8))) { continue; }
-		let hot = id == 7 && !follow;
+	let ry0 = if wide { mg } else { top+10.0*s };
+	var rx = edge-btn; var ry = ry0;
+	for id in [4,5,66,67,7] {
+		if !nav_active && (id == 66 || id == 67) { continue; }
+		if ry+btn > by-5.0*s { ry = ry0; rx -= 54.0*s; }
+		let hot = (id == 7 && !follow && !D.tour) || (id == 66 && D.tour);
 		dh_rrect(c,rx,ry,btn,btn,17.0*s,if hot { gold } else { bg },0,0.0);
-		dh_glyph(c,if id == 3 && view_mode != 2 { if view_mode == 1 { 15 } else { 17 } } else if id == 8 { 71 } else { id as i32 },rx+btn*0.5,ry+btn*0.5,s,if hot { ink } else { fg });
+		dh_glyph(c,id as i32,rx+btn*0.5,ry+btn*0.5,s,if hot { ink } else { fg });
 		dh_push(rx,ry,btn,btn,id as i32);
 		ry += 54.0*s;
+	}
+	var bx = edge-165.0*s;
+	for id in [65,3,62,8,72] {
+		if (id == 62 && !nav_active) || bx < mg+93.0*s { continue; }
+		dh_rrect(c,bx,by,btn,btn,17.0*s,bg,0,0.0);
+		dh_glyph(c,if id == 3 && view_mode != 2 { if view_mode == 1 { 15 } else { 17 } } else if id == 8 { 71 } else if id == 65 { 8 } else { id as i32 },bx+btn*0.5,by+btn*0.5,s,fg);
+		dh_push(bx,by,btn,btn,id as i32);
+		bx -= 54.0*s;
 	}
 	dh_action(c,mg,top+10.0*s,105.0*s,s,1,if nav_active { "Stops" } else { "Nearby" },21,bg,fg);
 	dh_action(c,mg+112.0*s,top+10.0*s,103.0*s,s,60,"Saved",60,bg,fg);
 	dh_action(c,edge-109.0*s,by,109.0*s,s,22,"Report",22,gold,ink);
-	dh_theme(c,edge-165.0*s,by,btn,btn,s,bg,fg);
 	dh_speed(c,mg+43.0*s,hf-mg-43.0*s,s,mph);
+	if D.grip.z > 0.0 { fill_circle_pod(c,D.grip.x,D.grip.y,D.grip.z,if D.held { gold } else { bg },0,0.0,false); for k in [-1.0,1.0] { let u = k as f32*D.grip.z*0.45; draw_line(c,D.grip.x-u,D.grip.y-u,D.grip.x-u*0.2,D.grip.y-u,2.0*s,fg); draw_line(c,D.grip.x-u,D.grip.y-u,D.grip.x-u,D.grip.y-u*0.2,2.0*s,fg); draw_line(c,D.grip.x-u,D.grip.y-u,D.grip.x,D.grip.y,2.0*s,fg); } }
 	c
 }
 ```

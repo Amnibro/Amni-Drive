@@ -8,7 +8,9 @@ let DOCK_CLOCK i32 = 1 << 12;
 fn rail_clock(w f32, h f32, mode i32, focus bool, mask i32) bool {
 	(mask & DOCK_CLOCK) != 0 && mode != 1 && !focus && h <= w * 1.05
 }
-struct CockpitPlan { clock_rect Rect, screen_w f32, screen_h f32, layout_id i32, dock_rect Rect, stage_rect Rect, portrait bool, dock_bottom bool, buttons HitButton[..12], pods Pod[..8] }
+struct CockpitPlan { clock_rect Rect, screen_w f32, screen_h f32, layout_id i32, dock_rect Rect, stage_rect Rect, portrait bool, dock_bottom bool, buttons HitButton[..12], pods Pod[..8], grip Rect, axis i32, from f32, span f32 }
+var SPLIT i32[13] = [0; 13];
+fn split_held(lid i32) f32 { if lid >= 0 && lid < 13 && SPLIT[lid] > 0 { clamp(SPLIT[lid] as f32 * 0.001, 0.27, 0.77) } else { 0.0 } }
 fn make_rect(x f32, y f32, w f32, h f32) Rect {
 	Rect { x: x, y: y, w: w, h: h }
 }
@@ -66,13 +68,17 @@ fn cockpit_add_chips(plan CockpitPlan&, right f32, y f32, g f32) {
 	cockpit_add_pod(plan, 3, 3, right - 94.0, y, 94.0, 44.0);
 }
 fn cockpit_split(plan CockpitPlan&, shape i32, left_kind i32, right_kind i32, left_frac f32, sx f32, sy f32, sw f32, sh f32, g f32, portrait bool) f32 {
+	let held = split_held(plan.layout_id); let frac = if held <= 0.0 { left_frac } else if left_kind == 0 { held } else { 1.0 - held };
+	let size = (if portrait { sh } else { sw }) - g; let at = (if portrait { sy } else { sx }) + size * frac;
+	plan.axis = if portrait { 2 } else { 1 }; plan.from = at - size * frac + (if left_kind == 0 { 0.0 } else { size + g }); plan.span = if left_kind == 0 { size } else { -size };
+	plan.grip = if portrait { make_rect(sx + sw * 0.5 - 35.0, at, 70.0, g) } else { make_rect(at, sy + sh * 0.5 - 35.0, g, 70.0) };
 	if portrait {
-		let first_h f32 = (sh - g) * left_frac;
+		let first_h f32 = (sh - g) * frac;
 		cockpit_add_pod(plan, left_kind, shape, sx, sy, sw, first_h);
 		cockpit_add_pod(plan, right_kind, shape, sx, sy + first_h + g, sw, sh - g - first_h);
 		first_h
 	} else {
-		let first_w f32 = (sw - g) * left_frac;
+		let first_w f32 = (sw - g) * frac;
 		cockpit_add_pod(plan, left_kind, shape, sx, sy, first_w, sh);
 		cockpit_add_pod(plan, right_kind, shape, sx + first_w + g, sy, sw - g - first_w, sh);
 		first_w
@@ -101,7 +107,7 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 		}
 	}
 	let clock_h = if clock_on { min(97.0,max(0.0,dock.h-150.0)) } else { 0.0 };
-	var plan = CockpitPlan { clock_rect: make_rect(dock.x,dock.y,dock.w,clock_h), screen_w: screen_w, screen_h: screen_h, layout_id: layout_id, dock_rect: dock, stage_rect: stage, portrait: portrait, dock_bottom: dock_bottom, buttons: [], pods: [] };
+	var plan = CockpitPlan { clock_rect: make_rect(dock.x,dock.y,dock.w,clock_h), screen_w: screen_w, screen_h: screen_h, layout_id: layout_id, dock_rect: dock, stage_rect: stage, portrait: portrait, dock_bottom: dock_bottom, buttons: [], pods: [], grip: make_rect(0.0, 0.0, 0.0, 0.0), axis: 0, from: 0.0, span: 1.0 };
 	if !focus_mode {
 		var eff_mask i32 = if dock_mask <= 0 { 143 } else { dock_mask };
 		if (eff_mask & 2047) == 0 { eff_mask = eff_mask | 128; }
@@ -191,7 +197,9 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 		} else {
 			let hf f32 = if layout_id == 2 { 0.96 } else { 0.97 };
 			let wf f32 = if layout_id == 2 { 0.54 } else { 0.56 };
-			let map_d f32 = min(sh * hf, sw * wf);
+			let held = split_held(layout_id); let map_d f32 = min(sh * hf, sw * (if held > 0.0 { held } else { wf }));
+			plan.axis = 1; plan.from = if swap_map_media { sx + sw } else { sx }; plan.span = if swap_map_media { -sw } else { sw };
+			plan.grip = make_rect((if swap_map_media { sx + sw - map_d - g } else { sx + map_d }), sy + sh * 0.5 - 35.0, g, 70.0);
 			let map_r f32 = map_d * 0.5;
 			let cy f32 = sy + sh * 0.5;
 			let bw f32 = clamp(sw * 0.125, 108.0, 144.0);
@@ -222,7 +230,7 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 		}
 	} else if layout_id == 3 {
 		let short_side f32 = min(sw, sh);
-		let media_d f32 = clamp(short_side * 0.40, 128.0, 210.0);
+		let held = split_held(layout_id); let media_d f32 = if held > 0.0 { clamp(short_side * (1.0 - held), 128.0, max(128.0, short_side - 24.0)) } else { clamp(short_side * 0.40, 128.0, 210.0) };
 		cockpit_add_pod(plan, k_left, 0, sx, sy, sw, sh);
 		if !focus_mode {
 			cockpit_add_pod(plan, 2, 3, sx + 12.0, sy + 12.0, 112.0, 44.0);
@@ -230,6 +238,8 @@ fn compute_cockpit_ex(screen_w f32, screen_h f32, min_hit f32, gutter f32, pad_p
 		}
 		let orb_x f32 = if swap_map_media { sx + 12.0 } else { sx + sw - 12.0 - media_d };
 		cockpit_add_pod(plan, k_right, 1, orb_x, sy + sh - 12.0 - media_d, media_d, media_d);
+		plan.axis = if swap_map_media { 0 } else { 2 }; plan.span = short_side * 0.8536; plan.from = sy + sh - 12.0 - plan.span;
+		plan.grip = make_rect(orb_x + media_d * 0.1464 - 22.0, sy + sh - 12.0 - media_d * 0.8536 - 22.0, 44.0, 44.0);
 	} else if layout_id == 4 {
 		let f f32 = if portrait { 0.58 } else { 0.60 };
 		let lf f32 = if swap_map_media { 1.0 - f } else { f };

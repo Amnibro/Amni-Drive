@@ -5,7 +5,10 @@ import map_styles;
 import mvt;
 struct MapVtx { x f32, y f32, z f32, m f32, c u32, n u32 }
 struct MgCell { x0 f32, z0 f32, x1 f32, z1 f32, y1 f32, base i32, base_n i32, near i32, near_n i32, far_n i32, path_n i32, bld_n i32 }
-struct MgMesh { z i32, x i32, y i32, theme i32, verts MapVtx[>..], idx u32[>..], cells MgCell[>..] }
+struct MgDeck { x0 f32, z0 f32, y0 f32, x1 f32, z1 f32, y1 f32 }
+struct MgMesh { z i32, x i32, y i32, theme i32, verts MapVtx[>..], idx u32[>..], cells MgCell[>..], decks MgDeck[>..] }
+struct MgJoin { end i32, road i32, at f32 }
+let MG_LIFT_MAX = 15.0;
 struct MgJob { theme i32, tile mvt::MvtTile }
 struct MgSpot { x f32, z f32, s f32, cell i32 }
 let MG_CELLS = 7;
@@ -24,7 +27,7 @@ fn mg_pack(c float4) u32 {
 	((clamp(c.x, 0.0, 1.0) * 255.0 + 0.5) as! u32) | (((clamp(c.y, 0.0, 1.0) * 255.0 + 0.5) as! u32) << 8) | (((clamp(c.z, 0.0, 1.0) * 255.0 + 0.5) as! u32) << 16) | (((clamp(c.w, 0.0, 1.0) * 255.0 + 0.5) as! u32) << 24)
 }
 fn mg_pack_n(n float4) u32 {
-	((((clamp(n.x, -1.0, 1.0) * 127.0) as! i32) & 255) as! u32) | ((((((clamp(n.y, -1.0, 1.0) * 127.0) as! i32) & 255) as! u32)) << 8) | ((((((clamp(n.z, -1.0, 1.0) * 127.0) as! i32) & 255) as! u32)) << 16)
+	((((clamp(n.x, -1.0, 1.0) * 127.0) as! i32) & 255) as! u32) | ((((((clamp(n.y, -1.0, 1.0) * 127.0) as! i32) & 255) as! u32)) << 8) | ((((((clamp(n.z, -1.0, 1.0) * 127.0) as! i32) & 255) as! u32)) << 16) | ((clamp(n.w, 0.0, 1.0) * 127.0 + 0.5) as! u32) << 24
 }
 fn mg_vtx(p float4, c float4, n float4) MapVtx { MapVtx { x: p.x, y: p.y, z: p.z, m: p.w, c: mg_pack(c), n: mg_pack_n(n) } }
 fn mg_push_tri(dst MapVtx[>..]&, a float4, b float4, c float4, col float4, n float4) {
@@ -36,6 +39,14 @@ fn mg_push_tri(dst MapVtx[>..]&, a float4, b float4, c float4, col float4, n flo
 fn mg_push_quad(dst MapVtx[>..]&, a float4, b float4, c float4, d float4, col float4, n float4) {
 	mg_push_tri(dst, a, b, c, col, n);
 	mg_push_tri(dst, a, c, d, col, n);
+}
+fn mg_push_strip(dst MapVtx[>..]&, a float4, b float4, c float4, d float4, col float4, n0 float4, n1 float4) {
+	let flat = a.w - floor(a.w as real) as f32 < 0.2;
+	if flat && n0.w + n1.w == 0.0 { mg_push_quad(dst, a, b, c, d, col, float4 { 0.0, 1.0, 0.0, 0.0 }); return; }
+	let r0 = if flat { float4 { 0.0, 1.0, 0.0, n0.w } } else { n0 }; let r1 = if flat { float4 { 0.0, 1.0, 0.0, n1.w } } else { n1 };
+	let l0 = if flat { r0 } else { float4 { -n0.x, 0.0, -n0.z, n0.w } }; let l1 = if flat { r1 } else { float4 { -n1.x, 0.0, -n1.z, n1.w } };
+	dst.push(mg_vtx(a, col, l0)); dst.push(mg_vtx(b, col, r0)); dst.push(mg_vtx(c, col, r1));
+	dst.push(mg_vtx(a, col, l0)); dst.push(mg_vtx(c, col, r1)); dst.push(mg_vtx(d, col, l1));
 }
 fn mg_len(x f32, z f32) f32 { sqrt((x * x + z * z) as real) as f32 }
 fn mg_smooth(xs const f32[:], zs const f32[:], closed bool, reach f32, ex f32, ez f32, ox f32[>..]&, oz f32[>..]&) {
@@ -218,10 +229,13 @@ fn mg_add_cap(dst MapVtx[>..]&, x f32, z f32, dx f32, dz f32, y f32, hw f32, mat
 		px = qx; pz = qz;
 	}
 }
-fn mg_add_ribbon(dst MapVtx[>..]&, xs const f32[:], zs const f32[:], y f32, half_w f32, lat_off f32, mat f32, col float4, dashed bool, dash_len f32, round bool) {
+fn mg_half(cls i32) f32 { if cls == 0 { 8.0 } else if cls == 1 { 6.0 } else if cls == 2 { 4.7 } else if cls == 3 { 3.7 } else { 1.4 } }
+fn mg_lanes(cls i32) int { if cls < 2 { 4 } else if cls == 2 { 2 } else { 1 } }
+fn mg_side(cls i32, oneway i32) f32 { let hw = mg_half(cls); if oneway == 0 { hw * (if cls == 0 { 0.25 } else { 0.5 }) } else if cls < 2 { hw * 0.25 } else if cls == 2 { hw * 0.5 } else { 0.0 } }
+fn mg_add_ribbon(dst MapVtx[>..]&, xs const f32[:], zs const f32[:], lf const f32[:], y f32, half_w f32, lat_off f32, mat f32, col float4, dashed bool, dash_len f32, round bool) {
 	let n = xs.len;
 	if n < 2 { return; }
-	let up = float4 { 0.0, 1.0, 0.0, 0.0 };
+	var jx f32 = 0.0; var jz f32 = 0.0;
 	var acc f32 = 0.0; var i = 0; var on = false;
 	var lx f32 = 0.0; var lz f32 = 0.0; var hx f32 = 0.0; var hz f32 = 0.0;
 	while i < n - 1 {
@@ -229,7 +243,7 @@ fn mg_add_ribbon(dst MapVtx[>..]&, xs const f32[:], zs const f32[:], y f32, half
 		while j < n - 1 && mg_len(xs[j] - xs[i], zs[j] - zs[i]) < 0.15 { j += 1; }
 		let dx = xs[j] - xs[i]; let dz = zs[j] - zs[i]; let seg = mg_len(dx, dz);
 		if seg < 0.15 { break; }
-		let ux = dx / seg; let uz = dz / seg; let rx = uz; let rz = -ux;
+		let ux = dx / seg; let uz = dz / seg; let rx = uz; let rz = -ux; let la f32 = if lf.len == n { lf[i] / MG_LIFT_MAX } else { 0.0 }; let lb f32 = if lf.len == n { lf[j] / MG_LIFT_MAX } else { 0.0 };
 		if dashed {
 			var s f32 = 0.0;
 			let period = dash_len * 2.2;
@@ -239,14 +253,14 @@ fn mg_add_ribbon(dst MapVtx[>..]&, xs const f32[:], zs const f32[:], y f32, half
 				if phase < dash_len && step > 0.3 {
 					let x0 = xs[i] + ux * s + rx * lat_off; let z0 = zs[i] + uz * s + rz * lat_off;
 					let x1 = x0 + ux * step; let z1 = z0 + uz * step;
-					mg_push_quad(dst, float4 { x0 - rx * half_w, y, z0 - rz * half_w, mat }, float4 { x0 + rx * half_w, y, z0 + rz * half_w, mat }, float4 { x1 + rx * half_w, y, z1 + rz * half_w, mat }, float4 { x1 - rx * half_w, y, z1 - rz * half_w, mat }, col, up);
+					let nr = float4 { rx * half_w, 0.0, rz * half_w, la + (lb - la) * s / seg }; let ns = float4 { nr.x, 0.0, nr.z, la + (lb - la) * (s + step) / seg }; mg_push_strip(dst, float4 { x0 - rx * half_w, y, z0 - rz * half_w, mat }, float4 { x0 + rx * half_w, y, z0 + rz * half_w, mat }, float4 { x1 + rx * half_w, y, z1 + rz * half_w, mat }, float4 { x1 - rx * half_w, y, z1 - rz * half_w, mat }, col, nr, ns);
 				}
 				s += max(0.25, step);
 			}
 			acc += seg; i = j; continue;
 		}
 		if !on {
-			lx = xs[i] + rx * (lat_off - half_w); lz = zs[i] + rz * (lat_off - half_w); hx = xs[i] + rx * (lat_off + half_w); hz = zs[i] + rz * (lat_off + half_w); on = true;
+			lx = xs[i] + rx * (lat_off - half_w); lz = zs[i] + rz * (lat_off - half_w); hx = xs[i] + rx * (lat_off + half_w); hz = zs[i] + rz * (lat_off + half_w); jx = rx * half_w; jz = rz * half_w; on = true;
 			if round && i == 0 { mg_add_cap(dst, xs[i] + rx * lat_off, zs[i] + rz * lat_off, -ux, -uz, y, half_w, mat, col); }
 		}
 		var q = j + 1;
@@ -259,10 +273,97 @@ fn mg_add_ribbon(dst MapVtx[>..]&, xs const f32[:], zs const f32[:], y f32, half
 			if ct > 0.1 { let ml = mg_len(rx + oz, rz - ox); mx = (rx + oz) / ml; mz = (rz - ox) / ml; sc = 1.0 / max(0.5, mx * rx + mz * rz); } else { broken = true; }
 		}
 		let ex = xs[j] + mx * sc * (lat_off - half_w); let ez = zs[j] + mz * sc * (lat_off - half_w); let gx = xs[j] + mx * sc * (lat_off + half_w); let gz = zs[j] + mz * sc * (lat_off + half_w);
-		mg_push_quad(dst, float4 { lx, y, lz, mat }, float4 { hx, y, hz, mat }, float4 { gx, y, gz, mat }, float4 { ex, y, ez, mat }, col, up);
+		mg_push_strip(dst, float4 { lx, y, lz, mat }, float4 { hx, y, hz, mat }, float4 { gx, y, gz, mat }, float4 { ex, y, ez, mat }, col, float4 { jx, 0.0, jz, la }, float4 { mx * half_w, 0.0, mz * half_w, lb }); jx = mx * half_w; jz = mz * half_w;
 		if broken { on = false; if round { mg_add_cap(dst, xs[j] + rx * lat_off, zs[j] + rz * lat_off, ux, uz, y, half_w, mat, col); } }
 		lx = ex; lz = ez; hx = gx; hz = gz; i = j;
 	}
+}
+fn mg_rise(d f32, lvl i32) f32 { let full = 4.7 * lvl as f32; let t = clamp(d / (full * 9.4), 0.0, 1.0); full * t * t * (3.0 - 2.0 * t) }
+fn mg_climb(xs const f32[:], zs const f32[:], d0 f32, d1 f32, lvl i32, lf f32[>..]&) {
+	var s f32 = 0.0; lf.clear();
+	for i in xs.len { s += if i > 0 { mg_len(xs[i] - xs[i - 1], zs[i] - zs[i - 1]) } else { 0.0 }; lf.push(s); }
+	for i in xs.len { lf[i] = mg_rise(min(lf[i] + d0, s - lf[i] + d1), lvl); }
+}
+fn mg_ends(tile const mvt::MvtTile&, w f32, h f32, ends f32[>..]&, lvls i32[>..]&) {
+	var span f32[>..] = []; var keys i32[>..] = []; var joins MgJoin[>..] = [];
+	ends.clear(); lvls.clear();
+	for rd, ri in tile.roads {
+		var len f32 = 0.0;
+		if rd.bridge != 0 { for k in 1..rd.cnt as int { let p = tile.road_pts[rd.off as int + k - 1]; let q = tile.road_pts[rd.off as int + k]; len += mg_len((q.x - p.x) * w, (q.y - p.y) * h); } if rd.cls != 4 || rd.bridge > 0 { keys.push(ri as i32 * 2); keys.push(ri as i32 * 2 + 1); } }
+		span.push(len); lvls.push(rd.bridge); ends.push(0.0); ends.push(0.0);
+	}
+	for key in keys {
+		let rd = tile.roads[key as int / 2]; let p = tile.road_pts[rd.off as int + (if (key & 1) == 0 { 0 } else { rd.cnt as int - 1 })];
+		if p.x < 0.002 || p.x > 0.998 || p.y < 0.002 || p.y > 0.998 { ends[key as int] = 100000.0; continue; }
+		let from = joins.len; var ground = false;
+		for o, oi in tile.roads {
+			if oi as i32 == key / 2 || o.cls == 5 || o.cnt < 2 || (o.cls == 4 && rd.cls != 4) || (o.bridge != 0 && (o.bridge > 0) != (rd.bridge > 0)) { continue; }
+			var s f32 = 0.0;
+			for k in o.cnt as int {
+				let q = tile.road_pts[o.off as int + k];
+				if k > 0 && o.bridge != 0 { let b = tile.road_pts[o.off as int + k - 1]; s += mg_len((q.x - b.x) * w, (q.y - b.y) * h); }
+				if abs(q.x - p.x) * w > 0.7 || abs(q.y - p.y) * abs(h) > 0.7 { continue; }
+				if o.bridge == 0 { ground = true; } else { joins.push(MgJoin { end: key, road: oi as i32, at: s }); }
+			}
+			if ground { break; }
+		}
+		if ground { joins.resize(from); } else if joins.len > from { ends[key as int] = 100000.0; }
+	}
+	for turn in 7 {
+		for key in keys { let k = key as int; let o = if (k & 1) == 0 { k + 1 } else { k - 1 }; ends[k] = min(ends[k], ends[o] + span[k / 2]); }
+		for j in joins { let r = j.road as int; let e = j.end as int; ends[e] = min(ends[e], min(j.at + ends[r * 2], span[r] - j.at + ends[r * 2 + 1])); if turn < 2 && lvls[r] > 0 { let top = max(lvls[r], lvls[e / 2]); lvls[r] = top; lvls[e / 2] = top; } }
+	}
+}
+fn mg_block(dst MapVtx[>..]&, x f32, z f32, ux f32, uz f32, a f32, b f32, y0 f32, y1 f32, col float4) {
+	let ax = ux * a; let az = uz * a; let bx = -uz * b; let bz = ux * b;
+	let px f32[4] = [x - ax - bx, x + ax - bx, x + ax + bx, x - ax + bx]; let pz f32[4] = [z - az - bz, z + az - bz, z + az + bz, z - az + bz];
+	let nx f32[4] = [uz, ux, -uz, -ux]; let nz f32[4] = [-ux, uz, ux, -uz];
+	for k in 4 { let j = (k + 1) % 4; mg_push_quad(dst, float4 { px[k], y0, pz[k], 6.0 }, float4 { px[j], y0, pz[j], 6.0 }, float4 { px[j], y1, pz[j], 6.0 }, float4 { px[k], y1, pz[k], 6.0 }, col, float4 { nx[k], 0.0, nz[k], 0.0 }); }
+	mg_push_quad(dst, float4 { px[0], y1, pz[0], 6.0 }, float4 { px[1], y1, pz[1], 6.0 }, float4 { px[2], y1, pz[2], 6.0 }, float4 { px[3], y1, pz[3], 6.0 }, col, float4 { 0.0, 1.0, 0.0, 0.0 });
+}
+fn mg_add_rail(dst MapVtx[>..]&, xs const f32[:], zs const f32[:], lf const f32[:], off f32, col float4) {
+	let n = xs.len; let side f32 = if off < 0.0 { -1.0 } else { 1.0 };
+	var ox f32 = 0.0; var oz f32 = 0.0; var ix f32 = 0.0; var iz f32 = 0.0; var y f32 = 0.0;
+	for i in n {
+		let a = max(i - 1, 0); let b = min(i + 1, n - 1); let l = max(0.01, mg_len(xs[b] - xs[a], zs[b] - zs[a])); let rx = (zs[b] - zs[a]) / l; let rz = -(xs[b] - xs[a]) / l;
+		let px = xs[i] + rx * off; let pz = zs[i] + rz * off; let qx = px - rx * side * 0.37; let qz = pz - rz * side * 0.37; let up = lf[i];
+		if i > 0 && max(y, up) > 0.27 {
+			let h0 = y + 0.95 * min(1.0, y); let h1 = up + 0.95 * min(1.0, up); let g0 = max(0.0, y - 1.2); let g1 = max(0.0, up - 1.2); let nr = float4 { rx * side, 0.0, rz * side, 0.0 };
+			mg_push_quad(dst, float4 { ox, g0, oz, 6.0 }, float4 { px, g1, pz, 6.0 }, float4 { px, h1, pz, 6.0 }, float4 { ox, h0, oz, 6.0 }, col, nr);
+			mg_push_quad(dst, float4 { ix, y, iz, 6.0 }, float4 { qx, up, qz, 6.0 }, float4 { qx, h1, qz, 6.0 }, float4 { ix, h0, iz, 6.0 }, col, nr * -1.0);
+			mg_push_quad(dst, float4 { ox, h0, oz, 6.0 }, float4 { px, h1, pz, 6.0 }, float4 { qx, h1, qz, 6.0 }, float4 { ix, h0, iz, 6.0 }, col, float4 { 0.0, 1.0, 0.0, 0.0 });
+		}
+		ox = px; oz = pz; ix = qx; iz = qz; y = up;
+	}
+}
+fn mg_clear_of(tile const mvt::MvtTile&, x f32, z f32, w f32, h f32) bool {
+	for rd in tile.roads {
+		if rd.bridge != 0 || rd.cls > 3 { continue; }
+		let gap = mg_half(rd.cls) + 1.7;
+		for k in 1..rd.cnt as int {
+			let p = tile.road_pts[rd.off as int + k - 1]; let q = tile.road_pts[rd.off as int + k]; let px = (p.x - 0.5) * w - x; let pz = (p.y - 0.5) * h - z; let dx = (q.x - p.x) * w; let dz = (q.y - p.y) * h;
+			if min(px, px + dx) > gap || max(px, px + dx) < -gap || min(pz, pz + dz) > gap || max(pz, pz + dz) < -gap { continue; }
+			let t = clamp(-(px * dx + pz * dz) / max(0.01, dx * dx + dz * dz), 0.0, 1.0);
+			if mg_len(px + dx * t, pz + dz * t) < gap { return false; }
+		}
+	}
+	true
+}
+fn mg_add_span(dst MapVtx[>..]&, tile const mvt::MvtTile&, xs const f32[:], zs const f32[:], lf const f32[:], cls i32, w f32, h f32, col float4, dim float4) {
+	let hw = mg_half(cls); let off = hw + (if cls == 4 { 0.27 } else { 1.17 }); var s f32 = 0.0; var next f32 = 14.0;
+	mg_add_rail(dst, xs, zs, lf, off, col); mg_add_rail(dst, xs, zs, lf, -off, col);
+	for i in 1..xs.len {
+		let dx = xs[i] - xs[i - 1]; let dz = zs[i] - zs[i - 1]; let l = max(0.01, mg_len(dx, dz)); s += l;
+		if s < next || lf[i] < 3.5 || !mg_clear_of(tile, xs[i], zs[i], w, h) { continue; }
+		next = s + 27.0;
+		mg_block(dst, xs[i], zs[i], dx / l, dz / l, 0.8, hw * 0.72, 0.0, lf[i] - 1.0, dim);
+	}
+}
+fn mg_add_mouth(dst MapVtx[>..]&, x f32, z f32, ux f32, uz f32, hw f32, col float4, dim float4) {
+	let cx = x + ux * 9.0; let cz = z + uz * 9.0; let off = hw + 1.4;
+	mg_block(dst, cx + uz * off, cz - ux * off, ux, uz, 9.0, 0.5, 0.0, 5.4, dim); mg_block(dst, cx - uz * off, cz + ux * off, ux, uz, 9.0, 0.5, 0.0, 5.4, dim);
+	mg_block(dst, cx, cz, ux, uz, 9.0, hw + 1.9, 5.4, 5.9, dim); mg_block(dst, x, z, ux, uz, 0.7, hw + 2.7, 5.2, 7.4, col);
+	mg_block(dst, x + uz * (off + 0.4), z - ux * (off + 0.4), ux, uz, 0.7, 0.9, 0.0, 5.2, col); mg_block(dst, x - uz * (off + 0.4), z + ux * (off + 0.4), ux, uz, 0.7, 0.9, 0.0, 5.2, col);
 }
 fn mg_in_ring(x f32, z f32, xs const f32[:], zs const f32[:]) bool {
 	var inside = false;
@@ -294,17 +395,27 @@ fn mg_weld(verts MapVtx[>..]&, idx u32[>..]&) {
 	verts.resize(w);
 }
 fn mg_build_tile(tile const mvt::MvtTile&, theme i32) MgMesh {
-	var out = MgMesh { z: tile.z, x: tile.x, y: tile.y, theme: theme, verts: [], idx: [], cells: [] };
+	var out = MgMesh { z: tile.z, x: tile.x, y: tile.y, theme: theme, verts: [], idx: [], cells: [], decks: [] };
 	let st = style_at(theme);
 	let lat_n = mg_tile_lat(tile.z, tile.y as real); let lat_s = mg_tile_lat(tile.z, (tile.y + 1) as real);
 	let w = (360.0 / pow(2.0, tile.z as real) * mg_m_per_lon((lat_n + lat_s) * 0.5)) as! f32; let h = ((lat_s - lat_n) * 111320.0) as! f32; let ah = abs(h);
 	let water_c = mg_rgba(if st.dark { mg_mix_col(st.water, 0xFF2A6FB5, 0.27) } else { st.water }, 1.0, 1.0); let park_c = mg_rgba(st.park, 1.0, 1.0); let wood_c = mg_rgba(mg_mix_col(st.park, st.trees, 0.42), 1.0, 1.0);
 	let bld_w = mg_rgba(st.bld, 1.0, 1.0); let bld_r = mg_rgba(st.bld_top, 1.0, 1.0);
 	let edge_w = mg_rgba(if st.dark { 0xFFDDE6F2 } else { 0xFFFFFFFF }, 0.92, 1.0); let yellow_c = mg_rgba(0xFFF7C948, 1.0, 1.0); let dash_c = mg_rgba(0xFFF0F4FA, 0.92, 1.0);
-	let up = float4 { 0.0, 1.0, 0.0, 0.0 };
-	let wide f32 = if tile.z >= 13 { 1.0 } else if tile.z == 12 { 1.5 } else if tile.z == 11 { 2.7 } else if tile.z == 10 { 4.7 } else if tile.z == 9 { 9.0 } else { 17.0 };
+	let up = float4 { 0.0, 1.0, 0.0, 0.0 }; let land_c = mg_rgba(st.land, 1.0, 1.0);
+	let wide f32 = if tile.z >= 13 { 1.0 } else if tile.z == 12 { 1.5 } else if tile.z == 11 { 2.7 } else if tile.z == 10 { 4.7 } else if tile.z == 9 { 9.0 } else { (17.0 * pow(2.0, (8 - tile.z) as real)) as f32 };
 	var pcell i32[>..] = []; var rcell i32[>..] = []; var spots MgSpot[>..] = [];
 	var xs f32[>..] = []; var zs f32[>..] = []; var sx f32[>..] = []; var sz f32[>..] = []; var hx f32[>..] = []; var hz f32[>..] = [];
+	let stone = mg_rgba(if st.dark { mg_mix_col(st.casing, 0xFF9FB0C6, 0.47) } else { 0xFFC9CED6 }, 1.0, 1.0); let shade = mg_rgba(if st.dark { mg_mix_col(st.casing, 0xFF1A2334, 0.47) } else { 0xFF8B94A1 }, 1.0, 1.0);
+	var ends f32[>..] = []; var lvls i32[>..] = []; var lf f32[>..] = [];
+	if wide == 1.0 { mg_ends(tile, w, h, ends, lvls); }
+	for rd, ri in tile.roads {
+		if wide > 1.0 || rd.bridge <= 0 || rd.cls > 3 || rd.cnt < 2 { continue; }
+		xs.clear(); zs.clear();
+		for k in rd.cnt as int { let p = tile.road_pts[rd.off as int + k]; xs.push((p.x - 0.5) * w); zs.push((p.y - 0.5) * h); }
+		mg_fine(xs, zs, 17.0); mg_climb(xs[..], zs[..], ends[ri * 2], ends[ri * 2 + 1], lvls[ri], lf);
+		for k in 1..xs.len { out.decks.push(MgDeck { x0: xs[k - 1], z0: zs[k - 1], y0: lf[k - 1], x1: xs[k], z1: zs[k], y1: lf[k] }); }
+	}
 	for po in tile.polys {
 		pcell.push(mg_cell((po.cx - 0.5) * w, (po.cy - 0.5) * h, w, ah));
 		if (po.kind != 2 && po.kind != 3) || spots.len >= 700 || wide > 1.0 { continue; }
@@ -341,12 +452,27 @@ fn mg_build_tile(tile const mvt::MvtTile&, theme i32) MgMesh {
 			}
 			mg_triangulate_poly(out.verts, sx[..], sz[..], po.h, 3.0, bld_r, 1e9);
 		}
+		for rd, ri in tile.roads {
+			if rcell[ri] != cell || rd.cnt < 2 || rd.bridge == 0 || rd.cls == 5 || (rd.cls == 4 && rd.bridge < 0) || wide > 1.0 || out.verts.len > room { continue; }
+			xs.clear(); zs.clear();
+			for k in rd.cnt as int { let p = tile.road_pts[rd.off as int + k]; xs.push((p.x - 0.5) * w); zs.push((p.y - 0.5) * h); }
+			if rd.bridge < 0 {
+				for e in 2 {
+					let a = if e == 0 { 0 } else { xs.len - 1 }; let b = if e == 0 { 1 } else { xs.len - 2 }; let l = mg_len(xs[b] - xs[a], zs[b] - zs[a]);
+					if ends[ri * 2 + e] == 0.0 && l > 1.0 { mg_add_mouth(out.verts, xs[a], zs[a], (xs[b] - xs[a]) / l, (zs[b] - zs[a]) / l, mg_half(rd.cls), stone, shade); }
+				}
+				continue;
+			}
+			mg_thin(xs, zs, 0.27); mg_bend(xs[..], zs[..], sx, sz); xs.clear(); xs.append(sx[..]); zs.clear(); zs.append(sz[..]); mg_fine(xs, zs, 7.0);
+			mg_climb(xs[..], zs[..], ends[ri * 2], ends[ri * 2 + 1], lvls[ri], lf); mg_add_span(out.verts, tile, xs[..], zs[..], lf[..], rd.cls, w, h, stone, shade);
+		}
 		let bld = out.verts.len;
 		var base = near; var far = near; var path = near;
 		for pass in 5 {
 			if wide > 1.0 && pass < 2 { continue; }
 			if pass == 2 {
 				base = out.verts.len;
+				if cell == 0 && tile.z < 9 { for k in 49 { let x0 = ((k % 7) as f32 / 7.0 - 0.5) * w; let z0 = ((k / 7) as f32 / 7.0 - 0.5) * h; mg_push_flat(out.verts, float4 { x0, 0.01, z0, 0.0 }, float4 { x0 + w / 7.0, 0.01, z0, 0.0 }, float4 { x0 + w / 7.0, 0.01, z0 + h / 7.0, 0.0 }, land_c, up, 120.0 * wide); mg_push_flat(out.verts, float4 { x0, 0.01, z0, 0.0 }, float4 { x0 + w / 7.0, 0.01, z0 + h / 7.0, 0.0 }, float4 { x0, 0.01, z0 + h / 7.0, 0.0 }, land_c, up, 120.0 * wide); } }
 			for po, pi in tile.polys {
 				if pcell[pi] != cell || po.kind == 4 || out.verts.len > MG_TILE_CAP - 27000 { continue; }
 				xs.clear(); zs.clear();
@@ -366,7 +492,7 @@ fn mg_build_tile(tile const mvt::MvtTile&, theme i32) MgMesh {
 			}
 			if pass == 4 { path = out.verts.len; }
 			for rd, ri in tile.roads {
-				if rcell[ri] != cell || rd.cnt < 2 || out.verts.len > MG_TILE_CAP - 17000 || (pass == 0 && (rd.cls == 5 || rd.cls > 2)) || (pass == 3 && rd.cls == 4) || (pass == 4 && rd.cls != 4) { continue; }
+				if rcell[ri] != cell || rd.cnt < 2 || out.verts.len > MG_TILE_CAP - 17000 || (pass == 0 && (rd.cls == 5 || rd.cls > 2)) || (pass == 3 && rd.cls == 4) || (pass == 4 && rd.cls != 4) || (rd.cls == 4 && rd.bridge < 0) { continue; }
 				xs.clear(); zs.clear();
 				for k in rd.cnt as int { let p = tile.road_pts[rd.off as int + k]; xs.push((p.x - 0.5) * w); zs.push((p.y - 0.5) * h); }
 				if rd.cls != 5 {
@@ -376,25 +502,28 @@ fn mg_build_tile(tile const mvt::MvtTile&, theme i32) MgMesh {
 				}
 				if rd.cls == 5 {
 					mg_smooth(xs[..], zs[..], false, if wide > 2.0 { 0.0 } else { 47.0 }, w * 0.5, ah * 0.5, sx, sz);
-					mg_add_ribbon(out.verts, sx[..], sz[..], 0.065, wide * (if rd.lanes == 0 { 7.0 } else if rd.lanes == 1 { 5.0 } else if rd.lanes == 2 { 2.7 } else { 1.4 }), 0.0, 1.0, water_c, false, 0.0, pass == 1);
+					mg_add_ribbon(out.verts, sx[..], sz[..], [], 0.065, wide * (if rd.lanes == 0 { 7.0 } else if rd.lanes == 1 { 5.0 } else if rd.lanes == 2 { 2.7 } else { 1.4 }), 0.0, 1.0, water_c, false, 0.0, pass == 1);
 					continue;
 				}
-				let y_cas = 0.11 + (if rd.bridge != 0 { 0.45 } else { 0.0 }) + (4 - rd.cls) as f32 * 0.018; let y_mrk = y_cas + 0.07;
-				let hw f32 = wide * (if rd.cls == 0 { 8.0 } else if rd.cls == 1 { 6.0 } else if rd.cls == 2 { 4.7 } else if rd.cls == 3 { 3.7 } else { 1.4 });
+				lf.clear(); if rd.bridge > 0 && wide == 1.0 { mg_fine(xs, zs, if pass < 2 { 7.0 } else { 27.0 }); mg_climb(xs[..], zs[..], ends[ri * 2], ends[ri * 2 + 1], lvls[ri], lf); }
+				let sunk = rd.bridge < 0; let round = pass == 1 && rd.bridge <= 0;
+				let step = (4 - rd.cls) as f32; let y_cas = if rd.bridge > 0 { 0.45 + step * 0.005 } else if rd.bridge < 0 { 0.085 } else { 0.12 + step * 0.01 }; let y_asp = if rd.bridge > 0 { 0.5 + step * 0.05 } else if rd.bridge < 0 { 0.1 } else { 0.2 + step * 0.05 }; let y_mrk = y_asp + (if rd.bridge < 0 { 0.01 } else { 0.025 });
+				let hw f32 = wide * mg_half(rd.cls);
 				if pass != 0 {
 					let asph = if st.dark {
 						if rd.cls == 0 { mg_mix_col(0xFF1A2538, st.motor, 0.22) } else if rd.cls == 1 { mg_mix_col(0xFF1A2334, st.major, 0.16) } else if rd.cls == 2 { 0xFF33415A } else if rd.cls == 3 { 0xFF2B374D } else { st.path }
 					} else {
 						if rd.cls == 0 { 0xFF3E4858 } else if rd.cls == 1 { 0xFF4B5566 } else if rd.cls == 2 { 0xFF606A7A } else if rd.cls == 3 { 0xFFD9DDE4 } else { st.path }
 					};
-					mg_add_ribbon(out.verts, xs[..], zs[..], y_cas + 0.035, hw, 0.0, 2.0, mg_rgba(asph, 1.0, 1.0), false, 0.0, pass == 1);
-					if rd.cls < (if pass == 1 { 4 } else { 3 }) { mg_add_ribbon(out.verts, xs[..], zs[..], y_cas, hw + 1.05 * wide, 0.0, 2.0, mg_rgba(if rd.cls == 0 { st.motor } else if rd.cls == 1 { st.major } else { st.casing }, 1.0, 1.0), false, 0.0, pass == 1 && rd.cls > 1); }
+					mg_add_ribbon(out.verts, xs[..], zs[..], lf[..], y_asp, hw, 0.0, 2.0, mg_rgba(if sunk { mg_mix_col(asph, st.land, 0.57) } else { asph }, 1.0, 1.0), false, 0.0, round);
+					if !sunk && rd.cls < (if pass == 1 { 4 } else { 3 }) { mg_add_ribbon(out.verts, xs[..], zs[..], lf[..], y_cas, hw + 1.05 * wide, 0.0, 2.0, mg_rgba(if rd.cls == 0 { st.motor } else if rd.cls == 1 { st.major } else { st.casing }, 1.0, 1.0), false, 0.0, round && rd.cls > 1); }
 					continue;
 				}
-				mg_add_ribbon(out.verts, xs[..], zs[..], y_mrk, 0.17, -(hw - 0.35), 2.0, edge_w, false, 0.0, false);
-				mg_add_ribbon(out.verts, xs[..], zs[..], y_mrk, 0.17, hw - 0.35, 2.0, edge_w, false, 0.0, false);
-				if rd.oneway == 0 { mg_add_ribbon(out.verts, xs[..], zs[..], y_mrk, 0.27, 0.0, 5.0, yellow_c, false, 0.0, false); }
-				if rd.cls == 0 || rd.lanes >= 3 { for side in 2 { mg_add_ribbon(out.verts, xs[..], zs[..], y_mrk, 0.15, if side == 0 { -hw * 0.5 } else { hw * 0.5 }, 2.0, dash_c, true, 4.5, false); } }
+				mg_add_ribbon(out.verts, xs[..], zs[..], lf[..], y_mrk, 0.17, -(hw - 0.35), 2.25, edge_w, sunk, 3.7, false);
+				mg_add_ribbon(out.verts, xs[..], zs[..], lf[..], y_mrk, 0.17, hw - 0.35, 2.25, edge_w, sunk, 3.7, false); if sunk { continue; }
+				if rd.oneway == 0 { mg_add_ribbon(out.verts, xs[..], zs[..], lf[..], y_mrk, 0.27, 0.0, 5.25, yellow_c, false, 0.0, false); }
+				let many = if rd.oneway != 0 { mg_lanes(rd.cls) } else if rd.cls == 0 || rd.lanes >= 3 { 4 } else { 1 };
+				for k in 1..many { if rd.oneway != 0 || k * 2 != many { mg_add_ribbon(out.verts, xs[..], zs[..], lf[..], y_mrk, 0.15, hw * (2.0 * k as f32 / many as f32 - 1.0), 2.25, dash_c, true, 4.5, false); } }
 			}
 		}
 		var c = MgCell { x0: 1e9, z0: 1e9, x1: -1e9, z1: -1e9, y1: 0.0, base: base as i32, base_n: (far - base) as i32, near: near as i32, near_n: (base - near) as i32, far_n: (path - far) as i32, path_n: (out.verts.len - path) as i32, bld_n: (bld - near) as i32 };

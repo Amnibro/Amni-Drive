@@ -12,11 +12,11 @@ import map_gpu;
 let W = 430;
 let H = 780;
 var RT gfx::Texture;
-fn draw(zoom real, pitch real, globe i32, out byte[>..]&) {
-	let none real[0] = [];
-	let cam = map_gpu::MapCam { lat: 42.6526, lon: -73.7562, zoom: zoom, pitch: pitch, bearing: 0.0, pad_y: 0.17, globe_on: globe, theme_idx: 0, ride_idx: 0, time_s: gfx::time() };
+fn draw(at const real[:], zoom real, pitch real, globe i32, out byte[>..]&) {
+	let none real[0] = []; let line = at.len > 3; let la real[2] = [at[0], if line { at[3] } else { at[0] }]; let lo real[2] = [at[1], if line { at[4] } else { at[1] }]; let lane = map_gpu::mg_lane(at[0], at[1], at[2] as f32);
+	let cam = map_gpu::MapCam { lat: at[0], lon: at[1], zoom: zoom, pitch: pitch, bearing: at[2], pad_y: 0.17, globe_on: globe, theme_idx: 0, ride_idx: 0, time_s: gfx::time() };
 	let _ = gfx::frame(); let _ = mvt::mvt_pump();
-	map_gpu::mg_render(RT, 0, 0, W as i32, H as i32, cam, 42.6526, -73.7562, 0.0, 0.0, none, none, 1766511900, 0.0, true, false);
+	map_gpu::mg_render(RT, 0, 0, W as i32, H as i32, cam, at[0], at[1], at[2] as f32, lane.shift as real, lane.lane as real, if line { la[..] } else { none[..] }, if line { lo[..] } else { none[..] }, 1766511900, 0.0, true, line);
 	gfx::flush(); out.resize(W * H * 4, 0); assert(gfx::read_texture(RT, gfx::Region{}, out[..]));
 }
 fn horizon(globe bool) int {
@@ -34,20 +34,20 @@ fn main() {
 	let av = args(); let dir const byte[:] = if av.len > 1 { av[1][..] } else { "/tmp" };
 	assert(gfx::open_headless(W, H)); map_gpu::mg_init(embed_file("assets/AtkinsonHyperlegible-Bold.ttf")); let _ = net::tls_system_roots(); mvt::mvt_init(str(dir, "/tiles")[..]);
 	RT = gfx::texture(gfx::TextureDesc { format: gfx::texture_info(gfx::screen()).format, usage: gfx::COLOR_TARGET | gfx::SAMPLED, width: W as i32, height: H as i32, samples: 1, .. });
-	let zooms = [16.0, 14.3, 12.2, 9.2, 14.3, 11.2]; let tilts = [70.0, 63.0, 57.0, 50.0, 70.0, 63.0]; var bad = 0;
+	let zooms = [16.0, 14.3, 12.2, 9.2, 14.3, 11.2, 0.9, 2.7, 4.2, 5.7, 7.3, 16.4, 17.3, 17.4, 16.8, 15.7, 14.7]; let tilts = [70.0, 63.0, 57.0, 50.0, 70.0, 63.0, 57.0, 57.0, 57.0, 57.0, 57.0, 57.0, 62.0, 62.0, 62.0, 57.0, 57.0]; var bad = 0;
 	let pick, one = parse_int(if av.len > 2 { av[2][..] } else { "" });
 	for i in zooms.len {
 		if one && i != pick { continue; }
-		let globe i32 = if i < 4 { 1 } else { 0 }; var a byte[>..] = []; var b byte[>..] = []; let start = clock(); var quiet = 0;
+		let globe i32 = if i < 4 { 1 } else { 0 }; let at real[>..] = match i { 11 => [40.7003, -73.9904, 317.0], 12 => [40.7061, -73.9969, 317.0, 40.7122, -74.0051], 13 => [40.7265, -74.0117, 280.0], 14..17 => [40.7580, -73.9855, 209.0], 7..11 => [42.6526, -73.7562, 0.0, 40.7580, -73.9855], _ => [42.6526, -73.7562, 0.0] }; var a byte[>..] = []; var b byte[>..] = []; let start = clock(); var quiet = 0;
 		while quiet < 7 && clock() - start < 47.0 {
-			draw(zooms[i], tilts[i], globe, a); var ready = map_gpu::MG_TILES.len >= 9;
+			draw(at[..], zooms[i], tilts[i], globe, a); var ready = map_gpu::MG_TILES.len >= 9 && (!map_gpu::MG_PLANET || map_gpu::MG_PHOTO_AT == 2);
 			for t in map_gpu::MG_TILES { if t.asked && t.seen == map_gpu::MG_TICK { ready = false; } }
 			quiet = if ready { quiet + 1 } else { 0 }; sleep_ms(30);
 		}
-		let _ = gfx::save_png(RT, str(dir, "/globe", i, ".png")[..]);
+		let _ = gfx::save_png(RT, str(dir, "/globe", i, ".png")[..]); if i > 5 { print("view ", i, " zoom ", zooms[i], " decks ", map_gpu::MG_DECKS.len, " lift ", map_gpu::MG_CAR_LIFT, " height ", map_gpu::MG_CAMS[0].eye.y, "\n"); continue; }
 		var counts i32[>..] = []; for t in map_gpu::MG_TILES { counts.push(t.count); }
 		for t, k in map_gpu::MG_TILES { map_gpu::MG_TILES[k].count = 0; }
-		map_gpu::mg_ground(float4 { 1.0, 0.0, 0.0, 1.0 }); draw(zooms[i], tilts[i], globe, a); map_gpu::mg_ground(float4 { 0.0, 0.0, 1.0, 1.0 }); draw(zooms[i], tilts[i], globe, b);
+		map_gpu::mg_ground(float4 { 1.0, 0.0, 0.0, 1.0 }); draw(at[..], zooms[i], tilts[i], globe, a); map_gpu::mg_ground(float4 { 0.0, 0.0, 1.0, 1.0 }); draw(at[..], zooms[i], tilts[i], globe, b);
 		let top = horizon(globe != 0); var gap = 0; var rows = 0;
 		for y in min(H, top + 3)..H { rows += 1; var open = 0; for x in [17, W / 2 - 70, W - 17] { let p = (y * W + x) * 4; open += if a[p] == b[p] && a[p + 2] == b[p + 2] { 1 } else { 0 }; } gap += if open == 3 { 1 } else { 0 }; }
 		for n, k in counts { if k < map_gpu::MG_TILES.len { map_gpu::MG_TILES[k].count = n; } }

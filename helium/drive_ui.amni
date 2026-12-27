@@ -77,6 +77,11 @@ struct DriveUiState {
 	tile_app_idx i32 = -1,
 	map_radius f32 = 0.0,
 	media_radius f32 = 0.0,
+	grip float4 = float4 { 0.0, 0.0, 0.0, 0.0 },
+	grip_axis i32 = 0,
+	grip_from f32 = 0.0,
+	grip_span f32 = 1.0,
+	gripping bool = false,
 	map_x i32 = 0,
 	map_y i32 = 0,
 	map_w i32 = 0,
@@ -1064,6 +1069,12 @@ fn draw_home_screen(c Canvas&, pal Palette) {
 		} else if p.kind == 2 || p.kind == 3 {
 			add_hit(px, py, pw, ph, 20, 0);
 		}
+	}
+	UI.grip_axis = plan.axis;
+	if plan.axis > 0 {
+		let ax = plan.axis == 1; let oa = if ax { 0.0 } else { oy }; UI.grip_from = plan.from * dp + oa; UI.grip_span = plan.span * dp;
+		UI.grip = float4 { plan.grip.x * dp, plan.grip.y * dp + oy, plan.grip.w * dp, plan.grip.h * dp };
+		if UI.layout_id != 3 { let th = 7.0 * dp; let ln = (if UI.gripping { 70.0 } else { 47.0 }) * dp; let mx = UI.grip.x + UI.grip.z * 0.5; let my = UI.grip.y + UI.grip.w * 0.5; let gw = if ax { th } else { ln }; let gh = if ax { ln } else { th }; fill_round_rect(c, mx - gw * 0.5, my - gh * 0.5, gw, gh, th * 0.5, if UI.gripping { pal.acc } else { pal.dim }, 0, 0.0); }
 	}
 	if focus_on {
 		draw_pill_btn(c, 14.0 * s, top_i as f32 + 12.0 * s, 78.0 * s, 38.0 * s, "DOCK", false, pal, 36, 0);

@@ -42,6 +42,8 @@ struct KbdState {
 	rowp f32,
 	keyed f32,
 	dues KbdDue[..7],
+	side i32,
+	roam bool,
 	fix byte[..40],
 	keep byte[..40],
 	was byte[..40],
@@ -341,7 +343,7 @@ fn kbd_render(w i32, h i32) Canvas {
 		let close_w f32 = clamp(47.0 * s, 38.0 * s, inner_w * 0.11);
 		let clr_w f32 = clamp(58.0 * s, 47.0 * s, inner_w * 0.13);
 		let eye_w f32 = if KBD.mode != 1 { 0.0 } else { clamp(52.0 * s, 42.0 * s, inner_w * 0.11) };
-		let right_tot f32 = close_w + clr_w + eye_w + gap * (if eye_w > 0.0 { 3.0 } else { 2.0 });
+		let move_w f32 = if KBD.roam { 70.0 * s } else { 0.0 }; let right_tot f32 = close_w + clr_w + eye_w + move_w + gap * ((if eye_w > 0.0 { 3.0 } else { 2.0 }) + (if KBD.roam { 1.0 } else { 0.0 }));
 		let box_w f32 = max(inner_w - right_tot, 70.0 * s);
 		fill_round_rect(c, bx0, top_y, box_w, top_h, 10.0 * s, pal.panel, pal.acc, 1.5 * s);
 		let txt_sz f32 = clamp(top_h * 0.52, 17.0 * s, 25.0 * s);
@@ -377,6 +379,7 @@ fn kbd_render(w i32, h i32) Canvas {
 			kbd_draw_key(c, pal, rx, top_y, eye_w, top_h, s, if KBD.mask_pw != 0 { "SHOW" } else { "***" }, KBD.mask_pw != 0, true, 9, 0, "");
 			rx += eye_w + gap;
 		}
+		if KBD.roam { kbd_draw_key(c, pal, rx, top_y, move_w, top_h, s, "MOVE", false, true, 13, 0, ""); rx += move_w + gap; }
 		kbd_draw_key(c, pal, rx, top_y, clr_w, top_h, s, "CLR", false, true, 3, 0, "");
 		rx += clr_w + gap;
 		kbd_draw_key(c, pal, rx, top_y, close_w, top_h, s, "X", false, true, 7, 0, "");
@@ -387,8 +390,8 @@ fn kbd_render(w i32, h i32) Canvas {
 	if KBD.layer != 3 && (KBD.mode < 5 || KBD.smart || KBD.bare) {
 		let chip_h f32 = clamp(sh * 0.11, 28.0 * s, 38.0 * s);
 		let nchips i32 = if lettered { 3 } else if KBD.mode == 0 || KBD.mode == 4 { 5 } else { 7 };
-		let hide_w f32 = if KBD.bare { 52.0 * s } else { 0.0 };
-		let row_w f32 = inner_w - (if KBD.bare { hide_w + gap } else { 0.0 });
+		let hide_w f32 = if KBD.bare { 52.0 * s } else { 0.0 }; let move_w f32 = if KBD.bare && KBD.roam { 70.0 * s + gap } else { 0.0 };
+		let row_w f32 = inner_w - (if KBD.bare { hide_w + gap + move_w } else { 0.0 });
 		let cw f32 = (row_w - gap * (nchips - 1) as f32) / nchips as f32;
 		if lettered {
 			for b, i in KBD.bar {
@@ -401,6 +404,7 @@ fn kbd_render(w i32, h i32) Canvas {
 				kbd_draw_key(c, pal, bx0 + (cw + gap) * i as f32, grid_y, cw, chip_h, s, lbl, false, true, 8, i, lbl);
 			}
 		}
+		if move_w > 0.0 { kbd_draw_key(c, pal, bx0 + inner_w - hide_w - move_w, grid_y, move_w - gap, chip_h, s, "MOVE", false, true, 13, 0, ""); }
 		if KBD.bare { kbd_draw_key(c, pal, bx0 + inner_w - hide_w, grid_y, hide_w, chip_h, s, "X", false, true, 7, 0, ""); }
 		grid_y += chip_h + gap;
 	}
@@ -623,6 +627,10 @@ fn kbd_fire_key(idx i32) i32 {
 				KBD.shift = 0;
 				KBD.shift_tap_armed = 0;
 			}
+			0
+		},
+		13 => {
+			KBD.side = (KBD.side + 1) % 3;
 			0
 		},
 		12 => {

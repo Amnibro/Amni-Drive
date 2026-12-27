@@ -7,6 +7,7 @@ import ffi;
 import gfx;
 import net.tls;
 import net.http_client;
+import crypto.ecc;
 import look;
 import layout;
 import cockpit_render;
@@ -140,7 +141,14 @@ struct DriveState {
 	retried bool = false,
 	live_at real = 0.0,
 	live_seq i32 = 0,
+	choosing i32 = 0,
+	stop_on bool = false,
+	stop_along real = 0.0,
+	stop_lat real = 0.0,
+	stop_lon real = 0.0,
+	tour_at real = 0.0,
 	zoom_held real = 0.0,
+	flown bool = false,
 	dest_lat real = 42.6650,
 	dest_lon real = -73.7800,
 	hud_dirty bool = true,
@@ -174,6 +182,7 @@ var DS_KEEP_Q byte[>..] = [];
 var DS_PIN_ACT i32[>..] = [];
 var DS_OWN i32[>..] = [];
 var DS_ALTS map_net::RouteAlt[>..] = [];
+var DS_ROUTES map_net::RouteAlt[>..] = [];
 var DS_RT_LATS real[>..] = [];
 var DS_RT_LONS real[>..] = [];
 var DS_RT_CUM real[>..] = [];
@@ -191,6 +200,8 @@ var DS_KBD_TEX gfx::Texture;
 var DS_KBD_TW i32 = 0;
 var DS_KBD_TH i32 = 0;
 var DS_KBD_DIRTY = true;
+var DS_LANE = float4 { 0.0, 0.0, 0.0, 0.0 };
+var DS_LANE_AT = 0.0;
 var DS_SLOT_TEX gfx::Texture[3];
 var DS_SLOT_TW i32[3] = [0, 0, 0];
 var DS_SLOT_TH i32[3] = [0, 0, 0];
@@ -233,21 +244,6 @@ fn ds_map_theme_name(i i32) const byte[:] {
 		_ => "Vintage Parchment"
 	}
 }
-fn ds_ride_name(i i32) const byte[:] {
-	match clamp(i, 0, 10) {
-		0 => "Holo Arrow",
-		1 => "Sport Coupe",
-		2 => "Muscle Car",
-		3 => "Hypercar",
-		4 => "Cyber Truck",
-		5 => "Stealth SUV",
-		6 => "Pickup",
-		7 => "Roadster",
-		8 => "Rally Hatch",
-		9 => "Sportbike",
-		_ => "Cruiser"
-	}
-}
 fn ds_fmt_dur(s real) byte[>..] {
 	let mins = max(1, floor(s / 60.0 + 0.5) as int);
 	if mins < 60 { str(mins, " min") } else { str(mins / 60, " hr ", mins % 60, " min") }
@@ -280,6 +276,8 @@ fn ds_save_all() {
 	let _ = ds_set(0, "full_dock", str(DS.full_dock)[..], 0);
 	let _ = ds_set(0, "map_theme", str(DS.map_theme)[..], 0);
 	let _ = ds_set(0, "ride", str(DS.ride_idx)[..], 0);
+	let _ = ds_set(0, "kbd_side", str(KBD.side)[..], 0);
+	for v, i in SPLIT { if v > 0 { let _ = ds_set(0, str("split", i)[..], str(v)[..], 0); } }
 	let _ = ds_set(0, "view_mode", str(DS.view_mode)[..], 0);
 	let _ = ds_set(0, "nav_engine", str(DS.nav_engine)[..], 0);
 	let _ = ds_set(0, "last_lat", str(DS.car_lat)[..], 0);
@@ -365,20 +363,64 @@ fn ds_pin(lat real, lon real, kind i32, tag const byte[:], on bool, code i32) {
 }
 fn ds_pins() {
 	map_gpu::MG_PINS.clear(); DS_PIN_ACT.clear();
-	if drive_hud::D.page != 13 { for h, i in DS_HITS { let t = str(i + 1); ds_pin(h.lat, h.lon, 1, t[..], drive_hud::D.pick == i as i32, 20000 + (i as i32)); } }
+	if drive_hud::D.page < 13 { for h, i in DS_HITS { let t = str(i + 1); ds_pin(h.lat, h.lon, 1, t[..], drive_hud::D.pick == i as i32, 20000 + (i as i32)); } }
 	for s, i in places::PL_ALL { if s.kind < 4 { ds_pin(s.lat, s.lon, 3, if s.kind == 1 { "H" } else if s.kind == 2 { "W" } else { "" }, false, 21000 + (i as i32)); } }
 	DS.hud_dirty = true;
 }
-fn ds_unframe() { if DS.framed { DS.follow = true; } DS.framed = false; DS.fit = false; }
+fn ds_unframe() { if DS.framed { DS.follow = true; } DS.framed = false; DS.fit = false; drive_hud::D.tour = false; }
+fn ds_stop_mark() {
+	DS.stop_on = DS.stop_on && DS_RT_CUM.len == DS_RT_LATS.len && DS_RT_LATS.len > 1; if !DS.stop_on { return; }
+	var near = 1.0e9; for q in DS_RT_LATS.len { let d = dl_dist_m(DS.stop_lat,DS.stop_lon,DS_RT_LATS[q],DS_RT_LONS[q]); if d < near { near = d; DS.stop_along = DS_RT_CUM[q]; } }
+}
+fn ds_lane() {
+	let now = clock(); let dt = clamp(now - DS_LANE_AT, 0.0, 0.25); DS_LANE_AT = now;
+	let fit = map_gpu::mg_lane(DS.car_lat, DS.car_lon, DS.car_hdg); let k = (1.0 - exp(-dt * 2.7)) as f32;
+	DS_LANE.z = if fit.on { fit.shift } else if DS.nav_active { 1.75 } else { 0.0 }; DS_LANE.w = if fit.on { fit.lane } else { 1.75 };
+	DS_LANE.x += (DS_LANE.z - DS_LANE.x) * k; DS_LANE.y += (DS_LANE.w - DS_LANE.y) * k;
+}
+fn ds_tour() { if DS_RT_LATS.len < 2 { return; } drive_hud::D.tour = true; DS.fit = true; DS.tour_at = clock(); DS.hud_dirty = true; }
+fn ds_others() {
+	if !DS.nav_active { return; }
+	if DS.stop_on && DS.along < DS.stop_along { ds_show(11,"Other routes would skip your stop"); return; }
+	DS.next_lat = DS.dest_lat; DS.next_lon = DS.dest_lon; DS.loading = true; DS_HITS.clear();
+	DS.pending = map_net::mn_others(DS.car_lat,DS.car_lon,if DS.car_spd > 2.0 { DS.car_hdg as i32 } else { -1 },DS.dest_lat,DS.dest_lon); DS.choosing = DS.pending;
+	ds_show(10,"Checking other routes...");
+}
+fn ds_offer(alts const map_net::RouteAlt[:]) {
+	if alts.len < 2 { ds_show(11,"This is the only good route right now"); return; }
+	var mine i32 = -1; var low = 1200.0; var quick = alts[0].dur_s;
+	for a, i in alts {
+		var off = 0.0; quick = min(quick,a.dur_s);
+		for k in 1..8 { let j = a.lats.len * k / 8 - (if k == 8 { 1 } else { 0 }); if j >= a.lats.len { continue; } var near = 1.0e9; for q in DS_RT_LATS.len { near = min(near,dl_dist_m(a.lats[j],a.lons[j],DS_RT_LATS[q],DS_RT_LONS[q])); } off += near; }
+		if off < low { low = off; mine = i as i32; }
+	}
+	DS_ROUTES.clear(); DS_ROUTES.append(alts); DS_HITS.clear();
+	for a, i in alts {
+		var e = map_net::SearchHit { .. }; let more = floor((a.dur_s - quick) / 60.0 + 0.5) as int;
+		let t = str(ds_fmt_dur(a.dur_s)[..],if i as i32 == mine { "  (yours)" } else { "" }); let lead = if more > 0 { str("+",more," min, ") } else { str("Fastest, ") }; let d = str(lead[..],dist_text(a.dist_m)[..],if a.summary.len > 0 { " via " } else { "" },a.summary[..]);
+		e.name.append(t[..min(t.len,79)]); e.detail.append(d[..min(d.len,127)]); DS_HITS.push(e);
+	}
+	ds_show(14,""); drive_hud::D.pick = mine; ds_tour();
+}
+fn ds_take(i int) {
+	if i >= DS_ROUTES.len { return; }
+	DS_ALTS.clear(); DS_ALTS.push(copy(DS_ROUTES[i])); DS.stop_on = false; ds_activate_route(false);
+	drive_hud::D.pick = i as i32; ds_tour();
+}
 fn ds_fit_view(w i32, h i32) {
 	DS.fit = false;
-	var la real[>..] = []; var lo real[>..] = []; let b = drive_hud::D.box; let side = b.w < (h as f32) * 0.05 || b.z < (w as f32) * 0.6 && b.w > (h as f32) * 0.8;
-	let top = (h as real) * 0.07; let bottom = if side { (h as real) * 0.07 } else { (h as real) - (b.y as real) + 21.0 }; let left = if side { (b.x + b.z) as real } else { 0.0 };
-	if dl_dist_m(drive_hud::D.lat, drive_hud::D.lon, DS.car_lat, DS.car_lon) < 40000.0 && !DS.roam { la.push(DS.car_lat); lo.push(DS.car_lon); }
+	var la real[>..] = []; var lo real[>..] = []; let b = drive_hud::D.box; let open = drive_hud::D.page != 0; let side = open && (b.w < (h as f32) * 0.05 || b.z < (w as f32) * 0.6 && b.w > (h as f32) * 0.8);
+	let top = (h as real) * (if open { 0.07 } else { 0.27 }); let bottom = if side { (h as real) * 0.07 } else if !open { (h as real) * 0.17 } else { (h as real) - (b.y as real) + 21.0 }; let left = if side { (b.x + b.z) as real } else { 0.0 };
+	if drive_hud::D.tour {
+		let n = min(DS_RT_LATS.len,DS_RT_LONS.len); var k = if DS_RT_CUM.len == n && n > 1 { track_idx(DS_RT_CUM[..],DS.track_total,DS.along) as int } else { 0 }; let gap = max(1,(n - k) / 77);
+		la.push(DS.car_lat); lo.push(DS.car_lon);
+		while k < n { la.push(DS_RT_LATS[k]); lo.push(DS_RT_LONS[k]); k += gap; }
+		if n > 0 { la.push(DS_RT_LATS[n - 1]); lo.push(DS_RT_LONS[n - 1]); }
+	} else if dl_dist_m(drive_hud::D.lat, drive_hud::D.lon, DS.car_lat, DS.car_lon) < 40000.0 && !DS.roam { la.push(DS.car_lat); lo.push(DS.car_lon); }
 	for k, i in DS_HITS {
-		if i > 4 && la.len > 5 { break; }
+		if drive_hud::D.tour || (i > 4 && la.len > 5) { break; }
 		la.push(k.lat); lo.push(k.lon);
-		if la.len > 1 && map_gpu::mg_fit(la[..], lo[..], w, h, top, bottom, left).time_s > 57000.0 { if i == 0 { la.clear(); lo.clear(); la.push(k.lat); lo.push(k.lon); } else { la.pop(); lo.pop(); } }
+		if la.len > 1 && map_gpu::mg_fit(la[..], lo[..], w, h, top, bottom, left).time_s > 470000.0 { if i == 0 { la.clear(); lo.clear(); la.push(k.lat); lo.push(k.lon); } else { la.pop(); lo.pop(); } }
 	}
 	if la.len == 0 { return; }
 	let c = map_gpu::mg_fit(la[..], lo[..], w, h, top, bottom, left);
@@ -407,6 +449,7 @@ fn ds_saved(on i32) {
 }
 fn ds_choose(idx int, star bool) {
 	if idx < 0 || idx >= DS_HITS.len { return; }
+	if drive_hud::D.page == 14 { ds_take(idx); return; }
 	let ht = DS_HITS[idx]; let saved = drive_hud::D.page == 13; let mark = if saved && idx < drive_hud::D.marks.len { drive_hud::D.marks[idx] } else { '#' as byte };
 	if (mark == 'H' || mark == 'W') && (star || (ht.lat == 0.0 && ht.lon == 0.0)) {
 		DS_SEARCH_Q.clear(); DS_HITS.clear(); ds_show(0, ""); drive_hud::D.save = if mark == 'H' { 1 } else { 2 };
@@ -431,13 +474,18 @@ fn ds_live(now_s real) {
 	var la real = 0.0; var lo real = 0.0; ds_base(la, lo); DS.live_seq = map_net::mn_search(t[..], la, lo, 0, false);
 }
 fn ds_kbd_h(sw i32, sh i32) i32 { max(240, min((sh as f32) * 0.42, (sw as f32) * 0.72) as i32) }
+fn ds_kbd_box(sw i32, sh i32) int4 {
+	let kh = ds_kbd_h(sw, sh); let want = round(kh as real * 2.6) as i32; let kw = if want + 170 < sw { want } else { sw }; KBD.roam = kw < sw;
+	int4 { if KBD.side == 0 { 0 } else if KBD.side == 1 { (sw - kw) / 2 } else { sw - kw }, max(0, sh - kh - UI.inset_bottom), kw, kh }
+}
 fn ds_finger(act i32, x f32, y f32, id i32, sw i32, sh i32, t real) bool {
-	let kh = ds_kbd_h(sw, sh); let ky = max(0, sh - kh - UI.inset_bottom) as f32; var mine = false;
+	let box = ds_kbd_box(sw, sh); let kx = box.x as f32; let ky = box.y as f32; var mine = false;
 	for o in DS_OWN { if o == id { mine = true; } }
-	if !DS.kbd_open || (!mine && (act != 0 || y < ky || y >= ky + (kh as f32))) { return false; }
+	if !DS.kbd_open || (!mine && (act != 0 || y < ky || y >= ky + (box.w as f32) || x < kx || x >= kx + (box.z as f32))) { return false; }
 	if act == 0 && !mine { DS_OWN.push(id); }
 	if act >= 2 { var keep i32[>..] = []; for o in DS_OWN { if o != id { keep.push(o); } } DS_OWN.clear(); DS_OWN.append(keep[..]); }
-	if kbd_touch(act, x, y - ky, id, t) != 0 { DS_KBD_DIRTY = true; ds_handle_kbd_event(); }
+	let side = KBD.side; if kbd_touch(act, x - kx, y - ky, id, t) != 0 { DS_KBD_DIRTY = true; ds_handle_kbd_event(); }
+	if side != KBD.side { DS_KBD_DIRTY = true; let _ = ds_set(0, "kbd_side", str(KBD.side)[..], 0); }
 	true
 }
 fn ds_show(page i32, msg const byte[:]) {
@@ -446,7 +494,7 @@ fn ds_show(page i32, msg const byte[:]) {
 	DS.hud_dirty = true;
 }
 fn ds_cancel_search() {
-	DS.pending = 0; DS.loading = false; DS.auto_route_first = false; DS_HITS.clear();
+	DS.pending = 0; DS.choosing = 0; DS.loading = false; DS.auto_route_first = false; DS_HITS.clear();
 	if !DS.nav_active { DS_SEARCH_Q.clear(); }
 	drive_hud::D.via = false; drive_hud::D.save = 0; ds_unframe(); ds_show(0,"");
 }
@@ -472,7 +520,7 @@ fn ds_req_route_to(lat real, lon real) {
 	let via = drive_hud::D.via && DS.nav_active && DS_RT_LATS.len >= 2;
 	let end = max(0,DS_RT_LATS.len-1);
 	DS.next_lat = if via { DS_RT_LATS[end] } else { lat }; DS.next_lon = if via { DS_RT_LONS[end] } else { lon };
-	DS.loading = true; DS_HITS.clear();
+	DS.loading = true; DS_HITS.clear(); DS.stop_on = via; DS.stop_lat = lat; DS.stop_lon = lon;
 	if DS.nav_engine != 0 { DS.nav_engine = 0; drive_apps::da_close(2); }
 	DS.pending = map_net::mn_route(DS.car_lat,DS.car_lon,DS.next_lat,DS.next_lon,0,0,via,lat,lon);
 	ds_show(10,if via { "Adding stop..." } else { "Finding a route..." });
@@ -624,6 +672,8 @@ fn ds_net_result(nres map_net::NetRes) {
 	if DS.pending == 0 || nres.seq != DS.pending { return; }
 	DS.pending = 0; DS.loading = false;
 	var body byte[>..] = [];
+	let others = nres.seq == DS.choosing; DS.choosing = 0;
+	if others && nres.ok != 1 { ds_show(11,"No connection to look up other routes"); return; }
 	if nres.ok != 1 || !read_file(nres.out_path[..],body) { ds_show(4,if nres.kind == 2 { "Route unavailable" } else { "Search unavailable" }); return; }
 	if nres.kind == 1 {
 		if drive_hud::D.via {
@@ -648,10 +698,11 @@ fn ds_net_result(nres map_net::NetRes) {
 	} else if nres.kind == 2 {
 		var alts map_net::RouteAlt[>..] = [];
 		map_net::mn_parse_osrm(body[..],alts);
+		if others { ds_offer(alts[..]); return; }
 		if alts.len == 0 { ds_show(4,"No route found"); return; }
 		DS_ALTS = copy(alts);
 		DS.dest_lat = DS.next_lat; DS.dest_lon = DS.next_lon;
-		ds_activate_route(DS.demo_on != 0); ds_cancel_search();
+		ds_activate_route(DS.demo_on != 0); ds_stop_mark(); ds_cancel_search();
 	}
 }
 var DS_OTA byte[>..] = [];
@@ -687,10 +738,10 @@ fn ds_rebuild_settings() {
 				r.append(str("C\t",title,"\t")[..]);
 				for k in (if style { 13 } else { 11 }) {
 					if k > 0 { r.push('|'); }
-					r.append(if style { ds_map_theme_name(k as i32) } else { ds_ride_name(k as i32) });
+					r.append(if style { ds_map_theme_name(k as i32) } else { drive_hud::dh_ride(k as i32) });
 				}
 				r.append(str("\t",selected,"\n")[..]);
-			} else { r.append(str("B\t",title,"\t",if style { ds_map_theme_name(selected) } else { ds_ride_name(selected) },"\tCHOOSE\n")[..]); }
+			} else { r.append(str("B\t",title,"\t",if style { ds_map_theme_name(selected) } else { drive_hud::dh_ride(selected) },"\tCHOOSE\n")[..]); }
 		}
 		r.append(str("T\tPreview drive\tSimulate route motion while parked\t", DS.demo_on, "\n")[..]);
 		r.append(str("I\t3-word location\t///", DS_WORDS[..], "\t\n")[..]);
@@ -785,7 +836,7 @@ fn ds_handle_settings_row(arg i32) {
 		} else if row == 2 { DS.view_mode = clamp(opt, 0, 2); DS.hud_dirty = true; }
 		else if row == 3 || row == 4 {
 			if DS.picker != row { DS.picker = row; ds_rebuild_settings(); return; }
-			if row == 3 { DS.map_theme = clamp(opt,0,12); } else { DS.ride_idx = clamp(opt,0,10); }
+			if row == 3 { DS.map_theme = clamp(opt,0,12); } else { DS.ride_idx = clamp(opt,0,10); drive_hud::D.ride = DS.ride_idx; }
 			DS.picker = 0; DS.hud_dirty = true;
 		}
 		else if row == 5 { DS.demo_on = if DS.demo_on != 0 { 0 } else { 1 }; ds_nearby(); }
@@ -1017,7 +1068,7 @@ fn ds_open_kbd(mode i32, init_txt const byte[:], hint const byte[:]) {
 	let _ = kbd_set_style(DS.preset_idx, 0, DS.high_contrast, 1.0);
 	let km i32 = match mode { 1 => 1, 3 => 4, 4 => 0, 7 => 3, 9 => 7, 10 => 7, _ => 5 };
 	let _ = kbd_reset(km,init_txt,hint);
-	DS_KBD_DIRTY = true; DS_OWN.clear(); DS.live_at = 0.0; DS.retried = false;
+	DS_KBD_DIRTY = true; DS_OWN.clear(); DS.live_at = 0.0; DS.retried = false; if mode == 4 { map_net::mn_probe(); }
 }
 fn ds_handle_kbd_event() {
 	let ev = kbd_poll_event();
@@ -1041,7 +1092,7 @@ fn ds_handle_kbd_event() {
 		if ev == 4 { DS.kbd_open = false; ds_exec_voice(txt); UI.dirty = true; }
 	} else if DS.kbd_mode == 4 {
 		if ev == 4 || (ev >= 11 && ev <= 15) { DS.kbd_open = false; DS.live_at = 0.0; ds_find(txt,false,max(0,ev-10)); UI.dirty = true; }
-		else { DS.live_at = gfx::time() + 0.45; }
+		else { DS.live_at = gfx::time() + 0.21; }
 	} else if DS.kbd_mode == 9 || DS.kbd_mode == 10 {
 		if ev == 4 { ds_feedback_done(); }
 	} else if DS.kbd_mode == 8 {
@@ -1276,20 +1327,26 @@ fn ds_hud_action(hid i32) {
 	} else if hid == 3 {
 		DS.view_mode = (DS.view_mode + 1) % 3;
 		if !DS.follow { DS.cam_pitch = match DS.view_mode { 0 => 12.0, 1 => 52.0, _ => 57.0 }; }
+		let fly = DS.view_mode == 2 && !DS.nav_active && DS.car_spd < 0.8;
+		if fly || DS.flown { DS.flown = fly; DS.zoom_held = if fly { 1.2 } else { 0.0 }; if fly { DS.follow = true; DS.roam = false; DS.framed = false; drive_hud::D.tour = false; } }
 		DS.hud_dirty = true;
 		ds_save_all();
 	} else if hid == 4 {
-		DS.cam_zoom = clamp(DS.cam_zoom + 0.85, 8.0, 19.0);
-		DS.zoom_held = DS.cam_zoom;
+		DS.cam_zoom = clamp(DS.cam_zoom + 0.85, map_gpu::MG_ZOOM_MIN, 19.0);
+		DS.zoom_held = DS.cam_zoom; drive_hud::D.tour = false;
 		DS.hud_dirty = true;
 	} else if hid == 5 {
-		DS.cam_zoom = clamp(DS.cam_zoom - 0.85, 8.0, 19.0);
-		DS.zoom_held = DS.cam_zoom;
+		DS.cam_zoom = clamp(DS.cam_zoom - 0.85, map_gpu::MG_ZOOM_MIN, 19.0);
+		DS.zoom_held = DS.cam_zoom; drive_hud::D.tour = false;
 		DS.hud_dirty = true;
 	} else if hid == 7 {
-		DS.follow = true; DS.roam = false; DS.framed = false; DS.zoom_held = 0.0;
+		DS.follow = true; DS.roam = false; DS.framed = false; DS.zoom_held = 0.0; drive_hud::D.tour = false;
 		DS.cam_lat = DS.car_lat; DS.cam_lon = DS.car_lon;
 		DS.hud_dirty = true;
+	} else if hid == 72 {
+		DS.follow = true; DS.roam = false; DS.framed = false; DS.zoom_held = 0.0; DS.flown = false; drive_hud::D.tour = false; ds_show(15, "");
+	} else if hid >= 130 && hid <= 140 {
+		DS.ride_idx = hid - 130; drive_hud::D.ride = DS.ride_idx; DS.hud_dirty = true; ds_save_all();
 	} else if hid == 8 {
 		DS.map_theme = (DS.map_theme + 1) % 13;
 		DS.hud_dirty = true;
@@ -1297,7 +1354,7 @@ fn ds_hud_action(hid i32) {
 	} else if hid == 9 {
 		ds_clear_route();
 	} else if hid == 19 { ds_cancel_search(); }
-	else if hid == 21 || hid == 22 { drive_hud::D.sharing = ds_reports_live(); ds_show(if hid == 21 { 1 } else { 2 },""); }
+	else if hid == 21 || hid == 22 { if hid == 21 { map_net::mn_probe(); } drive_hud::D.sharing = ds_reports_live(); ds_show(if hid == 21 { 1 } else { 2 },""); }
 	else if hid == 23 || hid == 35 {
 		if hid == 35 { drive_hud::D.via = DS.nav_active; DS_SEARCH_Q.clear(); }
 		ds_open_kbd(4,DS_SEARCH_Q[..],if drive_hud::D.via { "Search along route" } else { "Where to?" });
@@ -1306,6 +1363,8 @@ fn ds_hud_action(hid i32) {
 	else if hid >= 30 && hid <= 34 { drive_hud::D.via = DS.nav_active; ds_find(drive_hud::dh_choice(hid),false,hid-29); }
 	else if hid >= 40 && hid <= 59 { ds_report_action(hid); }
 	else if hid == 60 { ds_saved(-1); }
+	else if hid == 66 { if drive_hud::D.tour { ds_unframe(); DS.follow = true; DS.roam = false; DS.zoom_held = 0.0; DS.hud_dirty = true; } else { ds_tour(); } }
+	else if hid == 67 { ds_others(); }
 	else if hid == 62 { ds_mute(DS.voice_mute == 0); }
 	else if hid == 63 { ds_mic(); }
 	else if hid == 65 { UI.quick_theme_open = 1; UI.quick_theme_scroll = 0.0; UI.dirty = true; }
@@ -1465,7 +1524,7 @@ fn ds_route_window() int, int {
 fn ds_ensure_slots() {
 	if !drive_apps::DA_READY { return; }
 	let scr = ui_get_pref(4);
-	if scr == 0 || scr == 5 {
+	if (scr == 0 || scr == 5) && !UI.gripping {
 		let mw = if scr == 5 { UI.tile_w } else { UI.media_w }; let mh = if scr == 5 { UI.tile_h } else { UI.media_h };
 		if mw >= 90 && mh >= 90 && DS_MEDIA_PKG.len > 0 { drive_apps::da_open(0, DS_MEDIA_PKG[..], mw, mh, 0); }
 		if scr == 0 && DS.nav_engine == 1 && UI.map_w >= 120 && UI.map_h >= 120 { drive_apps::da_open(2, "com.google.android.apps.maps", UI.map_w, UI.map_h, 0); }
@@ -1533,6 +1592,7 @@ fn ds_pin_tap(x f32, y f32, reach f32) {
 	let hit = map_gpu::mg_pin_at(x, y, reach); let code = if hit >= 0 && (hit as int) < DS_PIN_ACT.len { DS_PIN_ACT[hit as int] } else { 0 };
 	if code >= 21000 { ds_saved(code - 21000); }
 	else if code >= 20000 { ds_show(3, ""); drive_hud::D.pick = code - 20000; drive_hud::D.first = drive_hud::D.pick / max(1, drive_hud::D.rows) * max(1, drive_hud::D.rows); ds_pins(); }
+	else if drive_hud::D.page == 0 && abs(x - map_gpu::MG_CAR_SPOT.x) < reach && abs(y - map_gpu::MG_CAR_SPOT.y) < reach { ds_hud_action(72); }
 }
 fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 	DS.clock_since = -1.0;
@@ -1543,7 +1603,7 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 		return;
 	}
 	if DS.kbd_open {
-		if ds_finger(act, x, y, -7, sw, sh, gfx::time()) || y >= (sh - ds_kbd_h(sw, sh) - UI.inset_bottom) as f32 { return; }
+		if ds_finger(act, x, y, -7, sw, sh, gfx::time()) || (y >= (sh - ds_kbd_h(sw, sh) - UI.inset_bottom) as f32 && !KBD.roam) { return; }
 		if act == 0 { DS.touch_target = -1; DS.kbd_open = false; UI.dirty = true; }
 		return;
 	}
@@ -1553,7 +1613,10 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 	if act == 0 {
 		DS.touch_target = 0;
 		DS.down_x = x; DS.down_y = y; DS.map_moved = false;
-		if !overlay && scr == 5 && drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 && ds_in_rect(x, y, ui_get_pref(6), ui_get_pref(7), ui_get_pref(8), ui_get_pref(9)) {
+		let gp = UI.grip; let slop = min(sw, sh) as f32 * 0.027;
+		if !overlay && scr == 0 && UI.grip_axis > 0 && x >= gp.x - slop && x < gp.x + gp.z + slop && y >= gp.y - slop && y < gp.y + gp.w + slop && drive_hud::dh_hit(x - (UI.map_x as f32), y - (UI.map_y as f32)) == 0 {
+			DS.touch_target = 7; UI.gripping = true; UI.dirty = true; DS.hud_dirty = true;
+		} else if !overlay && scr == 5 && drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 && ds_in_rect(x, y, ui_get_pref(6), ui_get_pref(7), ui_get_pref(8), ui_get_pref(9)) {
 			DS.touch_target = 2;
 		} else if !overlay && scr == 0 && drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 && ds_in_rect(x, y, ui_get_pref(16), ui_get_pref(17), ui_get_pref(18), ui_get_pref(19)) {
 			DS.touch_target = 1;
@@ -1564,7 +1627,10 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 		}
 	}
 	ds_button_event(act,x,y);
-	if DS.touch_target == 1 {
+	if DS.touch_target == 7 {
+		if act == 1 && UI.layout_id >= 0 && UI.layout_id < 13 { let v = clamp(round(((if UI.grip_axis == 1 { x } else { y }) - UI.grip_from) / UI.grip_span * 1000.0) as! i32, 270, 770); if v != SPLIT[UI.layout_id] { SPLIT[UI.layout_id] = v; UI.dirty = true; DS.hud_dirty = true; } }
+		if act >= 2 { UI.gripping = false; UI.dirty = true; DS.hud_dirty = true; ds_save_all(); }
+	} else if DS.touch_target == 1 {
 		let rx = ui_get_pref(16) as f32; let ry = ui_get_pref(17) as f32; let rw = max(1.0, ui_get_pref(18) as f32); let rh = max(1.0, ui_get_pref(19) as f32);
 		drive_apps::da_touch(0, a_act, (x - rx) / rw, (y - ry) / rh);
 	} else if DS.touch_target == 2 {
@@ -1583,12 +1649,13 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 		if act == 2 && !DS.map_moved { ds_pin_tap(x - (ui_get_pref(12) as f32), y - (ui_get_pref(13) as f32), max(27.0, (min(ui_get_pref(14), ui_get_pref(15)) as f32) * 0.07)); }
 		if act == 1 && DS.map_moved && (abs(dx as real) + abs(dy as real) > 0.5) {
 			if DS.follow { DS.hud_dirty = true; DS.follow = false; }
-			DS.roam = true; DS.framed = false;
+			DS.roam = true; DS.framed = false; drive_hud::D.tour = false;
 			let mw = max(240.0, ui_get_pref(14) as real);
 			let mpp = 40075016.686 * max(0.2, cos(DS.cam_lat * PI / 180.0)) / (pow(2.0, DS.cam_zoom) * mw) * 0.85;
 			let br = (DS.cam_brg as real) * PI / 180.0;
 			DS.cam_lat = clamp(DS.cam_lat + ((dy as real) * cos(br) + (dx as real) * sin(br)) * mpp / 111320.0, -85.0, 85.0);
 			DS.cam_lon += (-(dx as real) * cos(br) + (dy as real) * sin(br)) * mpp / max(1000.0, 111320.0 * cos(DS.cam_lat * PI / 180.0));
+			DS.cam_lon -= 360.0 * floor((DS.cam_lon + 180.0) / 360.0);
 		}
 	} else {
 		let _ = ui_touch(act, x, y, sw as f32, sh as f32);
@@ -1598,7 +1665,7 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 fn ds_step_motion(dt real, now_s real) {
 	DS.time_s += dt;
 	let _ = mvt::mvt_pump();
-	var nres = map_net::NetRes { kind: 0, seq: 0, ok: 0, out_path: [] };
+	var nres = map_net::NetRes { kind: 0, seq: 0, ok: 0, out_path: [], .. };
 	if map_net::mn_poll(nres) { ds_net_result(nres); }
 		let ready = drive_apps::DA_READY;
 	let map_visible = drive_apps::DA_SLOT_SEQ[2] > 0;
@@ -1644,7 +1711,7 @@ fn ds_step_motion(dt real, now_s real) {
 			if cev.a == 4 { if UI.saver { ds_wake_clock(); } else if DS.kbd_open { DS.kbd_open = false; UI.dirty = true; } else if UI.screen == 0 && !UI.alerts_open && drive_hud::D.page != 0 { ds_cancel_search(); } else if UI.alerts_open { dispatch_hit(89,0); } else if ui_get_pref(4) == 5 { drive_apps::da_key(0, 4); } else { dispatch_hit(10, 0); } }
 			else if cev.a == 85 || cev.a == 87 || cev.a == 88 || cev.a == 126 || cev.a == 127 { ds_media_cmd(cev.a); }
 		} else if cev.kind == 5 && !UI.saver && !UI.alerts_open && ui_get_pref(4) == 0 {
-			DS.clock_since = -1.0; DS.cam_zoom = clamp(DS.cam_zoom + (cev.b as real) * 0.45, 8.0, 19.0); DS.zoom_held = DS.cam_zoom;
+			DS.clock_since = -1.0; DS.cam_zoom = clamp(DS.cam_zoom + (cev.b as real) * 0.45, map_gpu::MG_ZOOM_MIN, 19.0); DS.zoom_held = DS.cam_zoom;
 		} else if cev.kind == 7 {
 			if (cev.a & 16) != 0 && cev.lat >= -85.0 && cev.lat <= 85.0 && cev.lon >= -180.0 && cev.lon <= 180.0 {
 				DS.fix_lat = cev.lat; DS.fix_lon = cev.lon; DS.fix_error = 0.0; DS.spike_streak = 0; DS.fix_time_ms = (time_ns() / 1000000) as i64; DS.fix_age = 0.0;
@@ -1767,12 +1834,13 @@ fn ds_step_motion(dt real, now_s real) {
 		let k = 1.0 - exp(-dt * 4.2);
 		DS.cam_lat += (DS.car_lat - DS.cam_lat) * k;
 		DS.cam_lon += (DS.car_lon - DS.cam_lon) * k;
+		if DS.flown && (DS.nav_active || DS.car_spd > 2.0) { DS.flown = false; DS.zoom_held = 0.0; }
 		let tz = if DS.zoom_held > 0.0 { DS.zoom_held } else if DS.nav_active || DS.car_spd > 2.0 { pose.zoom } else { 16.5 };
 		let tp = if DS.view_mode == 0 { 12.0 } else if DS.nav_active || DS.car_spd > 2.0 { pose.pitch } else if DS.view_mode == 2 { 62.0 } else { 52.0 };
 		DS.cam_zoom += (tz - DS.cam_zoom) * (1.0 - exp(-dt * 2.5));
 		DS.cam_pitch += (tp - DS.cam_pitch) * (1.0 - exp(-dt * 3.0));
 		DS.cam_pad_y += ((if DS.nav_active { min(0.29, pose.pad_y) } else { 0.28 }) - DS.cam_pad_y) * k;
-		DS.cam_brg = norm_deg(DS.cam_brg + angle_delta(DS.cam_brg, DS.car_hdg) * (k as! f32));
+		DS.cam_brg = norm_deg(DS.cam_brg + angle_delta(DS.cam_brg, if DS.cam_zoom < 7.0 { 0.0 } else { DS.car_hdg }) * (k as! f32));
 	}
 	let mph = floor(DS.car_spd * 2.23694 + 0.5) as i32;
 	if now_s - DS_MUSIC_T >= 1.0 {
@@ -1900,7 +1968,7 @@ fn main() {
 	let _ = load_font_bytes(fbytes);
 	map_gpu::mg_init(fbytes);
 	let _ = globe_load_words(embed_file("assets/globe_words.txt"));
-	if net::tls_system_roots() == 0 { let _ = net::tls_add_roots(embed_file("assets/roots.pem")); }
+	if net::tls_system_roots() == 0 { let _ = net::tls_add_roots(embed_file("assets/roots.pem")); } crypto::curves();
 	android_hw::hw_init("com.amni.drive");
 	DS_PREF = android_hw::hw_storage_dir();
 	if DS_PREF.len == 0 { DS_PREF = gfx::pref_path("AmniScient", "AmniDrive"); }
@@ -1930,7 +1998,8 @@ fn main() {
 	DS.onboarded = ds_load_int("onboarded", 0);
 	DS.full_dock = ds_load_int("full_dock", 0);
 	DS.map_theme = ds_load_int("map_theme", 0);
-	DS.ride_idx = ds_load_int("ride", 1);
+	DS.ride_idx = ds_load_int("ride", 1); drive_hud::D.ride = DS.ride_idx; kbd_ensure(); KBD.side = clamp(ds_load_int("kbd_side", 0), 0, 2);
+	for i in 13 { SPLIT[i] = ds_load_int(str("split", i)[..], 0); }
 	DS.view_mode = ds_load_int("view_mode", 2);
 	DS.nav_engine = ds_load_int("nav_engine", 0);
 	let slat = ds_load_flt("last_lat", 42.6526);
@@ -2037,7 +2106,7 @@ fn main() {
 		if !in_bg && !car_on && !UI.saver && !UI.alerts_open && fs.len == 2 && ui_get_pref(4) == 0 && DS.nav_engine == 0 {
 			m_down = false;
 			let d = sqrt(((fs[1].x - fs[0].x) * (fs[1].x - fs[0].x) + (fs[1].y - fs[0].y) * (fs[1].y - fs[0].y)) as real) as f32;
-			if pinch_d > 10.0 && d > 10.0 { DS.cam_zoom = clamp(DS.cam_zoom + log((d / pinch_d) as real) * 1.45, 8.0, 19.0); DS.zoom_held = DS.cam_zoom; }
+			if pinch_d > 10.0 && d > 10.0 { DS.cam_zoom = clamp(DS.cam_zoom + log((d / pinch_d) as real) * 1.45, map_gpu::MG_ZOOM_MIN, 19.0); DS.zoom_held = DS.cam_zoom; }
 			pinch_d = d;
 		} else { pinch_d = 0.0; }
 		let pfit = min((psw as f32) / (sw as f32), (psh as f32) / (sh as f32)); let pw = (sw as f32) * pfit; let ph = (sh as f32) * pfit; let px = ((psw as f32) - pw) * 0.5; let py = ((psh as f32) - ph) * 0.5;
@@ -2055,7 +2124,7 @@ fn main() {
 				else if ui_get_pref(4) == 5 && drive_apps::DA_READY { drive_apps::da_key(0, 4); }
 				else if ui_get_pref(4) != 0 { dispatch_hit(10, 0); }
 			} else if e.kind == gfx::EVENT_MOUSE_WHEEL && !UI.saver && !UI.alerts_open && ui_get_pref(4) == 0 {
-				DS.clock_since = -1.0; DS.cam_zoom = clamp(DS.cam_zoom + (e.y as real) * 0.45, 8.0, 19.0); DS.zoom_held = DS.cam_zoom;
+				DS.clock_since = -1.0; DS.cam_zoom = clamp(DS.cam_zoom + (e.y as real) * 0.45, map_gpu::MG_ZOOM_MIN, 19.0); DS.zoom_held = DS.cam_zoom;
 			} else if DS.kbd_open && e.kind >= gfx::EVENT_FINGER_DOWN && e.kind <= gfx::EVENT_FINGER_UP && ds_finger(if e.kind == gfx::EVENT_FINGER_DOWN { 0 } else if e.kind == gfx::EVENT_FINGER_MOTION { 1 } else { 2 }, if car_on { (e.x - px) / pfit } else { e.x }, if car_on { (e.y - py) / pfit } else { e.y }, e.button, sw, sh, now_s) {
 				DS.clock_since = -1.0;
 			} else if fs.len < 2 {
@@ -2112,10 +2181,11 @@ fn main() {
 					map_gpu::mg_blit_rgba(target, DS_SLOT_TEX[2], DS_SLOT_TW[2], DS_SLOT_TH[2], drive_apps::DA_SLOT_W[2], drive_apps::DA_SLOT_H[2], drive_apps::DA_FRAME_2[..], up, mx, my, mw, mh, false, UI.map_radius);
 				} else {
 					let cam = map_gpu::MapCam { lat: DS.cam_lat, lon: DS.cam_lon, zoom: DS.cam_zoom, pitch: DS.cam_pitch, bearing: DS.cam_brg as real, pad_y: DS.cam_pad_y, globe_on: if DS.view_mode == 2 { 1 } else { 0 }, theme_idx: DS.map_theme, ride_idx: DS.ride_idx, time_s: DS.time_s };
-					let lane_off = if DS.car_spd >= 15.0 { 2.2 } else { 1.75 };
+					ds_lane();
 					let start, end = ds_route_window();
-					map_gpu::mg_render(target, mx, my, mw, mh, cam, DS.car_lat, DS.car_lon, DS.car_hdg, lane_off, DS_RT_LATS[start..end], DS_RT_LONS[start..end], usec, UI.map_radius, DS.hud_dirty, end == DS_RT_LATS.len);
+					map_gpu::mg_render(target, mx, my, mw, mh, cam, DS.car_lat, DS.car_lon, DS.car_hdg, DS_LANE.x as real, DS_LANE.y as real, DS_RT_LATS[start..end], DS_RT_LONS[start..end], usec, UI.map_radius, DS.hud_dirty, end == DS_RT_LATS.len);
 				}
+				if drive_hud::D.tour && DS.car_spd > 1.0 && clock() - DS.tour_at > 7.0 { ds_tour(); }
 				let hup = DS.hud_dirty || DS.hud_w != mw || DS.hud_h != mh;
 				if hup {
 						if drive_hud::D.page == 13 { drive_hud::D.lat = DS.car_lat; drive_hud::D.lon = DS.car_lon; }
@@ -2133,9 +2203,10 @@ fn main() {
 						eta = str(ds_fmt_dur(rem_s)[..], " - ", dist_text(rem_m)[..]);
 					}
 					let mph = floor(DS.car_spd * 2.23694 + 0.5) as i32;
+					drive_hud::D.held = UI.gripping; drive_hud::D.grip = if UI.layout_id == 3 && UI.grip_axis > 0 { float3 { UI.grip.x + UI.grip.z * 0.5 - (mx as f32), UI.grip.y + UI.grip.w * 0.5 - (my as f32), UI.grip.z * 0.37 } } else { float3 { 0.0, 0.0, 0.0 } };
 					let ne_ui i32 = if gmaps_live { 2 } else if DS.nav_engine == 1 { 1 } else { 0 };
 					DS_HUD_CANVAS = drive_hud::dh_render(mw, mh, style_at(DS.map_theme).dark, ne_ui, DS.view_mode, DS.follow, if (UI.live_flags & 2) != 0 { mph } else { -1 }, DS_SEARCH_Q[..], DS.nav_active, tdist[..], tinstr[..], eta[..], DS_HITS[..]);
-						if DS.fit && drive_hud::D.page == 3 { ds_fit_view(mw, mh); }
+						if DS.fit && (drive_hud::D.page == 3 || drive_hud::D.tour) { ds_fit_view(mw, mh); }
 				}
 				if DS_HUD_CANVAS.px.len >= (mw as int) * (mh as int) * 4 {
 					ds_button_pass(2,clock());
@@ -2152,12 +2223,11 @@ fn main() {
 			}
 		}
 		if DS.kbd_open {
-			let kh = ds_kbd_h(sw, sh);
-			let ky = max(0, sh - kh - UI.inset_bottom);
-			let kup = DS_KBD_DIRTY || DS_KBD_TW != sw || DS_KBD_TH != kh;
-			if kup { DS_KBD_CANVAS = kbd_render(sw, kh); DS_KBD_DIRTY = false; }
-			if DS_KBD_CANVAS.px.len >= (sw as int) * (kh as int) * 4 {
-				map_gpu::mg_blit_rgba(target, DS_KBD_TEX, DS_KBD_TW, DS_KBD_TH, sw, kh, DS_KBD_CANVAS.px[..], kup, 0, ky, sw, kh, false, 0.0);
+			let box = ds_kbd_box(sw, sh); let kw = box.z; let kh = box.w;
+			let kup = DS_KBD_DIRTY || DS_KBD_TW != kw || DS_KBD_TH != kh;
+			if kup { DS_KBD_CANVAS = kbd_render(kw, kh); DS_KBD_DIRTY = false; }
+			if DS_KBD_CANVAS.px.len >= (kw as int) * (kh as int) * 4 {
+				map_gpu::mg_blit_rgba(target, DS_KBD_TEX, DS_KBD_TW, DS_KBD_TH, kw, kh, DS_KBD_CANVAS.px[..], kup, box.x, box.y, kw, kh, false, if KBD.roam { 17.0 } else { 0.0 });
 			}
 		}
 		if car_on && DS_CAR_RTW == sw && DS_CAR_RTH == sh {
