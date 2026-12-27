@@ -667,6 +667,7 @@ fn draw_top_nav_ex(c Canvas&, pal Palette, title const byte[:], show_back bool, 
 	fill_round_rect(c, 0.0, 0.0, sw, top + bar_h, 0.0, pal.panel, pal.panel, 0.0);
 	fill_round_rect(c, 0.0, top + bar_h - 1.5 * s, sw, 1.5 * s, 0.0, pal.line, pal.line, 0.0);
 	var right f32 = sw - 12.0 * s;
+	let compact=extra_kind==41 && sw<407.0*s;
 	if extra_kind == 41 {
 		right -= 71.0*s;
 		draw_pill_btn(c,right,by,71.0*s,38.0*s,"GUIDE",false,pal,17,0);
@@ -679,14 +680,14 @@ fn draw_top_nav_ex(c Canvas&, pal Palette, title const byte[:], show_back bool, 
 		}
 	}
 	if show_back {
-		right -= 7.0 * s + 94.0 * s;
-		draw_icon_pill(c, right, by, 94.0 * s, 38.0 * s, 9, "HOME", false, pal, 10, 0);
+		let home_w=if compact { 45.0*s } else { 94.0*s }; right-=7.0*s+home_w;
+		draw_icon_pill(c,right,by,home_w,38.0*s,9,if compact { "" } else { "HOME" }, false, pal, 10, 0);
 	}
 	if extra_kind != 0 {
 		let pad_w f32 = if extra_icon > 0 { 40.0 * s } else { 24.0 * s };
-		let ew f32 = clamp(measure_ttf(extra_label, 13.5 * s * UI.font_scale) + pad_w, 84.0 * s, 128.0 * s);
+		let ew f32 = if compact { 45.0*s } else { clamp(measure_ttf(extra_label, 13.5 * s * UI.font_scale) + pad_w, 84.0 * s, 128.0 * s) };
 		right -= 7.0 * s + ew;
-		draw_icon_pill(c, right, by, ew, 38.0 * s, extra_icon, extra_label, extra_active, pal, extra_kind, extra_arg);
+		draw_icon_pill(c, right, by, ew, 38.0 * s, extra_icon, if compact { "" } else { extra_label }, extra_active, pal, extra_kind, extra_arg);
 	}
 	if right >= 225.0 * s {
 		var info byte[>..] = [];

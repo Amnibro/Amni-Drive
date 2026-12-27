@@ -741,6 +741,15 @@ fn ds_rebuild_settings() {
 		drive_ota::row(r);
 		r.append("B\tSetup guide\tOpen the 3-step phone and car walkthrough\tOPEN\n");
 	}
+	if tab==4 {
+		r.append("B\tSupport the Developer\tOpen Ko-fi when parked\tKO-FI\nH\tSUPPORTER LEADERBOARD\n");
+		r.append("I\tThank you!\tYour support keeps our apps free. Send 'Credit me as' and a display name with your gift to join the board.\t\n");
+		var n=0; for line,i in split(embed_file("assets/leaderboard.txt"),10) {
+			let cols=split(line,9); if i==0 || cols.len!=3 { continue; }
+			let row=str("I\t#",cols[0],"   ",cols[1],"\tContributions    ",cols[2],"\t\n"); if r.len+row.len>32767 { break; } r.append(row[..]); n+=1;
+		}
+		if n==0 { r.append("I\tNo public names yet.\t\t\n"); }
+	}
 	ui_set_text(6,r[..]);
 }
 fn ds_handle_settings_row(arg i32) {
@@ -823,6 +832,11 @@ fn ds_handle_settings_row(arg i32) {
 		if row == 2 { let _ = android_hw::hw_open_url("https://www.openstreetmap.org/copyright"); }
 		else if row == 3 { drive_ota::tap(); }
 		else if row == 4 { let _ = ui_open_tutorial(); return; }
+		else if row==5 {
+			if !ds_idle() || DS.car_spd>0.0 { android_hw::hw_toast("Open Ko-fi when parked and disconnected"); }
+			else if !android_hw::hw_open_url("https://ko-fi.com/amnibro") { android_hw::hw_toast("Visit ko-fi.com/amnibro"); }
+			return;
+		}
 	}
 	ds_save_all();
 	ds_sync_flags();
@@ -1853,7 +1867,7 @@ fn ds_frame_deadline(prev uint, start uint, fps i32) uint {
 }
 fn main() {
 	var headless = false; var shot byte[>..] = [];
-	var w = 1280; var h = 720; var frames = 0; var start_screen i32 = -1; var cli_step i32 = -1; var cli_tab i32 = -1;
+	var w = 1280; var h = 720; var frames = 0; var start_screen i32 = -1; var cli_step i32 = -1; var cli_tab i32 = -1; var support=false; var large=false;
 	var cli_theme i32 = -1; var cli_layout i32 = -1; var cli_mtheme i32 = -1; var cli_ride i32 = -1;
 	let av = args();
 	var ai = 1;
@@ -1870,6 +1884,8 @@ fn main() {
 		else if a == "--ride" && ai + 1 < av.len { ai += 1; let v, ok = parse_int(av[ai][..]); if ok { cli_ride = clamp(v as i32, 0, 10); } }
 		else if a == "--screen" && ai + 1 < av.len { ai += 1; let v, ok = parse_int(av[ai][..]); if ok { start_screen = v as i32; } }
 		else if a == "--step" && ai + 1 < av.len { ai += 1; let v, ok = parse_int(av[ai][..]); if ok { cli_step = v as i32; } }
+		else if a=="--supporters" { support=true; }
+		else if a=="--large-text" { large=true; }
 		else if a == "--tab" && ai + 1 < av.len { ai += 1; let v, ok = parse_int(av[ai][..]); if ok { cli_tab = v as i32; } }
 		ai += 1;
 	}
@@ -1956,6 +1972,8 @@ fn main() {
 	ds_rebuild_settings();
 	if start_screen >= 0 { dispatch_hit(10, start_screen); }
 	if cli_step >= 0 { dispatch_hit(11, cli_step); }
+	if headless && large { ui_set_font_scale(1.35); }
+	if headless && support { let _settings=ui_open_settings(4); cli_tab=4; }
 	if cli_tab >= 0 { dispatch_hit(32, cli_tab); ds_rebuild_settings(); }
 	if headless {
 		let cx = floor(lon_to_tile_x(DS.car_lon, 14)) as i32;
@@ -1981,7 +1999,7 @@ fn main() {
 		let car_on = drive_car::DC_VIDEO_LIVE && drive_car::DC_VIDEO_W >= 320 && drive_car::DC_VIDEO_H >= 240;
 		if DS_UNCLAIMED || (car_on && DS_PHONE_BG && was_bg) { gfx::submit_paced(); gfx::check(); }
 		if !(car_on && DS_PHONE_BG && was_bg) && !gfx::frame() { break; }
-		fno += 1;
+		fno += 1; if headless && support && fno==2 { UI.set_scroll=max(0.0 as f32,UI.set_content_h-UI.set_view_h); UI.dirty=true; }
 		ds_phone_surface(DS_PHONE_BG || gfx::in_background());
 		let in_bg = DS_PHONE_BG || gfx::in_background() || DS_UNCLAIMED;
 		drive_apps::DA_PAUSED = UI.saver || UI.alerts_open || (in_bg && !car_on) || (UI.screen != 0 && UI.screen != 5);
