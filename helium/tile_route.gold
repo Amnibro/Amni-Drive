@@ -1,0 +1,308 @@
+into tile_route.amni
+use std, os, math, vec, net.http_client, codec.deflate
+```amni
+import std;
+import os;
+import math;
+import vec;
+import net.http_client;
+import codec.deflate;
+import mvt;
+namespace tile_route;
+struct TrReq { seq i32, many bool, hdg i32, lat0 real, lon0 real, lat1 real, lon1 real, dir byte[..255], out_path byte[..255] }
+struct TrWant { r mvt::MvtReq }
+struct TrGot { ok bool }
+struct TrDone { seq i32, ok i32, ms i32, out_path byte[..255] }
+struct TrRoad { cls i32, one i32, lvl i32, link bool, off i32, cnt i32 }
+struct TrNode { x f32, y f32, end bool, lo i32, hi i32, top i32, fast bool, main i32, next i32 }
+struct TrEdge { a i32, b i32, road i32, s0 f32, s1 f32, cost f32, brg_a f32, brg_b f32 }
+struct TrHeap { f f32, e i32 }
+struct TrSnap { edge i32, s f32, cost f32 }
+struct TrName { off i32, cnt i32, cls i32, lvl i32, text byte[..63] }
+struct TrGraph {
+	ox real = 0.0, oy real = 0.0, mu real = 1.8,
+	roads TrRoad[>..] = [], pts float2[>..] = [], cum f32[>..] = [], own i32[>..] = [],
+	nodes TrNode[>..] = [], heads i32[>..] = [], cells i64[>..] = [], edges TrEdge[>..] = [], first i32[>..] = [], out i32[>..] = [],
+	names TrName[>..] = [], npts float2[>..] = [], ncells i64[>..] = [], nown i32[>..] = []
+}
+let TR_SPAN = 16777216.0;
+let TR_TOWN real[7] = [17.0, 12.5, 7.2, 7.0, 5.5, 4.5, 3.5];
+let TR_OPEN real[7] = [28.5, 25.0, 22.5, 20.5, 18.5, 13.5, 4.5];
+fn tr_x(lon real) real { (lon + 180.0) / 360.0 * TR_SPAN }
+fn tr_y(lat real) real { let r = lat * PI / 180.0; (1.0 - log(tan(r) + 1.0 / cos(r)) / PI) * 0.5 * TR_SPAN }
+fn tr_lon(x real) real { x / TR_SPAN * 360.0 - 180.0 }
+fn tr_lat(y real) real { atan(sinh(PI * (1.0 - 2.0 * y / TR_SPAN))) * 180.0 / PI }
+fn tr_class(s const byte[:]) i32 { if s == "motorway" { 0 } else if s == "trunk" { 1 } else if s == "primary" { 2 } else if s == "secondary" { 3 } else if s == "tertiary" { 4 } else if s == "minor" { 5 } else if s == "service" { 6 } else { -1 } }
+fn tr_put(g TrGraph&, line float2[>..]&, road TrRoad) {
+	if line.len > 1 { var r = road; r.off = g.pts.len as i32; r.cnt = line.len as i32; g.roads.push(r); for p in line { g.pts.push(p); g.own.push(g.roads.len as i32 - 1); } }
+	line.clear();
+}
+fn tr_line(g TrGraph&, line const float2[:], ox f32, oy f32, k f32, road TrRoad) {
+	var run float2[>..] = [];
+	for i in 1..line.len {
+		let p = line[i - 1]; let q = line[i]; let d = q - p; var t0 f32 = 0.0; var t1 f32 = 1.0; var gone = false;
+		for side in 4 { let a = if side == 0 { -d.x } else if side == 1 { d.x } else if side == 2 { -d.y } else { d.y }; let b = if side == 0 { p.x } else if side == 1 { 4096.0 - p.x } else if side == 2 { p.y } else { 4096.0 - p.y }; if a == 0.0 { gone = gone || b < 0.0; } else if a < 0.0 { t0 = max(t0, b / a); } else { t1 = min(t1, b / a); } }
+		if gone || t0 >= t1 { tr_put(g, run, road); continue; }
+		if t0 > 0.0 { tr_put(g, run, road); }
+		if run.len == 0 { let s = p + d * t0; run.push(float2 { ox + s.x * k, oy + s.y * k }); }
+		let e = p + d * t1; run.push(float2 { ox + e.x * k, oy + e.y * k });
+		if t1 < 1.0 { tr_put(g, run, road); }
+	}
+	tr_put(g, run, road);
+}
+fn tr_layer(g TrGraph&, b const byte[:], z i32, tx i32, ty i32) {
+	var name byte[>..] = []; var ka int[>..] = []; var kb int[>..] = []; var vals mvt::PbVal[>..] = []; var fa int[>..] = []; var fb int[>..] = []; var p = 0; var ext f32 = 4096.0;
+	while p < b.len {
+		let tag = mvt::mvt_pb_varint(b, p); let fld = (tag >> 3) as int; let wt = (tag & 7) as int;
+		if wt == 2 {
+			let l = mvt::mvt_pb_varint(b, p) as int; let e = min(b.len, p + max(0, l));
+			if fld == 1 { name.append(b[p..e]); if name[..] != "transportation" && name[..] != "transportation_name" { return; } } else if fld == 2 { fa.push(p); fb.push(e); } else if fld == 3 { ka.push(p); kb.push(e); } else if fld == 4 { vals.push(mvt::mvt_parse_val(b[p..e], p)); }
+			p = e;
+		} else if fld == 5 && wt == 0 { ext = max(1, mvt::mvt_pb_varint(b, p) as int) as f32; } else { mvt::mvt_pb_skip(b, p, wt); }
+	}
+	let named = name[..] == "transportation_name"; if !named && z != 12 { return; }
+	let k = (if z == 14 { 0.25 } else { 1.0 }) as f32; let ox = (tx as real * 4096.0 * k as real - g.ox) as! f32; let oy = (ty as real * 4096.0 * k as real - g.oy) as! f32; let fit = 4096.0 / ext;
+	var tags u32[>..] = []; var geom u32[>..] = []; var line float2[>..] = [];
+	for fi in fa.len {
+		let f = b[fa[fi]..fb[fi]]; tags.clear(); geom.clear(); var kind i32 = 0; var q = 0;
+		while q < f.len {
+			let tg = mvt::mvt_pb_varint(f, q); let fl = (tg >> 3) as int; let wt = (tg & 7) as int;
+			if (fl == 2 || fl == 4) && wt == 2 { let l = mvt::mvt_pb_varint(f, q) as int; let e = min(f.len, q + max(0, l)); while q < e { let v = mvt::mvt_pb_varint(f, q) as! u32; if fl == 2 { tags.push(v); } else { geom.push(v); } } }
+			else if fl == 3 && wt == 0 { kind = mvt::mvt_pb_varint(f, q) as! i32; } else { mvt::mvt_pb_skip(f, q, wt); }
+		}
+		if kind != 2 { continue; }
+		var road = TrRoad { cls: -1, one: 0, lvl: 0, link: false, off: 0, cnt: 0 }; var shut = false; var brun i32 = 0; var layer i32 = 0; var nm = TrName { off: 0, cnt: 0, cls: 0, lvl: 0, text: [] }; var rf byte[..15] = []; var net byte[..31] = []; var ti = 0;
+		while ti + 1 < tags.len {
+			let ki = tags[ti] as int; let vi = tags[ti + 1] as int; ti += 2; if ki >= ka.len || vi >= vals.len { continue; }
+			let key = b[ka[ki]..kb[ki]]; let v = &vals[vi]; let vs = b[v.a..v.b];
+			if key == "class" { road.cls = tr_class(vs); } else if key == "oneway" { road.one = if v.num > 0.0 { 1 } else if v.num < 0.0 { -1 } else { 0 }; } else if key == "ramp" { road.link = v.num > 0.0; }
+			else if key == "brunnel" { brun = if vs == "bridge" { 1 } else if vs == "tunnel" { -1 } else { 0 }; } else if key == "layer" { layer = v.num as i32; } else if key == "access" { shut = vs == "no"; }
+			else if key == "name" || (key == "name:en" && vs.len > 0) { nm.text.clear(); nm.text.append(vs[..min(vs.len, 63)]); } else if key == "ref" { rf.append(vs[..min(vs.len, 15)]); } else if key == "network" { net.append(vs[..min(vs.len, 31)]); }
+		}
+		if shut || road.cls < 0 { continue; }
+		road.lvl = brun * max(1, abs(layer)); nm.cls = road.cls; nm.lvl = brun;
+		let cut = find(rf[..], ";"); if cut >= 0 { rf.resize(cut); } let bare = rf.len > 0 && rf[0] >= '0' && rf[0] <= '9';
+		if named && rf.len > 0 && (nm.text.len == 0 || net[..] == "us-interstate") { nm.text.clear(); nm.text.append(if net[..] == "us-interstate" { "I-" } else if net[..] == "us-highway" { "US-" } else if bare { "Route " } else { "" }); nm.text.append(rf[..]); }
+		if named && nm.text.len == 0 { continue; }
+		var cx i32 = 0; var cy i32 = 0; var gi = 0; line.clear();
+		loop {
+			let cmd = if gi < geom.len { geom[gi] } else { 1 as u32 }; gi += 1;
+			if (cmd & 7) == 1 && line.len > 1 { if named { nm.off = g.npts.len as i32; nm.cnt = line.len as i32; for pt in line { g.npts.push(float2 { ox + pt.x * k, oy + pt.y * k }); g.nown.push(g.names.len as i32); } g.names.push(nm); } else { tr_line(g, line[..], ox, oy, k, road); } }
+			if gi > geom.len { break; } if (cmd & 7) == 1 { line.clear(); }
+			for _ in (cmd >> 3) as int { if gi + 1 >= geom.len { break; } cx += mvt::mvt_zigzag(geom[gi] as u64); cy += mvt::mvt_zigzag(geom[gi + 1] as u64); gi += 2; line.push(float2 { cx as f32 * fit, cy as f32 * fit }); }
+		}
+	}
+}
+fn tr_tile(g TrGraph&, dir const byte[:], z i32, x i32, y i32) bool {
+	var raw byte[>..] = []; let path = mvt::mvt_cache_path(dir, z, x, y); if !file_exists(path[..]) || !read_file(path[..], raw) || raw.len < 2 { return false; }
+	var data byte[>..] = []; if raw[0] == 0x1F && raw[1] == 0x8B { if !codec::gzip_decompress(raw[..], data) { return false; } } else { data.append(raw[..]); }
+	var p = 0; while p < data.len { let tag = mvt::mvt_pb_varint(data[..], p); let wt = (tag & 7) as int; if (tag >> 3) == 3 && wt == 2 { let l = mvt::mvt_pb_varint(data[..], p) as int; let e = min(data.len, p + max(0, l)); tr_layer(g, data[p..e], z, x, y); p = e; } else { mvt::mvt_pb_skip(data[..], p, wt); } }
+	true
+}
+fn tr_cell(x f32, y f32) i64 { ((max(0.0, y) / 64.0) as i64) * 65536 + ((max(0.0, x) / 64.0) as i64) }
+fn tr_index(pts const float2[:], own const i32[:]) i64[>..] {
+	var out i64[>..] = [];
+	for i in 1..pts.len {
+		if own[i] != own[i - 1] { continue; }
+		let p = pts[i - 1]; let q = pts[i]; let c0 = tr_cell(min(p.x, q.x) - 3.5, min(p.y, q.y) - 3.5); let c1 = tr_cell(max(p.x, q.x) + 3.5, max(p.y, q.y) + 3.5);
+		var row = c0 >> 16; while row <= c1 >> 16 { var col = c0 & 65535; while col <= c1 & 65535 { out.push(((row * 65536 + col) << 24) + (i as i64)); col += 1; } row += 1; }
+	}
+	sort(out);
+	out
+}
+fn tr_low(cells const i64[:], key i64) int { var a = 0; var b = cells.len; while a < b { let m = (a + b) / 2; if cells[m] < key { a = m + 1; } else { b = m; } } a }
+fn tr_slot(cx int, cy int) int { ((cx * 73856093) ^ (cy * 19349663)) & 262143 }
+fn tr_near(g const TrGraph&, x f32, y f32, tol f32, lvl i32, off f32) i32 {
+	let cx = floor(x * 0.2) as int; let cy = floor(y * 0.2) as int; var best i32 = -1; var most = tol * tol;
+	for i in 3 { for j in 3 { var n = g.heads[tr_slot(cx + i - 1, cy + j - 1)]; while n >= 0 { let o = &g.nodes[n as int]; let d = (o.x - x) * (o.x - x) + (o.y - y) * (o.y - y); if d <= most && (d <= off * off || lvl == o.lo || lvl == o.hi) { most = d; best = n; } n = o.next; } } }
+	best
+}
+fn tr_node(g TrGraph&, x f32, y f32, end bool, road const TrRoad&) i32 {
+	let slot = tr_slot(floor(x * 0.2) as int, floor(y * 0.2) as int); g.nodes.push(TrNode { x: x, y: y, end: end, lo: road.lvl, hi: road.lvl, top: 9, fast: false, main: 0, next: g.heads[slot] }); g.heads[slot] = g.nodes.len as i32 - 1; g.nodes.len as i32 - 1
+}
+fn tr_join(g TrGraph&, n i32, road const TrRoad&) { let o = &g.nodes[n as int]; o.lo = min(o.lo, road.lvl); o.hi = max(o.hi, road.lvl); o.fast = o.fast || road.link || road.cls < 2; o.main += if road.cls == 0 && !road.link { 1 } else { 0 }; }
+fn tr_brg(p float2, q float2) f32 { atan2((q.x - p.x) as real, (p.y - q.y) as real) as! f32 }
+fn tr_at(g const TrGraph&, r i32, s f32) float2, int {
+	let rd = g.roads[r as int]; var a = rd.off as int; var b = a + rd.cnt as int - 1; while b - a > 1 { let m = (a + b) / 2; if g.cum[m] <= s { a = m; } else { b = m; } }
+	let d = g.cum[b] - g.cum[a]; let t = if d > 0.0 { clamp((s - g.cum[a]) / d, 0.0, 1.0) } else { 0.0 };
+	return g.pts[a] + (g.pts[b] - g.pts[a]) * t, a;
+}
+fn tr_build(g TrGraph&) {
+	g.heads.resize(262144, -1); g.cum.resize(g.pts.len, 0.0); for i in 1..g.pts.len { let d = g.pts[i] - g.pts[i - 1]; g.cum[i] = if g.own[i] == g.own[i - 1] { g.cum[i - 1] + sqrt(d.x * d.x + d.y * d.y) } else { 0.0 }; }
+	g.cells = tr_index(g.pts[..], g.own[..]); g.ncells = tr_index(g.npts[..], g.nown[..]);
+	var cuts i64[>..] = []; var node i32[>..] = []; var at f32[>..] = [];
+	for ri in g.roads.len {
+		let r = g.roads[ri];
+		for side in 2 {
+			let pi = r.off as int + (if side == 0 { 0 } else { r.cnt as int - 1 }); let p = g.pts[pi]; let bx = (p.x as real + g.ox) % 4096.0; let by = (p.y as real + g.oy) % 4096.0; let rim = bx < 0.1 || bx > 4095.9 || by < 0.1 || by > 4095.9;
+			var n = tr_near(g, p.x, p.y, if rim { 5.0 } else { 2.5 }, r.lvl, if rim { 2.5 } else { 0.7 }); if n < 0 { n = tr_node(g, p.x, p.y, true, r); } tr_join(g, n, r);
+			node.push(n); at.push(g.cum[pi]); cuts.push(((ri as i64) << 24) + (cuts.len as i64));
+		}
+	}
+	let ends = g.nodes.len;
+	for n in ends {
+		let o = g.nodes[n]; let key = tr_cell(o.x, o.y) << 24; var c = tr_low(g.cells[..], key);
+		while c < g.cells.len && (g.cells[c] >> 24) == (key >> 24) {
+			let i = (g.cells[c] & 0xFFFFFF) as int; c += 1; let r = g.roads[g.own[i] as int]; if (r.cls == 0 && !r.link && !o.fast) || (o.main > 1 && r.cls > 0 && !r.link) || (r.lvl != o.lo && r.lvl != o.hi) { continue; }
+			let p = g.pts[i - 1]; let d = g.pts[i] - p; let l2 = d.x * d.x + d.y * d.y; if l2 <= 0.0 { continue; }
+			let t = clamp(((o.x - p.x) * d.x + (o.y - p.y) * d.y) / l2, 0.0, 1.0); let ex = p.x + d.x * t - o.x; let ey = p.y + d.y * t - o.y; let tol = if o.lo == o.hi && r.lvl == o.lo { 3.0 } else { 1.2 };
+			if ex * ex + ey * ey <= tol * tol { node.push(n as i32); at.push(g.cum[i - 1] + t * sqrt(l2)); cuts.push(((g.own[i] as i64) << 24) + (cuts.len as i64)); }
+		}
+	}
+	var a = 0;
+	while a < g.cells.len {
+		var b = a; while b < g.cells.len && (g.cells[b] >> 24) == (g.cells[a] >> 24) { b += 1; }
+		for u in a..b { let i = (g.cells[u] & 0xFFFFFF) as int; let ri = g.own[i] as int; let ra = g.roads[ri]; if ra.cls == 0 && !ra.link { continue; }
+			for v in u + 1..b { let j = (g.cells[v] & 0xFFFFFF) as int; let rj = g.own[j] as int; if ri == rj { continue; } let rb = g.roads[rj]; if ra.lvl != rb.lvl || (rb.cls == 0 && !rb.link) { continue; }
+				let p = g.pts[i - 1]; let d = g.pts[i] - p; let q = g.pts[j - 1]; let e = g.pts[j] - q; let den = d.x * e.y - d.y * e.x; let la = sqrt(d.x * d.x + d.y * d.y); let lb = sqrt(e.x * e.x + e.y * e.y); if abs(den) < 0.1 * la * lb || la * lb <= 0.0 { continue; }
+				let t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / den; let w = ((q.x - p.x) * d.y - (q.y - p.y) * d.x) / den; if t < 0.0 || t > 1.0 || w < 0.0 || w > 1.0 { continue; }
+				let x = p.x + d.x * t; let y = p.y + d.y * t; if tr_cell(x, y) != (g.cells[a] >> 24) { continue; }
+				var n = tr_near(g, x, y, 3.0, ra.lvl, 0.0); if n < 0 { n = tr_node(g, x, y, false, ra); } tr_join(g, n, ra); tr_join(g, n, rb);
+				node.push(n); at.push(g.cum[i - 1] + t * la); cuts.push(((ri as i64) << 24) + (cuts.len as i64)); node.push(n); at.push(g.cum[j - 1] + w * lb); cuts.push(((rj as i64) << 24) + (cuts.len as i64));
+			}
+		}
+		a = b;
+	}
+	for c in cuts.len { let k = cuts[c]; let id = k & 0xFFFFFF; cuts[c] = ((k >> 24) << 44) + (((at[id as int] * 8.0) as i64) << 24) + id; }
+	sort(cuts); var last i32 = -1; var road i64 = -1; var from f32 = 0.0;
+	for k in cuts {
+		let ri = k >> 44; let id = (k & 0xFFFFFF) as int; let n = node[id]; let s = at[id]; if ri != road { road = ri; last = n; from = s; continue; } if n == last { continue; }
+		let r = g.roads[ri as int]; let span = s - from; let open = clamp((span as real * g.mu - 70.0) / 500.0, 0.0, 1.0); let reach = min(span, 8.0); let pa, _ = tr_at(g, ri as i32, from); let pb, _ = tr_at(g, ri as i32, from + reach); let pc, _ = tr_at(g, ri as i32, s - reach); let pd, _ = tr_at(g, ri as i32, s);
+		g.edges.push(TrEdge { a: last, b: n, road: ri as i32, s0: from, s1: s, cost: (max(0.5, span as real * g.mu) / ((TR_TOWN[r.cls as int] + (TR_OPEN[r.cls as int] - TR_TOWN[r.cls as int]) * open) * (if r.link { 0.57 } else { 1.0 }))) as! f32, brg_a: tr_brg(pa, pb), brg_b: tr_brg(pc, pd) });
+		for m in 2 { let o = &g.nodes[(if m == 0 { last } else { n }) as int]; o.top = min(o.top, if r.link { 7 } else { r.cls }); }
+		last = n; from = s;
+	}
+	g.first.resize(g.nodes.len + 1, 0); for e in g.edges { let one = g.roads[e.road as int].one; if one >= 0 { g.first[e.a as int + 1] += 1; } if one <= 0 { g.first[e.b as int + 1] += 1; } }
+	for i in g.nodes.len { g.first[i + 1] += g.first[i]; } var fill = copy(g.first); g.out.resize(g.first[g.nodes.len] as int, 0);
+	for e, i in g.edges { let one = g.roads[e.road as int].one; if one >= 0 { g.out[fill[e.a as int] as int] = i as i32 * 2; fill[e.a as int] += 1; } if one <= 0 { g.out[fill[e.b as int] as int] = i as i32 * 2 + 1; fill[e.b as int] += 1; } }
+}
+fn tr_wrap(a f32) f32 { var d = a; while d > 3.1415927 { d -= 6.2831853; } while d < -3.1415927 { d += 6.2831853; } d }
+fn tr_dir(g const TrGraph&, de i32, tail bool) f32 { let e = &g.edges[de as int / 2]; if (de & 1) == 0 { if tail { e.brg_b } else { e.brg_a } } else { tr_wrap((if tail { e.brg_a } else { e.brg_b }) + 3.1415927) } }
+fn tr_head(g const TrGraph&, de i32) i32 { let e = &g.edges[de as int / 2]; if (de & 1) == 0 { e.b } else { e.a } }
+fn tr_turn(g const TrGraph&, x i32, y i32) f32 {
+	let n = tr_head(g, x) as int; let ways = g.first[n + 1] - g.first[n]; let d = tr_wrap(tr_dir(g, y, false) - tr_dir(g, x, true)) * 57.29578; let a = abs(d);
+	if (x ^ 1) == y { return if ways <= 1 { 47.0 } else { 170.0 }; } if a > 155.0 { return 70.0; }
+	let rx = g.roads[g.edges[x as int / 2].road as int]; let ry = g.roads[g.edges[y as int / 2].road as int]; if ways < 2 || ((rx.link || rx.cls == 0) && (ry.link || ry.cls == 0)) { return if a > 70.0 { 9.0 } else { 0.0 }; }
+	let top = g.nodes[n].top; let light f32 = if top <= 3 { if rx.cls <= 3 { 3.0 } else { 9.0 } } else if top == 4 { 2.0 } else { 1.0 };
+	light + (if a < 35.0 { 0.0 } else if d < 0.0 { if top <= 3 { 11.0 } else { 5.0 } } else { 3.0 })
+}
+fn tr_heap_up(h TrHeap[>..]&, f f32, e i32) { h.push(TrHeap { f: f, e: e }); var i = h.len - 1; while i > 0 { let p = (i - 1) / 2; if h[p].f <= h[i].f { break; } let t = h[p]; h[p] = h[i]; h[i] = t; i = p; } }
+fn tr_heap_pop(h TrHeap[>..]&) TrHeap {
+	let top = h[0]; let last = h[h.len - 1]; h.resize(h.len - 1, last); if h.len == 0 { return top; } h[0] = last; var i = 0;
+	loop { var m = i; for k in 2 { let c = i * 2 + 1 + k; if c < h.len && h[c].f < h[m].f { m = c; } } if m == i { break; } let t = h[m]; h[m] = h[i]; h[i] = t; i = m; }
+	top
+}
+fn tr_snaps(g const TrGraph&, x f32, y f32, hdg i32, out TrSnap[>..]&) {
+	out.clear(); var found TrSnap[>..] = []; let far = (430.0 / g.mu) as! f32; var done i32[>..] = [];
+	for e, i in g.edges {
+		let a = g.nodes[e.a as int]; let b = g.nodes[e.b as int]; let len = e.s1 - e.s0; if min(abs(a.x - x), abs(b.x - x)) > far + len || min(abs(a.y - y), abs(b.y - y)) > far + len { continue; }
+		let rd = g.roads[e.road as int]; let _, p0 = tr_at(g, e.road, e.s0); let _, p1 = tr_at(g, e.road, e.s1); var best = far * far; var s f32 = 0.0; var brg f32 = 0.0;
+		for k in p0..min(p1 + 1, (rd.off + rd.cnt) as int - 1) { let p = g.pts[k]; let d = g.pts[k + 1] - p; let l2 = max(d.x * d.x + d.y * d.y, 0.0001); let t = clamp(((x - p.x) * d.x + (y - p.y) * d.y) / l2, 0.0, 1.0); let at = clamp(g.cum[k] + t * sqrt(l2), e.s0, e.s1); let u = (at - g.cum[k]) / sqrt(l2); let ex = p.x + d.x * u - x; let ey = p.y + d.y * u - y; if ex * ex + ey * ey < best { best = ex * ex + ey * ey; s = at; brg = tr_brg(p, g.pts[k + 1]); } }
+		if best >= far * far { continue; }
+		for side in 2 { if (side == 0 && rd.one < 0) || (side == 1 && rd.one > 0) { continue; } let off = if hdg < 0 { 0.0 } else { abs(tr_wrap(brg + (if side == 1 { 3.1415927 } else { 0.0 }) - hdg as f32 * 0.017453293)) }; found.push(TrSnap { edge: i as i32 * 2 + side as i32, s: s, cost: (sqrt(best) as real * g.mu * (if hdg < 0 { 0.7 } else { 1.7 })) as! f32 + (if off > 1.35 { 47.0 } else { 0.0 }) + (if rd.cls == 0 && hdg < 0 { 30.0 } else { 0.0 }) }); }
+	}
+	while out.len < 7 { var m = -1; for f, i in found { if f.cost < 1000000.0 && (m < 0 || f.cost < found[m].cost) { m = i; } } if m < 0 { break; } out.push(found[m]); found[m].cost = 2000000.0; }
+}
+fn tr_part(g const TrGraph&, de i32, s f32) f32 { let e = &g.edges[de as int / 2]; let t = clamp((s - e.s0) / max(0.01, e.s1 - e.s0), 0.0, 1.0); if (de & 1) == 0 { t } else { 1.0 - t } }
+fn tr_find(g const TrGraph&, from const TrSnap[:], to const TrSnap[:], pen const f32[:], path i32[>..]&) int, int, int {
+	var cost f32[>..] = []; cost.resize(g.edges.len * 2, 1000000000.0); var prev i32[>..] = []; prev.resize(g.edges.len * 2, -1); var heap TrHeap[>..] = []; var best f32 = 1000000000.0; var end = -1; var start = -1; var direct = -1; var settled = 0; path.clear(); if from.len == 0 || to.len == 0 { return -1, -1, 0; }
+	let gx = tr_spot(g, to[0]); let h = (g.mu / 29.0) as! f32; var aim i32[>..] = []; aim.resize(g.edges.len * 2, -1); for t, i in to { aim[t.edge as int] = i as i32; }
+	for f, i in from { let e = f.edge as int; let c = f.cost + (1.0 - tr_part(g, f.edge, f.s)) * g.edges[e / 2].cost * pen[e / 2]; if c < cost[e] { cost[e] = c; prev[e] = -2 - (i as i32); let n = g.nodes[tr_head(g, f.edge) as int]; tr_heap_up(heap, c + sqrt((n.x - gx.x) * (n.x - gx.x) + (n.y - gx.y) * (n.y - gx.y)) * h, f.edge); }
+		if aim[e] >= 0 { let t = to[aim[e] as int]; let run = tr_part(g, t.edge, t.s) - tr_part(g, f.edge, f.s); if run >= 0.0 && f.cost + t.cost + run * g.edges[e / 2].cost < best { best = f.cost + t.cost + run * g.edges[e / 2].cost; direct = i; end = aim[e] as int; } } }
+	while heap.len > 0 {
+		let top = tr_heap_pop(heap); if top.f >= best { break; } let e = top.e as int; let n = tr_head(g, top.e) as int; let o = g.nodes[n]; let c = cost[e]; if top.f > c + sqrt((o.x - gx.x) * (o.x - gx.x) + (o.y - gx.y) * (o.y - gx.y)) * h + 0.01 { continue; } settled += 1;
+		for k in (g.first[n] as int)..(g.first[n + 1] as int) {
+			let y = g.out[k]; let yi = y as int; let base = c + tr_turn(g, top.e, y); let full = g.edges[yi / 2].cost * pen[yi / 2];
+			if aim[yi] >= 0 { let t = to[aim[yi] as int]; let all = base + full * tr_part(g, t.edge, t.s) + t.cost; if all < best { best = all; end = aim[yi] as int; direct = -1; start = e; } }
+			if base + full < cost[yi] { cost[yi] = base + full; prev[yi] = top.e; let m = g.nodes[tr_head(g, y) as int]; tr_heap_up(heap, base + full + sqrt((m.x - gx.x) * (m.x - gx.x) + (m.y - gx.y) * (m.y - gx.y)) * h, y); }
+		}
+	}
+	if end < 0 { return -1, -1, settled; } if direct >= 0 { path.push(to[end].edge); return direct, end, settled; }
+	var back i32[>..] = [to[end].edge]; var at = start as i32; while at >= 0 && back.len < 100000 { back.push(at); at = prev[at as int]; } for i in back.len { path.push(back[back.len - 1 - i]); }
+	return (-2 - at) as int, end, settled;
+}
+fn tr_spot(g const TrGraph&, s TrSnap) float2 { let p, _ = tr_at(g, g.edges[s.edge as int / 2].road, s.s); p }
+fn tr_called(g const TrGraph&, p float2, brg f32, road TrRoad) byte[..63] {
+	var best = 49.0 as f32; var who = -1; let key = tr_cell(p.x, p.y) << 24; var c = tr_low(g.ncells[..], key);
+	while c < g.ncells.len && (g.ncells[c] >> 24) == (key >> 24) { let i = (g.ncells[c] & 0xFFFFFF) as int; c += 1; let a = g.npts[i - 1]; let d = g.npts[i] - a; let l2 = max(d.x * d.x + d.y * d.y, 0.0001); let t = clamp(((p.x - a.x) * d.x + (p.y - a.y) * d.y) / l2, 0.0, 1.0); let ex = a.x + d.x * t - p.x; let ey = a.y + d.y * t - p.y; let off = abs(sin((tr_brg(a, g.npts[i]) - brg) as real)); let n = &g.names[g.nown[i] as int]; let far = ex * ex + ey * ey + (if n.cls == road.cls { 0.0 } else { 23.0 }) + (if n.lvl == sign(road.lvl) { 0.0 } else { 17.0 }); if off < 0.5 && far < best { best = far; who = g.nown[i] as int; } }
+	if who >= 0 { g.names[who].text } else { [] }
+}
+fn tr_poly(o byte[>..]&, v i64) { var u = if v < 0 { ((-v) << 1) - 1 } else { v << 1 }; while u >= 32 { o.push(((32 | (u & 31)) + 63) as! byte); u >>= 5; } o.push((u + 63) as! byte); }
+fn tr_text(o byte[>..]&, s const byte[:]) { for b in s { if b == '"' || b == '\\' { o.push('\\'); } o.push(b); } }
+fn tr_json(g const TrGraph&, path const i32[:], from TrSnap, to TrSnap, line float2[>..]&) byte[>..] {
+	line.clear(); var dist real[>..] = []; var mark int[>..] = []; var secs real = 0.0;
+	for de, i in path {
+		let e = g.edges[de as int / 2]; let fwd = (de & 1) == 0; var s0 = if fwd { e.s0 } else { e.s1 }; var s1 = if fwd { e.s1 } else { e.s0 }; if i == 0 { s0 = from.s; } if i == path.len - 1 { s1 = to.s; }
+		let pa, ka = tr_at(g, e.road, s0); let pb, kb = tr_at(g, e.road, s1); mark.push(line.len); if i == 0 { line.push(pa); }
+		if fwd { for k in ka + 1..kb + 1 { if g.cum[k] > s0 && g.cum[k] < s1 { line.push(g.pts[k]); } } } else { var k = ka; while k > kb { if g.cum[k] < s0 && g.cum[k] > s1 { line.push(g.pts[k]); } k -= 1; } }
+		line.push(pb); secs += (abs(s1 - s0) / max(0.01, e.s1 - e.s0) * e.cost) as real + (if i > 0 { tr_turn(g, path[i - 1], de) as real } else { 0.0 });
+	}
+	for p, i in line { dist.push(if i == 0 { 0.0 } else { let d = p - line[i - 1]; dist[i - 1] + sqrt(d.x * d.x + d.y * d.y) as real * g.mu }); }
+	let total = dist[line.len - 1]; var o byte[>..] = []; var la i64 = 0; var lo i64 = 0; var shape byte[>..] = [];
+	for p in line { let y = floor(tr_lat(p.y as real + g.oy) * 1000000.0 + 0.5) as i64; let x = floor(tr_lon(p.x as real + g.ox) * 1000000.0 + 0.5) as i64; tr_poly(shape, y - la); tr_poly(shape, x - lo); la = y; lo = x; }
+	var steps byte[>..] = []; var at = 0; var prior real = 0.0; var typ byte[..15] = []; typ.append("depart"); var md byte[..15] = []; md.append("straight"); var road = tr_called(g, line[min(1, line.len - 1)], tr_brg(line[0], line[min(1, line.len - 1)]), g.roads[g.edges[path[0] as int / 2].road as int]); var big byte[..63] = []; var big_len real = 0.0; var next_big byte[..63] = []; var next_len real = 0.0;
+	for i in 1..path.len + 1 {
+		let last = i == path.len; let mi = if last { line.len - 1 } else { mark[i] - 1 }; var turn i32 = 0; var nt byte[..15] = []; var nm byte[..15] = []; var nroad byte[..63] = [];
+		if last { nt.append("arrive"); } else {
+			let x = path[i - 1]; let y = path[i]; let n = tr_head(g, x) as int; let ways = g.first[n + 1] - g.first[n]; let rx = g.roads[g.edges[x as int / 2].road as int]; let ry = g.roads[g.edges[y as int / 2].road as int]; let brg = tr_dir(g, y, false); let d = tr_wrap(brg - tr_dir(g, x, true)) * 57.29578; let a = abs(d);
+			var j = mi; while j + 1 < line.len && dist[j] - dist[mi] < 30.0 { j += 1; } var h = i; while h + 1 < path.len && g.roads[g.edges[path[h] as int / 2].road as int].link { h += 1; } if h > i { j = mark[h]; while j + 1 < line.len && dist[j] - dist[mark[h]] < 30.0 { j += 1; } } nroad = tr_called(g, line[j], tr_brg(line[max(mi, j - 1)], line[j]), g.roads[g.edges[path[h] as int / 2].road as int]); let same = nroad.len == 0 || nroad[..] == road[..];
+			let side = if d < 0.0 { "left" } else { "right" };
+			if a > 150.0 { nt.append("turn"); nm.append("uturn"); } else if a > 42.0 && ways > 1 { nt.append("turn"); nm.append(side); } else if rx.cls == 0 && !rx.link && ry.link { nt.append("off ramp"); nm.append("slight "); nm.append(side); } else if rx.link && ry.cls < 2 && !ry.link && !same { nt.append("merge"); nm.append("slight "); nm.append(side); } else if ways > 1 && a > 20.0 && !same { nt.append("turn"); nm.append("slight "); nm.append(side); } else if ways > 1 && !same && road.len > 0 { nt.append("new name"); nm.append("straight"); }
+			if nt.len == 0 { if road.len == 0 && nroad.len > 0 { road = nroad; } continue; }
+			if dist[mi] - prior < 30.0 && at > 0 && (nt[..] == "new name" || (same && nt[..] == typ[..] && nm[..] == md[..])) { road = nroad; continue; }
+		}
+		let run = dist[mi] - prior; if at > 0 { steps.push(','); } at += 1; let p = line[if prior <= 0.0 { 0 } else { tr_seek(dist[..], prior) }];
+		steps.append("{\"distance\":"); steps.append(str(run)[..]); steps.append(",\"name\":\""); tr_text(steps, road[..]); steps.append("\",\"maneuver\":{\"type\":\""); steps.append(typ[..]); steps.append("\",\"modifier\":\""); steps.append(md[..]); steps.append(str("\",\"location\":[", tr_lon(p.x as real + g.ox), ",", tr_lat(p.y as real + g.oy), "]}}")[..]);
+		if run > big_len && road.len > 0 { if road[..] != big[..] { next_big = big; next_len = big_len; } big = road; big_len = run; } else if run > next_len && road.len > 0 && road[..] != big[..] { next_big = road; next_len = run; }
+		typ = nt; md = nm; prior = dist[mi]; road = nroad;
+	}
+	let q = line[line.len - 1]; steps.append(str(",{\"distance\":0,\"name\":\"\",\"maneuver\":{\"type\":\"arrive\",\"modifier\":\"straight\",\"location\":[", tr_lon(q.x as real + g.ox), ",", tr_lat(q.y as real + g.oy), "]}}")[..]);
+	o.append(str("{\"duration\":", secs, ",\"distance\":", total, ",\"geometry\":\"")[..]); tr_text(o, shape[..]); o.append("\",\"legs\":[{\"summary\":\""); tr_text(o, big[..]); if next_big.len > 0 { o.append(", "); tr_text(o, next_big[..]); } o.append("\",\"steps\":["); o.append(steps[..]); o.append("]}]}");
+	o
+}
+fn tr_seek(dist const real[:], s real) int { var i = 0; while i + 1 < dist.len && dist[i] < s - 0.01 { i += 1; } i }
+fn tr_tiles(lat0 real, lon0 real, lat1 real, lon1 real) int2[>..] {
+	var out int2[>..] = []; let ax = tr_x(lon0) / 4096.0; let ay = tr_y(lat0) / 4096.0; let bx = tr_x(lon1) / 4096.0; let by = tr_y(lat1) / 4096.0; let dx = bx - ax; let dy = by - ay; let len = hypot(dx, dy); if len > 17.0 { return out; } let reach = len + 1.4 + min(len, 7.0) * 0.2; let room = (reach - len) * 0.5 + 2.7; let half = sqrt(max(0.0, reach * reach - len * len)) * 0.5;
+	for y in (floor(min(ay, by) - max(room, half)) as int)..(floor(max(ay, by) + max(room, half)) as int + 1) { for x in (floor(min(ax, bx) - max(room, half)) as int)..(floor(max(ax, bx) + max(room, half)) as int + 1) { let px = clamp((ax + bx) * 0.5, x as real, x as real + 1.0); let py = clamp((ay + by) * 0.5, y as real, y as real + 1.0); if hypot(px - ax, py - ay) + hypot(px - bx, py - by) <= reach { out.push(int2 { x as i32, y as i32 }); } } }
+	out
+}
+fn tr_route(req const TrReq&, tiles const int2[:], took real[>..]&) byte[>..] {
+	let t0 = clock(); var g = TrGraph { .. }; var lx = tiles[0].x; var ly = tiles[0].y; for t in tiles { lx = min(lx, t.x); ly = min(ly, t.y); } g.ox = lx as real * 4096.0 - 128.0; g.oy = ly as real * 4096.0 - 128.0; g.mu = 40075016.686 * cos((req.lat0 + req.lat1) * PI / 360.0) / TR_SPAN;
+	for t in tiles { let _ = tr_tile(g, req.dir[..], 12, t.x, t.y); } for spot in 2 { let x = floor(tr_x(if spot == 0 { req.lon0 } else { req.lon1 }) / 1024.0) as i32; let y = floor(tr_y(if spot == 0 { req.lat0 } else { req.lat1 }) / 1024.0) as i32; for i in 9 { let _ = tr_tile(g, req.dir[..], 14, x + i as i32 % 3 - 1, y + i as i32 / 3 - 1); } }
+	let t1 = clock(); var body byte[>..] = []; if g.roads.len == 0 { return body; } tr_build(g); let t2 = clock();
+	var from TrSnap[>..] = []; var to TrSnap[>..] = []; tr_snaps(g, (tr_x(req.lon0) - g.ox) as! f32, (tr_y(req.lat0) - g.oy) as! f32, req.hdg, from); tr_snaps(g, (tr_x(req.lon1) - g.ox) as! f32, (tr_y(req.lat1) - g.oy) as! f32, -1, to); let t3 = clock();
+	var pen f32[>..] = []; pen.resize(g.edges.len, 1.0); var used i32[>..] = []; used.resize(g.edges.len, 0); var path i32[>..] = []; var line float2[>..] = []; var count = 0; var seen = 0; var least real = 0.0; body.append("{\"code\":\"Ok\",\"routes\":[");
+	for turn in if req.many { 5 } else { 1 } {
+		if count >= 3 { break; } let a, b, n = tr_find(g, from[..], to[..], pen[..], path); seen += n; if a < 0 { break; }
+		var len real = 0.0; var shared_len real = 0.0; var secs real = 0.0; for de, i in path { let e = g.edges[de as int / 2]; let l = (e.s1 - e.s0) as real; len += l; if used[de as int / 2] > 0 { shared_len += l; } secs += e.cost as real + (if i > 0 { tr_turn(g, path[i - 1], de) as real } else { 0.0 }); pen[de as int / 2] *= 1.5; }
+		if turn > 0 && (shared_len > len * 0.7 || secs > least * 1.47) { continue; } if turn == 0 { least = secs; } for de in path { used[de as int / 2] = 1; }
+		if count > 0 { body.push(','); } count += 1; let one = tr_json(g, path[..], from[a], to[b], line); body.append(one[..]);
+	}
+	body.append("]}"); took.clear(); for v in [t1 - t0, t2 - t1, t3 - t2, clock() - t3, g.roads.len as real, g.nodes.len as real, g.edges.len as real, seen as real, count as real] { took.push(v); }
+	if count == 0 { body.clear(); } body
+}
+thread_fn tr_fetcher() {
+	var cl = net::http_client_new(); cl.user_agent.clear(); cl.user_agent.append("Amni-Map/4.0 (Helium)"); var tpl byte[>..] = [];
+	loop {
+		let w = qget<TrWant>(); if w.r.z < 0 { break; } if tpl.len == 0 { tpl = mvt::mvt_resolve_tpl(cl); }
+		let d = mvt::mvt_fetch_to_file(cl, tpl[..], w.r); qput(TrGot { ok: d.ok != 0 });
+	}
+	net::http_client_close(cl);
+}
+fn tr_gather(tiles const int2[:], lat0 real, lon0 real, lat1 real, lon1 real, dir const byte[:]) int {
+	var all int3[>..] = []; for t in tiles { all.push(int3 { 12, t.x, t.y }); } if tiles.len > 0 { for spot in 2 { let x = floor(tr_x(if spot == 0 { lon0 } else { lon1 }) / 1024.0) as i32; let y = floor(tr_y(if spot == 0 { lat0 } else { lat1 }) / 1024.0) as i32; for i in 9 { all.push(int3 { 14, x + i as i32 % 3 - 1, y + i as i32 / 3 - 1 }); } } }
+	var need = 0; for t in all { if !file_exists(mvt::mvt_cache_path(dir, t.x, t.y, t.z)[..]) { need += 1; var w = mvt::MvtReq { z: t.x, x: t.y, y: t.z, dir: [] }; w.dir.append(dir[..min(dir.len, 255)]); qput(TrWant { r: w }); } }
+	for _ in need { let _ = qget<TrGot>(); } var bad = 0; for t in tiles { bad += if file_exists(mvt::mvt_cache_path(dir, 12, t.x, t.y)[..]) { 0 } else { 1 }; } bad
+}
+thread_fn tr_planner() {
+	loop {
+		let q = qget<TrReq>(); if q.seq < 0 { break; } let t0 = clock(); let tiles = tr_tiles(q.lat0, q.lon0, q.lat1, q.lon1); var took real[>..] = []; var d = TrDone { seq: q.seq, ok: 0, ms: 0, out_path: q.out_path };
+		if tiles.len > 0 && tr_gather(tiles[..], q.lat0, q.lon0, q.lat1, q.lon1, q.dir[..]) * 7 <= tiles.len { let body = tr_route(q, tiles[..], took); d.ok = if body.len > 0 && write_file_atomic(q.out_path[..], body[..]) { 1 } else { 0 }; }
+		d.ms = ((clock() - t0) * 1000.0) as! i32; qput(d);
+	}
+}
+var TR_ON = false;
+fn tr_start() { if !TR_ON { TR_ON = true; for _ in 4 { let _ = thread_spawn(tr_fetcher); } let _ = thread_spawn(tr_planner); } }
+fn tr_ask(q TrReq) { tr_start(); qput(q); }
+fn tr_done(d TrDone&) bool { let r, ok = qpoll<TrDone>(); if ok { d = r; } ok }
+```

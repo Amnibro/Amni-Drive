@@ -338,7 +338,7 @@ fn dh_sheet(c Canvas&, s f32, nav bool, query const byte[:], hits const map_net:
 			let tx = left+43.0*s; let tw = iw-91.0*s;
 			dh_text(c,hit.name[..],tx,ry+rh*0.32,17.5*s,fg,false,tw-(if away.len > 0 { 59.0*s } else { 0.0 }));
 			if away.len > 0 { dh_text(c,away[..],left+iw-76.0*s,ry+rh*0.32,14.5*s,soft,true,57.0*s); }
-			dh_text(c,hit.detail[..],tx,ry+rh*0.72,14.0*s,soft,false,tw);
+			var small byte[>..] = []; small.append(hit.detail[..]); var cut = hit.detail.len; while cut > 7 && measure_ttf(small[..],12.0*s) > tw { cut -= 1; small.clear(); small.append(trim(hit.detail[..cut])); small.append("..."); } dh_text(c,small[..],tx,ry+rh*0.72,14.0*s,soft,false,tw);
 			dh_push(left,ry,iw,rh,10+i as i32);
 			if p == 14 { continue; }
 			let bx = left+iw-45.0*s;

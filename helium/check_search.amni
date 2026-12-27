@@ -10,7 +10,7 @@ fn wait(seq i32) map_net::NetRes, real {
 	return r, -1.0;
 }
 fn main() {
-	let dir = "/tmp/amni-drive-check-search"; make_dir(dir); assert(net::tls_system_roots() > 0); crypto::curves(); map_net::mn_init(dir); var bad = 0; let la = 40.7580; let lo = -73.9855;
+	let dir = "/tmp/amni-drive-check-search"; make_dir(dir); var home byte[>..] = []; if env("DRIVE_BIZ", home) && home.len > 0 { map_net::MN_BIZ.clear(); map_net::MN_BIZ.append(home[..]); } assert(net::tls_system_roots() > 0); crypto::curves(); map_net::mn_init(dir); var bad = 0; let la = 40.7580; let lo = -73.9855;
 	for q in ["starbucks", "home depot", "1600 pennsylvania ave", "yankee stadium", "starbucks"] {
 		for go in 2 {
 			let seq = map_net::mn_search(q, la, lo, 0, go == 1); let r, s = wait(seq); var body byte[>..] = []; var hits map_net::SearchHit[>..] = [];
@@ -26,6 +26,11 @@ fn main() {
 		if r.ok == 1 && read_file(r.out_path[..], body) { map_net::mn_rank(body[..], q, la, lo, hits); }
 		let off = if hits.len == 0 { 9999999.0 } else if wla[i] == 0.0 { 0.0 } else { hypot((hits[0].lat - wla[i]) * 111000.0, (hits[0].lon - wlo[i]) * 84000.0) };
 		print(if off < 270.0 { "ok   " } else { "MISS " }, q, " -> ", if hits.len > 0 { hits[0].name[..] } else { "" }, " | ", if hits.len > 0 { hits[0].detail[..] } else { "" }, " | ", (off * 3.28084) as int, " ft off, at ", if hits.len > 0 { hits[0].lat } else { 0.0 }, " ", if hits.len > 0 { hits[0].lon } else { 0.0 }, " ", (s * 1000.0) as int, " ms, sure ", map_net::mn_named(q, hits[..], la, lo), "\n"); if off >= 270.0 { bad += 1; }
+	}
+	for q in ["coffee", "gas", "pharmacy", "hotels", "best buy", "macys", "katz delicatessen"] {
+		let seq = map_net::mn_search(q, la, lo, 0, true); let r, s = wait(seq); var body byte[>..] = []; var hits map_net::SearchHit[>..] = []; var biz map_net::SearchHit[>..] = [];
+		if r.ok == 1 && read_file(r.out_path[..], body) { map_net::mn_rank(body[..], q, la, lo, hits); map_net::mn_parse_biz(body[..], biz); }
+		print("nearby ", q, ": ", (s * 1000.0) as int, " ms, ", hits.len, " places, ", biz.len, " from the business map\n"); for h in hits[..min(3, hits.len)] { print("    ", h.name[..], " | ", h.detail[..], " | ", (hypot((h.lat - la) * 111000.0, (h.lon - lo) * 84000.0) * 3.28084) as int, " ft, ", h.lat, " ", h.lon, "\n"); } if hits.len == 0 { bad += 1; }
 	}
 	var last i32 = 0; for q in ["b", "br", "bro", "broo", "brook", "brooklyn"] { last = map_net::mn_search(q, la, lo, 0, false); sleep_ms(70); }
 	let r, s = wait(last); print("fast typing settles in ", (s * 1000.0) as int, " ms\n"); if s < 0.0 || r.ok != 1 { bad += 1; }

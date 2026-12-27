@@ -17,8 +17,8 @@ struct RouteAlt {
 	steps RouteStep[>..]
 }
 struct Feedback { feature bool = false, message byte[..256], extra byte[..256] }
-struct NetReq { feedback Feedback, part i32 = 0, hdg i32 = -1, via bool = false, via_lat real = 0.0, via_lon real = 0.0, category i32 = 0, kind i32, seq i32, lat0 real, lon0 real, lat1 real, lon1 real, avoid_mask i32, walk i32, query byte[..127], out_path byte[..255] }
-struct NetRes { kind i32, seq i32, ok i32, part i32 = 0, exact bool = false, out_path byte[..255] }
+struct NetReq { feedback Feedback, part i32 = 0, need i32 = 1, hdg i32 = -1, via bool = false, via_lat real = 0.0, via_lon real = 0.0, category i32 = 0, kind i32, seq i32, lat0 real, lon0 real, lat1 real, lon1 real, avoid_mask i32, walk i32, query byte[..127], out_path byte[..255] }
+struct NetRes { kind i32, seq i32, ok i32, part i32 = 0, need i32 = 1, exact bool = false, out_path byte[..255] }
 let MN_OWNER_HASH = "895fcb90880bde62c4e6f5a6a14bc5ee02030e2c94238cee9c57884814862496";
 let MN_VERSION = "4.1.27";
 let MN_GW = "https://amni-map.amni-map-gateway.workers.dev";
@@ -27,7 +27,8 @@ let MN_OSRM_ALT = "https://routing.openstreetmap.de/routed-";
 let MN_PHOTON = "https://photon.komoot.io";
 let MN_VALHALLA = "https://valhalla1.openstreetmap.de/route?json=";
 shared var MN_NOTES real[>..] = [];
-var MN_HELD NetRes = NetRes { kind: 0, seq: 0, ok: 0, out_path: [], .. };
+shared var MN_BIZ byte[>..] = "https://whodoesmy.com";
+var MN_HELD NetRes[>..] = [];
 var MN_WORKER_ON = false;
 var MN_DIR byte[>..] = [];
 var MN_SEQ i32 = 1;
@@ -449,6 +450,16 @@ fn mn_census(cl net::HttpClient&, req NetReq, bare bool) net::HttpRes {
 	}
 	got
 }
+let MN_ASKS const byte[:][14] = ["", "gas station", "", "restaurant", "coffee shop", "", "grocery store", "", "pharmacy", "", "bank", "hotel", "shopping mall", ""];
+fn mn_parse_biz(body const byte[:], out SearchHit[>..]&) {
+	let cut = find(body, "\n#biz\n"); if cut < 0 { return; } var p = cut + 7; var n = 0;
+	while n < 47 {
+		let a = find(body[p..], "{\"name\":"); if a < 0 { break; } p += a + 8; n += 1; let b = find(body[p..], "{\"name\":"); let one = body[p..if b >= 0 { p + b } else { body.len }];
+		let la = find(one, "\"latitude\":"); let lo = find(one, "\"longitude\":"); if la < 0 || lo < 0 || find(one, "\"exact\":true") < 0 { continue; }
+		var q = 0; var nm byte[>..] = []; if !mn_read_str(one, q, nm) || nm.len == 0 { continue; } var x = la + 11; var y = lo + 12; let lat = mn_read_num(one, x); let lon = mn_read_num(one, y);
+		var hit = SearchHit { name: [], detail: [], lat: lat, lon: lon }; nm = mn_plain(nm[..]); hit.name.append(nm[..min(nm.len, 79)]); let det = mn_plain(mn_field(one, "\"does\":\"")[..]); hit.detail.append(det[..min(det.len, 127)]); out.push(hit);
+	}
+}
 fn mn_miss(words const byte[:], h SearchHit) i32 {
 	let cut = find(h.detail[..], ", "); let own = h.name.len > 0 && h.name[0] >= '0' && h.name[0] <= '9';
 	let road = mn_words(if own { h.name[..] } else if cut > 0 { h.detail[..cut] } else { h.detail[..] });
@@ -477,6 +488,11 @@ fn mn_search_url(req NetReq, far bool, direct bool) byte[>..] {
 	let kind, _ = mn_house(req.query[..]); let box = if far { str("&limit=7") } else if kind == 2 { str("&limit=35") } else { str("&limit=35&bbox=", lo - 0.5, ",", la - 0.37, ",", lo + 0.5, ",", la + 0.37) };
 	str(if direct { MN_PHOTON } else { MN_GW }, if direct { "/api/?q=" } else { "/photon/api?q=" }, net::url_encode(req.query[..])[..], "&lat=", la, "&lon=", lo, box[..])
 }
+fn mn_bare(s const byte[:]) byte[>..] {
+	var o byte[>..] = []; for b in mn_low(trim(s)) { let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b >= 128; if ok { o.push(b); } else if b != '\'' && b != '.' && o.len > 0 && o[o.len - 1] != ' ' { o.push(' '); } }
+	while o.len > 0 && o[o.len - 1] == ' ' { o.resize(o.len - 1); }
+	if o.len > 4 && o[..4] == "the " { str(o[4..]) } else { o }
+}
 fn mn_fine(r const net::HttpRes&) bool { r.ok && r.status == 200 && r.body.len > 0 }
 fn mn_ask(cl net::HttpClient&, req NetReq, far bool) net::HttpRes {
 	var got = net::HttpRes { .. };
@@ -491,21 +507,21 @@ fn mn_backup_url(req NetReq, far bool) byte[>..] {
 	str("https://nominatim.openstreetmap.org/search?format=geojson&addressdetails=1&limit=35&q=", net::url_encode(what[..])[..], "&viewbox=", req.lon0 - span, ",", req.lat0 + span * 0.74, ",", req.lon0 + span, ",", req.lat0 - span * 0.74, if far && tag.len == 0 { "" } else { "&bounded=1" })
 }
 fn mn_named(q const byte[:], hits const SearchHit[:], lat real, lon real) i32 {
-	var rank i32 = if mn_category(q) > 0 { 2 } else { 0 }; let key = mn_low(trim(q));
+	var rank i32 = if mn_category(q) > 0 { 2 } else { 0 }; let key = mn_bare(q);
 	let house, _ = mn_house(q); let words = mn_words(q);
-	for h in hits { let nm = mn_low(h.name[..]); if (house > 0 && mn_miss(words[..], h) == 0) || find(nm[..], key[..]) >= 0 { rank = max(rank, if haversine_m(lat, lon, h.lat, h.lon) < 125000.0 { 2 } else { 1 }); } }
+	for h in hits { let nm = mn_bare(h.name[..]); if (house > 0 && mn_miss(words[..], h) == 0) || find(nm[..], key[..]) >= 0 { rank = max(rank, if haversine_m(lat, lon, h.lat, h.lon) < 125000.0 { 2 } else { 1 }); } }
 	rank
 }
 fn mn_rank(body const byte[:], q const byte[:], lat real, lon real, out SearchHit[>..]&) {
-	let cut = find(body, "\n#far\n"); let key = mn_low(trim(q)); let tagged = mn_category(q) > 0; let house, bare = mn_house(q); let words = mn_words(q);
+	let cut = find(body, "\n#far\n"); let key = mn_bare(q); let tagged = mn_category(q) > 0; let house, bare = mn_house(q); let words = mn_words(q);
 	var pool SearchHit[>..] = []; var order i64[>..] = []; var exact = false;
 	mn_parse_photon(if cut >= 0 { body[..cut] } else { body }, pool);
-	var pins SearchHit[>..] = []; if cut >= 0 && find(body[cut..], "\"addressMatches\"") >= 0 { mn_parse_census(body[cut + 6..], pins); let roof = find(body, "\n#spot\n"); if roof >= 0 { var more SearchHit[>..] = []; mn_parse_photon(body[roof + 7..], more); for h in more { pool.push(h); } } }
+	mn_parse_biz(body, pool); var pins SearchHit[>..] = []; if cut >= 0 && find(body[cut..], "\"addressMatches\"") >= 0 { mn_parse_census(body[cut + 6..], pins); let roof = find(body, "\n#spot\n"); if roof >= 0 { var more SearchHit[>..] = []; mn_parse_photon(body[roof + 7..], more); for h in more { pool.push(h); } } }
 	for h, i in pool {
 		let miss = if house > 0 { mn_miss(words[..], h) } else { 9 };
 		if house == 2 || miss < 3 { order.push((miss as i64 * 100000000 + min(haversine_m(lat, lon, h.lat, h.lon), 99999999.0) as i64) * 256 + (i as i64)); continue; }
-		let nm = mn_low(h.name[..]); exact = exact || nm[..] == key[..];
-		order.push((if tagged || find(nm[..], key[..]) >= 0 { haversine_m(lat, lon, h.lat, h.lon) as i64 } else { 400000000 + (i as i64) }) * 256 + (i as i64));
+		let nm = mn_bare(h.name[..]); let at = find(nm[..], key[..]); exact = exact || nm[..] == key[..]; let away = haversine_m(lat, lon, h.lat, h.lon);
+		order.push((if tagged || nm[..] == key[..] { away as i64 } else if at == 0 { (away + 700.0) as i64 } else if at > 0 { (away * 4.0 + 7000.0) as i64 } else { 400000000 + (i as i64) }) * 256 + (i as i64));
 	}
 	for c, k in pins {
 		var near = 270.0; var la = c.lat; var lo = c.lon; let num = mn_word(mn_words(c.name[..])[..], 0);
@@ -515,13 +531,13 @@ fn mn_rank(body const byte[:], q const byte[:], lat real, lon real, out SearchHi
 	if cut >= 0 && pins.len == 0 {
 		var more SearchHit[>..] = [];
 		mn_parse_photon(body[cut + 6..], more);
-		for h, i in more { order.push((if !exact && i == 0 && mn_low(h.name[..])[..] == key[..] { 0 as i64 } else { 700000000 + (i as i64) }) * 256 + (pool.len as i64)); pool.push(h); }
+		for h, i in more { order.push((if !exact && i == 0 && mn_bare(h.name[..])[..] == key[..] { 0 as i64 } else { 700000000 + (i as i64) }) * 256 + (pool.len as i64)); pool.push(h); }
 	}
 	sort(order); out.clear();
 	for o in order {
-		let h = &pool[(o & 255) as int]; var twin = false;
-		for g in out { if haversine_m(g.lat, g.lon, h.lat, h.lon) < 170.0 && (g.name[..] == h.name[..] || haversine_m(g.lat, g.lon, h.lat, h.lon) < 7.0) { twin = true; break; } }
-		if !twin && out.len < 14 { out.push(pool[(o & 255) as int]); }
+		let h = copy(pool[(o & 255) as int]); var twin = false;
+		for g, k in out { let gap = haversine_m(g.lat, g.lon, h.lat, h.lon); if gap < 170.0 && (mn_bare(g.name[..])[..] == mn_bare(h.name[..])[..] || gap < 7.0) { twin = true; if find(g.detail[..], " in ") > 0 && find(h.detail[..], " in ") < 0 && h.detail.len > 0 { out[k].detail = copy(h.detail); } break; } }
+		if !twin && out.len < 14 { out.push(h); }
 	}
 }
 fn mn_route_path(req NetReq) byte[>..] {
@@ -573,10 +589,16 @@ fn mn_feedback_post(cl net::HttpClient&,base const byte[:],draft Feedback) i32 {
 	cl.max_redirects = hops;
 	if res.ok { mn_feedback_result(res.status,res.body[..]) } else { 0 }
 }
+fn mn_count(s const byte[:], w const byte[:]) int { var n = 0; var p = 0; loop { let a = find(s[p..], w); if a < 0 { break; } n += 1; p += a + w.len; } n }
 fn mn_exec_req(cl net::HttpClient&, req NetReq) NetRes {
-	var res = NetRes { kind: req.kind, seq: req.seq, ok: 0, part: req.part, out_path: req.out_path, .. };
+	var res = NetRes { kind: req.kind, seq: req.seq, ok: 0, part: req.part, need: req.need, out_path: req.out_path, .. };
 	if req.kind == 1 {
 		if req.walk == 0 && req.seq != MN_NOTES[0] as i32 { return res; }
+		let ask = if req.category > 0 { MN_ASKS[clamp(req.category, 0, 13) as int] } else { req.query[..] };
+		if req.part == 3 {
+			let biz = net::http_client_get(cl, str(MN_BIZ[..], "/api/find?limit=35&q=", net::url_encode(ask)[..], "&lat=", floor(req.lat0 * 1000.0 + 0.5) / 1000.0, "&lon=", floor(req.lon0 * 1000.0 + 0.5) / 1000.0)[..], 1400); if !mn_fine(biz) { return res; }
+			let sure = mn_count(biz.body[..], "\"exact\":true"); if sure > 0 && write_file_atomic(req.out_path[..], biz.body[..]) { res.ok = 1; } return res;
+		}
 		let house, bare = mn_house(if req.category == 0 { req.query[..] } else { "" });
 		var got = net::HttpRes { .. }; if req.part == 2 && house > 0 { got = mn_census(cl, req, bare); }
 		if !mn_fine(got) || (req.part == 2 && find(got.body[..], "\"matchedAddress\"") < 0) { got = mn_ask(cl, req, req.part == 2); }
@@ -637,9 +659,9 @@ fn mn_init(dir const byte[:]) {
 fn mn_req_search(q const byte[:], lat real, lon real) i32 { mn_search(q,lat,lon,0,true) }
 fn mn_search(q const byte[:], lat real, lon real, category i32, go bool) i32 {
 	MN_SEQ += 1; MN_NOTES[0] = MN_SEQ as real;
-	let kind = if category > 0 { category } else { mn_category(q) }; let split = go && kind == 0;
-	for k in if split { 2 } else { 1 } {
-		var r = NetReq { category: kind, part: if split { k as i32 + 1 } else { 0 }, kind: 1, seq: MN_SEQ, lat0: lat, lon0: lon, lat1: 0.0, lon1: 0.0, avoid_mask: 0, walk: if go { 1 } else { 0 }, query: [], out_path: [], .. };
+	let kind = if category > 0 { category } else { mn_category(q) }; let house, _ = mn_house(q); let split = go && kind == 0; let biz = go && (if kind > 0 { MN_ASKS[clamp(kind, 0, 13) as int].len > 0 } else { house == 0 && trim(q).len > 1 }); let need = (if split { 2 } else { 1 }) + (if biz { 1 } else { 0 });
+	for k in need {
+		var r = NetReq { part: if biz && k + 1 == need { 3 } else if split { k as i32 + 1 } else { 0 }, need: need as i32, category: kind, kind: 1, seq: MN_SEQ, lat0: lat, lon0: lon, lat1: 0.0, lon1: 0.0, avoid_mask: 0, walk: if go { 1 } else { 0 }, query: [], out_path: [], .. };
 		r.query.append(q[..min(q.len, 127)]);
 		let p = str(MN_DIR[..], "/net_search_", MN_SEQ % 7, "_", k, ".json");
 		r.out_path.append(p[..min(p.len, 255)]);
@@ -680,14 +702,15 @@ fn mn_req_reverse(lat real, lon real) i32 {
 fn mn_poll(out NetRes&) bool {
 	let r, ok = qpoll<NetRes>();
 	if !ok { return false; }
-	if r.kind != 1 || r.part == 0 || (r.part == 1 && r.exact) { out = r; return true; }
-	if r.seq < MN_HELD.seq { return false; }
-	if MN_HELD.seq != r.seq { MN_HELD = r; return false; }
-	let near = if r.part == 1 { r } else { MN_HELD }; let far = if r.part == 1 { MN_HELD } else { r };
+	if r.kind != 1 || r.need < 2 { out = r; return true; }
+	if MN_HELD.len > 0 && r.seq != MN_HELD[0].seq { if r.seq < MN_HELD[0].seq { return false; } MN_HELD.clear(); }
+	MN_HELD.push(r); if MN_HELD.len < r.need as int && !r.exact { return false; }
+	var near = NetRes { .. }; var far = NetRes { .. }; var biz = NetRes { .. }; for h in MN_HELD { if h.part == 3 { biz = h; } else if h.part == 2 { far = h; } else { near = h; } }
 	var all byte[>..] = []; var more byte[>..] = [];
 	if near.ok == 1 { let _ = read_file(near.out_path[..], all); }
 	if far.ok == 1 && read_file(far.out_path[..], more) { all.append("\n#far\n"); all.append(more[..]); }
-	out = near; out.ok = if all.len > 0 && write_file_atomic(near.out_path[..], all[..]) { 1 } else { 0 };
+	more.clear(); if biz.ok == 1 && read_file(biz.out_path[..], more) { all.append("\n#biz\n"); all.append(more[..]); }
+	out = r; out.out_path.clear(); let to = str(MN_DIR[..], "/net_found_", r.seq % 7, ".json"); out.out_path.append(to[..min(to.len, 255)]); out.ok = if all.len > 0 && write_file_atomic(out.out_path[..], all[..]) { 1 } else { 0 };
 	true
 }
 fn mn_route_sync(lat0 real, lon0 real, lat1 real, lon1 real, out RouteAlt[>..]&) bool {

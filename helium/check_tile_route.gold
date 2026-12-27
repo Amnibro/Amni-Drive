@@ -1,0 +1,39 @@
+into check_tile_route.amni
+```amni
+import std;
+import os;
+import math;
+import net.tls;
+import crypto.ecc;
+import mvt;
+import map_net;
+import tile_route;
+import route_engine;
+fn wait(seq i32) map_net::NetRes, real {
+	let t0 = clock(); var r = map_net::NetRes { kind: 0, seq: 0, ok: 0, out_path: [], .. };
+	while clock() - t0 < 20.0 { if map_net::mn_poll(r) && r.seq == seq { return copy(r), clock() - t0; } sleep_ms(7); }
+	return r, -1.0;
+}
+fn main() {
+	let dir = "/tmp/amni-drive-check-routes"; make_dir(dir); assert(net::tls_system_roots() > 0); crypto::curves(); map_net::mn_init(dir); tile_route::tr_start(); var bad = 0;
+	let names const byte[:][] = ["Times Square to JFK", "Times Square to Yankee Stadium", "Times Square to Brooklyn Bridge Park", "Midtown to Newark Airport", "Albany to Middleburgh", "Albany to Saratoga Springs", "Dupont Circle to Union Station", "Times Square to 350 5th Avenue"];
+	let a0 real[8] = [40.7580, 40.7580, 40.7580, 40.7549, 42.6526, 42.6526, 38.9105, 40.7580]; let o0 real[8] = [-73.9855, -73.9855, -73.9855, -73.9840, -73.7562, -73.7562, -77.0438, -73.9855]; let a1 real[8] = [40.6413, 40.8296, 40.7003, 40.6895, 42.5942, 43.0831, 38.8973, 40.7484]; let o1 real[8] = [-73.7781, -73.9262, -73.9967, -74.1745, -74.3273, -73.7846, -77.0063, -73.9857];
+	for name, i in names {
+		var q = tile_route::TrReq { seq: 1, many: true, hdg: -1, lat0: a0[i], lon0: o0[i], lat1: a1[i], lon1: o1[i], dir: [], out_path: [] }; q.dir.append(dir);
+		let t0 = clock(); let tiles = tile_route::tr_tiles(q.lat0, q.lon0, q.lat1, q.lon1); let lost = tile_route::tr_gather(tiles[..], q.lat0, q.lon0, q.lat1, q.lon1, dir); let t1 = clock(); var took real[>..] = []; let body = tile_route::tr_route(q, tiles[..], took); let t2 = clock(); var mine map_net::RouteAlt[>..] = []; map_net::mn_parse_osrm(body[..], mine);
+		print("== ", name, ": ", tiles.len, " tiles, ", lost, " lost, fetch ", ((t1 - t0) * 1000.0) as int, " ms, calculate ", ((t2 - t1) * 1000.0) as int, " ms [read ", (took[0] * 1000.0) as int, ", join ", (took[1] * 1000.0) as int, ", snap ", (took[2] * 1000.0) as int, ", find ", (took[3] * 1000.0) as int, "] roads ", took[4] as int, " crossings ", took[5] as int, " links ", took[6] as int, " looked at ", took[7] as int, "\n");
+		let r, s = wait(map_net::mn_others(q.lat0, q.lon0, -1, q.lat1, q.lon1)); var raw byte[>..] = []; var web map_net::RouteAlt[>..] = []; if r.ok == 1 && read_file(r.out_path[..], raw) { map_net::mn_parse_osrm(raw[..], web); }
+		var door = 170.0; for w in web { let z = w.lats.len - 1; door = max(door, hypot((w.lats[z] - q.lat1) * 111195.0, (w.lons[z] - q.lon1) * 84300.0) + 170.0); }
+		for m in mine { var most = 0.0; for w in web { most = max(most, route_overlap(m.lats[..], m.lons[..], w.lats[..], w.lons[..], 27.0, 27.0)); } let z = m.lats.len - 1; let gap = hypot((m.lats[z] - q.lat1) * 111195.0, (m.lons[z] - q.lon1) * 84300.0); if gap > door { bad += 1; print("  STOPS SHORT\n"); } print("  helium ends ", gap as int, " m away, ", (m.dur_s / 60.0) as int, " min ", (m.dist_m / 160.934) as int / 10, ".", (m.dist_m / 160.934) as int % 10, " mi, ", m.steps.len, " steps, shares ", (most * 100.0) as int, "% with online, via ", m.summary[..], "\n"); }
+		for w in web { let z = w.lats.len - 1; print("  online ends ", hypot((w.lats[z] - q.lat1) * 111195.0, (w.lons[z] - q.lon1) * 84300.0) as int, " m away, ", (w.dur_s / 60.0) as int, " min ", (w.dist_m / 160.934) as int / 10, ".", (w.dist_m / 160.934) as int % 10, " mi, ", w.steps.len, " steps, via ", w.summary[..], "\n"); } print("  online took ", (s * 1000.0) as int, " ms\n");
+		var near = 9.0; var short = 0.0; if mine.len > 0 { for w in web { let pace = (mine[0].dur_s / mine[0].dist_m) / (w.dur_s / w.dist_m); near = min(near, max(pace, 1.0 / pace)); short = max(short, mine[0].dist_m / w.dist_m); } }
+		for m, k in mine { var via = str(""); var way = str(""); var next = 800.0; var run = 0.0; for j in 1..m.lats.len { run += hypot((m.lats[j] - m.lats[j - 1]) * 111195.0, (m.lons[j] - m.lons[j - 1]) * 111195.0 * cos(m.lats[j] * PI / 180.0)); if run > next && j + 1 < m.lats.len { next = run + 700.0; way.append(str(";", (atan2((m.lons[j] - m.lons[j - 1]) * cos(m.lats[j] * PI / 180.0), m.lats[j] - m.lats[j - 1]) * 180.0 / PI + 360.0) as int % 360, ",37")[..]); via.append(str(";", (m.lons[j] + m.lons[j - 1]) * 0.5, ",", (m.lats[j] + m.lats[j - 1]) * 0.5)[..]); } } write_file(str(dir, "/via_", i, "_", k, ".txt")[..], str(m.dist_m, " ", o0[i], ",", a0[i], via[..], ";", o1[i], ",", a1[i], " ", way[..], ";\n")[..]); }
+		let bare = str(dir, "/bare", i); make_dir(bare[..]); for t, k in tiles { var b byte[>..] = []; if k + 1 < tiles.len && read_file(mvt::mvt_cache_path(dir, 12, t.x, t.y)[..], b) { let _ = write_file(mvt::mvt_cache_path(bare[..], 12, t.x, t.y)[..], b[..]); } }
+		q.many = false; q.dir.clear(); q.dir.append(bare[..]); let lean = tile_route::tr_route(q, tiles[..], took); var thin map_net::RouteAlt[>..] = []; map_net::mn_parse_osrm(lean[..], thin); let ratio = if thin.len > 0 && mine.len > 0 { thin[0].dist_m / mine[0].dist_m } else { 0.0 }; let miss = if thin.len > 0 { let z = thin[0].lats.len - 1; hypot((thin[0].lats[z] - q.lat1) * 111195.0, (thin[0].lons[z] - q.lon1) * 84300.0) } else { -1.0 };
+		print("  no signal: ", thin.len, " route, ", (ratio * 100.0) as int, " percent of the full length, ends ", miss as int, " m away\n"); if thin.len == 0 || ratio < 0.7 || ratio > 1.5 || miss > 700.0 { bad += 1; print("  BAD WITHOUT SIGNAL\n"); }
+		if mine.len == 0 || (web.len > 0 && (near > 1.5 || short < 0.7 || short > 1.5)) { bad += 1; print("  BAD\n"); }
+		if (i == 2 || i == 7) && mine.len > 0 { for st in mine[0].steps { print("     ", st.dist_m as int, " m  ", st.instr[..], "\n"); } if web.len > 0 { print("     -- online\n"); for st in web[0].steps { print("     ", st.dist_m as int, " m  ", st.instr[..], "\n"); } } }
+	}
+	print(if bad == 0 { "check_tile_route ok\n" } else { "check_tile_route FAILED\n" }); exit(bad as i32);
+}
+```
