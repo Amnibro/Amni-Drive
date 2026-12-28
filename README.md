@@ -88,7 +88,8 @@ The renderer, 13 cockpit layouts, 39 themes, typography scaling, 3D dash roller 
 | **Native Launcher** | Fullscreen Android `HOME` launcher | Dedicated Android dashboards, tablets, & phone mounts |
 
 ### Driver-First Cockpit Features
-- Streaming services in the Stream & Web catalog open in the built-in web player on the car screen. Sign in once and the player remembers you. Each service decides whether its protected video plays there. Watch only while parked.
+- Streaming services in the Stream & Web catalog open in the built-in web player on the car screen. Sign in once and the player remembers you. Each service decides whether its protected video plays there.
+- **Set → Apps → Hide video while moving** hides the picture above 5 mph (8 km/h) and keeps the sound. It starts off. The same page shows the video screen rules where you are and the car screen shows them the first time video opens in a new place. Laws change, so check the local rule.
 - **Auto Light / Dark Mode:** Follow your **car head unit's headlight/night signal**, your **phone's ambient light sensor** (with anti-flicker hysteresis), or pick manually from **39 live themes**.
 - **Unified Settings Studio:** One integrated screen with a **39-Theme Preview Dropdown** (live miniature cockpit swatches), **live cross-tab Search**, 7 bundled fonts (Atkinson Hyperlegible, Archivo, JetBrains Mono, Source Serif, System), and 4 live text scales.
 - **Customizable Controls Dock & Focus Mode:** Show or hide individual dock buttons, place **1-tap Swap Map ↔ Media** right on the dock, switch Left Rail / Bottom Dock / Right Rail, or enter **Focus Mode** to hide the dock completely.

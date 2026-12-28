@@ -1,0 +1,127 @@
+into local_rules.amni
+```amni
+import std;
+namespace rules;
+struct Law { code byte[..7], name byte[..31], left bool, video byte, red byte, other byte, cite byte[..39], note byte[..119] }
+struct Spot { law int, sure bool }
+let BOOK const byte[:][] = [
+	"US-AL|Alabama|R|B|A|1|Sec. 32-5-219|",
+	"US-AK|Alaska|R|B|A|2|13 AAC 04.260|",
+	"US-AZ|Arizona|R|B|A|1|Sec. 28-963|",
+	"US-AR|Arkansas|R||A|1||",
+	"US-CA|California|R|B|A|1|Vehicle Code 27602|",
+	"US-CO|Colorado|R|B|A|1|Sec. 42-4-201|",
+	"US-CT|Connecticut|R|B|A|0|Sec. 14-105|",
+	"US-DE|Delaware|R|H|A|1|Title 21 Sec. 4176C|",
+	"US-DC|Washington DC|R|B|A|0|18 DCMR 735|Many corners have No Turn on Red signs.",
+	"US-FL|Florida|R|B|A|1|Sec. 316.303|",
+	"US-GA|Georgia|R|W|A|1|Sec. 40-6-241|Downtown and Midtown Atlanta are adding No Turn on Red signs.",
+	"US-HI|Hawaii|R|H|A|1|Sec. 291C-137|",
+	"US-ID|Idaho|R|H|A|2|Sec. 49-1401A|",
+	"US-IL|Illinois|R|B|A|1|625 ILCS 5/12-604.1|",
+	"US-IN|Indiana|R|B|A|1|Sec. 9-19-17-1|",
+	"US-IA|Iowa|R|W|A|1|Sec. 321.276|",
+	"US-KS|Kansas|R||A|1||",
+	"US-KY|Kentucky|R||A|1||",
+	"US-LA|Louisiana|R|B|A|1|Sec. 32:365|",
+	"US-ME|Maine|R|B|A|0|Title 29-A Sec. 1921|",
+	"US-MD|Maryland|R|B|A|1|Sec. 22-414|",
+	"US-MA|Massachusetts|R|B|A|1|Ch. 90 Sec. 13|",
+	"US-MI|Michigan|R|B|A|2|Sec. 257.708b|",
+	"US-MN|Minnesota|R|B|A|1|Sec. 169.471|",
+	"US-MS|Mississippi|R||A|1||",
+	"US-MO|Missouri|R|W|A|0|Sec. 304.822|",
+	"US-MT|Montana|R||A|1||",
+	"US-NE|Nebraska|R|B|A|1|Sec. 60-6,287|",
+	"US-NV|Nevada|R|B|A|1|Sec. 484D.490|",
+	"US-NH|New Hampshire|R|B|A||Sec. 266:75|",
+	"US-NJ|New Jersey|R|B|A|0|Sec. 39:3A-1|",
+	"US-NM|New Mexico|R|B|A|1|Sec. 66-7-358|",
+	"US-NY|New York|R|B|A|1|VTL 375|",
+	"US-NYC|New York City|R|B|X|0|VTL 375|A few corners have signs that allow it.",
+	"US-NC|North Carolina|R|B|A|0|Sec. 20-136.1|",
+	"US-ND|North Dakota|R||A|1||",
+	"US-OH|Ohio|R|H|A|1|Sec. 4511.204|",
+	"US-OK|Oklahoma|R|B|A|1|Sec. 47-12-411|",
+	"US-OR|Oregon|R|B|A|2|Sec. 815.240|",
+	"US-PA|Pennsylvania|R|B|A|1|Title 75 Sec. 4527|",
+	"US-RI|Rhode Island|R|B|A|0|Sec. 31-23-38|",
+	"US-SC|South Carolina|R|B|A|1|Sec. 56-5-4440|",
+	"US-SD|South Dakota|R|B|A|0|Sec. 32-15-9|",
+	"US-TN|Tennessee|R|B|A|1|Sec. 55-9-105|",
+	"US-TX|Texas|R|B|A|1|Sec. 547.611|",
+	"US-UT|Utah|R|B|A|1|Sec. 41-6a-1641|",
+	"US-VT|Vermont|R|B|A|1|Title 23 Sec. 1095|",
+	"US-VA|Virginia|R|B|A|1|Sec. 46.2-1077|",
+	"US-WA|Washington State|R|B|A|2|RCW 46.37.480|",
+	"US-WV|West Virginia|R|B|A|1|Sec. 17C-15-42|",
+	"US-WI|Wisconsin|R|B|A|1|Sec. 346.89|",
+	"US-WY|Wyoming|R|B|A|1|Sec. 31-5-961|",
+	"CA-ON|Ontario|R|B|A|1|HTA Sec. 78|",
+	"CA-QC|Quebec|R|W|A||Highway Safety Code 443.1|",
+	"CA-MTL|Montreal Island|R|W|X|0|Highway Safety Code 443.1|",
+	"CA-BC|British Columbia|R|B|A|2|Motor Vehicle Act|",
+	"CA-AB|Alberta|R|B|A|1|TSA Sec. 115.2|",
+	"CA-SK|Saskatchewan|R||A|1||", "CA-MB|Manitoba|R||A|1||", "CA-NS|Nova Scotia|R||A|1||", "CA-NB|New Brunswick|R||A|||", "CA-PE|Prince Edward Island|R||A|||", "CA-NL|Newfoundland and Labrador|R||A|1||", "CA-YT|Yukon|R||A|||", "CA-NT|Northwest Territories|R||A|||", "CA-NU|Nunavut|R||A|||",
+	"MX|Mexico|R||A||||",
+	"MX-CMX|Mexico City|R||X|0||From 11 PM to 5 AM you may go after a full stop.",
+	"AU-NSW|New South Wales|L|B|X|0|Road Rule 299|", "AU-VIC|Victoria|L|B|X|0|Road Rule 299|", "AU-QLD|Queensland|L|B|X|0|Road Rule 299|", "AU-WA|Western Australia|L|B|X|0|Road Rule 299|", "AU-SA|South Australia|L|B|X|0|Road Rule 299|", "AU-TAS|Tasmania|L|B|X|0|Road Rule 299|", "AU-ACT|Canberra|L|B|X|0|Road Rule 299|", "AU-NT|Northern Territory|L|B|X|0|Road Rule 299|",
+	"GB|Great Britain|L|B|N|0|1986 Regulation 109|", "IE|Ireland|L||N|0||", "IM|Isle of Man|L|||||", "JE|Jersey|L|||||", "GG|Guernsey|L|||||", "GI|Gibraltar|R|||||",
+	"FR|France|R|B|X|0|Code de la route R412-6-2|", "MC|Monaco|R|||||", "DE|Germany|R|W|X|0|StVO Sec. 23|", "AT|Austria|R||X|0||", "CH|Switzerland|R|||||", "LI|Liechtenstein|R|||||", "BE|Belgium|R||X|0||", "NL|Netherlands|R||X|0||", "LU|Luxembourg|R|||||",
+	"ES|Spain|R|W|X|0|Traffic Regulation Art. 18|", "PT|Portugal|R|||||", "AD|Andorra|R|||||", "IT|Italy|R||N|0||", "SM|San Marino|R|||||", "MT|Malta|L|||||", "GR|Greece|R|||||", "CY|Cyprus|L|||||",
+	"DK|Denmark|R||X|0||", "SE|Sweden|R||N|0||", "NO|Norway|R|||||", "FI|Finland|R||N|0||", "AX|Aland|R||N|0||", "IS|Iceland|R||X|0||", "FO|Faroe Islands|R|||||", "GL|Greenland|R|||||", "SJ|Svalbard|R|||||",
+	"PL|Poland|R||X|0||", "CZ|Czechia|R||X|0||", "SK|Slovakia|R||X|0||", "HU|Hungary|R||X|0||", "RO|Romania|R||X|0||", "BG|Bulgaria|R||N|0||", "SI|Slovenia|R||X|0||", "HR|Croatia|R|||||", "BA|Bosnia and Herzegovina|R|||||", "RS|Serbia|R||X|0||", "ME|Montenegro|R|||||", "XK|Kosovo|R|||||", "MK|North Macedonia|R|||||", "AL|Albania|R|||||",
+	"EE|Estonia|R|||||", "LV|Latvia|R||X|0||", "LT|Lithuania|R||X|0||", "BY|Belarus|R|||||", "UA|Ukraine|R|||||", "MD|Moldova|R|||||", "RU|Russia|R||X|0||", "TR|Turkey|R|||||", "GE|Georgia (country)|R|||||", "AM|Armenia|R|||||", "AZ|Azerbaijan|R|||||",
+	"JP|Japan|L|W|X|0|Road Traffic Act Art. 71|", "KR|South Korea|R||A|||", "KP|North Korea|R|||||", "CN|China|R||A|||", "TW|Taiwan|R||X|0||", "HK|Hong Kong|L||N|0||", "MO|Macau|L||N|0||", "MN|Mongolia|R|||||",
+	"TH|Thailand|L||A|||", "VN|Vietnam|R|||||", "LA|Laos|R|||||", "KH|Cambodia|R|||||", "MM|Myanmar|R|||||", "MY|Malaysia|L||X|0||", "SG|Singapore|L||X|0||", "ID|Indonesia|L|||||", "PH|Philippines|R||A|||", "BN|Brunei|L|||||", "TL|Timor-Leste|L|||||",
+	"IN|India|L|||||", "PK|Pakistan|L|||||", "BD|Bangladesh|L|||||", "LK|Sri Lanka|L|||||", "NP|Nepal|L|||||", "BT|Bhutan|L|||||", "MV|Maldives|L|||||", "AF|Afghanistan|R|||||",
+	"KZ|Kazakhstan|R|||||", "UZ|Uzbekistan|R|||||", "KG|Kyrgyzstan|R|||||", "TJ|Tajikistan|R|||||", "TM|Turkmenistan|R|||||",
+	"SA|Saudi Arabia|R||A|||", "AE|United Arab Emirates|R|||||", "QA|Qatar|R|||||", "KW|Kuwait|R|||||", "BH|Bahrain|R|||||", "OM|Oman|R|||||", "YE|Yemen|R|||||", "IQ|Iraq|R|||||", "IR|Iran|R|||||", "SY|Syria|R|||||", "LB|Lebanon|R||A|||", "JO|Jordan|R|||||", "IL|Israel|R|||||", "PS|Palestine|R|||||",
+	"EG|Egypt|R|||||", "LY|Libya|R|||||", "TN|Tunisia|R|||||", "DZ|Algeria|R|||||", "MA|Morocco|R|||||", "MR|Mauritania|R|||||", "SD|Sudan|R|||||", "SS|South Sudan|R|||||", "ER|Eritrea|R|||||", "DJ|Djibouti|R|||||", "ET|Ethiopia|R|||||", "SO|Somalia|R|||||",
+	"KE|Kenya|L|||||", "UG|Uganda|L|||||", "TZ|Tanzania|L|||||", "RW|Rwanda|R|||||", "BI|Burundi|R|||||", "CD|DR Congo|R|||||", "CG|Congo|R|||||", "GA|Gabon|R|||||", "GQ|Equatorial Guinea|R|||||", "CM|Cameroon|R|||||", "CF|Central African Republic|R|||||", "TD|Chad|R|||||", "NE|Niger|R|||||", "NG|Nigeria|R|||||", "BJ|Benin|R|||||", "TG|Togo|R|||||", "GH|Ghana|R|||||", "CI|Ivory Coast|R|||||", "BF|Burkina Faso|R|||||", "ML|Mali|R|||||", "SN|Senegal|R|||||", "GM|Gambia|R|||||", "GW|Guinea-Bissau|R|||||", "GN|Guinea|R|||||", "SL|Sierra Leone|R|||||", "LR|Liberia|R|||||", "CV|Cape Verde|R|||||", "ST|Sao Tome and Principe|R|||||",
+	"AO|Angola|R||N|0||", "ZM|Zambia|L||N|0||", "ZW|Zimbabwe|L||N|0||", "MW|Malawi|L|||||", "MZ|Mozambique|L||N|0||", "NA|Namibia|L|||||", "BW|Botswana|L||N|0||", "ZA|South Africa|L||N|0||", "LS|Lesotho|L|||||", "SZ|Eswatini|L|||||", "MG|Madagascar|R|||||", "MU|Mauritius|L||X|0||", "RE|Reunion|R|||||", "YT|Mayotte|R|||||", "SC|Seychelles|L|||||", "KM|Comoros|R|||||", "SH|Saint Helena|L|||||",
+	"GT|Guatemala|R|||||", "BZ|Belize|R|||||", "SV|El Salvador|R|||||", "HN|Honduras|R|||||", "NI|Nicaragua|R|||||", "CR|Costa Rica|R||A|||", "PA|Panama|R||N|0||", "CU|Cuba|R|||||", "DO|Dominican Republic|R||A|||", "HT|Haiti|R|||||", "PR|Puerto Rico|R|||||", "VI|US Virgin Islands|L|||||", "VG|British Virgin Islands|L|||||", "JM|Jamaica|L|||||", "KY|Cayman Islands|L|||||", "BS|Bahamas|L|||||", "TC|Turks and Caicos|L|||||", "BM|Bermuda|L|||||", "BB|Barbados|L|||||", "TT|Trinidad and Tobago|L|||||", "LC|Saint Lucia|L|||||", "VC|Saint Vincent|L|||||", "GD|Grenada|L|||||", "DM|Dominica|L|||||", "AG|Antigua and Barbuda|L|||||", "KN|Saint Kitts and Nevis|L|||||", "AI|Anguilla|L|||||", "MS|Montserrat|L|||||", "GP|Guadeloupe|R|||||", "MQ|Martinique|R|||||", "MF|Saint Martin|R|||||", "SX|Sint Maarten|R|||||", "BL|Saint Barthelemy|R|||||", "AW|Aruba|R|||||", "CW|Curacao|R|||||", "BQ|Caribbean Netherlands|R|||||", "PM|Saint Pierre and Miquelon|R|||||",
+	"CO|Colombia|R||A|||", "VE|Venezuela|R|||||", "GY|Guyana|L|||||", "SR|Suriname|L|||||", "GF|French Guiana|R|||||", "EC|Ecuador|R|||||", "PE|Peru|R||N|0||", "BO|Bolivia|R|||||", "BR|Brazil|R||X|0||", "PY|Paraguay|R|||||", "UY|Uruguay|R||N|0||", "AR|Argentina|R||N|0||", "CL|Chile|R||X|0||", "FK|Falkland Islands|L|||||",
+	"NZ|New Zealand|L||N|0||", "PG|Papua New Guinea|L|||||", "FJ|Fiji|L|||||", "SB|Solomon Islands|L|||||", "VU|Vanuatu|R|||||", "NC|New Caledonia|R|||||", "PF|French Polynesia|R|||||", "WS|Samoa|L||A|||", "AS|American Samoa|R|||||", "TO|Tonga|L|||||", "KI|Kiribati|L|||||", "TV|Tuvalu|L|||||", "NR|Nauru|L|||||", "NU|Niue|L|||||", "CK|Cook Islands|L|||||", "TK|Tokelau|L|||||", "WF|Wallis and Futuna|R|||||", "GU|Guam|R||A|0||", "MP|Northern Mariana Islands|R|||||", "FM|Micronesia|R|||||", "MH|Marshall Islands|R|||||", "PW|Palau|R|||||", "NF|Norfolk Island|L|||||", "CX|Christmas Island|L|||||", "CC|Cocos Islands|L|||||", "IO|British Indian Ocean Territory|R|||||", "PN|Pitcairn|L|||||"];
+var LAWS Law[>..] = [];
+var OWN int[>..] = [];
+var STARTS u32[>..] = [];
+var KINDS u16[>..] = [];
+fn open() {
+	if LAWS.len > 0 { return; }
+	for row in BOOK { let f = split(row, '|'); var l = Law { code: [], name: [], left: f[2] == "L", video: if f[3].len > 0 { f[3][0] } else { 0 }, red: if f[4].len > 0 { f[4][0] } else { 0 }, other: if f[5].len > 0 { f[5][0] } else { 0 }, cite: [], note: [] }; l.code.append(f[0]); l.name.append(f[1]); l.cite.append(f[6]); l.note.append(f[7]); LAWS.push(l); }
+	let raw = embed_file("assets/regions.bin"); assert(raw[..3] == "LR1"); var p = 3;
+	let many, a = parse_uleb(raw[p..]); p += a; OWN.push(-1);
+	for i in many { let n, b = parse_uleb(raw[p..]); p += b; let code = raw[p..p + n]; p += n; var at = -1; for l, k in LAWS { if l.code[..] == code { at = k; break; } } OWN.push(at); }
+	let runs, c = parse_uleb(raw[p..]); p += c; var at = 0;
+	for i in runs { let d, x = parse_uleb(raw[p..]); p += x; let r, y = parse_uleb(raw[p..]); p += y; at += d; STARTS.push(at as u32); KINDS.push(r as u16); }
+}
+fn weave(x int, y int) u32 { var c = 0; for b in 16 { c |= ((x >> b) & 1) << (2 * b) | ((y >> b) & 1) << (2 * b + 1); } c as u32 }
+fn at(lat real, lon real) int {
+	open(); let x = ifloor((lon + 180.0) * 100.0); let y = ifloor((lat + 90.0) * 100.0) - 3400; if x < 0 || x >= 36000 || y < 0 || y >= 14200 { return -1; }
+	let c = weave(x, y); var lo = 0; var hi = STARTS.len; while lo < hi { let m = (lo + hi) / 2; if STARTS[m] <= c { lo = m + 1; } else { hi = m; } } if lo == 0 { -1 } else { OWN[KINDS[lo - 1] as int] }
+}
+fn spot(lat real, lon real) Spot {
+	let i = at(lat, lon); if i < 0 { return Spot { law: -1, sure: false }; } var sure = true; let k = max(0.2, 1.0 - lat * lat / 7000.0);
+	for d in 4 { let j = at(lat + (if d == 0 { 0.003 } else if d == 1 { -0.003 } else { 0.0 }), lon + (if d == 2 { 0.003 / k } else if d == 3 { -0.003 / k } else { 0.0 })); sure = sure && (j == i || j >= 0 && LAWS[j].red == LAWS[i].red && LAWS[j].left == LAWS[i].left); } Spot { law: i, sure: sure }
+}
+fn name(i int) byte[>..] { if i < 0 { str("Unknown area") } else { str(LAWS[i].name[..]) } }
+fn screens(i int) byte[>..] {
+	let k = if i < 0 { 0 } else { LAWS[i].video }; let cite = if i >= 0 && LAWS[i].cite.len > 0 { str(" (", LAWS[i].cite[..], ")") } else { str("") };
+	if k == 'B' { str("Video can't be on a screen the driver can see while driving", cite[..], ".") } else if k == 'W' { str("Drivers can't watch video while driving", cite[..], ".") } else if k == 'H' { str("Drivers can't use phones or similar devices while driving", cite[..], ". Keep video out of the driver's view.") } else { str("No video screen law confirmed here. Keep video out of the driver's view.") }
+}
+fn near_side(i int) const byte[:] { if i >= 0 && LAWS[i].left { "left" } else { "right" } }
+fn on_red(i int) byte[>..] {
+	let k = if i < 0 { 0 } else { LAWS[i].red };
+	if k == 'A' { str("After a full stop unless a sign says no") } else if k == 'X' { str("Only where a sign or signal allows it") } else if k == 'N' { str("Wait for the green light") } else { str("Not confirmed here. Follow the signs.") }
+}
+fn far_on_red(i int) byte[>..] {
+	let k = if i < 0 { 0 } else { LAWS[i].other };
+	if k == '1' { str("One-way to one-way after a full stop") } else if k == '2' { str("Onto a one-way street after a full stop") } else if k == '0' { str("Wait for the green light") } else { str("") }
+}
+fn turn_pill(s Spot, posted bool) byte[>..] {
+	let k = if s.law < 0 || !s.sure { 0 } else { LAWS[s.law].red }; let side = near_side(s.law);
+	if posted { str("Sign here: no ", side, " on red") } else if k == 'A' { str(if side == "left" { "Left" } else { "Right" }, " on red OK after full stop") } else if k == 'X' { str("No ", side, " on red unless signed") } else if k == 'N' { str("No ", side, " on red") } else { str("") }
+}
+fn turn_words(s Spot, posted bool) byte[>..] { let k = if s.law < 0 || !s.sure { 0 } else { LAWS[s.law].red }; let side = near_side(s.law); if posted { str("No ", side, " on red here") } else if k == 'X' { str("No ", side, " on red unless a sign allows it") } else if k == 'N' { str("No ", side, " on red") } else { str("") } }
+```

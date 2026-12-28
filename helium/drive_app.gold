@@ -11,6 +11,7 @@ import crypto.ecc;
 import look;
 import layout;
 import cockpit_render;
+import local_rules;
 import drive_ui;
 import drive_kbd;
 import drive_net;
@@ -90,6 +91,7 @@ struct DriveState {
 	full_dock i32 = 0,
 	adv_car i32 = 0,
 	adv_apps i32 = 0,
+	video_gate i32 = 0,
 	picker i32 = 0,
 	map_theme i32 = 0,
 	ride_idx i32 = 1,
@@ -296,12 +298,51 @@ fn ds_save_all() {
 	for v, i in SPLIT { if v > 0 { let _ = ds_set(0, str("split", i)[..], str(v)[..], 0); } }
 	let _ = ds_set(0, "view_mode", str(DS.view_mode)[..], 0);
 	let _ = ds_set(0, "nav_engine", str(DS.nav_engine)[..], 0);
+	let _ = ds_set(0, "video_gate", str(DS.video_gate)[..], 0);
+	if DS_LAW_TOLD.len > 0 { let _ = ds_set(0, "law_told", DS_LAW_TOLD[..], 0); }
 	let _ = ds_set(0, "pace", eta::save()[..], 0);
 	let _ = ds_set(0, "last_lat", str(DS.car_lat)[..], 0);
 	let _ = ds_set(0, "last_lon", str(DS.car_lon)[..], 0);
 	let _ = ds_set(0, "car_ip", DS_CAR_IP[..], 1);
 }
-fn ds_media_live() bool { drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 }
+var DS_COVER = false;
+var DS_MOVED_AT = -7.0;
+var DS_LAW_TOLD byte[>..] = [];
+var DS_LAW_SEEN int = -2;
+var DS_LAW_NEXT = 0.0;
+var DS_LAW_UNTIL = -1.0;
+var DS_LAW_BOX int4;
+var DS_LAW_CANVAS Canvas;
+var DS_LAW_TEX gfx::Texture;
+var DS_LAW_TW i32 = 0;
+var DS_LAW_TH i32 = 0;
+fn ds_media_live() bool { drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 && !DS_COVER }
+fn ds_video_on() bool { drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 && drive_apps::da_is_video(DS_MEDIA_PKG[..]) }
+fn ds_video_rules(now real) {
+	DS_MOVED_AT = if DS.demo_on == 0 && DS.car_spd >= 2.2 { now } else { DS_MOVED_AT };
+	let cover = DS.video_gate != 0 && now - DS_MOVED_AT < 4.0 && ds_video_on();
+	if cover != DS_COVER { DS_COVER = cover; ds_sync_flags(); ds_sync_media_labels(); }
+	if now < DS_LAW_NEXT || DS.fix_time_ms == 0 { return; }
+	DS_LAW_NEXT = now + 1.0; let law = rules::at(DS.fix_lat, DS.fix_lon);
+	if law != DS_LAW_SEEN { DS_LAW_SEEN = law; if ui_get_pref(4) == 4 && ui_get_pref(5) == 2 { ds_rebuild_settings(); } }
+	let code = if law < 0 { str("none") } else { str(rules::LAWS[law].code[..]) }; let r = ds_media_rect();
+	if ds_video_on() && r.z >= 270 && r.w >= 170 && !UI.saver && !UI.alerts_open && DS_LAW_TOLD[..] != code[..] { DS_LAW_TOLD.clear(); DS_LAW_TOLD.append(code[..]); DS_LAW_UNTIL = now + 17.0; DS_LAW_CANVAS.w = 0; let _ = ds_set(0, "law_told", code[..], 1); }
+}
+fn ds_media_rect() int4 { let scr = ui_get_pref(4); if scr == 5 { int4 { UI.tile_x, UI.tile_y, UI.tile_w, UI.tile_h } } else if scr == 0 { int4 { UI.media_x, UI.media_y, UI.media_w, UI.media_h } } else { int4 { 0, 0, 0, 0 } } }
+fn ds_law_card(target gfx::Texture, sw i32, sh i32, now real) {
+	let r = ds_media_rect(); if now >= DS_LAW_UNTIL || r.z < 270 || r.w < 170 { DS_LAW_BOX = int4 { 0, 0, 0, 0 }; return; }
+	let s = ui_dp(sw, sh); let w = min(r.z - round(20.0 * s) as! i32, round(570.0 * s) as! i32); let up = DS_LAW_CANVAS.w != w;
+	if up {
+		let pal = preset_palette(); let rim = 13.0 * s; let tw = w as f32 - rim * 2.0; let note = str(rules::screens(DS_LAW_SEEN)[..], " Hide video while moving is in Settings, Apps."); var probe = Canvas { w: 0, h: 0, px: [] };
+		let nh = draw_wrapped(probe, note[..], 0.0, 0.0, tw, 14.0 * s, 19.0 * s, pal.soft, false); let h = round(rim * 2.0 + 25.0 * s * UI.font_scale + nh) as! i32;
+		DS_LAW_CANVAS = Canvas { w: w, h: h, px: [] }; DS_LAW_CANVAS.px.resize(w as int * h as int * 4, 0);
+		fill_round_rect(DS_LAW_CANVAS, 0.0, 0.0, w as f32, h as f32, 14.0 * s, pal.panel, pal.acc, 1.5 * s);
+		draw_ui_label(DS_LAW_CANVAS, str("Video rules in ", rules::name(DS_LAW_SEEN)[..])[..], rim, rim + 10.0 * s, 17.0 * s, tw, pal.ink, false);
+		draw_wrapped(DS_LAW_CANVAS, note[..], rim, rim + 25.0 * s * UI.font_scale, tw, 14.0 * s, 19.0 * s, pal.soft, true);
+	}
+	let h = DS_LAW_CANVAS.h; DS_LAW_BOX = int4 { r.x + (r.z - w) / 2, r.y + round(10.0 * s) as! i32, w, h };
+	map_gpu::mg_blit_rgba(target, DS_LAW_TEX, DS_LAW_TW, DS_LAW_TH, w, h, DS_LAW_CANVAS.px[..], up, DS_LAW_BOX.x, DS_LAW_BOX.y, w, h, true, 0.0);
+}
 fn ds_sync_flags() {
 	let media_live i32 = if ds_media_live() { 1 } else { 0 };
 	let ef i32 = embed_mask_for_slots(1, media_live) | (if DS.edgeless != 0 { 8 as i32 } else { 0 as i32 });
@@ -313,11 +354,11 @@ fn ds_pkg_label(pkg const byte[:]) const byte[:] {
 	if idx >= 0 && (idx as int) < drive_apps::APPS.len { drive_apps::APPS[idx as int].label[..] } else { pkg }
 }
 fn ds_sync_media_labels() {
-	ui_set_text(10, if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone\nBring it back" } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Closed on this screen\nOpen it here" } else { "" });
+	ui_set_text(10, if DS_COVER { "The picture is hidden while the car moves. Sound keeps playing." } else if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone\nBring it back" } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Closed on this screen\nOpen it here" } else { "" });
 	if DS_MEDIA_PKG.len > 0 {
 		ui_set_text(3, ds_pkg_label(DS_MEDIA_PKG[..]));
 		ui_set_text(1, ds_pkg_label(DS_MEDIA_PKG[..]));
-		ui_set_text(2, if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone. Tap to bring it back." } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Tap to open it here" } else if drive_apps::DA_READY { "Loading live app..." } else if DS_PLAYING != 0 { "Playing on car audio" } else { "Tap PLAY or OPEN APP" });
+		ui_set_text(2, if DS_COVER { "Picture hidden while moving" } else if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone. Tap to bring it back." } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Tap to open it here" } else if drive_apps::DA_READY { "Loading live app..." } else if DS_PLAYING != 0 { "Playing on car audio" } else { "Tap PLAY or OPEN APP" });
 	} else {
 		ui_set_text(3, "Media");
 		ui_set_text(1, "Select Media App");
@@ -839,9 +880,13 @@ fn ds_rebuild_settings() {
 		r.append("B\tRestart live apps\tRefresh active media & navigation panes\tRELOAD\n");
 		if DS_PERM_OK { r.append("I\tLocation & voice access\tAllowed on this phone\t\n"); }
 		else { r.append("B\tLocation & voice access\tEnable GPS speed and microphone access\tALLOW\n"); }
+		r.append("H\tVIDEO WHILE MOVING\n");
+		r.append(str("T\tHide video while moving\tThe picture hides above 5 mph (8 km/h) and the sound keeps playing. Leave it off for a rear screen.\t", DS.video_gate, "\n")[..]);
+		let law = if DS.fix_time_ms > 0 { rules::at(DS.fix_lat, DS.fix_lon) } else { -1 };
+		r.append(str("I\tVideo rules in ", if DS.fix_time_ms > 0 { rules::name(law) } else { str("your area") }, "\t", if DS.fix_time_ms > 0 { str(rules::screens(law), " Laws change, so check the local rule.") } else { str("Waiting for GPS to find where you are.") }, "\t\n")[..]);
 		r.append(str("T\tAdvanced\tOn-phone pairing & manual code entry\t", DS.adv_apps, "\n")[..]);
 		if DS.adv_apps != 0 {
-			r.append(str("B\tPair on phone\t", if drive_adb::DADB_STATUS.len > 0 { drive_adb::DADB_STATUS[..] } else { "Open Wireless debugging pairing" }, "\tPAIR\n")[..]);
+			let pair = if drive_adb::DADB_STATUS.len > 0 { map_net::mn_plain(drive_adb::DADB_STATUS[..]) } else { str("Open Wireless debugging pairing") }; r.append(str("B\tPair on phone\t", pair[..], "\tPAIR\n")[..]);
 			r.append("B\tEnter pairing code\tType pairing code inside Amni-Drive\tCODE\n");
 			r.append("B\tReconnect live apps\tStart on-phone app engine\tSTART\n");
 		}
@@ -941,10 +986,11 @@ fn ds_handle_settings_row(arg i32) {
 			for i in 3 { drive_apps::DA_SLOT_DISP[i] = -1; drive_apps::DA_SLOT_SEQ[i] = 0; }
 			if DS_MEDIA_PKG.len > 0 { drive_apps::da_open_ex(0, DS_MEDIA_PKG[..], max(240, ui_get_pref(18)), max(240, ui_get_pref(19)), 0, 1); }
 		} else if row == 5 { android_hw::hw_request_setup_perms(); let _ = ds_set(0, "always_asked", "0", 0); DS_ALWAYS_AT = clock() + 1.0; }
-		else if row == 6 { DS.adv_apps = if DS.adv_apps != 0 { 0 } else { 1 }; }
-		else if row == 7 { drive_adb::dadb_begin_phone_pair(); }
-		else if row == 8 { ds_open_kbd(7, "", "Enter pairing code"); }
-		else if row == 9 { drive_adb::dadb_request_activate(); }
+		else if row == 7 { DS.video_gate = 1 - DS.video_gate; }
+		else if row == 9 { DS.adv_apps = if DS.adv_apps != 0 { 0 } else { 1 }; }
+		else if row == 10 { drive_adb::dadb_begin_phone_pair(); }
+		else if row == 11 { ds_open_kbd(7, "", "Enter pairing code"); }
+		else if row == 12 { drive_adb::dadb_request_activate(); }
 	} else if tab == 3 {
 		if row == 2 { drive_car::dc_retry_usb(); }
 		else if row == 3 { android_hw::hw_open_bt_settings(); }
@@ -1695,6 +1741,7 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 		if act == 0 { DS.touch_target = -1; DS.kbd_open = false; UI.dirty = true; }
 		return;
 	}
+	if act == 0 && clock() < DS_LAW_UNTIL && ds_in_rect(x, y, DS_LAW_BOX.x, DS_LAW_BOX.y, DS_LAW_BOX.z, DS_LAW_BOX.w) { DS_LAW_UNTIL = -1.0; DS.touch_target = -1; UI.dirty = true; return; }
 	let scr = ui_get_pref(4);
 	let overlay = UI.saver || UI.alerts_open || ui_get_pref(28) != 0 || ui_get_pref(31) != 0;
 	let a_act i32 = if act == 1 { 2 } else if act == 2 { 1 } else { act };
@@ -1992,11 +2039,12 @@ fn ds_trim_idle() {
 	if DS_UI_TW > 0 { gfx::release(DS_UI_TEX); DS_UI_TW = 0; DS_UI_TH = 0; }
 	if DS_HUD_TW > 0 { gfx::release(DS_HUD_TEX); DS_HUD_TW = 0; DS_HUD_TH = 0; }
 	if DS_KBD_TW > 0 { gfx::release(DS_KBD_TEX); DS_KBD_TW = 0; DS_KBD_TH = 0; }
+	if DS_LAW_TW > 0 { gfx::release(DS_LAW_TEX); DS_LAW_TW = 0; DS_LAW_TH = 0; }
 	if DS_CAR_RTW > 0 { gfx::release(DS_CAR_RT); DS_CAR_RTW = 0; DS_CAR_RTH = 0; }
 	for i in 3 {
 		if DS_SLOT_TW[i] > 0 { gfx::release(DS_SLOT_TEX[i]); DS_SLOT_TW[i] = 0; DS_SLOT_TH[i] = 0; }
 	}
-	DS_UI_CANVAS.px = []; DS_HUD_CANVAS.px = []; DS_KBD_CANVAS.px = [];
+	DS_UI_CANVAS.px = []; DS_HUD_CANVAS.px = []; DS_KBD_CANVAS.px = []; DS_LAW_CANVAS = Canvas { w: 0, h: 0, px: [] };
 	DS.ui_w = 0; DS.ui_h = 0; DS.hud_dirty = true; UI.dirty = true; DS_KBD_DIRTY = true; DS_FX_LAYER = 0;
 	gfx::flush(); gfx::flush();
 }
@@ -2051,7 +2099,7 @@ fn main() {
 	}
 	if headless { assert(gfx::open_headless(w, h)); }
 	else { android_hw::hw_pre_open(); if !gfx::open("Amni-Drive", w, h, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK | (if android_hw::hw_is_android() { gfx::WINDOW_FULLSCREEN } else { 0 })) as int) { android_hw::hw_no_graphics(gfx::error()); if android_hw::hw_is_android() { gfx::s_quit(0x2000); return; } exit(1); } }
-	DS_UI_TW = 0; DS_UI_TH = 0; DS_HUD_TW = 0; DS_HUD_TH = 0; DS_KBD_TW = 0; DS_KBD_TH = 0; DS_CAR_RTW = 0; DS_CAR_RTH = 0;
+	DS_UI_TW = 0; DS_UI_TH = 0; DS_HUD_TW = 0; DS_HUD_TH = 0; DS_KBD_TW = 0; DS_KBD_TH = 0; DS_LAW_TW = 0; DS_LAW_TH = 0; DS_CAR_RTW = 0; DS_CAR_RTH = 0;
 	for i in 3 { DS_SLOT_TW[i] = 0; DS_SLOT_TH[i] = 0; }
 	DS.ui_w = 0; DS.ui_h = 0; DS.hud_w = 0; DS.hud_h = 0; DS.hud_dirty = true; DS_KBD_DIRTY = true;
 	let fbytes = embed_file("assets/AtkinsonHyperlegible-Bold.ttf");
@@ -2093,6 +2141,7 @@ fn main() {
 	for i in 13 { SPLIT[i] = ds_load_int(str("split", i)[..], 0); }
 	DS.view_mode = ds_load_int("view_mode", 2);
 	DS.nav_engine = ds_load_int("nav_engine", 0);
+	DS.video_gate = clamp(ds_load_int("video_gate", 0), 0, 1); let _ = ds_get(0, "law_told", DS_LAW_TOLD);
 	let slat = ds_load_flt("last_lat", 42.6526);
 	let slon = ds_load_flt("last_lon", -73.7562);
 	if slat >= -85.0 && slat <= 85.0 && slon >= -180.0 && slon <= 180.0 {
@@ -2235,6 +2284,7 @@ fn main() {
 		ds_live(now_s);
 		let _ = ui_tick(dt as! f32);
 		ds_step_motion(dt, now_s);
+		ds_video_rules(clock());
 		ds_handle_actions();
 		if car_on != drive_car::DC_VIDEO_LIVE { m_down = false; continue; }
 		if in_bg && !car_on { DS.clock_since = -1.0; sleep_ms(if DS_CAR_WL_ON { 35 } else { 275 }); continue; }
@@ -2314,6 +2364,7 @@ fn main() {
 				map_gpu::mg_blit_rgba(target, DS_SLOT_TEX[0], DS_SLOT_TW[0], DS_SLOT_TH[0], drive_apps::DA_SLOT_W[0], drive_apps::DA_SLOT_H[0], drive_apps::DA_FRAME_0[..], up, rx, ry, rw, rh, false, if scr == 5 { 0.0 } else { UI.media_radius });
 			}
 		}
+		ds_law_card(target, sw, sh, clock());
 		if DS.kbd_open {
 			let box = ds_kbd_box(sw, sh); let kw = box.z; let kh = box.w;
 			let kup = DS_KBD_DIRTY || DS_KBD_TW != kw || DS_KBD_TH != kh;

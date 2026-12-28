@@ -595,6 +595,7 @@ fn da_stream_pkg(idx i32) const byte[:] {
 }
 fn da_stream_web(idx i32) bool { idx >= 1 && idx <= 9 }
 fn da_is_web(pkg const byte[:]) bool { ends_with(pkg, DA_WEB) }
+fn da_is_video(pkg const byte[:]) bool { da_is_web(pkg) || is_drm_streaming_pkg(pkg) != 0 || pkg == "com.google.android.youtube" || pkg == "com.google.android.apps.youtube.kids" || pkg == "com.google.android.apps.youtube.unplugged" || pkg == "tv.twitch.android.app" || pkg == "tv.pluto.android" || pkg == "com.tubitv" || pkg == "com.plexapp.android" || pkg == "org.videolan.vlc" || pkg == "org.xbmc.kodi" || pkg == "com.mxtech.videoplayer.ad" || pkg == "com.vimeo.android.videoapp" || pkg == "com.zhiliaoapp.musically" }
 fn da_stream_url(idx i32) const byte[:] {
 	match idx {
 		0 => "https://m.youtube.com",
