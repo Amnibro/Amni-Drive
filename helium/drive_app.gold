@@ -178,8 +178,6 @@ var DS = DriveState { .. };
 var DS_PREF byte[>..] = [];
 var DS_MEDIA_PKG byte[>..] = [];
 var DS_WEB_URL byte[>..] = [];
-var DS_WEB_COVER = false;
-var DS_WEB_MOVED = -7.0;
 var DS_NAV_PKG byte[>..] = [];
 var DS_WORDS byte[>..] = [];
 var DS_SEARCH_Q byte[>..] = [];
@@ -303,7 +301,7 @@ fn ds_save_all() {
 	let _ = ds_set(0, "last_lon", str(DS.car_lon)[..], 0);
 	let _ = ds_set(0, "car_ip", DS_CAR_IP[..], 1);
 }
-fn ds_media_live() bool { drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 && !DS_WEB_COVER }
+fn ds_media_live() bool { drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 }
 fn ds_sync_flags() {
 	let media_live i32 = if ds_media_live() { 1 } else { 0 };
 	let ef i32 = embed_mask_for_slots(1, media_live) | (if DS.edgeless != 0 { 8 as i32 } else { 0 as i32 });
@@ -315,11 +313,11 @@ fn ds_pkg_label(pkg const byte[:]) const byte[:] {
 	if idx >= 0 && (idx as int) < drive_apps::APPS.len { drive_apps::APPS[idx as int].label[..] } else { pkg }
 }
 fn ds_sync_media_labels() {
-	ui_set_text(10, if DS_WEB_COVER { "The picture is off while the car moves. Sound keeps playing." } else if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone\nBring it back" } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Closed on this screen\nOpen it here" } else { "" });
+	ui_set_text(10, if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone\nBring it back" } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Closed on this screen\nOpen it here" } else { "" });
 	if DS_MEDIA_PKG.len > 0 {
 		ui_set_text(3, ds_pkg_label(DS_MEDIA_PKG[..]));
 		ui_set_text(1, ds_pkg_label(DS_MEDIA_PKG[..]));
-		ui_set_text(2, if DS_WEB_COVER { "Picture off while moving" } else if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone. Tap to bring it back." } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Tap to open it here" } else if drive_apps::DA_READY { "Loading live app..." } else if DS_PLAYING != 0 { "Playing on car audio" } else { "Tap PLAY or OPEN APP" });
+		ui_set_text(2, if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone. Tap to bring it back." } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Tap to open it here" } else if drive_apps::DA_READY { "Loading live app..." } else if DS_PLAYING != 0 { "Playing on car audio" } else { "Tap PLAY or OPEN APP" });
 	} else {
 		ui_set_text(3, "Media");
 		ui_set_text(1, "Select Media App");
@@ -992,12 +990,6 @@ fn ds_open_pkg_tile(pkg const byte[:], app_idx i32) {
 fn ds_open_web(arg i32) {
 	DS_WEB_URL.clear(); DS_WEB_URL.append(drive_apps::da_stream_url(arg));
 	var web byte[>..] = []; web.append(drive_apps::da_web_pkg()); ds_open_pkg_tile(web[..], -100 - arg);
-}
-fn ds_web_cover(now real) {
-	DS_WEB_MOVED = if DS.car_spd >= 2.2 { now } else { DS_WEB_MOVED };
-	let cover = drive_apps::da_is_web(DS_MEDIA_PKG[..]) && now - DS_WEB_MOVED < 4.0;
-	if cover == DS_WEB_COVER { return; }
-	DS_WEB_COVER = cover; ds_sync_flags(); ds_sync_media_labels();
 }
 var DS_USB_SERIAL i32 = 0;
 var DS_FGS_RETRY = 0.0;
@@ -1768,7 +1760,6 @@ fn ds_step_motion(dt real, now_s real) {
 	let was_visible = drive_apps::DA_SLOT_SEQ[0] > 0;
 	let was_away = drive_apps::DA_SLOT_AWAY[0];
 	let pumped = drive_apps::da_pump();
-	ds_web_cover(clock());
 	if map_visible != (drive_apps::DA_SLOT_SEQ[2] > 0) || ready != drive_apps::DA_READY { DS.hud_dirty = true; }
 	if pumped && (ready != drive_apps::DA_READY || was_visible != (drive_apps::DA_SLOT_SEQ[0] > 0) || was_away != drive_apps::DA_SLOT_AWAY[0]) {
 		ds_sync_flags();
