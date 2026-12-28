@@ -227,12 +227,12 @@ fn tr_called(g const TrGraph&, p float2, brg f32, road TrRoad) byte[..63] {
 fn tr_poly(o byte[>..]&, v i64) { var u = if v < 0 { ((-v) << 1) - 1 } else { v << 1 }; while u >= 32 { o.push(((32 | (u & 31)) + 63) as! byte); u >>= 5; } o.push((u + 63) as! byte); }
 fn tr_text(o byte[>..]&, s const byte[:]) { for b in s { if b == '"' || b == '\\' { o.push('\\'); } o.push(b); } }
 fn tr_json(g const TrGraph&, path const i32[:], from TrSnap, to TrSnap, line float2[>..]&) byte[>..] {
-	line.clear(); var dist real[>..] = []; var mark int[>..] = []; var secs real = 0.0;
+	line.clear(); var dist real[>..] = []; var mark int[>..] = []; var secs real = 0.0; var part real[>..] = [];
 	for de, i in path {
 		let e = g.edges[de as int / 2]; let fwd = (de & 1) == 0; var s0 = if fwd { e.s0 } else { e.s1 }; var s1 = if fwd { e.s1 } else { e.s0 }; if i == 0 { s0 = from.s; } if i == path.len - 1 { s1 = to.s; }
 		let pa, ka = tr_at(g, e.road, s0); let pb, kb = tr_at(g, e.road, s1); mark.push(line.len); if i == 0 { line.push(pa); }
 		if fwd { for k in ka + 1..kb + 1 { if g.cum[k] > s0 && g.cum[k] < s1 { line.push(g.pts[k]); } } } else { var k = ka; while k > kb { if g.cum[k] < s0 && g.cum[k] > s1 { line.push(g.pts[k]); } k -= 1; } }
-		line.push(pb); secs += (abs(s1 - s0) / max(0.01, e.s1 - e.s0) * e.cost) as real + (if i > 0 { tr_turn(g, path[i - 1], de) as real } else { 0.0 });
+		line.push(pb); part.push((abs(s1 - s0) / max(0.01, e.s1 - e.s0) * e.cost) as real + (if i > 0 { tr_turn(g, path[i - 1], de) as real } else { 0.0 })); secs += part[i];
 	}
 	for p, i in line { dist.push(if i == 0 { 0.0 } else { let d = p - line[i - 1]; dist[i - 1] + sqrt(d.x * d.x + d.y * d.y) as real * g.mu }); }
 	let total = dist[line.len - 1]; var o byte[>..] = []; var la i64 = 0; var lo i64 = 0; var shape byte[>..] = [];
@@ -254,7 +254,9 @@ fn tr_json(g const TrGraph&, path const i32[:], from TrSnap, to TrSnap, line flo
 		typ = nt; md = nm; prior = dist[mi]; road = nroad;
 	}
 	let q = line[line.len - 1]; steps.append(str(",{\"distance\":0,\"name\":\"\",\"maneuver\":{\"type\":\"arrive\",\"modifier\":\"straight\",\"location\":[", tr_lon(q.x as real + g.ox), ",", tr_lat(q.y as real + g.oy), "]}}")[..]);
-	o.append(str("{\"duration\":", secs, ",\"distance\":", total, ",\"geometry\":\"")[..]); tr_text(o, shape[..]); o.append("\",\"legs\":[{\"summary\":\""); tr_text(o, big[..]); if next_big.len > 0 { o.append(", "); tr_text(o, next_big[..]); } o.append("\",\"steps\":["); o.append(steps[..]); o.append("]}]}");
+	o.append(str("{\"duration\":", secs, ",\"distance\":", total, ",\"geometry\":\"")[..]); tr_text(o, shape[..]); o.append("\",\"legs\":[{\"summary\":\""); tr_text(o, big[..]); if next_big.len > 0 { o.append(", "); tr_text(o, next_big[..]); } o.append("\",\"steps\":["); o.append(steps[..]); o.append("],\"annotation\":{\"seconds\":[");
+	for i in path.len { let a = if i == 0 { 0 } else { mark[i] - 1 }; let b = if i + 1 == path.len { line.len - 1 } else { mark[i + 1] - 1 }; let run = max(0.01, dist[b] - dist[a]); for k in a..b { if k > 0 { o.push(','); } o.append(str(floor((if b - a == 1 { part[i] } else { part[i] * (dist[k + 1] - dist[k]) / run }) * 100.0 + 0.5) / 100.0)[..]); } }
+	o.append("]}}]}");
 	o
 }
 fn tr_seek(dist const real[:], s real) int { var i = 0; while i + 1 < dist.len && dist[i] < s - 0.01 { i += 1; } i }

@@ -36,7 +36,7 @@ fn main() {
 	}
 	var last i32 = 0; for q in ["b", "br", "bro", "broo", "brook", "brooklyn"] { last = map_net::mn_search(q, la, lo, 0, false); sleep_ms(70); }
 	let r, s = wait(last); print("fast typing settles in ", (s * 1000.0) as int, " ms\n"); if s < 0.0 || r.ok != 1 { bad += 1; }
-	let a = map_net::mn_others(la, lo, -1, 40.6413, -73.7781); let o, os_ = wait(a); var body byte[>..] = []; var alts map_net::RouteAlt[>..] = [];
+	let a = map_net::mn_others(la, lo, -1, 40.6413, -73.7781, []); let o, os_ = wait(a); var body byte[>..] = []; var alts map_net::RouteAlt[>..] = [];
 	if o.ok == 1 && read_file(o.out_path[..], body) { map_net::mn_parse_osrm(body[..], alts); }
 	print("other routes: ", alts.len, " in ", (os_ * 1000.0) as int, " ms\n");
 	for t in alts { print("  ", (t.dur_s / 60.0) as int, " min, ", t.dist_m as int, " m, ", t.steps.len, " steps, ", t.lats.len, " points, via ", t.summary[..], "\n"); if t.steps.len < 2 || t.lats.len < 7 { bad += 1; } }

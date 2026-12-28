@@ -399,10 +399,10 @@ fn dh_render(w i32,h i32,dark bool,nav_engine i32,view_mode i32,follow bool,mph 
 		dh_sheet(c,s,nav_active,search_q,hits,if dark { 0xFF101927 } else { 0xFFF9FCFF },fg,soft,tile);
 		return c;
 	}
-	let top = mg+(if nav_active { 83.0 } else { 49.0 })*s;
+	let tall f32 = if eta_txt.len > 0 { 105.0*s } else { 83.0*s }; let top = mg+(if nav_active { tall } else { 49.0*s });
 	let ay = if nav_engine == 2 { hf-77.0*s } else { top+67.0*s };
 	if D.alert.len > 0 {
-		let aw = 175.0*s;
+		let aw = if D.nearby.len > 14 { min(235.0*s,wf-mg*2.0-57.0*s) } else { 175.0*s };
 		dh_rrect(c,mg,ay,aw,57.0*s,17.0*s,0xFFFFC75E,0,0.0);
 		dh_glyph(c,22,mg+23.0*s,ay+28.5*s,s,ink);
 		dh_text(c,D.alert[..],mg+45.0*s,ay+17.0*s,21.0*s,ink,false,aw-55.0*s);
@@ -420,13 +420,13 @@ fn dh_render(w i32,h i32,dark bool,nav_engine i32,view_mode i32,follow bool,mph 
 	let bar = if wide { clamp(wf*0.6,370.0*s,430.0*s) } else { wf-mg*2.0 }; let end = mg+bar;
 	if nav_active {
 		let white u32 = 0xFFFFFFFF;
-		dh_rrect(c,mg,mg,bar,83.0*s,21.0*s,0xFC08735E,0,0.0);
+		dh_rrect(c,mg,mg,bar,tall,21.0*s,0xFC08735E,0,0.0);
 		dh_turn(c,mg+35.0*s,mg+41.0*s,s);
 		let tx = mg+71.0*s; let tw = end-78.0*s-tx;
-		dh_text(c,turn_dist,tx,mg+25.0*s,27.0*s,white,false,tw*0.45);
-		dh_text(c,eta_txt,tx+tw*0.47,mg+25.0*s,15.0*s,0xFFC2FFEA,false,tw*0.53);
+		dh_text(c,turn_dist,tx,mg+25.0*s,27.0*s,white,false,tw);
+		if eta_txt.len > 0 { dh_text(c,eta_txt,mg+17.0*s,mg+86.0*s,19.0*s,0xFFC2FFEA,false,bar-34.0*s); }
 		dh_text(c,turn_instr,tx,mg+57.0*s,if wide { 19.0*s } else { 22.0*s },white,false,tw);
-		dh_btn(c,end-71.0*s,mg+18.0*s,59.0*s,47.0*s,15.0*s,0xFF073F3A,0,"End",17.0*s,white,9);
+		dh_btn(c,end-71.0*s,mg+13.0*s,59.0*s,47.0*s,15.0*s,0xFF073F3A,0,"End",17.0*s,white,9);
 	} else {
 		let field = bar-131.0*s;
 		dh_rrect(c,mg,mg,field,49.0*s,24.5*s,bg,0,0.0);

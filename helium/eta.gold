@@ -1,0 +1,46 @@
+into eta.amni
+```amni
+import std;
+import math;
+import map_net;
+namespace eta;
+let FADE = 420.0;
+let AHEAD = 1500.0;
+let CALM = 210.0;
+struct Trip { along real = -1.0, at real = 0.0, model real = 0.0, spent real = 0.0 }
+var BOOK real[16];
+fn band(mps real) int { if mps < 10.0 { 0 } else if mps < 17.0 { 1 } else if mps < 21.0 { 2 } else { 3 } }
+fn rush(day i32, hour i32) int { if day > 0 && day < 6 && ((hour >= 7 && hour < 10) || (hour >= 15 && hour < 19)) { 1 } else { 0 } }
+fn pace(slot int) real { let base = BOOK[slot * 2]; if base < 120.0 { 1.0 } else { let w = base / (base + 1800.0); 1.0 - w + w * clamp(BOOK[slot * 2 + 1] / base, 0.4, 3.0) } }
+fn learn(mps real, busy int, model real, spent real) {
+	let k = (busy * 4 + band(mps)) * 2; BOOK[k] += model; BOOK[k + 1] += spent;
+	if BOOK[k] > 7200.0 { BOOK[k] *= 0.5; BOOK[k + 1] *= 0.5; }
+}
+fn save() byte[>..] { var out byte[>..] = []; for v, i in BOOK { if i > 0 { out.push(','); } out.append(str(floor(v + 0.5) as int)[..]); } out }
+fn load(s const byte[:]) { BOOK = []; var n = 0; for part in split(s, ',') { let v, ok = parse_flt(trim(part)); if ok && n < 16 && v >= 0.0 && v < 100000.0 { BOOK[n] = v; } n += 1; } if n != 16 { BOOK = []; } }
+fn fit(alt const map_net::RouteAlt&, busy int) real[>..] {
+	let n = alt.lats.len; var out real[>..] = []; if n < 2 { return out; } out.push(0.0); let own = alt.secs.len == n; let all = map_net::mn_run(alt.lats[..], alt.lons[..]); let far = all[n - 1];
+	for i in 1..n { let run = all[i] - all[i - 1]; let s = if own { alt.secs[i] - alt.secs[i - 1] } else { alt.dur_s * run / max(1.0, far) }; out.push(out[i - 1] + s * pace(busy * 4 + band(run / max(0.05, s)))); }
+	out
+}
+fn at(cum const real[:], secs const real[:], along real) real {
+	let n = min(cum.len, secs.len); if n < 2 { return 0.0; } if along <= cum[0] { return secs[0]; } if along >= cum[n - 1] { return secs[n - 1]; }
+	var lo = 0; var hi = n - 1; while hi - lo > 1 { let mid = (lo + hi) / 2; if cum[mid] <= along { lo = mid; } else { hi = mid; } }
+	secs[lo] + (secs[hi] - secs[lo]) * (along - cum[lo]) / max(0.01, cum[hi] - cum[lo])
+}
+fn watch(t Trip&, cum const real[:], raw const real[:], secs const real[:], along real, now real, busy int) bool {
+	let total = if cum.len > 0 { cum[cum.len - 1] } else { 0.0 };
+	if along < 400.0 || along > total - 400.0 || t.along < 0.0 || along < t.along - 30.0 || now < t.at || now - t.at > 300.0 || along - t.along > 3500.0 { t.along = if along < 400.0 || along > total - 400.0 { -1.0 } else { along }; t.at = now; return false; }
+	let run = along - t.along; if run < 350.0 { return false; }
+	let spent = now - t.at; let model = at(cum, secs, along) - at(cum, secs, t.along); let base = at(cum, raw, along) - at(cum, raw, t.along);
+	let keep = exp(-model / FADE); t.model = t.model * keep + model; t.spent = t.spent * keep + spent;
+	if base > 1.0 { learn(run / base, busy, base, spent); }
+	t.along = along; t.at = now; true
+}
+fn left(t const Trip&, cum const real[:], secs const real[:], along real, now real) real {
+	if secs.len < 2 { return 0.0; } let here = at(cum, secs, along); let rem = max(0.0, secs[secs.len - 1] - here); let ratio = clamp((t.spent + CALM) / (t.model + CALM), 0.5, 3.0);
+	let over = if t.along >= 0.0 { clamp(now - t.at, 0.0, 300.0) - max(0.0, here - at(cum, secs, t.along)) } else { 0.0 };
+	max(0.0, rem + (ratio - 1.0) * AHEAD * (1.0 - exp(-rem / AHEAD)) + (if over > 30.0 && rem > 60.0 { over } else { 0.0 }))
+}
+fn best(times const real[:]) int { var pick = 0; for v, i in times { if v < times[pick] - max(45.0, times[pick] * 0.02) { pick = i; } } pick }
+```

@@ -29,6 +29,8 @@ import route_engine;
 import tile_route;
 import hours_and_nodes;
 import map_net;
+import eta;
+import road_news;
 import voice;
 import guide;
 import drive_hud;
@@ -100,6 +102,7 @@ struct DriveState {
 	car_lon real = -73.7562,
 	car_hdg f32 = 325.0,
 	car_spd real = 0.0,
+	dial real = 0.0,
 	fix_lat real = 42.6526,
 	fix_lon real = -73.7562,
 	fix_spd real = 0.0,
@@ -188,6 +191,17 @@ var DS_RT_LATS real[>..] = [];
 var DS_RT_LONS real[>..] = [];
 var DS_RT_CUM real[>..] = [];
 var DS_RT_BRG f32[>..] = [];
+var DS_RAW real[>..] = [];
+var DS_SECS real[>..] = [];
+var DS_TRIP = eta::Trip { .. };
+var DS_TAUGHT real = 0.0;
+var DS_DAY int = 0;
+var DS_ROADS road_news::Event[>..] = [];
+var DS_ROAD_AT real[>..] = [];
+var DS_ROAD_SEQ i32 = 0;
+var DS_ROAD_NEXT real = 0.0;
+var DS_ROAD_GOOD real = 0.0;
+var DS_TOLD byte[>..] = [];
 var DS_UI_CANVAS Canvas;
 var DS_UI_TEX gfx::Texture;
 var DS_UI_TW i32 = 0;
@@ -281,6 +295,7 @@ fn ds_save_all() {
 	for v, i in SPLIT { if v > 0 { let _ = ds_set(0, str("split", i)[..], str(v)[..], 0); } }
 	let _ = ds_set(0, "view_mode", str(DS.view_mode)[..], 0);
 	let _ = ds_set(0, "nav_engine", str(DS.nav_engine)[..], 0);
+	let _ = ds_set(0, "pace", eta::save()[..], 0);
 	let _ = ds_set(0, "last_lat", str(DS.car_lat)[..], 0);
 	let _ = ds_set(0, "last_lon", str(DS.car_lon)[..], 0);
 	let _ = ds_set(0, "car_ip", DS_CAR_IP[..], 1);
@@ -328,8 +343,30 @@ fn ds_clear_route() {
 	DS_RT_LATS.clear();
 	DS_RT_LONS.clear();
 	DS_RT_CUM.clear();
-	DS_RT_BRG.clear();
+	DS_RT_BRG.clear(); DS_SECS.clear(); DS_RAW.clear(); DS_ROAD_AT.clear(); DS_TOLD.clear(); DS_TRIP = eta::Trip { .. };
 	DS.hud_dirty = true;
+}
+fn ds_mph() i32 { let v = if DS.fix_time_ms > 0 && DS.demo_on == 0 && DS.fix_age < 7.0 { DS.dial } else if DS.fix_time_ms > 0 && DS.demo_on == 0 { min(DS.dial,DS.car_spd) } else { DS.car_spd }; if v < 0.7 { 0 } else { floor(v * 2.23694 + 0.5) as i32 } }
+fn ds_busy() int { eta::rush(DS_DAY as i32, UI.hour) }
+fn ds_trouble(a const map_net::RouteAlt&) i32 {
+	var worst i32 = 0; if DS_ROADS.len == 0 { return 0; } let cum = map_net::mn_run(a.lats[..], a.lons[..]);
+	for e in DS_ROADS { let price = road_news::cost(e.kind, e.shut); if price > road_news::cost(worst, worst == 43) && road_news::place(e, a.lats[..], a.lons[..], cum[..]) >= 0.0 { worst = if e.shut { 43 } else { e.kind }; } }
+	worst
+}
+fn ds_routes(body const byte[:], pick bool) map_net::RouteAlt[>..] {
+	var alts map_net::RouteAlt[>..] = []; map_net::mn_parse_osrm(body, alts); var times real[>..] = [];
+	for i in alts.len { let fit = eta::fit(alts[i], ds_busy()); if fit.len > 1 { alts[i].dur_s = fit[fit.len - 1]; } let bad = ds_trouble(alts[i]); times.push(alts[i].dur_s + road_news::cost(bad, bad == 43)); }
+	let best = if pick && alts.len > 1 { eta::best(times[..]) } else { 0 }; if best > 0 { let first = copy(alts[best]); alts[best] = copy(alts[0]); alts[0] = copy(first); }
+	alts
+}
+fn ds_road_fetch() { if DS_ROAD_SEQ == 0 && clock() >= DS_ROAD_NEXT { DS_ROAD_SEQ = map_net::mn_road_news(); DS_ROAD_NEXT = clock() + 175.0; } }
+fn ds_road_mark() { DS_ROAD_AT.clear(); for e in DS_ROADS { DS_ROAD_AT.push(if DS.nav_active && DS_RT_CUM.len == DS_RT_LATS.len { road_news::place(e, DS_RT_LATS[..], DS_RT_LONS[..], DS_RT_CUM[..]) } else { -1.0 }); } }
+fn ds_road_next(shut bool) int { var got = -1; var low = 16100.0; if !DS.nav_active || DS.off_n >= 3 { return got; } for at, i in DS_ROAD_AT { if at >= DS.along && at - DS.along < low && (!shut || DS_ROADS[i].shut) { low = at - DS.along; got = i; } } got }
+fn ds_road_tick() {
+	if !DS.nav_active || DS.demo_on != 0 { return; } ds_road_fetch(); let i = ds_road_next(false); if i < 0 { return; }
+	let e = DS_ROADS[i]; let gap = DS_ROAD_AT[i] - DS.along; let id = str(";", e.id[..], if e.shut { "x;" } else { ";" }); if (gap > 8050.0 && !e.shut) || (e.kind != 41 && e.kind != 43 && e.kind != 70) || find(DS_TOLD[..], id[..]) >= 0 { return; }
+	DS_TOLD.append(id[..]); if DS.voice_mute == 0 { voice::say(str(if e.shut { "Road closed" } else { drive_hud::dh_choice(e.kind) }, " ahead in ", guide::far(gap)[..], ".", if e.shut && !DS.stop_on { " Here are other ways." } else { "" })[..]); }
+	if e.shut && !DS.stop_on && DS.pending == 0 && !DS.kbd_open && gap > 800.0 { ds_others(); }
 }
 fn ds_activate_route(demo bool) {
 	if DS_ALTS.len == 0 { return; }
@@ -338,7 +375,7 @@ fn ds_activate_route(demo bool) {
 	for v in DS_ALTS[0].lons { DS_RT_LONS.push(v); }
 	DS.track_id = track_register(DS_RT_LATS[..], DS_RT_LONS[..], DS_RT_CUM, DS_RT_BRG);
 	DS.track_total = if DS_RT_CUM.len > 0 { DS_RT_CUM[DS_RT_CUM.len - 1] } else { 0.0 };
-	DS.along = 0.0; DS.step_idx = 0;
+	DS.along = 0.0; DS.step_idx = 0; DS_SECS = eta::fit(DS_ALTS[0], ds_busy()); DS_RAW = if DS_ALTS[0].secs.len == DS_SECS.len { copy(DS_ALTS[0].secs) } else { copy(DS_SECS) }; DS_TRIP.along = -1.0;
 	DS.nav_active = DS_RT_LATS.len >= 2; DS.off_n = 0; DS.joined = false; DS.off_at = clock(); DS.off_lat = DS.fix_lat; DS.off_lon = DS.fix_lon;
 	DS.follow = true;
 	DS.nav_engine = 0;
@@ -349,7 +386,7 @@ fn ds_activate_route(demo bool) {
 		DS.cam_lat = DS.car_lat; DS.cam_lon = DS.car_lon; DS.cam_brg = DS.car_hdg;
 		DS.car_spd = 14.5;
 	}
-	DS.hud_dirty = true;
+	ds_road_mark(); DS.hud_dirty = true;
 }
 struct RoadReport { pin drive_reports::Pin,state i32 }
 var DS_REPORTS RoadReport[>..] = [];
@@ -384,7 +421,8 @@ fn ds_others() {
 	if !DS.nav_active { return; }
 	if DS.stop_on && DS.along < DS.stop_along { ds_show(11,"Other routes would skip your stop"); return; }
 	DS.next_lat = DS.dest_lat; DS.next_lon = DS.dest_lon; DS.loading = true; DS.quiet = false; DS_HITS.clear();
-	DS.pending = map_net::mn_others(DS.car_lat,DS.car_lon,if DS.car_spd > 2.0 { DS.car_hdg as i32 } else { -1 },DS.dest_lat,DS.dest_lon); DS.choosing = DS.pending; DS.own_lost = false; ds_own_ask();
+	var shut real[>..] = []; for at, i in DS_ROAD_AT { if DS_ROADS[i].shut && at >= DS.along && shut.len < 14 { shut.push(DS_ROADS[i].lat); shut.push(DS_ROADS[i].lon); } }
+	DS.pending = map_net::mn_others(DS.car_lat,DS.car_lon,if DS.car_spd > 2.0 { DS.car_hdg as i32 } else { -1 },DS.dest_lat,DS.dest_lon,shut[..]); DS.choosing = DS.pending; DS.own_lost = false; ds_own_ask();
 	ds_show(10,"Checking other routes...");
 }
 fn ds_offer(alts const map_net::RouteAlt[:]) {
@@ -400,7 +438,7 @@ fn ds_offer(alts const map_net::RouteAlt[:]) {
 		var e = map_net::SearchHit { .. }; let more = floor((a.dur_s - quick) / 60.0 + 0.5) as int;
 		let lead = if more > 0 { str("  +",more," min") } else { str("  fastest") }; let t = str(ds_fmt_dur(a.dur_s)[..],lead[..],if i as i32 == mine { "  (yours)" } else { "" }); var own byte[>..] = [];
 		for w in split(a.summary[..],',') { let road = trim(w); var all = road.len > 0; for b in alts { all = all && find(b.summary[..],road) >= 0; } if road.len > 0 && !all { if own.len > 0 { own.append(", "); } own.append(road); } }
-		if own.len == 0 { own.append(a.summary[..]); } let d = str(dist_text(a.dist_m)[..],if own.len > 0 { " via " } else { "" },own[..]);
+		if own.len == 0 { own.append(a.summary[..]); } let bad = ds_trouble(a); let note = if bad == 43 { str("Road closed  ") } else if bad > 0 { str(drive_hud::dh_choice(bad)," ahead  ") } else { str("") }; let d = str(note[..],dist_text(a.dist_m)[..],if own.len > 0 { " via " } else { "" },own[..]);
 		e.name.append(t[..min(t.len,79)]); e.detail.append(d[..min(d.len,127)]); DS_HITS.push(e);
 	}
 	ds_show(14,""); drive_hud::D.pick = mine; ds_tour();
@@ -530,7 +568,7 @@ fn ds_own_drop() { let many = DS.choosing != 0; let hush = DS.quiet; ds_net_clea
 fn ds_own_tick() {
 	var d = tile_route::TrDone { seq: 0, ok: 0, ms: 0, out_path: [] }; if !tile_route::tr_done(d) || d.seq == 0 || d.seq != DS.own_seq || d.seq != DS.pending { return; }
 	DS.own_seq = 0; let lost = DS.own_lost; let hush = DS.quiet; var body byte[>..] = []; var alts map_net::RouteAlt[>..] = [];
-	if d.ok == 1 && read_file(d.out_path[..],body) { map_net::mn_parse_osrm(body[..],alts); }
+	if d.ok == 1 && read_file(d.out_path[..],body) { alts = ds_routes(body[..],DS.choosing == 0); }
 	if DS.choosing == d.seq { if alts.len > 1 { DS.pending = 0; DS.choosing = 0; DS.loading = false; ds_offer(alts[..]); } else if lost { ds_own_drop(); } return; }
 	if alts.len == 0 { if lost { ds_own_drop(); } return; }
 	DS_ALTS = copy(alts); ds_land(); DS.own_got = if lost { 0 } else { d.seq }; DS.pending = DS.own_got; DS.own_lost = false; if lost && !hush { ds_show(11,"Offline route. Watch for no-turn signs"); } else if lost && DS.voice_mute == 0 { voice::say("Offline route. Watch for no-turn signs."); }
@@ -543,7 +581,7 @@ fn ds_replan() {
 	DS.off_at = clock(); DS.off_lat = DS.fix_lat; DS.off_lon = DS.fix_lon; DS.next_lat = DS.dest_lat; DS.next_lon = DS.dest_lon; DS.stop_on = DS.stop_on && DS.along < DS.stop_along; DS.quiet = true; DS.hud_dirty = true;
 	if DS.joined && DS.voice_mute == 0 { voice::say("Rerouting."); } DS.joined = false; ds_ask_route(DS.stop_on,DS.stop_lat,DS.stop_lon);
 }
-fn ds_ask_route(via bool, lat real, lon real) { DS.pending = map_net::mn_route(DS.car_lat,DS.car_lon,DS.next_lat,DS.next_lon,0,0,via,lat,lon,if DS.car_spd > 2.0 { DS.car_hdg as i32 } else { -1 }); DS.choosing = 0; DS.own_lost = false; DS.own_seq = 0; DS.own_got = 0; if !via { ds_own_ask(); } }
+fn ds_ask_route(via bool, lat real, lon real) { DS.pending = map_net::mn_route(DS.car_lat,DS.car_lon,DS.next_lat,DS.next_lon,0,0,via,lat,lon,if DS.car_spd > 2.0 { DS.car_hdg as i32 } else { -1 }); DS.choosing = 0; DS.own_lost = false; DS.own_seq = 0; DS.own_got = 0; ds_road_fetch(); if !via { ds_own_ask(); } }
 fn ds_req_route_to(lat real, lon real) {
 	let via = drive_hud::D.via && DS.nav_active && DS_RT_LATS.len >= 2;
 	let end = max(0,DS_RT_LATS.len-1);
@@ -680,6 +718,11 @@ fn ds_feedback_result(res map_net::NetRes) {
 }
 fn ds_net_result(nres map_net::NetRes) {
 	if nres.kind == 5 { ds_feedback_result(nres); return; }
+	if nres.kind == 8 {
+		if nres.seq != DS_ROAD_SEQ { return; } DS_ROAD_SEQ = 0; var news byte[>..] = [];
+		if nres.ok == 1 && read_file(nres.out_path[..],news) { road_news::read(news[..],DS_ROADS); DS_ROAD_GOOD = clock(); } else if clock() - DS_ROAD_GOOD > 900.0 { DS_ROADS.clear(); }
+		ds_road_mark(); return;
+	}
 	if nres.kind == 4 {
 		if nres.seq != DS.posting { return; }
 		DS.posting = 0;
@@ -700,7 +743,7 @@ fn ds_net_result(nres map_net::NetRes) {
 	if DS.pending == 0 || nres.seq != DS.pending { return; }
 	var body byte[>..] = []; let got = DS.own_got == nres.seq;
 	if nres.kind == 2 && !DS.own_lost && !DS.stop_on {
-		var alts map_net::RouteAlt[>..] = []; if nres.ok == 1 && read_file(nres.out_path[..],body) { map_net::mn_parse_osrm(body[..],alts); }
+		var alts map_net::RouteAlt[>..] = []; if nres.ok == 1 && read_file(nres.out_path[..],body) { alts = ds_routes(body[..],nres.seq != DS.choosing); }
 		if got { DS.pending = 0; DS.own_got = 0; if alts.len > 0 && DS.nav_active { let follow = DS.follow; DS_ALTS = copy(alts); ds_activate_route(DS.demo_on != 0); DS.follow = follow; } return; }
 		if alts.len == 0 { DS.own_lost = true; if DS.own_seq != nres.seq { ds_own_ask(); } return; }
 	}
@@ -729,8 +772,7 @@ fn ds_net_result(nres map_net::NetRes) {
 			let h = DS_HITS[0]; ds_req_route_to(h.lat,h.lon);
 		} else { ds_show(3,""); DS.fit = !drive_hud::D.via; }
 	} else if nres.kind == 2 {
-		var alts map_net::RouteAlt[>..] = [];
-		map_net::mn_parse_osrm(body[..],alts);
+		let alts = ds_routes(body[..],!others && !DS.stop_on);
 		if others { ds_offer(alts[..]); return; }
 		if alts.len == 0 { if hush { ds_net_clear(); } else { ds_show(4,"No route found"); } return; }
 		DS_ALTS = copy(alts);
@@ -1203,6 +1245,9 @@ fn ds_nearby() {
 			label.append(dist_text(best)[..]);
 			label.append(if (DS.nav_engine == 0 && DS.nav_active) || DS.car_spd >= 2.5 { " ahead" } else { " nearby" });
 		}
+	} else if valid && ds_road_next(false) >= 0 {
+		let i = ds_road_next(false); let e = DS_ROADS[i]; title.append(if e.shut { "Road closed" } else { drive_hud::dh_choice(e.kind) });
+		label.append(str(dist_text(DS_ROAD_AT[i] - DS.along)[..]," ahead",if e.road.len > 0 { " on " } else { "" },e.road[..min(e.road.len,31)])[..]);
 	} else if valid {
 		best = 805.0;
 		for r in DS_REPORTS {
@@ -1525,6 +1570,10 @@ fn ds_status_poll(now real) {
 		ui_set_status(state,!DS_PHONE_BG || drive_car::DC_VIDEO_LIVE);
 	}
 }
+fn ds_hhmm(mins int) byte[>..] {
+	let day = ((mins % 1440) + 1440) % 1440; let hr = day / 60; let mi = day % 60; let zp = if mi < 10 { "0" } else { "" }; let half = if hr % 12 == 0 { 12 } else { hr % 12 };
+	if UI.status.clock24 { str(if hr < 10 { "0" } else { "" },hr,":",zp,mi) } else { str(half,":",zp,mi,if hr < 12 { " AM" } else { " PM" }) }
+}
 fn ds_update_clock(usec i64) {
 	let m = usec / 60;
 	if m == DS.last_clk_s { return; }
@@ -1534,7 +1583,6 @@ fn ds_update_clock(usec i64) {
 	let p = c_localtime(ffi::ptr(bytes_of(t)), ffi::ptr(bytes_of(tm)));
 	let hr24 = if p != 0 { tm[2] as int } else { (((usec % 86400) + 86400) % 86400 / 3600) as int };
 	let minv = if p != 0 { tm[1] as int } else { (((usec % 86400) + 86400) % 86400 % 3600 / 60) as int };
-	let am = hr24 < 12;
 	UI.hour = hr24 as i32; UI.minute = minv as i32;
 	UI.date_txt.clear();
 	if p != 0 {
@@ -1542,10 +1590,7 @@ fn ds_update_clock(usec i64) {
 		let month = list_item("January|February|March|April|May|June|July|August|September|October|November|December",'|',tm[4]);
 		UI.date_txt.append(str(day,", ",month," ",tm[3])[..]);
 	}
-	let hr12 = if hr24 % 12 == 0 { 12 } else { hr24 % 12 };
-	let zp = if minv < 10 { "0" } else { "" };
-	if UI.status.clock24 { ui_set_text(0,str(if hr24 < 10 { "0" } else { "" },hr24,":",zp,minv)[..]); }
-	else { ui_set_text(0, str(hr12, ":", zp, minv, if am { " AM" } else { " PM" })[..]); }
+	DS_DAY = if p != 0 { tm[6] as int } else { 0 }; DS.hud_dirty = DS.hud_dirty || DS.nav_active; ui_set_text(0,ds_hhmm(hr24 * 60 + minv)[..]);
 }
 fn ds_route_window() int, int {
 	let count = min(DS_RT_LATS.len, DS_RT_LONS.len);
@@ -1812,7 +1857,7 @@ fn ds_step_motion(dt real, now_s real) {
 				DS.lat = fx.lat; DS.lon = fx.lon;
 				DS.car_lat = fx.lat; DS.car_lon = fx.lon;
 				DS.fix_lat = fx.lat; DS.fix_lon = fx.lon;
-				DS.fix_spd = fx.speed; DS.car_spd = fx.speed;
+				DS.fix_spd = fx.speed; DS.car_spd = fx.speed; DS.dial = fx.speed;
 				DS.fix_brg = if fx.has_bearing != 0 && fx.speed >= 1.5 { fx.bearing } else if sens.has_compass != 0 { sens.compass_deg } else { DS.car_hdg };
 				DS.car_hdg = DS.fix_brg;
 				if DS.follow { DS.cam_lat = fx.lat; DS.cam_lon = fx.lon; DS.cam_brg = DS.car_hdg; }
@@ -1829,7 +1874,7 @@ fn ds_step_motion(dt real, now_s real) {
 				let gate = momentum_fix_gate(at_lat, at_lon, DS.car_spd, DS.car_hdg as real, exp_lat, exp_lon, 1, fx.lat, fx.lon, fx.speed, fx.acc, dt_fix, max(sens.imu_mps2, sens.imu_peak), sens.has_imu, to_turn_m, DS.spike_streak);
 				DS.poll_ms = gate.poll_ms;
 				android_hw::hw_set_poll_ms(gate.poll_ms);
-				DS.fix_time_ms = fx.time_ms;
+				DS.fix_time_ms = fx.time_ms; if gate.accept >= 0 { DS.dial = if gate.accept > 0 && fx.speed >= 0.0 { fx.speed } else { gate.speed }; }
 				if gate.accept > 0 {
 					DS.spike_streak = 0; DS.fix_age = 0.0;
 					let went = abs(gate.lat - DS.fix_lat) + abs(gate.lon - DS.fix_lon) > 0.00005; let toward = bearing_deg(DS.fix_lat, DS.fix_lon, gate.lat, gate.lon);
@@ -1875,7 +1920,7 @@ fn ds_step_motion(dt real, now_s real) {
 		DS.cam_pad_y += ((if DS.nav_active { min(0.29, pose.pad_y) } else { 0.28 }) - DS.cam_pad_y) * k;
 		DS.cam_brg = norm_deg(DS.cam_brg + angle_delta(DS.cam_brg, if DS.cam_zoom < 7.0 { 0.0 } else { DS.car_hdg }) * (k as! f32));
 	}
-	let mph = floor(DS.car_spd * 2.23694 + 0.5) as i32;
+	let mph = ds_mph();
 	if now_s - DS_MUSIC_T >= 1.0 {
 		DS_MUSIC_T = now_s;
 		let np i32 = if android_hw::hw_is_music_active() { 1 } else { 0 };
@@ -1897,7 +1942,9 @@ fn ds_step_motion(dt real, now_s real) {
 			else if UI.screen == 4 && UI.set_tab == 5 { ds_rebuild_settings(); }
 		}
 		ds_report_tick();
-		if DS_REPORTS.len > 0 || DS_FEED.len > 0 || drive_hud::D.nearby.len > 0 { ds_nearby(); }
+		if DS_REPORTS.len > 0 || DS_FEED.len > 0 || DS_ROADS.len > 0 || drive_hud::D.nearby.len > 0 { ds_nearby(); }
+		ds_road_tick();
+		if DS.nav_active && ds_fix_ok() && DS.fix_error <= 30.0 && DS.off_n == 0 && eta::watch(DS_TRIP,DS_RT_CUM[..],DS_RAW[..],DS_SECS[..],DS.along,clock(),ds_busy()) { DS.hud_dirty = true; if clock() - DS_TAUGHT > 175.0 { DS_TAUGHT = clock(); let _ = ds_set(0,"pace",eta::save()[..],0); } }
 		if DS.nav_engine == 0 || drive_apps::DA_SLOT_SEQ[2] > 0 || UI.screen != 0 || UI.saver || UI.alerts_open { DS.maps_start = 0.0; }
 		else if DS.maps_start <= 0.0 { DS.maps_start = clock(); }
 		else if clock()-DS.maps_start > 12.0 {
@@ -2032,6 +2079,7 @@ fn main() {
 	DS.full_dock = ds_load_int("full_dock", 0);
 	DS.map_theme = ds_load_int("map_theme", 0);
 	DS.ride_idx = ds_load_int("ride", 1); drive_hud::D.ride = DS.ride_idx; kbd_ensure(); KBD.side = clamp(ds_load_int("kbd_side", 0), 0, 2);
+	var pace byte[>..] = []; if ds_get(0, "pace", pace) { eta::load(pace[..]); }
 	for i in 13 { SPLIT[i] = ds_load_int(str("split", i)[..], 0); }
 	DS.view_mode = ds_load_int("view_mode", 2);
 	DS.nav_engine = ds_load_int("nav_engine", 0);
@@ -2227,16 +2275,16 @@ fn main() {
 					if DS.nav_active && DS_ALTS.len > 0 {
 						let alt = &DS_ALTS[0];
 						let rem_m = max(0.0, DS.track_total - DS.along);
-						let rem_s = if DS.track_total > 1.0 { alt.dur_s * (rem_m / DS.track_total) } else { 0.0 };
+						let rem_s = eta::left(DS_TRIP,DS_RT_CUM[..],DS_SECS[..],DS.along,clock());
 						let sti = guide::next_turn(alt.steps[..],DS.along,DS.step_idx) as int;
 						let tt = if sti < alt.steps.len { max(0.0,alt.steps[sti].along-DS.along) } else { rem_m };
 						drive_hud::D.kind = if sti < alt.steps.len { alt.steps[sti].kind } else { 0 };
 						tdist = if tt < 14.0 { str("Now") } else { dist_text(tt) };
 						if sti < alt.steps.len && alt.steps[sti].instr.len > 0 { tinstr.append(alt.steps[sti].instr[..]); } else { tinstr.append("Follow route"); }
-						eta = str(ds_fmt_dur(rem_s)[..], " - ", dist_text(rem_m)[..]);
+						eta = str(ds_hhmm(UI.hour as int * 60 + UI.minute as int + max(1,floor(rem_s / 60.0 + 0.5) as int))[..]," - ",ds_fmt_dur(rem_s)[..]," - ",dist_text(rem_m)[..]);
 							if DS.quiet || DS.off_n >= 3 { drive_hud::D.kind = 0; eta.clear(); tdist = str(if DS.quiet { "Rerouting" } else { "Off route" }); tinstr = str(if DS.quiet || dl_dist_m(DS.fix_lat,DS.fix_lon,DS.dest_lat,DS.dest_lon) > 150.0 { "Finding a new way" } else { "Head back to the green line" }); }
 					}
-					let mph = floor(DS.car_spd * 2.23694 + 0.5) as i32;
+					let mph = ds_mph();
 					drive_hud::D.held = UI.gripping; drive_hud::D.grip = if UI.layout_id == 3 && UI.grip_axis > 0 { float3 { UI.grip.x + UI.grip.z * 0.5 - (mx as f32), UI.grip.y + UI.grip.w * 0.5 - (my as f32), UI.grip.z * 0.37 } } else { float3 { 0.0, 0.0, 0.0 } };
 					let ne_ui i32 = if gmaps_live { 2 } else if DS.nav_engine == 1 { 1 } else { 0 };
 					DS_HUD_CANVAS = drive_hud::dh_render(mw, mh, style_at(DS.map_theme).dark, ne_ui, DS.view_mode, DS.follow, if (UI.live_flags & 2) != 0 { mph } else { -1 }, DS_SEARCH_Q[..], DS.nav_active, tdist[..], tinstr[..], eta[..], DS_HITS[..]);

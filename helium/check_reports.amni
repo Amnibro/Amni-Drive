@@ -7,6 +7,8 @@ import drive_app;
 import drive_ui;
 import drive_hud;
 import map_net;
+import eta;
+import road_news;
 fn check_display() {
 	for w in [235,480,800,1090] {
 		for engine in [0,2] {
@@ -88,6 +90,19 @@ fn check_guards(p drive_reports::Pin,read drive_reports::Job) {
 	var voted = drive_reports::Reply { job: gone,ok: true, .. }; ds_report_accept(voted); ds_nearby();
 	assert(DS_ALERT.kind == 0 && ds_report_seen(p));
 }
+fn check_roads() {
+	ui_init(0,11,0,1); DS.report_ready = true; DS.community = 1; DS.demo_on = 0; DS.voice_mute = 1; DS.fix_time_ms = drive_reports::now_ms(); DS_FEED.clear(); DS_REPORTS.clear(); DS_TOLD.clear();
+	DS.fix_lat = 42.0; DS.fix_lon = -73.75; DS.car_lat = 42.0; DS.car_lon = -73.75; DS.car_spd = 28.0; DS.dest_lat = 42.36; DS.dest_lon = -73.75; DS.pending = 0; DS.choosing = 0; DS.kbd_open = false;
+	var route = map_net::RouteAlt { dur_s: 0.0, .. }; for j in 400 { route.lats.push(42.0+j as real*0.0009); route.lons.push(-73.75); route.secs.push(j as real*3.5); } route.dur_s = route.secs[399];
+	let crash = "<event eventid=\"A1\" eventtype=\"crash\" latitude=\"42.03\" longitude=\"-73.7501\" route=\"I-87 - NYS Thruway\" direction=\"northbound\" eventdesc=\"crash\"></event>"; let shut = "<event eventid=\"A2\" eventtype=\"road closed\" latitude=\"42.3985\" longitude=\"-74.04952\" route=\"I-87 - NYS Thruway\" direction=\"northbound\" eventdesc=\"road closed\"></event>";
+	road_news::read(crash,DS_ROADS); DS_ALTS.clear(); DS_ALTS.push(copy(route)); ds_activate_route(false); ds_nearby();
+	assert(drive_hud::D.alert[..] == "Crash" && find(drive_hud::D.nearby[..]," ahead on I-87") > 0 && DS_ALERT.kind == 0); ds_road_tick(); assert(find(DS_TOLD[..],";A1;") >= 0 && DS.pending == 0);
+	DS.along = 9000.0; ds_nearby(); assert(drive_hud::D.alert.len == 0); assert(abs(eta::left(DS_TRIP,DS_RT_CUM[..],DS_SECS[..],DS.along,clock())-(route.dur_s-9000.0/DS.track_total*route.dur_s)) < 3.0);
+	let two = "{\"routes\":[{\"duration\":100,\"distance\":445,\"geometry\":\"_etzoA~}rflC_}@?_}@?_}@?_}@?\",\"legs\":[]},{\"duration\":200,\"distance\":445,\"geometry\":\"_etzoA~}rflC?_}@?_}@?_}@?_}@\",\"legs\":[]}]}";
+	DS_ROADS.clear(); var got = ds_routes(two,true); assert(got.len == 2 && abs(got[0].dur_s-100.0) < 0.1); road_news::read(shut,DS_ROADS); got = ds_routes(two,true); assert(abs(got[0].dur_s-200.0) < 0.1); got = ds_routes(two,false); assert(abs(got[0].dur_s-100.0) < 0.1);
+	DS_ROADS[0].lat = 42.03; DS_ROADS[0].lon = -73.75; ds_activate_route(false); ds_nearby(); assert(drive_hud::D.alert[..] == "Road closed"); ds_road_tick(); assert(DS.pending != 0 && DS.choosing == DS.pending); let asked, ok = qget<map_net::NetReq>(0); assert(ok); DS.pending = 0; DS.choosing = 0; ds_road_tick(); assert(DS.pending == 0);
+	assert(ds_hhmm(23*60+59+2)[..] == (if UI.status.clock24 { "00:01" } else { "12:01 AM" })); ds_clear_route(); assert(DS_SECS.len == 0 && ds_road_next(false) < 0); DS_ROADS.clear(); ds_nearby(); print("Road news checks passed");
+}
 fn main() {
 	let av = args();
 	var local = false; var live_read = false;
@@ -138,5 +153,6 @@ fn main() {
 		for r in after.pins { assert(r.id[..] != submit.pin.id[..]); }
 		print("Local gateway report delivery and removal passed");
 	}
+	check_roads();
 	print("Report checks passed");
 }

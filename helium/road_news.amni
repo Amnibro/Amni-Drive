@@ -1,0 +1,33 @@
+import std;
+import math;
+import drive_logic;
+import gate;
+namespace road_news;
+struct Event { id byte[..31], kind i32 = 0, lat real = 0.0, lon real = 0.0, way real = -1.0, shut bool = false, road byte[..47] }
+fn low(s const byte[:]) byte[>..] { var o byte[>..] = []; for c in s { o.push(if c >= 'A' && c <= 'Z' { (c + 32) as! byte } else { c }); } o }
+fn has(s const byte[:], word const byte[:]) bool { find(s, word) >= 0 }
+fn field(tag const byte[:], name const byte[:]) const byte[:] { let key = str(" ", name, "=\""); let a = find(tag, key[..]); if a < 0 { return ""; } let from = a + key.len; let b = find(tag[from..], "\""); if b < 0 { "" } else { trim(tag[from..from + b]) } }
+fn shuts(words const byte[:]) bool { (has(words, "road clos") || has(words, "full clos") || has(words, "all lanes") || has(words, "closed in both")) && !has(words, "ramp") && !has(words, "shoulder") && !has(words, "parking") && !has(words, "service area") }
+fn sort(words const byte[:]) i32 { if has(words, "crash") || has(words, "accident") || has(words, "collision") { 41 } else if shuts(words) { 43 } else if has(words, "work") || has(words, "construction") || has(words, "maintenance") || has(words, "lane") || has(words, "clos") { 42 } else if has(words, "delay") || has(words, "congest") || has(words, "traffic") || has(words, "stopped") { 70 } else { 40 } }
+fn way(s const byte[:]) real { if has(s, "north") { 0.0 } else if has(s, "east") { 90.0 } else if has(s, "south") { 180.0 } else if has(s, "west") { 270.0 } else { -1.0 } }
+fn read(xml const byte[:], out Event[>..]&) {
+	out.clear(); var p = 0;
+	loop {
+		let a = find(xml[p..], "<event "); if a < 0 || out.len >= 255 { break; } let from = p + a; let b = find(xml[from..], ">"); if b < 0 { break; } let tag = xml[from..from + b]; p = from + b + 1;
+		let la, good = parse_flt(field(tag, "latitude")); let lo, fine = parse_flt(field(tag, "longitude")); if !good || !fine || abs(la) < 1.0 || abs(la) > 90.0 || abs(lo) > 180.0 { continue; }
+		let words = low(str(field(tag, "eventtype"), " ", field(tag, "eventdesc"))[..]); let id = field(tag, "eventid"); var road = field(tag, "route"); let cut = find(road, " - "); if cut > 0 { road = road[..cut]; }
+		var e = Event { id: [], kind: sort(words[..]), lat: la, lon: lo, way: way(low(field(tag, "direction"))[..]), shut: shuts(words[..]), road: [] }; e.id.append(id[..min(id.len, 31)]); e.road.append(road[..min(road.len, 47)]); out.push(e);
+	}
+}
+fn place(e const Event&, lats const real[:], lons const real[:], cum const real[:]) real {
+	let n = min(lats.len, min(lons.len, cum.len)); var gap = 60.0; var got = -1.0; let kx = 111320.0 * cos(e.lat * PI / 180.0); let near = 0.02;
+	for i in max(0, n - 1) {
+		if (lats[i] < e.lat - near && lats[i + 1] < e.lat - near) || (lats[i] > e.lat + near && lats[i + 1] > e.lat + near) { continue; }
+		let ax = (lons[i] - e.lon) * kx; let ay = (lats[i] - e.lat) * 111320.0; let bx = (lons[i + 1] - e.lon) * kx; let by = (lats[i + 1] - e.lat) * 111320.0; let dx = bx - ax; let dy = by - ay; let u = clamp(-(ax * dx + ay * dy) / max(0.0001, dx * dx + dy * dy), 0.0, 1.0); let off = hypot(ax + dx * u, ay + dy * u);
+		if off < gap { gap = off; got = cum[i] + (cum[i + 1] - cum[i]) * u; }
+	}
+	if got < 0.0 || e.way < 0.0 { return got; }
+	var a = 0; while a + 1 < n && cum[a + 1] < got - 1500.0 { a += 1; } var b = a; while b + 1 < n && cum[b] < got + 1500.0 { b += 1; }
+	if abs(angle_delta(bearing_deg(lats[a], lons[a], lats[b], lons[b]), e.way as! f32)) < 77.0 { got } else { -1.0 }
+}
+fn cost(kind i32, shut bool) real { if shut { 3600.0 } else if kind == 41 || kind == 70 { 300.0 } else { 0.0 } }

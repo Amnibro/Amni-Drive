@@ -80,7 +80,7 @@ fn dist_text(meters real) byte[>..] {
 	} else {
 		var tenths = floor(meters / 1609.34 * 10.0 + 0.5) as int;
 		if tenths < 1 { tenths = 1; }
-		format(out, tenths / 10, ".", tenths % 10, " mi");
+		if tenths < 1000 { format(out, tenths / 10, ".", tenths % 10, " mi"); } else { format(out, (tenths + 5) / 10, " mi"); }
 	}
 	out
 }

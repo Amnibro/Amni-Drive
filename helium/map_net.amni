@@ -14,17 +14,19 @@ struct RouteStep { lat real, lon real, along real, dist_m real, kind i32, lanes 
 struct RouteAlt {
 	dur_s real, dist_m real, summary byte[..95],
 	lats real[>..], lons real[>..],
-	steps RouteStep[>..]
+	steps RouteStep[>..], secs real[>..]
 }
+struct RouteTick { at int, s real }
 struct Feedback { feature bool = false, message byte[..256], extra byte[..256] }
-struct NetReq { feedback Feedback, part i32 = 0, need i32 = 1, hdg i32 = -1, via bool = false, via_lat real = 0.0, via_lon real = 0.0, category i32 = 0, kind i32, seq i32, lat0 real, lon0 real, lat1 real, lon1 real, avoid_mask i32, walk i32, query byte[..127], out_path byte[..255] }
+struct NetReq { feedback Feedback, shut real[..14] = [], part i32 = 0, need i32 = 1, hdg i32 = -1, via bool = false, via_lat real = 0.0, via_lon real = 0.0, category i32 = 0, kind i32, seq i32, lat0 real, lon0 real, lat1 real, lon1 real, avoid_mask i32, walk i32, query byte[..127], out_path byte[..255] }
 struct NetRes { kind i32, seq i32, ok i32, part i32 = 0, need i32 = 1, exact bool = false, out_path byte[..255] }
 let MN_OWNER_HASH = "895fcb90880bde62c4e6f5a6a14bc5ee02030e2c94238cee9c57884814862496";
-let MN_VERSION = "4.1.27";
+let MN_VERSION = "4.1.28";
 let MN_GW = "https://amni-map.amni-map-gateway.workers.dev";
 let MN_OSRM_PUB = "https://router.project-osrm.org";
 let MN_OSRM_ALT = "https://routing.openstreetmap.de/routed-";
 let MN_PHOTON = "https://photon.komoot.io";
+let MN_THRUWAY = "https://webdataapi.thruway.ny.gov/api/data/events/xml";
 let MN_VALHALLA = "https://valhalla1.openstreetmap.de/route?json=";
 shared var MN_NOTES real[>..] = [];
 shared var MN_BIZ byte[>..] = "https://whodoesmy.com";
@@ -150,7 +152,30 @@ fn mn_build_instr(typ const byte[:], m const byte[:], road const byte[:], out by
 	else { out.append("Continue"); }
 	if road.len > 0 && typ != "arrive" { out.append(if typ == "depart" || m == "straight" { " on " } else { " onto " }); out.append(road[..min(road.len, 55)]); }
 }
-fn mn_parse_step_obj(s const byte[:], p int&, along_acc real&) RouteStep {
+fn mn_nums(s const byte[:], p int&, out real[>..]&) {
+	out.clear(); mn_skip_ws(s, p); if p >= s.len || s[p] != '[' { mn_skip_val(s, p); return; }
+	p += 1;
+	while p < s.len { mn_skip_ws(s, p); if p >= s.len || s[p] == ']' { p += 1; break; } let a = p; out.push(mn_read_num(s, p)); if p == a { mn_skip_val(s, p); } mn_skip_ws(s, p); if p < s.len && s[p] == ',' { p += 1; } }
+}
+fn mn_after(s const byte[:], key const byte[:], miss real) real { var p = find(s, key); if p < 0 { return miss; } p += key.len; let a = p; let v = mn_read_num(s, p); if p == a { miss } else { v } }
+fn mn_ticks(s const byte[:], out RouteTick[>..]&) {
+	var p = 1;
+	while p < s.len { mn_skip_ws(s, p); if p >= s.len || s[p] == ']' { break; } let a = p; mn_skip_val(s, p); if p == a { break; } let at = mn_after(s[a..p], "\"geometry_index\":", -1.0); if at >= 0.0 { out.push(RouteTick { at: at as int, s: mn_after(s[a..p], "\"duration\":", 0.0) }); } mn_skip_ws(s, p); if p < s.len && s[p] == ',' { p += 1; } }
+}
+fn mn_run(lats const real[:], lons const real[:]) real[>..] { var cum real[>..] = [0.0]; for i in 1..max(1, min(lats.len, lons.len)) { cum.push(cum[i - 1] + haversine_m(lats[i - 1], lons[i - 1], lats[i], lons[i])); } cum }
+fn mn_pace(lats const real[:], lons const real[:], segs const real[:], own bool, ticks const RouteTick[:], total real) real[>..] {
+	let n = lats.len; let cum = mn_run(lats, lons); var out real[>..] = [0.0]; if n < 2 { return out; }
+	if segs.len == n - 1 {
+		for v, i in segs { let mps = (cum[i + 1] - cum[i]) / max(0.05, v); out.push(out[i] + v * (if own { 1.0 } else if mps < 10.0 { 1.35 } else if mps < 17.0 { 1.0 } else if mps < 21.0 { 0.85 } else { 0.72 })); }
+		return out;
+	}
+	var marks RouteTick[>..] = [RouteTick { at: 0, s: 0.0 }]; for t in ticks { let last = marks[marks.len - 1]; if t.at > last.at && t.at < n - 1 && t.s >= last.s { marks.push(t); } }
+	marks.push(RouteTick { at: n - 1, s: max(total, marks[marks.len - 1].s) });
+	for k in 1..marks.len { let a = marks[k - 1]; let b = marks[k]; let run = max(0.01, cum[b.at] - cum[a.at]); let from = out[a.at]; let took = (b.s - a.s) * (if ticks.len > 0 && run / max(0.05, b.s - a.s) >= 21.0 { 0.9 } else { 1.0 }); for i in a.at + 1..b.at + 1 { out.push(from + took * clamp((cum[i] - cum[a.at]) / run, 0.0, 1.0)); } }
+	out
+}
+fn mn_parse_step_obj(s const byte[:], p int&, along_acc real&, spent real&, ticks RouteTick[>..]&) RouteStep {
+	var took real = 0.0; var marks RouteTick[>..] = [];
 	var st = RouteStep { lat: 0.0, lon: 0.0, along: along_acc, dist_m: 0.0, kind: 0, lanes: 0, valid_mask: 0, road: [], instr: [] };
 	var typ byte[>..] = []; var md byte[>..] = []; var k byte[>..] = []; var v byte[>..] = [];
 	mn_skip_ws(s, p);
@@ -163,7 +188,8 @@ fn mn_parse_step_obj(s const byte[:], p int&, along_acc real&) RouteStep {
 		mn_skip_ws(s, p); if p < s.len && s[p] == ':' { p += 1; }
 		mn_skip_ws(s, p);
 		if k[..] == "name" {
-			if mn_read_str(s, p, v) { st.road.clear(); st.road.append(v[..min(v.len, 79)]); }
+			if mn_read_str(s, p, v) { let cut = find(v[..], ";"); st.road.clear(); st.road.append(v[..min(if cut > 0 { cut as int } else { v.len }, 79)]); }
+		} else if k[..] == "duration" { took = mn_read_num(s, p);
 		} else if k[..] == "distance" {
 			st.dist_m = mn_read_num(s, p);
 		} else if k[..] == "maneuver" && p < s.len && s[p] == '{' {
@@ -188,7 +214,7 @@ fn mn_parse_step_obj(s const byte[:], p int&, along_acc real&) RouteStep {
 			}
 		} else if k[..] == "intersections" && p < s.len && s[p] == '[' {
 			let a = p; mn_skip_val(s, p);
-			let sub = s[a..p];
+			let sub = s[a..p]; mn_ticks(sub, marks);
 			let lk = find(sub, "\"lanes\":[");
 			if lk >= 0 {
 				var lp = lk + 9; var lcnt i32 = 0; var vmask i32 = 0;
@@ -213,6 +239,9 @@ fn mn_parse_step_obj(s const byte[:], p int&, along_acc real&) RouteStep {
 	mn_build_instr(typ[..], md[..], st.road[..], ins);
 	st.instr.append(ins[..min(ins.len, 95)]);
 	along_acc += st.dist_m;
+	var all real = 0.0; for m in marks { all += m.s; } var run real = 0.0;
+	for m in marks { ticks.push(RouteTick { at: m.at, s: spent + took * run / max(0.01, all) }); run += m.s; }
+	spent += took;
 	st
 }
 fn mn_parse_osrm(body const byte[:], out RouteAlt[>..]&) {
@@ -228,8 +257,8 @@ fn mn_parse_osrm(body const byte[:], out RouteAlt[>..]&) {
 		if p >= body.len || body[p] == ']' { break; }
 		if body[p] != '{' { mn_skip_val(body, p); continue; }
 		p += 1;
-		var alt = RouteAlt { dur_s: 0.0, dist_m: 0.0, summary: [], lats: [], lons: [], steps: [] };
-		var k byte[>..] = []; var v byte[>..] = [];
+		var alt = RouteAlt { dur_s: 0.0, dist_m: 0.0, summary: [], lats: [], lons: [], steps: [], secs: [] };
+		var k byte[>..] = []; var v byte[>..] = []; var spent real = 0.0; var ticks RouteTick[>..] = []; var segs real[>..] = []; var own = false;
 		while p < body.len {
 			mn_skip_ws(body, p);
 			if p < body.len && body[p] == '}' { p += 1; break; }
@@ -256,12 +285,20 @@ fn mn_parse_osrm(body const byte[:], out RouteAlt[>..]&) {
 						mn_skip_ws(body, p);
 						if lk[..] == "summary" {
 							if mn_read_str(body, p, v) && alt.summary.len == 0 { alt.summary.append(v[..min(v.len, 95)]); }
+						} else if lk[..] == "annotation" && p < body.len && body[p] == '{' {
+							p += 1;
+							while p < body.len {
+								mn_skip_ws(body, p); if p >= body.len || body[p] == '}' { p += 1; break; }
+								if !mn_read_str(body, p, lk) { break; } mn_skip_ws(body, p); if p < body.len && body[p] == ':' { p += 1; }
+								if lk[..] == "duration" || lk[..] == "seconds" { own = own || lk[..] == "seconds"; var part real[>..] = []; mn_nums(body, p, part); segs.append(part[..]); } else { mn_skip_val(body, p); }
+								mn_skip_ws(body, p); if p < body.len && body[p] == ',' { p += 1; }
+							}
 						} else if lk[..] == "steps" && p < body.len && body[p] == '[' {
 							p += 1;
 							while p < body.len {
 								mn_skip_ws(body, p);
 								if p >= body.len || body[p] == ']' { p += 1; break; }
-								alt.steps.push(mn_parse_step_obj(body, p, along));
+								alt.steps.push(mn_parse_step_obj(body, p, along, spent, ticks));
 								mn_skip_ws(body, p); if p < body.len && body[p] == ',' { p += 1; }
 							}
 						} else { mn_skip_val(body, p); }
@@ -272,7 +309,7 @@ fn mn_parse_osrm(body const byte[:], out RouteAlt[>..]&) {
 			} else { mn_skip_val(body, p); }
 			mn_skip_ws(body, p); if p < body.len && body[p] == ',' { p += 1; }
 		}
-		if alt.lats.len >= 2 { out.push(copy(alt)); }
+		if alt.lats.len >= 2 { alt.secs = mn_pace(alt.lats[..], alt.lons[..], segs[..], own, ticks[..], alt.dur_s); alt.dur_s = alt.secs[alt.secs.len - 1]; out.push(copy(alt)); }
 		mn_skip_ws(body, p); if p < body.len && body[p] == ',' { p += 1; }
 	}
 }
@@ -543,7 +580,13 @@ fn mn_rank(body const byte[:], q const byte[:], lat real, lon real, out SearchHi
 fn mn_route_path(req NetReq) byte[>..] {
 	let prof = if req.walk != 0 { "foot" } else { "driving" };
 	let via = if req.via { str(req.via_lon,",",req.via_lat,";") } else { str("") }; let face = if req.hdg >= 0 { str("&bearings=",req.hdg,",77;",if req.via { ";" } else { "" }) } else { str("") };
-	str("/route/v1/",prof,"/",req.lon0,",",req.lat0,";",via[..],req.lon1,",",req.lat1,"?alternatives=3&steps=true&geometries=polyline6&overview=full",face[..])
+	str("/route/v1/",prof,"/",req.lon0,",",req.lat0,";",via[..],req.lon1,",",req.lat1,"?alternatives=3&steps=true&geometries=polyline6&overview=full&annotations=duration",face[..])
+}
+fn mn_smart_url(req NetReq) byte[>..] {
+	let face = if req.hdg >= 0 { str(",\"heading\":", req.hdg, ",\"heading_tolerance\":77") } else { str("") }; var shut byte[>..] = [];
+	for k in req.shut.len / 2 { shut.append(str(if k > 0 { "," } else { "" }, "{\"lat\":", req.shut[k * 2], ",\"lon\":", req.shut[k * 2 + 1], "}")[..]); }
+	let ask = str("{\"locations\":[{\"lon\":", req.lon0, ",\"lat\":", req.lat0, face[..], "},{\"lon\":", req.lon1, ",\"lat\":", req.lat1, "}],", if shut.len > 0 { "\"exclude_locations\":[" } else { "" }, shut[..], if shut.len > 0 { "]," } else { "" }, "\"costing\":\"auto\",\"alternates\":2,\"format\":\"osrm\",\"units\":\"kilometers\"}");
+	str(MN_VALHALLA, net::url_encode(ask[..])[..])
 }
 fn mn_note_body(lat real,lon real,note const byte[:]) byte[>..] {
 	str("lat=",lat,"&lon=",lon,"&text=",net::url_encode(note)[..],"%20%28Amni-Drive%29")
@@ -615,10 +658,8 @@ fn mn_exec_req(cl net::HttpClient&, req NetReq) NetRes {
 	} else if req.kind == 7 {
 		let seen = net::http_client_get(cl, str(MN_PHOTON, "/reverse?lon=0&lat=51&limit=1")[..], 2100); MN_NOTES[1] = if seen.ok { 1.0 } else { 0.0 }; MN_NOTES[2] = clock();
 	} else if req.kind == 2 {
-		if req.part == 3 {
-			let face = if req.hdg >= 0 { str(",\"heading\":", req.hdg, ",\"heading_tolerance\":77") } else { str("") };
-			let ask = str("{\"locations\":[{\"lon\":", req.lon0, ",\"lat\":", req.lat0, face[..], "},{\"lon\":", req.lon1, ",\"lat\":", req.lat1, "}],\"costing\":\"auto\",\"alternates\":2,\"format\":\"osrm\",\"units\":\"kilometers\"}");
-			let r0 = net::http_client_get(cl, str(MN_VALHALLA, net::url_encode(ask[..])[..])[..], 7000);
+		if !req.via && req.walk == 0 {
+			let r0 = net::http_client_get(cl, mn_smart_url(req)[..], if req.part == 3 { 7000 } else { 4000 });
 			if r0.ok && r0.status == 200 && find(r0.body[..], "\"routes\"") >= 0 && write_file_atomic(req.out_path[..], r0.body[..]) { res.ok = 1; return res; }
 		}
 		let tail = mn_route_path(req);
@@ -626,6 +667,9 @@ fn mn_exec_req(cl net::HttpClient&, req NetReq) NetRes {
 		if r1.ok && r1.status == 200 && find(r1.body[..], "\"routes\"") >= 0 && write_file_atomic(req.out_path[..], r1.body[..]) { res.ok = 1; return res; }
 		let r2 = net::http_client_get(cl, str(MN_OSRM_ALT, if req.walk != 0 { "foot" } else { "car" }, tail[..])[..], 7000);
 		if r2.ok && r2.status == 200 && find(r2.body[..], "\"routes\"") >= 0 && write_file_atomic(req.out_path[..], r2.body[..]) { res.ok = 1; }
+	} else if req.kind == 8 {
+		let r = net::http_client_get(cl, MN_THRUWAY, 7000);
+		if mn_fine(r) && find(r.body[..], "<events") >= 0 && write_file_atomic(req.out_path[..], r.body[..]) { res.ok = 1; }
 	} else if req.kind == 5 {
 		res.ok = mn_feedback_post(cl,MN_GW,req.feedback);
 	} else if req.kind == 4 {
@@ -683,9 +727,15 @@ fn mn_route(lat0 real, lon0 real, lat1 real, lon1 real, avoid_mask i32, walk i32
 	qput(r);
 	MN_SEQ
 }
-fn mn_others(lat0 real, lon0 real, hdg i32, lat1 real, lon1 real) i32 {
+fn mn_road_news() i32 {
+	MN_SEQ += 1;
+	var r = NetReq { kind: 8, seq: MN_SEQ, lat0: 0.0, lon0: 0.0, lat1: 0.0, lon1: 0.0, avoid_mask: 0, walk: 0, query: [], out_path: [], .. }; let p = str(MN_DIR[..], "/net_roads.xml"); r.out_path.append(p[..min(p.len, 255)]);
+	if qput(r) { MN_SEQ } else { 0 }
+}
+fn mn_others(lat0 real, lon0 real, hdg i32, lat1 real, lon1 real, shut const real[:]) i32 {
 	MN_SEQ += 1;
 	var r = NetReq { part: 3, hdg: hdg, kind: 2, seq: MN_SEQ, lat0: lat0, lon0: lon0, lat1: lat1, lon1: lon1, avoid_mask: 0, walk: 0, query: [], out_path: [], .. };
+	r.shut.append(shut[..min(shut.len, 14)]);
 	let p = str(MN_DIR[..], "/net_others.json");
 	r.out_path.append(p[..min(p.len, 255)]);
 	qput(r);
