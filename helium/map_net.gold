@@ -23,7 +23,7 @@ struct Feedback { feature bool = false, message byte[..256], extra byte[..256] }
 struct NetReq { feedback Feedback, shut real[..14] = [], part i32 = 0, need i32 = 1, hdg i32 = -1, via bool = false, via_lat real = 0.0, via_lon real = 0.0, category i32 = 0, kind i32, seq i32, lat0 real, lon0 real, lat1 real, lon1 real, avoid_mask i32, walk i32, query byte[..127], out_path byte[..255] }
 struct NetRes { kind i32, seq i32, ok i32, part i32 = 0, need i32 = 1, exact bool = false, out_path byte[..255] }
 let MN_OWNER_HASH = "895fcb90880bde62c4e6f5a6a14bc5ee02030e2c94238cee9c57884814862496";
-let MN_VERSION = "4.1.28";
+let MN_VERSION = "4.1.29";
 let MN_GW = "https://amni-map.amni-map-gateway.workers.dev";
 let MN_OSRM_PUB = "https://router.project-osrm.org";
 let MN_OSRM_ALT = "https://routing.openstreetmap.de/routed-";

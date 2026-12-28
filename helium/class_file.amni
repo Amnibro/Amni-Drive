@@ -11,9 +11,20 @@ fn entry(tag byte, a int, b int) int {
 fn utf(s const byte[:]) int { let id = entry(1,s.len,-1); pool.append(s); id }
 fn cls(s const byte[:]) int { entry(7,utf(s),-1) }
 fn emit(code byte[>..]&, op byte, idx int) { code.push(op); word(code,idx); }
+fn slots(sig const byte[:]) int {
+	var n = 1; var i = 1;
+	while sig[i] != ')' {
+		n += if sig[i] == 'J' || sig[i] == 'D' { 2 } else { 1 };
+		while sig[i] == '[' { i += 1; }
+		if sig[i] == 'L' { while sig[i] != ';' { i += 1; } }
+		i += 1;
+	}
+	n
+}
 fn member(c byte[>..]&, op byte, owner const byte[:], name const byte[:], sig const byte[:]) {
 	let pair = entry(12,utf(name),utf(sig));
-	emit(c,op,entry(if op < 0xb6 { 9 } else { 10 },cls(owner),pair));
+	emit(c,op,entry(if op < 0xb6 { 9 } else if op == 0xb9 { 11 } else { 10 },cls(owner),pair));
+	if op == 0xb9 { c.push(slots(sig) as! byte); c.push(0); }
 }
 fn constant(c byte[>..]&, s const byte[:]) { emit(c,0x13,entry(8,utf(s),-1)); }
 fn done(c byte[>..]&, jumps int[>..]&) {
@@ -22,7 +33,7 @@ fn done(c byte[>..]&, jumps int[>..]&) {
 }
 var trap int = 0;
 fn method(c byte[>..]&, name const byte[:], sig const byte[:]) {
-	c.push(0xb1); let guards = if trap > 0 { 1 } else { 0 };
+	c.push(if ends_with(sig,")Z") { 0xac } else { 0xb1 }); let guards = if trap > 0 { 1 } else { 0 };
 	for v in [1,utf(name),utf(sig),1,utf("Code"),0,c.len+12+guards*8,5,3,0,c.len] { word(methods,v); }
 	methods.append(c[..]); word(methods,guards);
 	if guards > 0 { for v in [0,trap,trap,0] { word(methods,v); } }

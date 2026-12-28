@@ -1,0 +1,92 @@
+into web_window_bin.amni
+```amni
+import std;
+import os;
+import class_file;
+let SELF = "com/amni/drive/WebWindow";
+let LINKS = "com/amni/drive/WebLinks";
+let SCREEN = "com/amni/drive/WebScreen";
+let PARENT = "android/app/Activity";
+let WEB = "android/webkit/WebView";
+let SETUP = "android/webkit/WebSettings";
+let COOKIES = "android/webkit/CookieManager";
+let END = "android/webkit/WebChromeClient$CustomViewCallback";
+let VIEW = "android/view/View";
+let STORE = "android/content/SharedPreferences";
+let EDIT = "android/content/SharedPreferences$Editor";
+let ME = "Lcom/amni/drive/WebWindow;";
+let HOME = "https://www.google.com";
+let SETTLE_MS = 700;
+fn get(c byte[>..]&, field const byte[:], kind const byte[:]) { c.push(0x2a); member(c,0xb4,SELF,field,kind); }
+fn web(c byte[>..]&) { get(c,"web","Landroid/webkit/WebView;"); }
+fn owner(c byte[>..]&, mine const byte[:]) { c.push(0x2a); member(c,0xb4,mine,"window",ME); }
+fn store(c byte[>..]&) { c.push(0x03); member(c,0xb6,SELF,"getPreferences","(I)Landroid/content/SharedPreferences;"); }
+fn cookies(c byte[>..]&) { member(c,0xb8,COOKIES,"getInstance","()Landroid/webkit/CookieManager;"); }
+fn helper(c byte[>..]&, mine const byte[:], parent const byte[:]) {
+	c.push(0x2a); member(c,0xb7,parent,"<init>","()V"); c.push(0x2a); c.push(0x2b); member(c,0xb5,mine,"window",ME); method(c,"<init>","(Lcom/amni/drive/WebWindow;)V");
+}
+fn attach(c byte[>..]&, helper const byte[:], setter const byte[:], sig const byte[:]) {
+	web(c); emit(c,0xbb,cls(helper)); c.push(0x59); c.push(0x2a); member(c,0xb7,helper,"<init>","(Lcom/amni/drive/WebWindow;)V"); member(c,0xb6,WEB,setter,sig);
+}
+fn window(path const byte[:]) {
+	let own = cls(SELF); let parent = cls(PARENT); let runner = cls("java/lang/Runnable");
+	let web_name = utf("web"); let web_kind = utf("Landroid/webkit/WebView;"); let full = utf("full"); let view_kind = utf("Landroid/view/View;"); let end = utf("end"); let end_kind = utf("Landroid/webkit/WebChromeClient$CustomViewCallback;");
+	let black = entry(3,0xff00,0);
+	var c byte[>..] = []; var jumps int[>..] = []; var skip int[>..] = [];
+	c.push(0x2a); member(c,0xb7,PARENT,"<init>","()V"); method(c,"<init>","()V");
+	c.push(0x2a); c.push(0x2b); member(c,0xb7,PARENT,"onCreate","(Landroid/os/Bundle;)V");
+	c.push(0x2a); emit(c,0xbb,cls(WEB)); c.push(0x59); c.push(0x2a); member(c,0xb7,WEB,"<init>","(Landroid/content/Context;)V"); member(c,0xb5,SELF,"web","Landroid/webkit/WebView;");
+	web(c); member(c,0xb6,WEB,"getSettings","()Landroid/webkit/WebSettings;"); c.push(0x4d);
+	for name in ["setJavaScriptEnabled","setDomStorageEnabled","setUseWideViewPort","setLoadWithOverviewMode"] { c.push(0x2c); c.push(0x04); member(c,0xb6,SETUP,name,"(Z)V"); }
+	c.push(0x2c); c.push(0x03); member(c,0xb6,SETUP,"setMediaPlaybackRequiresUserGesture","(Z)V");
+	attach(c,LINKS,"setWebViewClient","(Landroid/webkit/WebViewClient;)V"); attach(c,SCREEN,"setWebChromeClient","(Landroid/webkit/WebChromeClient;)V");
+	cookies(c); web(c); c.push(0x04); member(c,0xb6,COOKIES,"setAcceptThirdPartyCookies","(Landroid/webkit/WebView;Z)V");
+	web(c); emit(c,0x13,black); member(c,0xb6,WEB,"setBackgroundColor","(I)V");
+	c.push(0x2a); web(c); member(c,0xb6,SELF,"setContentView","(Landroid/view/View;)V");
+	c.push(0x2a); c.push(0x2a); member(c,0xb6,SELF,"getIntent","()Landroid/content/Intent;"); member(c,0xb6,SELF,"visit","(Landroid/content/Intent;)V"); method(c,"onCreate","(Landroid/os/Bundle;)V");
+	c.push(0x2a); c.push(0x2b); member(c,0xb7,PARENT,"onNewIntent","(Landroid/content/Intent;)V"); c.push(0x2a); c.push(0x2b); member(c,0xb6,SELF,"visit","(Landroid/content/Intent;)V"); method(c,"onNewIntent","(Landroid/content/Intent;)V");
+	web(c); c.push(0x2a); member(c,0xb6,WEB,"removeCallbacks","(Ljava/lang/Runnable;)Z"); c.push(0x57);
+	c.push(0x2b); member(c,0xb6,"android/content/Intent","getDataString","()Ljava/lang/String;"); c.push(0x4d); c.push(0x2c); jumps.push(c.len); emit(c,0xc6,0);
+	c.push(0x2a); member(c,0xb6,SELF,"shrink","()V"); web(c); c.push(0x2c); member(c,0xb6,WEB,"loadUrl","(Ljava/lang/String;)V"); c.push(0xb1); done(c,jumps);
+	web(c); c.push(0x2a); emit(c,0x11,SETTLE_MS); c.push(0x85); member(c,0xb6,WEB,"postDelayed","(Ljava/lang/Runnable;J)Z"); c.push(0x57); method(c,"visit","(Landroid/content/Intent;)V");
+	web(c); member(c,0xb6,WEB,"getUrl","()Ljava/lang/String;"); jumps.push(c.len); emit(c,0xc7,0);
+	web(c); c.push(0x2a); store(c); constant(c,"at"); constant(c,HOME); member(c,0xb9,STORE,"getString","(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"); member(c,0xb6,WEB,"loadUrl","(Ljava/lang/String;)V");
+	done(c,jumps); method(c,"run","()V");
+	c.push(0x2a); c.push(0x2b); member(c,0xb5,SELF,"full","Landroid/view/View;"); c.push(0x2a); c.push(0x2c); member(c,0xb5,SELF,"end","Landroid/webkit/WebChromeClient$CustomViewCallback;");
+	c.push(0x2b); emit(c,0x13,black); member(c,0xb6,VIEW,"setBackgroundColor","(I)V");
+	emit(c,0xbb,cls("android/view/ViewGroup$LayoutParams")); c.push(0x59); c.push(0x02); c.push(0x02); member(c,0xb7,"android/view/ViewGroup$LayoutParams","<init>","(II)V"); c.push(0x4d); c.push(0x2a); c.push(0x2b); c.push(0x2c);
+	member(c,0xb6,SELF,"addContentView","(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V"); method(c,"grow","(Landroid/view/View;Landroid/webkit/WebChromeClient$CustomViewCallback;)V");
+	get(c,"full","Landroid/view/View;"); c.push(0x4c); c.push(0x2b); jumps.push(c.len); emit(c,0xc6,0);
+	c.push(0x2a); c.push(0x01); member(c,0xb5,SELF,"full","Landroid/view/View;");
+	c.push(0x2b); member(c,0xb6,VIEW,"getParent","()Landroid/view/ViewParent;"); emit(c,0xc0,cls("android/view/ViewGroup")); c.push(0x2b); member(c,0xb6,"android/view/ViewGroup","removeView","(Landroid/view/View;)V");
+	get(c,"end","Landroid/webkit/WebChromeClient$CustomViewCallback;"); member(c,0xb9,END,"onCustomViewHidden","()V");
+	done(c,jumps); method(c,"shrink","()V");
+	get(c,"full","Landroid/view/View;"); jumps.push(c.len); emit(c,0xc6,0); c.push(0x2a); member(c,0xb6,SELF,"shrink","()V"); c.push(0xb1); done(c,jumps);
+	web(c); member(c,0xb6,WEB,"canGoBack","()Z"); skip.push(c.len); emit(c,0x99,0); web(c); member(c,0xb6,WEB,"goBack","()V"); done(c,skip); method(c,"onBackPressed","()V");
+	c.push(0x2a); member(c,0xb7,PARENT,"onPause","()V"); cookies(c); member(c,0xb6,COOKIES,"flush","()V"); method(c,"onPause","()V");
+	c.push(0x2a); member(c,0xb7,PARENT,"onDestroy","()V"); web(c); member(c,0xb6,WEB,"destroy","()V"); method(c,"onDestroy","()V");
+	save_class(path,[0x31,own,parent,1,runner,3,0,web_name,web_kind,0,0,full,view_kind,0,0,end,end_kind,0]);
+}
+fn links(path const byte[:]) {
+	let base = "android/webkit/WebViewClient"; let own = cls(LINKS); let parent = cls(base); let field = utf("window"); let kind = utf(ME);
+	var c byte[>..] = [];
+	helper(c,LINKS,base);
+	c.push(0x04); c.push(0x2c); member(c,0xb9,"android/webkit/WebResourceRequest","getUrl","()Landroid/net/Uri;"); member(c,0xb6,"android/net/Uri","toString","()Ljava/lang/String;");
+	constant(c,"http"); member(c,0xb6,"java/lang/String","startsWith","(Ljava/lang/String;)Z"); c.push(0x64); method(c,"shouldOverrideUrlLoading","(Landroid/webkit/WebView;Landroid/webkit/WebResourceRequest;)Z");
+	owner(c,LINKS); store(c); member(c,0xb9,STORE,"edit","()Landroid/content/SharedPreferences$Editor;"); constant(c,"at"); c.push(0x2c);
+	member(c,0xb9,EDIT,"putString","(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;"); member(c,0xb9,EDIT,"apply","()V"); method(c,"onPageFinished","(Landroid/webkit/WebView;Ljava/lang/String;)V");
+	owner(c,LINKS); member(c,0xb6,SELF,"recreate","()V"); c.push(0x04); method(c,"onRenderProcessGone","(Landroid/webkit/WebView;Landroid/webkit/RenderProcessGoneDetail;)Z");
+	save_class(path,[0x31,own,parent,0,1,0,field,kind,0]);
+}
+fn screen(path const byte[:]) {
+	let base = "android/webkit/WebChromeClient"; let own = cls(SCREEN); let parent = cls(base); let field = utf("window"); let kind = utf(ME);
+	var c byte[>..] = [];
+	helper(c,SCREEN,base);
+	c.push(0x2b); c.push(0x04); emit(c,0xbd,cls("java/lang/String")); c.push(0x59); c.push(0x03); constant(c,"android.webkit.resource.PROTECTED_MEDIA_ID"); c.push(0x53);
+	member(c,0xb6,"android/webkit/PermissionRequest","grant","([Ljava/lang/String;)V"); method(c,"onPermissionRequest","(Landroid/webkit/PermissionRequest;)V");
+	owner(c,SCREEN); c.push(0x2b); c.push(0x2c); member(c,0xb6,SELF,"grow","(Landroid/view/View;Landroid/webkit/WebChromeClient$CustomViewCallback;)V"); method(c,"onShowCustomView","(Landroid/view/View;Landroid/webkit/WebChromeClient$CustomViewCallback;)V");
+	owner(c,SCREEN); member(c,0xb6,SELF,"shrink","()V"); method(c,"onHideCustomView","()V");
+	save_class(path,[0x31,own,parent,0,1,0,field,kind,0]);
+}
+fn main() { let av = args(); assert(av.len == 4); window(av[1][..]); links(av[2][..]); screen(av[3][..]); }
+```

@@ -177,6 +177,9 @@ struct DriveState {
 var DS = DriveState { .. };
 var DS_PREF byte[>..] = [];
 var DS_MEDIA_PKG byte[>..] = [];
+var DS_WEB_URL byte[>..] = [];
+var DS_WEB_COVER = false;
+var DS_WEB_MOVED = -7.0;
 var DS_NAV_PKG byte[>..] = [];
 var DS_WORDS byte[>..] = [];
 var DS_SEARCH_Q byte[>..] = [];
@@ -300,8 +303,9 @@ fn ds_save_all() {
 	let _ = ds_set(0, "last_lon", str(DS.car_lon)[..], 0);
 	let _ = ds_set(0, "car_ip", DS_CAR_IP[..], 1);
 }
+fn ds_media_live() bool { drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 && !DS_WEB_COVER }
 fn ds_sync_flags() {
-	let media_live i32 = if drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 { 1 } else { 0 };
+	let media_live i32 = if ds_media_live() { 1 } else { 0 };
 	let ef i32 = embed_mask_for_slots(1, media_live) | (if DS.edgeless != 0 { 8 as i32 } else { 0 as i32 });
 	let dmask i32 = (if DS.clock_rail != 0 { DOCK_CLOCK } else { 0 }) | (if DS.full_dock != 0 { 1975 } else { 135 }) | (if DS_MEDIA_PKG.len > 0 { 2048 } else { 0 });
 	ui_set_flags(DS.swap_sides, DS.focus_mode, dmask, DS.high_contrast, 0, ef);
@@ -311,11 +315,11 @@ fn ds_pkg_label(pkg const byte[:]) const byte[:] {
 	if idx >= 0 && (idx as int) < drive_apps::APPS.len { drive_apps::APPS[idx as int].label[..] } else { pkg }
 }
 fn ds_sync_media_labels() {
-	ui_set_text(10, if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone\nBring it back" } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Closed on this screen\nOpen it here" } else { "" });
+	ui_set_text(10, if DS_WEB_COVER { "The picture is off while the car moves. Sound keeps playing." } else if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone\nBring it back" } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Closed on this screen\nOpen it here" } else { "" });
 	if DS_MEDIA_PKG.len > 0 {
 		ui_set_text(3, ds_pkg_label(DS_MEDIA_PKG[..]));
 		ui_set_text(1, ds_pkg_label(DS_MEDIA_PKG[..]));
-		ui_set_text(2, if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone. Tap to bring it back." } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Tap to open it here" } else if drive_apps::DA_READY { "Loading live app..." } else if DS_PLAYING != 0 { "Playing on car audio" } else { "Tap PLAY or OPEN APP" });
+		ui_set_text(2, if DS_WEB_COVER { "Picture off while moving" } else if drive_apps::DA_SLOT_AWAY[0] == 1 { "Open on your phone. Tap to bring it back." } else if drive_apps::DA_SLOT_AWAY[0] == 2 { "Tap to open it here" } else if drive_apps::DA_READY { "Loading live app..." } else if DS_PLAYING != 0 { "Playing on car audio" } else { "Tap PLAY or OPEN APP" });
 	} else {
 		ui_set_text(3, "Media");
 		ui_set_text(1, "Select Media App");
@@ -985,6 +989,16 @@ fn ds_open_pkg_tile(pkg const byte[:], app_idx i32) {
 	ds_sync_flags();
 	ds_sync_media_labels();
 }
+fn ds_open_web(arg i32) {
+	DS_WEB_URL.clear(); DS_WEB_URL.append(drive_apps::da_stream_url(arg));
+	var web byte[>..] = []; web.append(drive_apps::da_web_pkg()); ds_open_pkg_tile(web[..], -100 - arg);
+}
+fn ds_web_cover(now real) {
+	DS_WEB_MOVED = if DS.car_spd >= 2.2 { now } else { DS_WEB_MOVED };
+	let cover = drive_apps::da_is_web(DS_MEDIA_PKG[..]) && now - DS_WEB_MOVED < 4.0;
+	if cover == DS_WEB_COVER { return; }
+	DS_WEB_COVER = cover; ds_sync_flags(); ds_sync_media_labels();
+}
 var DS_USB_SERIAL i32 = 0;
 var DS_FGS_RETRY = 0.0;
 var DS_ALWAYS_AT = 7.0;
@@ -1496,12 +1510,13 @@ fn ds_handle_actions() {
 		} else if act == 20 {
 			let spkg = drive_apps::da_stream_pkg(arg);
 			let fidx = drive_apps::da_find_pkg(spkg);
-			if fidx >= 0 { ds_open_pkg_tile(spkg, fidx); }
+			if drive_apps::DA_READY && (fidx < 0 || drive_apps::da_stream_web(arg)) { ds_open_web(arg); }
+			else if fidx >= 0 { ds_open_pkg_tile(spkg, fidx); }
 			else if !drive_car::DC_VIDEO_LIVE { let _ = android_hw::hw_open_url(drive_apps::da_stream_url(arg)); }
 		} else if act == 21 {
 			if DS_MEDIA_PKG.len > 0 && drive_apps::DA_READY {
 				UI.window_clock = 0.0;
-				let _ = ui_open_tile(drive_apps::da_find_pkg(DS_MEDIA_PKG[..]));
+				let _ = ui_open_tile(if UI.tile_app_idx <= -100 && drive_apps::da_is_web(DS_MEDIA_PKG[..]) { UI.tile_app_idx } else { drive_apps::da_find_pkg(DS_MEDIA_PKG[..]) });
 			} else if DS_MEDIA_PKG.len > 0 && !drive_car::DC_VIDEO_LIVE { let _ = android_hw::hw_launch_pkg(DS_MEDIA_PKG[..]); }
 		} else if act == 22 {
 			DS.layout_id = ui_get_pref(1);
@@ -1604,7 +1619,10 @@ fn ds_ensure_slots() {
 	let scr = ui_get_pref(4);
 	if (scr == 0 || scr == 5) && !UI.gripping {
 		let mw = if scr == 5 { UI.tile_w } else { UI.media_w }; let mh = if scr == 5 { UI.tile_h } else { UI.media_h };
-		if mw >= 90 && mh >= 90 && DS_MEDIA_PKG.len > 0 { drive_apps::da_open(0, DS_MEDIA_PKG[..], mw, mh, 0); }
+		if mw >= 90 && mh >= 90 && DS_MEDIA_PKG.len > 0 {
+			drive_apps::da_open(0, DS_MEDIA_PKG[..], mw, mh, 0);
+			if DS_WEB_URL.len > 0 { if drive_apps::da_is_web(DS_MEDIA_PKG[..]) { drive_apps::da_uri(0, DS_MEDIA_PKG[..], DS_WEB_URL[..]); } DS_WEB_URL.clear(); }
+		}
 		if scr == 0 && DS.nav_engine == 1 && UI.map_w >= 120 && UI.map_h >= 120 { drive_apps::da_open(2, "com.google.android.apps.maps", UI.map_w, UI.map_h, 0); }
 	}
 }
@@ -1694,9 +1712,9 @@ fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 		let gp = UI.grip; let slop = min(sw, sh) as f32 * 0.027;
 		if !overlay && scr == 0 && UI.grip_axis > 0 && x >= gp.x - slop && x < gp.x + gp.z + slop && y >= gp.y - slop && y < gp.y + gp.w + slop && drive_hud::dh_hit(x - (UI.map_x as f32), y - (UI.map_y as f32)) == 0 {
 			DS.touch_target = 7; UI.gripping = true; UI.dirty = true; DS.hud_dirty = true;
-		} else if !overlay && scr == 5 && drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 && ds_in_rect(x, y, ui_get_pref(6), ui_get_pref(7), ui_get_pref(8), ui_get_pref(9)) {
+		} else if !overlay && scr == 5 && ds_media_live() && ds_in_rect(x, y, ui_get_pref(6), ui_get_pref(7), ui_get_pref(8), ui_get_pref(9)) {
 			DS.touch_target = 2;
-		} else if !overlay && scr == 0 && drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 && ds_in_rect(x, y, ui_get_pref(16), ui_get_pref(17), ui_get_pref(18), ui_get_pref(19)) {
+		} else if !overlay && scr == 0 && ds_media_live() && ds_in_rect(x, y, ui_get_pref(16), ui_get_pref(17), ui_get_pref(18), ui_get_pref(19)) {
 			DS.touch_target = 1;
 		} else if !overlay && scr == 0 && ds_in_rect(x, y, ui_get_pref(12), ui_get_pref(13), ui_get_pref(14), ui_get_pref(15)) {
 			let hid = drive_hud::dh_hit(x - (ui_get_pref(12) as f32), y - (ui_get_pref(13) as f32));
@@ -1750,6 +1768,7 @@ fn ds_step_motion(dt real, now_s real) {
 	let was_visible = drive_apps::DA_SLOT_SEQ[0] > 0;
 	let was_away = drive_apps::DA_SLOT_AWAY[0];
 	let pumped = drive_apps::da_pump();
+	ds_web_cover(clock());
 	if map_visible != (drive_apps::DA_SLOT_SEQ[2] > 0) || ready != drive_apps::DA_READY { DS.hud_dirty = true; }
 	if pumped && (ready != drive_apps::DA_READY || was_visible != (drive_apps::DA_SLOT_SEQ[0] > 0) || was_away != drive_apps::DA_SLOT_AWAY[0]) {
 		ds_sync_flags();
@@ -2296,7 +2315,7 @@ fn main() {
 				}
 			}
 		}
-		if (scr == 0 || scr == 5) && !overlay && drive_apps::DA_READY && drive_apps::DA_SLOT_SEQ[0] > 0 {
+		if (scr == 0 || scr == 5) && !overlay && ds_media_live() {
 			let rx = if scr == 5 { UI.tile_x } else { UI.media_x }; let ry = if scr == 5 { UI.tile_y } else { UI.media_y };
 			let rw = if scr == 5 { UI.tile_w } else { UI.media_w }; let rh = if scr == 5 { UI.tile_h } else { UI.media_h };
 			if rw >= 90 && rh >= 90 && drive_apps::DA_FRAME_0.len == (drive_apps::DA_SLOT_W[0] as int) * (drive_apps::DA_SLOT_H[0] as int) * 4 {

@@ -21,4 +21,4 @@ If you discover a security issue (especially involving USB accessory handling, T
 - **OTA Integrity:** Every APK update downloaded from `amni-scient.com` is verified against its published SHA-256 checksum before launching the Android package installer.
 - **Log Scrubbing:** Crash and bug reports pass through the native Gold + Helium log scrubber (`helium/scrub.gold`) to redact emails, tokens, phone numbers, and IPs before leaving the device.
 - The [USB-started window helper](docs/usb-app-windows.md) runs under Android shell. It listens on loopback and requires a token from the Drive content provider. The provider limits access to Drive itself, shell and root.
-- Protected video stays in its native player on a supported display. Drive respects `FLAG_SECURE` and Widevine.
+- Protected video plays only where its service allows it. The web player uses the standard Android WebView with its own identity and grants web pages protected playback only. Camera and microphone requests are refused. Drive respects `FLAG_SECURE` and Widevine. Web sign-ins stay on the phone and out of cloud backups.

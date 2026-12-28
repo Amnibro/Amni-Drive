@@ -18,6 +18,7 @@ extern "libSDL3.so.0?" {
 	fn sdl_ext_dir() uint = "SDL_GetAndroidExternalStoragePath";
 	fn sdl_int_dir() uint = "SDL_GetAndroidInternalStoragePath";
 }
+let DA_WEB = "/com.amni.drive.WebWindow";
 struct AppInfo { label byte[..63], pkg byte[..127], cat byte[..31], is_media i32, is_nav i32, is_drm i32 }
 struct AngelCmd {
 	kind i32,
@@ -167,6 +168,11 @@ fn da_scan_apps() {
 	var e uint = 0; var act uint = 0;
 	if android_hw::hw_open_frame(75, e, act) {
 		let ac = jobj_cls(e, act);
+		var own byte[>..] = []; jstr_bytes(e, jcall_o(e, 36, act, jmid(e, ac, "getPackageName", "()Ljava/lang/String;", 33), 0, 0), own);
+		if own.len > 0 {
+			var web = AppInfo { label: [], pkg: [], cat: [], is_media: 1, is_nav: 0, is_drm: 0 };
+			web.label.append("Web player"); web.pkg.append(str(own[..], DA_WEB)[..]); web.cat.append("Movies & TV"); APPS.push(web);
+		}
 		let m_pm = jmid(e, ac, "getPackageManager", "()Landroid/content/pm/PackageManager;", 33);
 		let pm = if jgood(e, m_pm) { jcall_o(e, 36, act, m_pm, 0, 0) } else { 0 };
 		if jgood(e, pm) {
@@ -244,6 +250,10 @@ fn da_scan_apps() {
 fn da_find_pkg(pkg const byte[:]) i32 {
 	for a, i in APPS { if a.pkg[..] == pkg { return i as i32; } }
 	-1
+}
+fn da_web_pkg() const byte[:] {
+	for a in APPS { if da_is_web(a.pkg[..]) { return a.pkg[..]; } }
+	""
 }
 fn da_default_media_pkg() const byte[:] {
 	for pref in ["com.spotify.music", "com.google.android.apps.youtube.music", "com.apple.android.music", "com.google.android.youtube"] {
@@ -494,7 +504,7 @@ fn da_init(cache_dir const byte[:], start bool) {
 		android_hw::hw_close_frame(e);
 		drive_adb::dadb_configure(DA_VM, DA_ACT_REF, cache_dir, DA_EXT[..], if rpkg.len > 0 { rpkg[..] } else { "com.amni.drive" }, DA_TOKEN[..]);
 	}
-	if !da_load_cache() { DA_NEEDS_SCAN = true; }
+	DA_NEEDS_SCAN = !da_load_cache() || da_web_pkg().len == 0;
 	if !start { qput(AngelFlow { slot: -2, seq: 0 }); return; }
 	let _ = thread_spawn(da_worker);
 	var ic = AngelCmd { kind: 0, slot: 0, w: 0, h: 0, dpi: 0, secure: 0, act: 0, x: 0.0, y: 0.0, pkg: [], text: [] };
@@ -585,6 +595,8 @@ fn da_stream_pkg(idx i32) const byte[:] {
 		_ => "com.android.chrome"
 	}
 }
+fn da_stream_web(idx i32) bool { idx >= 1 && idx <= 9 }
+fn da_is_web(pkg const byte[:]) bool { ends_with(pkg, DA_WEB) }
 fn da_stream_url(idx i32) const byte[:] {
 	match idx {
 		0 => "https://m.youtube.com",

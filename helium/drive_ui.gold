@@ -522,7 +522,7 @@ fn preset_name(pidx i32) const byte[:] {
 	}
 }
 fn stream_catalog() const byte[:] {
-	"YT\tYouTube\tVideo app\nNF\tNetflix\tStreaming app\nD+\tDisney+\tStreaming app\nPV\tPrime Video\tStreaming app\nMX\tMax\tStreaming app\nHL\tHulu\tStreaming app\nAT\tApple TV+\tStreaming app\nPK\tPeacock\tStreaming app\nP+\tParamount+\tStreaming app\nCR\tCrunchyroll\tStreaming app\nTW\tTwitch\tLive channels\nPX\tPlex\tMovies & TV\nTB\tTubi\tMovies & TV\nPL\tPluto TV\tLive channels\nWX\tAmni-Weather\tRadar & forecast\nCH\tAmni-Chat\tAI & messaging\nWW\tWeb Search\tBrowser & search"
+	"YT\tYouTube\tVideo app\nNF\tNetflix\tWeb player\nD+\tDisney+\tWeb player\nPV\tPrime Video\tWeb player\nMX\tMax\tWeb player\nHL\tHulu\tWeb player\nAT\tApple TV+\tWeb player\nPK\tPeacock\tWeb player\nP+\tParamount+\tWeb player\nCR\tCrunchyroll\tWeb player\nTW\tTwitch\tLive channels\nPX\tPlex\tMovies & TV\nTB\tTubi\tMovies & TV\nPL\tPluto TV\tLive channels\nWX\tAmni-Weather\tRadar & forecast\nCH\tAmni-Chat\tAI & messaging\nWW\tWeb Search\tBrowser & search"
 }
 fn app_line_at(idx i32) const byte[:] {
 	if idx < 0 || UI_APPS_CSV.len == 0 { return UI_APPS_CSV[0..0]; }
