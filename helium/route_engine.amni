@@ -3,18 +3,25 @@ import dictionary;
 import lane_notch;
 struct TrackSnap { along real, off real, seg i32 }
 struct GlideOut { lat real, lon real, along real, o_lat real, o_lon real, speed real, cam_zoom real, heading f32, cam_bearing f32, moving i32 }
-struct CamPose { zoom real, pitch real, pad_y real }
+struct CamPose { zoom real, pitch real }
 fn car_lane_offset_m(speed real, lanes i32) real {
 	if lanes >= 4 || speed >= 22.0 { 2.2 } else { 1.75 }
 }
-fn follow_camera_pose(speed real, to_turn_m real, globe_on i32) CamPose {
-	let base_z = glide_zoom_for(speed);
+fn fix_score(at_ms i64, acc real, has_speed i32) real { (at_ms as real) - acc * 150.0 - (if has_speed != 0 { 0.0 } else { 3500.0 }) }
+fn fix_speed(said real, going real, a_lat real, a_lon real, b_lat real, b_lon real, dt real) real { if said >= 0.0 || going < 0.8 { said } else { min(haversine_m(a_lat, a_lon, b_lat, b_lon) / max(dt, 0.2), 75.0) } }
+fn camera_pace(cur real, speed real, dt real) real {
+	cur + (speed - cur) * (1.0 - exp(-dt * (if speed > cur { 0.9 } else { 0.27 })))
+}
+fn follow_camera_pose(lat real, speed real, to_turn_m real, road_half real, globe_on i32) CamPose {
+	let half = if road_half > 0.0 { road_half } else { 3.7 };
+	let span = (65.0 + 2.1 * clamp(speed, 0.0, 40.0)) * clamp(0.78 + 0.04 * half, 0.85, 1.1);
+	let base_z = log(40075016.686 * max(0.2, cos(deg_to_rad(lat))) * 0.48 / span) / log(2.0);
 	let turn_t = if to_turn_m > 0.0 && to_turn_m < 250.0 { clamp(1.0 - to_turn_m / 250.0, 0.0, 1.0) } else { 0.0 };
 	let turn_ease = turn_t * turn_t * (3.0 - 2.0 * turn_t);
-	let z = clamp(base_z + turn_ease * 1.45, 14.5, 18.4);
-	let base_p = if globe_on != 0 { 65.0 - clamp((speed - 8.0) / 20.0, 0.0, 1.0) * 4.0 } else { 58.0 - clamp((speed - 8.0) / 20.0, 0.0, 1.0) * 5.0 };
+	let z = clamp(base_z + turn_ease * clamp(18.2 - base_z, 0.0, 1.45), 14.5, 18.4);
+	let base_p = (if globe_on != 0 { 64.0 } else { 57.0 }) + clamp((speed - 8.0) / 20.0, 0.0, 1.0) * (if globe_on != 0 { 3.0 } else { 5.0 });
 	let p = clamp(base_p - turn_ease * 12.0, 42.0, 68.0);
-	CamPose { zoom: z, pitch: p, pad_y: 0.28 + turn_ease * 0.04 }
+	CamPose { zoom: z, pitch: p }
 }
 fn re_wrap_turn(from_deg f32, to_deg f32) f32 {
 	var d = (to_deg as real) - (from_deg as real);

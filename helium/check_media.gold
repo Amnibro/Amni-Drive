@@ -62,7 +62,7 @@ fn main() {
 	ui_select(1);
 	ui_init(0, 11, 1, 1);
 	ui_tick(7.0);
-	verify(ui_poll_action() >> 16 == 37, "discover a window opened after startup");
+	verify(ui_poll_action() >> 16 == 39, "discover a window opened after startup");
 	ui_set_flags(0, 0, 1983, 0, 0, 3);
 	ui_tick(7.0);
 	verify(ui_poll_action() >> 16 == 39, "check attached app while leaving it interactive");

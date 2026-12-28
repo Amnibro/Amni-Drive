@@ -326,7 +326,7 @@ fn check_navigation() {
 	UI.search_open = 0; UI.search_query.clear();
 	let _ = ui_open_settings(1); ds_rebuild_settings();
 	ds_handle_settings_row(3*64);
-	assert(DS.picker == 3 && find(UI.set_rows[..],"Night Neon|Golden Hour") >= 0);
+	assert(DS.picker == 3 && find(UI.set_rows[..],"Match app theme|Night Neon|Golden Hour") >= 0);
 	DS.picker = 0;
 	ui_init(0,11,0,1); ds_sync_flags();
 	let _ = ui_render_rgba(1280,720);
@@ -335,7 +335,7 @@ fn check_navigation() {
 		let h i32 = if w == 235 { 285 } else { 480 };
 		for pg in [0,1,2,3,4,5,7,8,9,10,11] {
 			ds_show(pg as i32,"Test");
-			let _ = drive_hud::dh_render(w as i32,h,true,0,2,true,52,"test",true,"1 mi","Turn left","3 min",DS_HITS[..]);
+			let _ = drive_hud::dh_render(w as i32,h,0,0,2,true,52,"test",true,"1 mi","Turn left","3 min",DS_HITS[..]);
 			for hit in drive_hud::DH_HITS {
 				assert(hit.x >= 0.0 && hit.y >= 0.0 && hit.x+hit.w <= w as f32+0.1 && hit.y+hit.h <= h as f32+0.1);
 				if hit.id != 19 && hit.id != 99 { assert(drive_hud::dh_hit(hit.x+hit.w*0.5,hit.y+hit.h*0.5) == hit.id); }

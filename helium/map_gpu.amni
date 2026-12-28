@@ -5,12 +5,13 @@ import gfx.sdf_font;
 import gfx.codec_jpeg;
 import ttf;
 import map_styles;
+import map_match;
 import sky_globe;
 import mvt;
 import map_mesh;
 namespace map_gpu;
-let MAP_VS = "layout(location=0) in vec4 p;layout(location=1) in vec4 c;layout(location=2) in vec4 n;layout(set=1,binding=0) uniform Cam{vec4 eye;vec4 right;vec4 up;vec4 look;vec4 org;vec4 lod;};layout(location=0) out vec4 v_col;layout(location=1) out vec4 v_w;layout(location=2) out vec4 v_n;layout(location=3) out float v_dist;void main(){v_col=c;v_n=n;if(p.w<-0.5){v_w=vec4(look.xyz+right.xyz*(p.x/right.w)+up.xyz*(p.y/up.w),-1.0);v_dist=0.0;gl_Position=vec4(p.xy,0.000001,1.0);return;}vec3 wp=vec3(p.x*lod.y+org.x,p.y,p.z+org.y);float far=smoothstep(110.0,310.0,eye.y);v_n.w=far;if(p.w>2.5&&p.w<4.5)wp.y*=mix(1.0,0.09,far);if(p.w>2.5&&p.w<4.5&&lod.x>0.0){wp.y*=1.0-smoothstep(lod.x*0.72,lod.x*0.97,length(wp.xz-eye.xz));}bool lay=p.y<1.0&&(p.w<2.5||(p.w>4.5&&p.w<6.5))&&(n.y>0.5||fract(p.w)>0.2);if(lay)wp.y*=0.2;float rise=n.w*15.0;wp.y+=rise;if(fract(p.w)>0.2){float hw=length(n.xz);wp.xz+=n.xz*max(0.0,look.w*dot(wp-eye.xyz,look.xyz)/max(hw,0.01)-1.0);}float r2=max(0.0,length(wp.xz)-370.0);wp.y-=r2*r2*eye.w;vec3 q=wp-eye.xyz;float d=dot(q,look.xyz);v_w=vec4(p.x+org.z,p.y,p.z+org.w,p.w);v_dist=max(0.0,d);gl_Position=vec4(dot(q,right.xyz)*right.w,dot(q,up.xyz)*up.w,p.w<0.5&&p.y<0.01?0.25:lay?mix(0.26+0.09*p.y,0.35+0.0015*p.y,smoothstep(0.0,0.7,rise)):0.35,d);}";
-let MAP_FS = "layout(location=0) in vec4 v_col;layout(location=1) in vec4 v_w;layout(location=2) in vec4 v_n;layout(location=3) in float v_dist;layout(set=3,binding=0) uniform Sky{vec4 zen;vec4 mid;vec4 haze;vec4 sun_d;vec4 sun_c;};layout(location=0) out vec4 out_c;float h21(vec2 p){vec3 a=fract(vec3(p.xyx)*vec3(.1031,.103,.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}float n2(vec2 q){vec2 p=floor(q);vec2 f=fract(q);f=f*f*(3.-2.*f);return mix(mix(h21(p),h21(p+vec2(1.,0.)),f.x),mix(h21(p+vec2(0.,1.)),h21(p+1.),f.x),f.y);}void main(){float mat=v_w.w;if(mat<-0.5){vec3 r=normalize(v_w.xyz);float h=clamp(r.y,0.0,1.0);vec3 sky=mix(haze.rgb,mid.rgb,smoothstep(0.0,0.22,h));sky=mix(sky,zen.rgb,smoothstep(0.14,0.78,h));vec3 sd=normalize(sun_d.xyz);float ds=length(r-sd);sky+=sun_c.rgb*(0.35*exp(-ds*2.4)+0.85*exp(-ds*13.0)+smoothstep(0.055,0.032,ds)*0.95)*sun_d.w;vec2 uv=r.xz/(h+0.19);float cl=n2(uv*vec2(1.7,3.1)+vec2(sun_c.w*0.008,0.0))*0.62+n2(uv*vec2(4.3,7.7))*0.38;float ch=smoothstep(0.03,0.28,h)*(1.0-smoothstep(0.55,0.92,h));sky=mix(sky,mix(haze.rgb,vec3(1.0),0.32),smoothstep(0.52,0.85,cl)*ch*(zen.w>0.5?0.17:0.35));if(mid.w>0.03){float st=h21(floor(uv*175.0));sky+=vec3(0.85,0.93,1.0)*smoothstep(0.992,1.0,st)*mid.w*smoothstep(0.05,0.3,h);}out_c=vec4(sky,1.0);return;}vec3 rgb=v_col.rgb;vec3 sd=normalize(sun_d.xyz);vec3 nv=normalize(dot(v_n.xyz,v_n.xyz)>0.01?v_n.xyz:vec3(0.0,1.0,0.0));float ndl=max(0.0,dot(nv,sd));float hemi=0.5+0.5*nv.y;vec3 amb=mix(haze.rgb*0.55,zen.rgb*0.45+vec3(0.45),hemi);if(mat<0.5){}else if(mat<1.5){float rip=0.5;if(v_dist<1700.0){float w1=n2(v_w.xz*0.08+vec2(sun_c.w*0.15,sun_c.w*0.09));float w2=n2(v_w.xz*0.21-vec2(sun_c.w*0.11,sun_c.w*0.17));rip=mix(0.5,w1*0.55+w2*0.45,exp(-v_dist*0.0021));}rgb=mix(rgb*0.88,mix(rgb,mid.rgb,0.35),rip*0.45);rgb+=sun_c.rgb*pow(max(0.0,rip),7.0)*(zen.w>0.5?0.09:0.17);}else if(mat<2.5){if(zen.w>0.5)rgb*=1.0+0.9*v_n.w;}else if(mat<3.5){float wall=1.0-abs(nv.y);float lit=0.45+0.55*ndl;rgb=rgb*mix(amb,sun_c.rgb,0.52)*lit;if(wall>0.5){float fy=fract(v_w.y*0.29);float fx=fract((v_w.x+v_w.z)*0.23);float win=step(0.24,fy)*step(fy,0.74)*step(0.22,fx)*step(fx,0.78);float fd=smoothstep(310.0,900.0,v_dist);win=mix(win,0.17,fd);float flr=step(2.2,v_w.y);float rnd=h21(floor(vec2((v_w.x+v_w.z)*0.23,v_w.y*0.29)));vec3 wc=zen.w>0.5?mix(vec3(0.18,0.28,0.42),vec3(1.0,0.85,0.55),mix(step(0.57,rnd),0.43,fd)):mix(rgb*0.72,mid.rgb*0.95+vec3(0.18),0.55);rgb=mix(rgb,wc,win*flr*(zen.w>0.5?0.68:0.42));float ao=smoothstep(0.0,3.5,v_w.y);rgb*=0.72+0.28*ao;}else{rgb*=1.08;}}else if(mat<4.5){float lf=0.52+0.48*ndl+0.15*hemi;rgb*=lf;}else if(mat<5.5){rgb*=1.12;}else{float spec=pow(max(0.0,dot(nv,normalize(sd+vec3(0.0,0.75,0.4)))),23.0);float rim=pow(1.0-clamp(abs(nv.y),0.0,1.0),2.5);rgb=rgb*(0.52+0.58*ndl)+sun_c.rgb*spec*0.55+haze.rgb*rim*0.22;}float fog=1.0-exp(-v_dist*v_dist*haze.w);rgb=mix(rgb,haze.rgb,clamp(fog,0.0,0.94));out_c=vec4(rgb,v_col.a);}";
+let MAP_VS = "layout(location=0) in vec4 p;layout(location=1) in vec4 c;layout(location=2) in vec4 n;layout(set=1,binding=0) uniform Cam{vec4 eye;vec4 right;vec4 up;vec4 look;vec4 org;vec4 lod;};layout(location=0) out vec4 v_col;layout(location=1) out vec4 v_w;layout(location=2) out vec4 v_n;layout(location=3) out float v_dist;void main(){v_col=c;v_n=n;if(p.w<-0.5){v_w=vec4(look.xyz+right.xyz*(p.x/right.w)+up.xyz*(p.y/up.w),-1.0);v_dist=0.0;gl_Position=vec4(p.xy,0.000001,1.0);return;}vec3 wp=vec3(p.x*lod.y+org.x,p.y,p.z+org.y);float top=p.y;if(p.w>2.5&&p.w<4.5&&lod.x>0.0){float el=max(1.0,length(eye.xz));float back=smoothstep(-15.0,15.0,dot(wp.xz,eye.xz)/el);top=min(p.y,mix(7.0,3.7,back)+max(0.0,length(wp.xz)-15.0)*mix(0.77,0.27,back)*eye.y/el);wp.y=top;}float far=smoothstep(110.0,310.0,eye.y);v_n.w=far;if(p.w>2.5&&p.w<4.5)wp.y*=mix(1.0,0.09,far);if(p.w>2.5&&p.w<4.5&&lod.x>0.0){wp.y*=1.0-smoothstep(lod.x*0.72,lod.x*0.97,length(wp.xz-eye.xz));}bool lay=p.y<1.0&&(p.w<2.5||(p.w>4.5&&p.w<6.5))&&(n.y>0.5||fract(p.w)>0.2);if(lay)wp.y*=0.2;float rise=n.w*15.0;wp.y+=rise;if(fract(p.w)>0.2){float hw=length(n.xz);wp.xz+=n.xz*max(0.0,look.w*dot(wp-eye.xyz,look.xyz)/max(hw,0.01)-1.0);}float r2=max(0.0,length(wp.xz)-370.0);wp.y-=r2*r2*eye.w;vec3 q=wp-eye.xyz;float d=dot(q,look.xyz);v_w=vec4(p.x+org.z,top,p.z+org.w,p.w);v_dist=max(0.0,d);gl_Position=vec4(dot(q,right.xyz)*right.w,dot(q,up.xyz)*up.w,p.w<0.5&&p.y<0.01?0.25:lay?mix(0.26+0.09*p.y,0.35+0.0015*p.y,smoothstep(0.0,0.7,rise)):0.35,d);}";
+let MAP_FS = "layout(location=0) in vec4 v_col;layout(location=1) in vec4 v_w;layout(location=2) in vec4 v_n;layout(location=3) in float v_dist;layout(set=3,binding=0) uniform Sky{vec4 zen;vec4 mid;vec4 haze;vec4 sun_d;vec4 sun_c;};layout(location=0) out vec4 out_c;float h21(vec2 p){vec3 a=fract(vec3(p.xyx)*vec3(.1031,.103,.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}float n2(vec2 q){vec2 p=floor(q);vec2 f=fract(q);f=f*f*(3.-2.*f);return mix(mix(h21(p),h21(p+vec2(1.,0.)),f.x),mix(h21(p+vec2(0.,1.)),h21(p+1.),f.x),f.y);}void main(){float mat=v_w.w;if(mat<-0.5){vec3 r=normalize(v_w.xyz);float h=clamp(r.y,0.0,1.0);vec3 sky=mix(haze.rgb,mid.rgb,smoothstep(0.0,0.22,h));sky=mix(sky,zen.rgb,smoothstep(0.14,0.78,h));vec3 sd=normalize(sun_d.xyz);float ds=length(r-sd);sky+=sun_c.rgb*(0.35*exp(-ds*2.4)+0.85*exp(-ds*13.0)+smoothstep(0.055,0.032,ds)*0.95)*sun_d.w;vec2 uv=r.xz/(h+0.19);float cl=n2(uv*vec2(1.7,3.1)+vec2(sun_c.w*0.008,0.0))*0.62+n2(uv*vec2(4.3,7.7))*0.38;float ch=smoothstep(0.03,0.28,h)*(1.0-smoothstep(0.55,0.92,h));sky=mix(sky,mix(haze.rgb,vec3(1.0),0.32),smoothstep(0.52,0.85,cl)*ch*(zen.w>0.5?0.17:0.35));if(mid.w>0.03){float st=h21(floor(uv*175.0));sky+=vec3(0.85,0.93,1.0)*smoothstep(0.992,1.0,st)*mid.w*smoothstep(0.05,0.3,h);}out_c=vec4(sky,1.0);return;}vec3 rgb=v_col.rgb;vec3 sd=normalize(sun_d.xyz);vec3 nv=normalize(dot(v_n.xyz,v_n.xyz)>0.01?v_n.xyz:vec3(0.0,1.0,0.0));float ndl=max(0.0,dot(nv,sd));float hemi=0.5+0.5*nv.y;vec3 amb=mix(haze.rgb*0.55,zen.rgb*0.45+vec3(0.45),hemi);if(mat<0.5){}else if(mat<1.5){float rip=0.5;if(v_dist<1700.0){float w1=n2(v_w.xz*0.08+vec2(sun_c.w*0.15,sun_c.w*0.09));float w2=n2(v_w.xz*0.21-vec2(sun_c.w*0.11,sun_c.w*0.17));rip=mix(0.5,w1*0.55+w2*0.45,exp(-v_dist*0.0021));}rgb=mix(rgb*0.88,mix(rgb,mid.rgb,0.35),rip*0.45);rgb+=sun_c.rgb*pow(max(0.0,rip),7.0)*(zen.w>0.5?0.09:0.17);}else if(mat<2.5){if(zen.w>0.5)rgb*=1.0+0.9*v_n.w;}else if(mat<3.5){float wall=1.0-abs(nv.y);float lit=0.45+0.55*ndl;rgb=rgb*mix(amb,sun_c.rgb,0.52)*lit;if(wall>0.5){float fy=fract(v_w.y*0.29);float fx=fract((v_w.x+v_w.z)*0.23);float win=step(0.24,fy)*step(fy,0.74)*step(0.22,fx)*step(fx,0.78);float fd=smoothstep(310.0,900.0,v_dist);win=mix(win,0.17,fd);float flr=step(2.2,v_w.y);float rnd=h21(floor(vec2((v_w.x+v_w.z)*0.23,v_w.y*0.29)));vec3 wc=zen.w>0.5?mix(mid.rgb*1.3+rgb*0.35,vec3(1.0,0.85,0.55)*sun_c.rgb,mix(step(0.57,rnd),0.43,fd)):mix(rgb*0.72,mid.rgb*0.95+vec3(0.18),0.55);rgb=mix(rgb,wc,win*flr*(zen.w>0.5?0.68:0.42));float ao=smoothstep(0.0,3.5,v_w.y);rgb*=0.72+0.28*ao;}else{rgb*=1.08;}}else if(mat<4.5){float lf=0.52+0.48*ndl+0.15*hemi;rgb*=lf;}else if(mat<5.5){rgb*=1.12;}else{float spec=pow(max(0.0,dot(nv,normalize(sd+vec3(0.0,0.75,0.4)))),23.0);float rim=pow(1.0-clamp(abs(nv.y),0.0,1.0),2.5);rgb=rgb*(0.52+0.58*ndl)+sun_c.rgb*spec*0.55+haze.rgb*rim*0.22;}float fog=1.0-exp(-v_dist*v_dist*haze.w);rgb=mix(rgb,haze.rgb,clamp(fog,0.0,0.94));out_c=vec4(rgb,v_col.a);}";
 let EARTH_VS = "layout(location=0) in vec4 p;layout(location=1) in vec4 c;layout(location=2) in vec4 n;layout(set=1,binding=0) uniform Cam{vec4 eye;vec4 right;vec4 up;vec4 look;vec4 org;vec4 lod;};layout(location=0) out vec4 v_col;layout(location=1) out vec4 v_w;layout(location=2) out vec3 v_q;void main(){v_col=c;if(p.w<-0.5){v_w=vec4(look.xyz+right.xyz*(p.x/right.w)+up.xyz*(p.y/up.w),-1.0);v_q=vec3(0.0);gl_Position=vec4(p.xy,0.000000001,1.0);return;}float dl;float la;if(org.w>1.5){dl=p.x*lod.x;la=lod.z+p.z*lod.y;}else{dl=6.283185307*(org.x+p.x*lod.x)*org.z;float g=3.141592654*(1.0-2.0*(org.y+p.z*lod.y)*org.z);la=atan(0.5*(exp(g)-exp(-g)));}float sa=sin(la);float ca=cos(la);float sb=sin(lod.z);float cb=cos(lod.z);float cd=cos(dl);vec3 g=vec3(ca*sin(dl),sb*sa+cb*ca*cd,cb*sa-sb*ca*cd);vec3 q=vec3(g.x,g.y-1.0,g.z)*6378137.0-eye.xyz;v_w=vec4(g,p.w);v_q=q;gl_Position=vec4(dot(q,right.xyz)*right.w,dot(q,up.xyz)*up.w,(p.w<2.5||p.w>4.5?0.26+0.09*min(p.y,1.0):0.35)*look.w,dot(q,look.xyz));}";
 let EARTH_FS = "layout(location=0) in vec4 v_col;layout(location=1) in vec4 v_w;layout(location=2) in vec3 v_q;layout(set=2,binding=0) uniform sampler2D tex;layout(set=3,binding=0) uniform Ball{vec4 eye;vec4 spot;vec4 sun;vec4 land;vec4 haze;vec4 mid;};layout(location=0) out vec4 out_c;float h31(vec3 p){vec3 a=fract(p*vec3(.1031,.103,.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}float sea(vec3 c){return smoothstep(0.13,0.04,c.r)*smoothstep(0.012,0.047,c.b-c.r);}vec3 photo(vec3 n){float s=clamp(n.y*spot.x+n.z*spot.y,-1.0,1.0);float l=spot.z+atan(n.x,n.y*spot.y-n.z*spot.x);vec3 c=textureLod(tex,vec2(l*0.159154943+0.5,0.5-asin(s)*0.318309886),spot.w).rgb;return mix(pow(c,vec3(0.87))*1.12,vec3(0.024,0.085,0.19)+c*1.4,sea(c));}vec3 lit(vec3 c,vec3 n,vec3 r,float t,float wet){float mu=dot(n,sun.xyz);float day=smoothstep(-0.14,0.27,mu);vec3 o=c*mix(vec3(0.2,0.25,0.38),vec3(1.0,0.98,0.94)*(0.74+0.4*max(mu,0.0)),day);o+=vec3(1.0,0.9,0.7)*pow(max(0.0,dot(n,normalize(sun.xyz-r))),57.0)*0.4*wet*day;float rim=pow(1.0-clamp(-dot(n,r),0.0,1.0),3.0);o=mix(o,vec3(0.36,0.62,1.0)*(0.09+0.91*day),rim*0.7);float d=t*sun.w;return mix(mix(c,haze.rgb,clamp(1.0-exp(-d*d*0.04),0.0,0.94)),o,eye.w);}void main(){vec3 r;if(v_w.w<-0.5){r=normalize(v_w.xyz);float b=dot(eye.xyz,r);float cc=dot(eye.xyz,eye.xyz)-1.0;float q=b*b-cc;if(q>0.0&&b<0.0){float t=-b-sqrt(q);vec3 n=normalize(eye.xyz+r*t);vec3 c=photo(n);out_c=vec4(lit(mix(land.rgb,c,land.w),n,r,t,land.w*step(c.r,0.14)),1.0);return;}float miss=b<0.0?sqrt(max(0.0,dot(eye.xyz,eye.xyz)-b*b))-1.0:1.0;vec3 p=normalize(eye.xyz-r*min(b,0.0));float day=smoothstep(-0.35,0.25,dot(p,sun.xyz));vec3 g=floor(r*190.0);float st=smoothstep(0.9965,1.0,h31(g));vec3 f=fract(r*190.0)-0.5;vec3 sky=vec3(0.004,0.007,0.016)+vec3(0.85,0.92,1.0)*st*smoothstep(0.35,0.05,length(f))*0.9;sky+=vec3(0.24,0.52,1.0)*(0.1+0.9*day)*(0.75*exp(-max(miss,0.0)*57.0)+0.25*exp(-max(miss,0.0)*14.0));out_c=vec4(mix(mix(haze.rgb,mid.rgb,smoothstep(0.0,0.3,miss*4.0)),sky,eye.w),1.0);return;}vec3 n=normalize(v_w.xyz);if(dot(n,v_q)>0.0)discard;float t=length(v_q);r=v_q/t;t*=1.5678559e-7;float mat=v_w.w;vec3 c=v_col.rgb;if(mat>4.5){out_c=vec4(c*1.12,v_col.a);return;}float wet=0.0;if(mat>0.5&&mat<1.5){c=mix(c*0.88,mix(c,mid.rgb,0.35),0.225);wet=0.7;}vec3 o=lit(mix(c,photo(n),land.w),n,r,t,wet);if(mat>1.5&&mat<2.5)o+=vec3(1.0,0.7,0.32)*0.47*(1.0-smoothstep(-0.14,0.27,dot(n,sun.xyz)))*eye.w*(1.0-land.w);out_c=vec4(o,1.0);}";
 let BLIT_VS = "layout(location=0) in vec2 pos;layout(location=1) in vec2 uv;layout(location=0) out vec2 v_uv;void main(){v_uv=uv;gl_Position=vec4(pos,0.0,1.0);}";
@@ -43,6 +44,7 @@ var MG_PLANET = false;
 var MG_DECKS MgDeck[>..] = [];
 var MG_ON_DECK = false;
 var MG_CAR_LIFT f32 = 0.0;
+var MG_LAST_ROOM f32 = 0.0;
 var MG_CAR_SPOT = float2 { -999.0, -999.0 };
 var MG_GOAL real[2] = [0.0; 2];
 var MG_GOAL_ON = false;
@@ -265,7 +267,7 @@ fn mg_ground(col float4) {
 fn mg_sync_tiles(cam MapCam, z i32, cx i32, cy i32) bool {
 	var changed = mg_take_mesh();
 	MG_TICK += 1;
-	if MG_GROUND_THEME != cam.theme_idx { mg_ground(mg_rgba(style_at(cam.theme_idx).land, 1.0, 1.0)); MG_GROUND_THEME = cam.theme_idx; changed = true; }
+	if MG_GROUND_THEME != cam.theme_idx { mg_ground(mg_rgba(theme_at(cam.theme_idx).land, 1.0, 1.0)); MG_GROUND_THEME = cam.theme_idx; changed = true; }
 	var waiting = 0;
 	for t in MG_TILES { if t.asked { waiting += 1; } }
 	let ring = (1 << (z as int)) as i32;
@@ -278,7 +280,7 @@ fn mg_sync_tiles(cam MapCam, z i32, cx i32, cy i32) bool {
 		if !here || waiting >= 2 { continue; }
 		let ti = mvt::mvt_find(z, x, y);
 		if i < 0 { MG_TILES.push(MgTile { z: z, x: x, y: y, theme: -1, seen: MG_TICK, count: 0, asked: true, buf: gfx::Buffer { 0 }, idx: gfx::Buffer { 0 }, cells: [], decks: [] }); } else { MG_TILES[i].asked = true; }
-		let job = MgJob { theme: cam.theme_idx, tile: copy(mvt::MVT_TILES[ti]) };
+		let job = MgJob { theme: cam.theme_idx, st: theme_at(cam.theme_idx), tile: copy(mvt::MVT_TILES[ti]) };
 		qput(job);
 		waiting += 1; break;
 	}
@@ -292,9 +294,9 @@ fn mg_sync_tiles(cam MapCam, z i32, cx i32, cy i32) bool {
 	if MG_SHOW_Z != z && ((mid >= 0 && MG_TILES[mid].theme >= 0) || MG_SHOW_Z == 0) { MG_SHOW_Z = z; changed = true; }
 	changed
 }
-struct MgLane { on bool, shift f32, lane f32, deck bool }
+struct MgLane { on bool, shift f32, lane f32, deck bool, half f32, room f32 }
 fn mg_lane(lat real, lon real, hdg f32) MgLane {
-	let n = pow(2.0, 14.0); let fx = (lon + 180.0) / 360.0 * n; let fy = mg_lat_ty(lat, 14); let ti = mvt::mvt_find(14, floor(fx) as i32, floor(fy) as i32); var best f32 = 1e9; var out = MgLane { on: false, shift: 0.0, lane: 0.0, deck: false };
+	let n = pow(2.0, 14.0); let fx = (lon + 180.0) / 360.0 * n; let fy = mg_lat_ty(lat, 14); let ti = mvt::mvt_find(14, floor(fx) as i32, floor(fy) as i32); var best f32 = 1e9; var out = MgLane { on: false, shift: 0.0, lane: 0.0, deck: false, half: 3.7, room: 3.7 };
 	if ti < 0 { return out; }
 	let tile = &mvt::MVT_TILES[ti]; let m = (360.0 / n * mg_m_per_lon(lat)) as f32; let ux = (fx - floor(fx)) as f32; let uy = (fy - floor(fy)) as f32; let a = (hdg as real) * PI / 180.0; let hx = sin(a) as f32; let hz = cos(a) as f32;
 	for rd in tile.roads {
@@ -305,11 +307,12 @@ fn mg_lane(lat real, lon real, hdg f32) MgLane {
 			let t = clamp(-(px * dx + pz * dz) / l2, 0.0, 1.0); let cx = px + dx * t; let cz = pz + dz * t; let along = (dx * hx + dz * hz) / mg_far(dx, dz); let off = mg_far(cx, cz);
 			if off > 15.0 || abs(along) < 0.77 { continue; }
 			let score = off + (1.0 - abs(along)) * 20.0 + (if rd.oneway != 0 && along * (rd.oneway as f32) < 0.0 { 17.0 } else { 0.0 }) + (if rd.bridge < 0 { 5.0 } else { 0.0 });
-			if score < best { best = score; out = MgLane { on: true, shift: cx * hz - cz * hx + mg_side(rd.cls, rd.oneway), lane: mg_side(rd.cls, rd.oneway), deck: rd.bridge > 0 }; }
+			if score < best { best = score; out = MgLane { on: true, shift: cx * hz - cz * hx + mg_side(rd.cls, rd.oneway), lane: mg_side(rd.cls, rd.oneway), deck: rd.bridge > 0, half: mg_half(rd.cls), room: mg_room(rd.cls, rd.oneway) }; }
 		}
 	}
 	MG_ON_DECK = out.deck; out
 }
+fn mg_car_scale(near f32, room f32, ride i32) f32 { max(clamp(room * 0.78, 2.5, 3.7), near * 0.095) / (if ride == 0 { 3.7 } else if ride == 9 { 1.4 } else { 2.3 }) }
 fn mg_gather(reach f32) {
 	MG_DECKS.clear();
 	for t in MG_TILES {
@@ -518,7 +521,7 @@ fn mg_fit(lats const real[:], lons const real[:], vw i32, vh i32, top real, bott
 	let want = max((lo1 - lo0) * mpl * 1.65 * h / w / side / 1.47, (la1 - la0) * 111320.0 * 1.65 / (2.0 * room * 0.77)) * 1.07; let dist = clamp(want, 470.0, 9000000.0);
 	MapCam { lat: lat - (bottom - top) / h * dist / 1.65 / 111320.0, lon: (lo0 + lo1) * 0.5 - left / h * dist / 1.65 / mpl, zoom: log(40075016.686 * max(0.2, cos(lat * PI / 180.0)) * 0.48 / dist) / log(2.0), pitch: 10.0, bearing: 0.0, pad_y: 0.0, globe_on: 0, theme_idx: 0, ride_idx: 0, time_s: want }
 }
-fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, car_lat real, car_lon real, car_hdg f32, lane_off_m real, route_off real, rt_lats const real[:], rt_lons const real[:], unix_sec i64, radius f32, dirty bool, destination bool) {
+fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, car_lat real, car_lon real, car_hdg f32, lane_off_m real, route_off real, room f32, rt_lats const real[:], rt_lons const real[:], unix_sec i64, radius f32, dirty bool, destination bool) {
 	if !MG_READY || vw < 16 || vh < 16 { return; }
 	let sw = gfx::texture_info(target).width;
 	let sh = gfx::texture_info(target).height;
@@ -542,13 +545,13 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	if span_m < 1700.0 { mg_gather(1700.0); } else { MG_DECKS.clear(); }
 	let car_rad = (car_hdg as real) * PI / 180.0; let car_x = car.x + (cos(car_rad) * lane_off_m) as! f32; let car_z = car.y - (sin(car_rad) * lane_off_m) as! f32;
 	let goal_lift = if MG_ON_DECK { mg_lift(car_x, car_z, sin(car_rad) as! f32, cos(car_rad) as! f32, 15.0) } else { 0.0 }; MG_CAR_LIFT = if abs(goal_lift - MG_CAR_LIFT) < 0.05 { goal_lift } else { MG_CAR_LIFT + (goal_lift - MG_CAR_LIFT) * 0.17 };
-	let still = MG_LAST_ROUTE == rt_lats.len && abs(cam.lat - MG_LAST_CAM.lat) + abs(cam.lon - MG_LAST_CAM.lon) < 0.0000004 && abs(cam.bearing - MG_LAST_CAM.bearing) < 0.04 && abs(cam.pitch - MG_LAST_CAM.pitch) < 0.04 && abs(cam.pad_y - MG_LAST_CAM.pad_y) < 0.0004 && abs(cam.zoom - MG_LAST_CAM.zoom) < 0.001 && cam.globe_on == MG_LAST_CAM.globe_on && cam.theme_idx == MG_LAST_CAM.theme_idx && cam.ride_idx == MG_LAST_CAM.ride_idx && abs(car.x - MG_LAST_CAR.x) + abs(car.y - MG_LAST_CAR.y) < 0.07 && abs(car.z - MG_LAST_CAR.z) < 0.1 && car.w == MG_LAST_CAR.w && MG_CAR_LIFT == MG_LAST_LIFT;
+	let still = MG_LAST_ROUTE == rt_lats.len && abs(cam.lat - MG_LAST_CAM.lat) + abs(cam.lon - MG_LAST_CAM.lon) < 0.0000004 && abs(cam.bearing - MG_LAST_CAM.bearing) < 0.04 && abs(cam.pitch - MG_LAST_CAM.pitch) < 0.04 && abs(cam.pad_y - MG_LAST_CAM.pad_y) < 0.0004 && abs(cam.zoom - MG_LAST_CAM.zoom) < 0.001 && cam.globe_on == MG_LAST_CAM.globe_on && cam.theme_idx == MG_LAST_CAM.theme_idx && cam.ride_idx == MG_LAST_CAM.ride_idx && abs(car.x - MG_LAST_CAR.x) + abs(car.y - MG_LAST_CAR.y) < 0.07 && abs(car.z - MG_LAST_CAR.z) < 0.1 && car.w == MG_LAST_CAR.w && abs(room - MG_LAST_ROOM) < 0.02 && MG_CAR_LIFT == MG_LAST_LIFT;
 	MG_DREW = !still;
 	if sub && !dirty && !resized && MG_LAST_MAP >= 0.0 && cam.time_s - MG_LAST_MAP < 0.45 && still {
 		mg_blit_tex(target, MG_OUT, vx, vy, vw, vh, radius, false); return;
 	}
-	MG_LAST_CAM = cam; MG_LAST_CAR = car; MG_LAST_LIFT = MG_CAR_LIFT; MG_LAST_MAP = if sub { cam.time_s } else { -1.0 }; MG_LAST_ROUTE = rt_lats.len;
-	let st = style_at(cam.theme_idx);
+	MG_LAST_CAM = cam; MG_LAST_CAR = car; MG_LAST_LIFT = MG_CAR_LIFT; MG_LAST_ROOM = room; MG_LAST_MAP = if sub { cam.time_s } else { -1.0 }; MG_LAST_ROUTE = rt_lats.len;
+	let st = theme_at(cam.theme_idx);
 	let sky = compute_sky_state(cam.lat, cam.lon, unix_sec * 1000, cam.pitch as f32, (vw as f32) / max(1.0, vh as f32), if st.dark { 1 } else { 0 });
 	let pitch_r = clamp(cam.pitch, 10.0, 72.0) * (1.0 - space) * PI / 180.0;
 	let brg_r = cam.bearing * PI / 180.0;
@@ -559,7 +562,7 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	let behind = cam_dist * sin(pitch_r);
 	let ey = max(25.0, cam_dist * cos(pitch_r));
 	let depth = sqrt(behind * behind + ey * ey);
-	let offset_y = clamp(cam.pad_y, 0.0, if vh < 400 { 0.22 } else { 0.29 }) * (1.0 - space);
+	let offset_y = clamp(cam.pad_y, 0.0, 0.37) * (1.0 - space);
 	let ahead = 2.0 * offset_y * depth * depth / ((fov_y as real) * ey + 2.0 * offset_y * behind);
 	let tgt_x = mg_geo_x(cam.lon) as real + fx * ahead;
 	let tgt_z = mg_geo_z(cam.lat) as real + fz * ahead;
@@ -585,12 +588,9 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	let sun_az_r = (st.light_az as real) * PI / 180.0;
 	let sun_el_r = clamp(max(18.0, abs(sky.sun_alt as real)), 18.0, 72.0) * PI / 180.0;
 	let fog_k f32 = (1.0 / (cam_dist * cam_dist * (if cam.globe_on != 0 { 15.0 } else { 25.0 }))) as! f32;
-	let z_base = if cam.theme_idx == 1 { 0xFF1D1135 } else if st.dark { mg_mix_col(0xFF040917, st.bg, 0.35) } else { 0xFF2872C6 };
-	let m_base = if cam.theme_idx == 1 { 0xFF6B2D5C } else if st.dark { mg_mix_col(0xFF0C1C38, if st.glow != 0 { st.glow } else { st.bld_top }, 0.18) } else { 0xFF6BAEE8 };
-	let h_base = if cam.theme_idx == 1 { 0xFFE58255 } else if st.dark { mg_mix_col(0xFF142A48, st.bg, 0.35) } else { 0xFFD8EAF7 };
-	let zen_c = mg_rgba(mg_mix_col(z_base, sky.sky_zenith, 0.25), 1.0, if st.dark { 1.0 } else { 0.0 });
-	let mid_c = mg_rgba(mg_mix_col(m_base, sky.sky_mid, 0.25), 1.0, if st.dark { max(sky.star_alpha, 0.72) } else { 0.0 });
-	let haze_c = mg_rgba(mg_mix_col(h_base, sky.sky_haze, 0.2), 1.0, fog_k);
+	let zen_c = mg_rgba(mg_mix_col(tone_sky(st, cam.theme_idx, 0), sky.sky_zenith, 0.13), 1.0, if st.dark { 1.0 } else { 0.0 });
+	let mid_c = mg_rgba(mg_mix_col(tone_sky(st, cam.theme_idx, 1), sky.sky_mid, 0.13), 1.0, if st.dark { max(sky.star_alpha, 0.72) } else { 0.0 });
+	let haze_c = mg_rgba(mg_mix_col(tone_sky(st, cam.theme_idx, 2), sky.sky_haze, 0.1), 1.0, fog_k);
 	let sky_u = SkyUbo {
 		zen: zen_c,
 		mid: mid_c,
@@ -604,7 +604,7 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	let sky_col = float4 { 1.0, 1.0, 1.0, 1.0 };
 	mg_push_tri(MG_DYN_VERTS, float4 { -1.0, -1.0, 0.0, -1.0 }, float4 { 3.0, -1.0, 0.0, -1.0 }, float4 { -1.0, 3.0, 0.0, -1.0 }, sky_col, sky_n);
 	let near_depth = (depth - ahead * behind / depth) as! f32;
-	let car_sc = max(1.25, near_depth / 31.0);
+	let car_sc = mg_car_scale(near_depth, room, cam.ride_idx);
 	if !MG_PLANET { mg_add_vehicle(MG_DYN_VERTS, MG_ALPHA_VERTS, car_x, car_z, car_hdg, cam.ride_idx, st.route, st.dark, car_sc); }
 	if MG_CAR_LIFT > 0.0 { let hoist = (clamp(MG_CAR_LIFT / 15.0, 0.0, 1.0) * 127.0) as! u32 << 24; for i in 3..MG_DYN_VERTS.len { MG_DYN_VERTS[i].n = (MG_DYN_VERTS[i].n & 0xFFFFFF) | hoist; } for i in MG_ALPHA_VERTS.len { MG_ALPHA_VERTS[i].n = (MG_ALPHA_VERTS[i].n & 0xFFFFFF) | hoist; } }
 	if rt_lats.len >= 2 && rt_lons.len == rt_lats.len {
@@ -615,7 +615,7 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 		let r_hi = mg_rgba(mg_mix_col(st.route, 0xFFFFFFFF, 0.45), 1.0, 1.0);
 		let r_halo = mg_rgba(st.route, 1.0, 0.28);
 		let r_off = route_off as! f32;
-		let rw = max(clamp(near_depth * 0.037, 2.95, 17.5), near_depth * 0.0077); let up = if MG_PLANET { 0.0 } else { max(0.0, near_depth - 1700.0) * 0.0021 }; let big = max(1.0, near_depth / 170.0);
+		let ease = clamp((near_depth - 130.0) / 300.0, 0.0, 1.0); let rw = max(max(clamp(room * 0.45, 1.5, 2.2), min(near_depth * (0.0185 + 0.0185 * ease), 17.5)), near_depth * 0.0077); let up = if MG_PLANET { 0.0 } else { max(0.0, near_depth - 1700.0) * 0.0021 }; let big = max(1.0, near_depth / 170.0);
 		if !MG_PLANET { mg_add_ribbon(MG_ALPHA_VERTS, rxs[..], rzs[..], rl[..], 0.85 + up, rw * 1.55, r_off, 5.0, r_halo, false, 0.0, true); }
 		mg_add_ribbon(MG_DYN_VERTS, rxs[..], rzs[..], rl[..], 0.89 + up, rw, r_off, 5.0, r_core, false, 0.0, true);
 		mg_add_ribbon(MG_DYN_VERTS, rxs[..], rzs[..], rl[..], 0.93 + up, rw * 0.3, r_off, 5.0, r_hi, true, 5.5 * big, false);

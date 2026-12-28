@@ -8,9 +8,12 @@ import map_net;
 import route_engine;
 import nav_engine;
 import places;
+import map_styles;
+import map_match;
 namespace drive_hud;
 struct DhHit { x f32, y f32, w f32, h f32, id i32 }
 var DH_HITS DhHit[>..] = [];
+var DH_TONE = HudTone { bg: 0, sheet: 0, tile: 0, fg: 0, soft: 0, acc: 0, on_acc: 0, bar: 0, end: 0, note: 0, rim: 0, text: 0 };
 fn dh_px(c Canvas&, x i32, y i32, col u32, cov f32) {
 	if x < 0 || y < 0 || x >= c.w || y >= c.h || cov <= 0.0 { return; }
 	let sa f32 = (((col >> 24) & 255) as f32 / 255.0) * clamp(cov, 0.0, 1.0);
@@ -210,7 +213,7 @@ fn dh_glyph(c Canvas&, id i32,x f32,y f32,s f32,col u32) {
 	} else { draw_hud_icon(c,id,x,y,r,col); }
 }
 fn dh_turn(c Canvas&, x f32, y f32, s f32) {
-	let ink u32 = 0xFFFFFFFF;
+	let ink = DH_TONE.text;
 	let t = 2.7*s;
 	let k = D.kind;
 	if k == 5 { dh_glyph(c,22,x,y,1.45*s,ink); return; }
@@ -245,14 +248,14 @@ fn dh_turn(c Canvas&, x f32, y f32, s f32) {
 }
 fn dh_speed(c Canvas&, x f32,y f32,s f32,mph i32) {
 	let r = 43.0*s;
-	let ink u32 = 0xFFF9FDFF;
-	let mint u32 = 0xFF5EF2CB;
-	dh_rrect(c,x-r,y-r,2.0*r,2.0*r,r,0xFA101928,0xFF41566A,2.0*s);
+	let ink = DH_TONE.fg;
+	let mint = DH_TONE.acc;
+	dh_rrect(c,x-r,y-r,2.0*r,2.0*r,r,DH_TONE.bg,DH_TONE.rim,2.0*s);
 	for i in 38 {
 		let a = (-0.77+(i as real)*1.54/37.0)*PI;
 		let dx = (sin(a) as! f32)*s; let dy = -(cos(a) as! f32)*s;
 		let lit = mph >= 0 && i*100 <= min(mph,100)*37;
-		draw_line(c,x+dx*34.0,y+dy*34.0,x+dx*38.0,y+dy*38.0,1.35*s,if lit { mint } else { 0xFF485B71 });
+		draw_line(c,x+dx*34.0,y+dy*34.0,x+dx*38.0,y+dy*38.0,1.35*s,if lit { mint } else { DH_TONE.rim });
 	}
 	let label = if mph >= 0 { str(mph) } else { str("--") };
 	dh_text(c,label[..],x,y-3.0*s,39.0*s,ink,true,57.0*s);
@@ -295,9 +298,9 @@ fn dh_sheet(c Canvas&, s f32, nav bool, query const byte[:], hits const map_net:
 	let h = if side { maxh } else { min(maxh,if list { max(245.0*s,ch*0.52) } else if cars { 219.0*s } else { 285.0*s }) };
 	let x = if side { 10.0*s } else { (cw-w)*0.5 }; let y = if list && !side { ch-h-10.0*s } else { 10.0*s };
 	D.box = float4 { x,y,w,h }; D.rows = clamp(((h-131.0*s)/(53.0*s)) as i32,2,4);
-	let ink u32 = 0xFF091525; let gold u32 = 0xFFFFC75E;
+	let ink = DH_TONE.on_acc; let gold = DH_TONE.acc;
 	if !list { dh_push(0.0,0.0,c.w as f32,c.h as f32,19); }
-	dh_rrect(c,x,y,w,h,23.0*s,bg,0x55495971,s);
+	dh_rrect(c,x,y,w,h,23.0*s,bg,(DH_TONE.rim & 0xFFFFFF) | 0x77000000,s);
 	dh_push(x,y,w,h,99);
 	let title = match p {
 		1 => if nav { "Find a stop along the route" } else { "Find a stop nearby" },
@@ -314,7 +317,7 @@ fn dh_sheet(c Canvas&, s f32, nav bool, query const byte[:], hits const map_net:
 	if cars {
 		let cell = (iw-17.0*s)/3.0; let row = (h-59.0*s-inset)/4.0;
 		for i in 11 { let hot = D.ride == i as i32; dh_btn(c,left+(i%3) as f32*(cell+8.5*s),y+59.0*s+(i/3) as f32*row,cell,row-7.0*s,13.0*s,if hot { gold } else { tile },0,dh_ride(i as i32),16.0*s,if hot { ink } else { fg },130+i as i32); }
-		dh_btn(c,left+2.0*(cell+8.5*s),y+59.0*s+3.0*row,cell,row-7.0*s,13.0*s,0xFF1F6FEB,0,"Done",16.0*s,0xFFFFFFFF,19);
+		dh_btn(c,left+2.0*(cell+8.5*s),y+59.0*s+3.0*row,cell,row-7.0*s,13.0*s,gold,0,"Done",16.0*s,ink,19);
 	} else if p == 1 || p == 2 || p == 5 {
 		let hint = if p == 1 { if nav { "Keeps your final destination" } else { "Choose a category or type a place" } } else if p == 2 { if D.sharing { "Road reports share a rounded pin with other drivers" } else { "Community alerts off. Road reports stay here." } } else { "Missing feature at your GPS pin? Review before posting." };
 		dh_text(c,hint,left+5.0*s,y+71.0*s,15.0*s,soft,false,iw-10.0*s);
@@ -334,8 +337,8 @@ fn dh_sheet(c Canvas&, s f32, nav bool, query const byte[:], hits const map_net:
 			let j = D.first as int+i; let hit = &hits[j]; let mark = if p == 13 && j < D.marks.len { D.marks[j] } else { '#' as byte };
 			let ry = y+59.0*s+(i as f32)*slot; let rh = slot-5.0*s; let my = ry+rh*0.5; let kept = places::pl_kind(hit.lat,hit.lon);
 			dh_rrect(c,left,ry,iw,rh,13.0*s,tile,if D.pick == j as i32 { gold } else { 0 },if D.pick == j as i32 { 2.0*s } else { 0.0 });
-			fill_circle_pod(c,left+22.0*s,my,14.0*s,if p == 3 || p == 14 { 0xFF1F6FEB } else if mark == 'R' { 0xFF5B6B80 } else { 0xFFB97A00 },0,0.0,false);
-			if p == 3 || p == 14 { let t = str(j+1); dh_text(c,t[..],left+22.0*s,my,16.0*s,0xFFFFFFFF,true,27.0*s); } else if mark == 'S' { dh_star(c,left+22.0*s,my,9.0*s,0xFFFFFFFF,true); } else { let t = [mark]; dh_text(c,t[..],left+22.0*s,my,16.0*s,0xFFFFFFFF,true,27.0*s); }
+			fill_circle_pod(c,left+22.0*s,my,14.0*s,if p == 3 || p == 14 { gold } else if mark == 'R' { 0xFF5B6B80 } else { 0xFFB97A00 },0,0.0,false);
+			if p == 3 || p == 14 { let t = str(j+1); dh_text(c,t[..],left+22.0*s,my,16.0*s,ink,true,27.0*s); } else if mark == 'S' { dh_star(c,left+22.0*s,my,9.0*s,0xFFFFFFFF,true); } else { let t = [mark]; dh_text(c,t[..],left+22.0*s,my,16.0*s,0xFFFFFFFF,true,27.0*s); }
 			let empty = hit.lat == 0.0 && hit.lon == 0.0; let away = if D.via || empty { str("") } else { dist_text(haversine_m(D.lat,D.lon,hit.lat,hit.lon)) };
 			let tx = left+43.0*s; let tw = iw-91.0*s;
 			dh_text(c,hit.name[..],tx,ry+rh*0.32,17.5*s,fg,false,tw-(if away.len > 0 { 59.0*s } else { 0.0 }));
@@ -383,27 +386,30 @@ fn dh_theme(c Canvas&,x f32,y f32,w f32,h f32,s f32,bg u32,fg u32) {
 	dh_glyph(c,8,x+w*0.5,y+h*0.5,s,fg);
 	dh_push(x,y,w,h,65);
 }
-fn dh_render(w i32,h i32,dark bool,nav_engine i32,view_mode i32,follow bool,mph i32,search_q const byte[:],nav_active bool,turn_dist const byte[:],turn_instr const byte[:],eta_txt const byte[:],hits const map_net::SearchHit[:]) Canvas {
+fn dh_unit(w f32,h f32) f32 { min(2.7,min(w/395.0,h/375.0)) }
+fn dh_low(w i32,h i32,nav bool) real {
+	let wf = max(120.0,w as f32); let hf = max(120.0,h as f32); let s = dh_unit(wf,hf); let half = hf*0.05;
+	let open = wf*0.5-half > (if nav { 401.0 } else { 347.0 })*s && wf*0.5-half > 105.0*s;
+	(if open { 0.33 } else { clamp(1.0-67.0*s/hf-0.07,0.55,0.83)-0.5 }) as real
+}
+fn dh_render(w i32,h i32,theme i32,nav_engine i32,view_mode i32,follow bool,mph i32,search_q const byte[:],nav_active bool,turn_dist const byte[:],turn_instr const byte[:],eta_txt const byte[:],hits const map_net::SearchHit[:]) Canvas {
 	DH_HITS.clear();
 	var c = new_canvas(max(1,w),max(1,h),0x00000000);
 	if w < 120 || h < 120 { return c; }
 	let wf = w as f32; let hf = h as f32;
-	let s = min(2.7,min(wf/395.0,hf/375.0));
+	let s = dh_unit(wf,hf);
 	let mg = 13.0*s;
-	let bg u32 = if dark { 0xF5141E2E } else { 0xF9FAFAFC };
-	let fg u32 = if dark { 0xFFF5F8FA } else { 0xFF0D1A2D };
-	let soft u32 = if dark { 0xFFB8CADB } else { 0xFF395373 };
-	let tile u32 = if dark { 0xFF27384F } else { 0xFFE1EAF4 };
-	let gold u32 = 0xFFFFC75E; let ink u32 = 0xFF091525;
+	DH_TONE = tone_hud(theme_at(theme));
+	let bg = DH_TONE.bg; let fg = DH_TONE.fg; let soft = DH_TONE.soft; let tile = DH_TONE.tile; let gold = DH_TONE.acc; let ink = DH_TONE.on_acc;
 	if D.page != 0 {
-		dh_sheet(c,s,nav_active,search_q,hits,if dark { 0xFF101927 } else { 0xFFF9FCFF },fg,soft,tile);
+		dh_sheet(c,s,nav_active,search_q,hits,DH_TONE.sheet,fg,soft,tile);
 		return c;
 	}
 	let tall f32 = if eta_txt.len > 0 { 105.0*s } else { 83.0*s }; let top = mg+(if nav_active { tall } else { 49.0*s });
 	let ay = if nav_engine == 2 { hf-77.0*s } else { top+67.0*s };
 	if D.alert.len > 0 {
 		let aw = if D.nearby.len > 14 { min(235.0*s,wf-mg*2.0-57.0*s) } else { 175.0*s };
-		dh_rrect(c,mg,ay,aw,57.0*s,17.0*s,0xFFFFC75E,0,0.0);
+		dh_rrect(c,mg,ay,aw,57.0*s,17.0*s,gold,0,0.0);
 		dh_glyph(c,22,mg+23.0*s,ay+28.5*s,s,ink);
 		dh_text(c,D.alert[..],mg+45.0*s,ay+17.0*s,21.0*s,ink,false,aw-55.0*s);
 		dh_text(c,D.nearby[..],mg+45.0*s,ay+39.0*s,17.0*s,ink,false,aw-55.0*s);
@@ -419,14 +425,14 @@ fn dh_render(w i32,h i32,dark bool,nav_engine i32,view_mode i32,follow bool,mph 
 	let edge = wf-mg; let wide = wf >= 470.0*s;
 	let bar = if wide { clamp(wf*0.6,370.0*s,430.0*s) } else { wf-mg*2.0 }; let end = mg+bar;
 	if nav_active {
-		let white u32 = 0xFFFFFFFF;
-		dh_rrect(c,mg,mg,bar,tall,21.0*s,0xFC08735E,0,0.0);
+		let white = DH_TONE.text;
+		dh_rrect(c,mg,mg,bar,tall,21.0*s,DH_TONE.bar,DH_TONE.rim,1.3*s);
 		dh_turn(c,mg+35.0*s,mg+41.0*s,s);
 		let tx = mg+71.0*s; let tw = end-78.0*s-tx;
 		dh_text(c,turn_dist,tx,mg+25.0*s,27.0*s,white,false,tw);
-		if eta_txt.len > 0 { dh_text(c,eta_txt,mg+17.0*s,mg+86.0*s,19.0*s,0xFFC2FFEA,false,bar-34.0*s); }
+		if eta_txt.len > 0 { dh_text(c,eta_txt,mg+17.0*s,mg+86.0*s,19.0*s,DH_TONE.note,false,bar-34.0*s); }
 		dh_text(c,turn_instr,tx,mg+57.0*s,if wide { 19.0*s } else { 22.0*s },white,false,tw);
-		dh_btn(c,end-71.0*s,mg+13.0*s,59.0*s,47.0*s,15.0*s,0xFF073F3A,0,"End",17.0*s,white,9);
+		dh_btn(c,end-71.0*s,mg+13.0*s,59.0*s,47.0*s,15.0*s,DH_TONE.end,0,"End",17.0*s,white,9);
 	} else {
 		let field = bar-131.0*s;
 		dh_rrect(c,mg,mg,field,49.0*s,24.5*s,bg,0,0.0);

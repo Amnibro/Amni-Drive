@@ -20,6 +20,7 @@ import nav_engine;
 import drive_store;
 import drive_apps;
 import map_styles;
+import map_match;
 import sky_globe;
 import mvt;
 import map_gpu;
@@ -94,6 +95,7 @@ struct DriveState {
 	video_gate i32 = 0,
 	picker i32 = 0,
 	map_theme i32 = 0,
+	map_pick i32 = 0,
 	ride_idx i32 = 1,
 	view_mode i32 = 2,
 	nav_engine i32 = 0,
@@ -120,6 +122,7 @@ struct DriveState {
 	cam_lat real = 42.6526,
 	cam_lon real = -73.7562,
 	cam_zoom real = 16.5,
+	pace real = 0.0,
 	cam_pitch real = 62.0,
 	cam_brg f32 = 325.0,
 	cam_pad_y real = 0.28,
@@ -220,6 +223,7 @@ var DS_KBD_TH i32 = 0;
 var DS_KBD_DIRTY = true;
 var DS_LANE = float4 { 0.0, 0.0, 0.0, 0.0 };
 var DS_LANE_AT = 0.0;
+var DS_ROOM = float4 { 3.7, 3.7, 0.0, 0.0 };
 var DS_SLOT_TEX gfx::Texture[3];
 var DS_SLOT_TW i32[3] = [0, 0, 0];
 var DS_SLOT_TH i32[3] = [0, 0, 0];
@@ -245,8 +249,13 @@ var DS_CAR_GRACE = 0.0;
 var DS_PLAYING i32 = 0;
 var DS_PERM_OK = false;
 var DS_MUSIC_T real = -10.0;
+fn ds_map_look() {
+	var key byte[>..] = []; let light = preset_info(DS.preset_idx, key); let p = build_palette(key[..], 0, DS.high_contrast != 0);
+	DS.map_theme = if DS.map_pick > 0 { clamp(DS.map_pick, 1, 13) - 1 } else { style_match(p.bg, p.acc, p.ink, light) };
+}
 fn ds_map_theme_name(i i32) const byte[:] {
-	match clamp(i, 0, 12) {
+	if i <= 0 { return "Match app theme"; }
+	match clamp(i - 1, 0, 12) {
 		0 => "Night Neon",
 		1 => "Golden Hour",
 		2 => "Cyber Synth",
@@ -279,6 +288,7 @@ fn ds_load_flt(key const byte[:], def real) real {
 	if ok { v } else { def }
 }
 fn ds_save_all() {
+	ds_map_look();
 	let _ = ds_set(0, "community", str(DS.community)[..], 0);
 	let _ = ds_set(0, "preset", str(DS.preset_idx)[..], 0);
 	let _ = ds_set(0, "layout", str(DS.layout_id)[..], 0);
@@ -292,7 +302,7 @@ fn ds_save_all() {
 	let _ = ds_set(0, "hc", str(DS.high_contrast)[..], 0);
 	let _ = ds_set(0, "onboarded", str(DS.onboarded)[..], 0);
 	let _ = ds_set(0, "full_dock", str(DS.full_dock)[..], 0);
-	let _ = ds_set(0, "map_theme", str(DS.map_theme)[..], 0);
+	let _ = ds_set(0, "map_pick", str(DS.map_pick)[..], 0);
 	let _ = ds_set(0, "ride", str(DS.ride_idx)[..], 0);
 	let _ = ds_set(0, "kbd_side", str(KBD.side)[..], 0);
 	for v, i in SPLIT { if v > 0 { let _ = ds_set(0, str("split", i)[..], str(v)[..], 0); } }
@@ -458,6 +468,7 @@ fn ds_lane() {
 	let fit = map_gpu::mg_lane(DS.car_lat, DS.car_lon, DS.car_hdg); let k = (1.0 - exp(-dt * 2.7)) as f32;
 	DS_LANE.z = if fit.on { fit.shift } else if DS.nav_active { 1.75 } else { 0.0 }; DS_LANE.w = if fit.on { fit.lane } else { 1.75 };
 	DS_LANE.x += (DS_LANE.z - DS_LANE.x) * k; DS_LANE.y += (DS_LANE.w - DS_LANE.y) * k;
+	let w = (1.0 - exp(-dt * 0.9)) as f32; DS_ROOM.x += (fit.half - DS_ROOM.x) * w; DS_ROOM.y += (fit.room - DS_ROOM.y) * w;
 }
 fn ds_tour() { if DS_RT_LATS.len < 2 { return; } drive_hud::D.tour = true; DS.fit = true; DS.tour_at = clock(); DS.hud_dirty = true; }
 fn ds_others() {
@@ -850,10 +861,10 @@ fn ds_rebuild_settings() {
 		for i in 3..5 {
 			let style = i == 3;
 			let title = if style { "Map style" } else { "3D vehicle" };
-			let selected = if style { DS.map_theme } else { DS.ride_idx };
+			let selected = if style { DS.map_pick } else { DS.ride_idx };
 			if DS.picker == i {
 				r.append(str("C\t",title,"\t")[..]);
-				for k in (if style { 13 } else { 11 }) {
+				for k in (if style { 14 } else { 11 }) {
 					if k > 0 { r.push('|'); }
 					r.append(if style { ds_map_theme_name(k as i32) } else { drive_hud::dh_ride(k as i32) });
 				}
@@ -957,7 +968,7 @@ fn ds_handle_settings_row(arg i32) {
 		} else if row == 2 { DS.view_mode = clamp(opt, 0, 2); DS.hud_dirty = true; }
 		else if row == 3 || row == 4 {
 			if DS.picker != row { DS.picker = row; ds_rebuild_settings(); return; }
-			if row == 3 { DS.map_theme = clamp(opt,0,12); } else { DS.ride_idx = clamp(opt,0,10); drive_hud::D.ride = DS.ride_idx; }
+			if row == 3 { DS.map_pick = clamp(opt,0,13); } else { DS.ride_idx = clamp(opt,0,10); drive_hud::D.ride = DS.ride_idx; }
 			DS.picker = 0; DS.hud_dirty = true;
 		}
 		else if row == 5 { DS.demo_on = if DS.demo_on != 0 { 0 } else { 1 }; ds_nearby(); }
@@ -1160,7 +1171,7 @@ fn ds_exec_voice(raw const byte[:]) {
 	} else if k == 16 {
 		let dark = !contains_ci(raw, "light") && !contains_ci(raw, "day");
 		DS.preset_idx = if dark { 0 } else { 1 };
-		DS.map_theme = if dark { 0 } else { 10 };
+		DS.map_pick = 0;
 		ui_set_prefs(DS.preset_idx, DS.layout_id, DS.dock_mode);
 		DS.hud_dirty = true;
 		ds_save_all();
@@ -1478,7 +1489,7 @@ fn ds_hud_action(hid i32) {
 	} else if hid >= 130 && hid <= 140 {
 		DS.ride_idx = hid - 130; drive_hud::D.ride = DS.ride_idx; DS.hud_dirty = true; ds_save_all();
 	} else if hid == 8 {
-		DS.map_theme = (DS.map_theme + 1) % 13;
+		DS.map_pick = (DS.map_pick + 1) % 14;
 		DS.hud_dirty = true;
 		ds_save_all();
 	} else if hid == 9 {
@@ -1527,11 +1538,10 @@ fn ds_handle_actions() {
 		} else if act == 33 {
 			ds_mic_close();
 		} else if act == 12 || act == 25 {
+			let was = DS.preset_idx;
 			if act == 25 { DS.preset_idx = (DS.preset_idx + 1) % (presets().len as i32); ui_set_prefs(DS.preset_idx, DS.layout_id, DS.dock_mode); }
 			else { DS.preset_idx = ui_get_pref(0); DS.layout_id = ui_get_pref(1); DS.dock_mode = ui_get_pref(2); DS.onboarded = ui_get_pref(3); }
-			let is_l = preset_is_light(DS.preset_idx);
-			if is_l && style_at(DS.map_theme).dark { DS.map_theme = 10; }
-			else if !is_l && !style_at(DS.map_theme).dark { DS.map_theme = 0; }
+			if DS.preset_idx != was { DS.map_pick = 0; }
 			DS.hud_dirty = true;
 			ds_save_all();
 			if ui_get_pref(4) == 4 { ds_rebuild_settings(); }
@@ -1914,7 +1924,7 @@ fn ds_step_motion(dt real, now_s real) {
 				DS.lat = fx.lat; DS.lon = fx.lon;
 				DS.car_lat = fx.lat; DS.car_lon = fx.lon;
 				DS.fix_lat = fx.lat; DS.fix_lon = fx.lon;
-				DS.fix_spd = fx.speed; DS.car_spd = fx.speed; DS.dial = fx.speed;
+				DS.fix_spd = max(0.0, fx.speed); DS.car_spd = DS.fix_spd; DS.dial = DS.fix_spd;
 				DS.fix_brg = if fx.has_bearing != 0 && fx.speed >= 1.5 { fx.bearing } else if sens.has_compass != 0 { sens.compass_deg } else { DS.car_hdg };
 				DS.car_hdg = DS.fix_brg;
 				if DS.follow { DS.cam_lat = fx.lat; DS.cam_lon = fx.lon; DS.cam_brg = DS.car_hdg; }
@@ -1925,10 +1935,9 @@ fn ds_step_motion(dt real, now_s real) {
 				let dt_fix = max(0.2, ((fx.time_ms - DS.fix_time_ms) as real) * 0.001);
 				let exp_d = DS.fix_spd * dt_fix;
 				let br = (DS.car_hdg as real) * PI / 180.0;
-				let at_lat = if DS.nav_active { DS.car_lat } else { DS.fix_lat }; let at_lon = if DS.nav_active { DS.car_lon } else { DS.fix_lon };
-				let exp_lat = at_lat + exp_d * cos(br) / 111320.0;
-				let exp_lon = at_lon + exp_d * sin(br) / max(1000.0, 111320.0 * cos(at_lat * PI / 180.0));
-				let gate = momentum_fix_gate(at_lat, at_lon, DS.car_spd, DS.car_hdg as real, exp_lat, exp_lon, 1, fx.lat, fx.lon, fx.speed, fx.acc, dt_fix, max(sens.imu_mps2, sens.imu_peak), sens.has_imu, to_turn_m, DS.spike_streak);
+				let exp_lat = DS.fix_lat + exp_d * cos(br) / 111320.0;
+				let exp_lon = DS.fix_lon + exp_d * sin(br) / max(1000.0, 111320.0 * cos(DS.fix_lat * PI / 180.0));
+				let gate = momentum_fix_gate(DS.fix_lat, DS.fix_lon, DS.car_spd, DS.car_hdg as real, exp_lat, exp_lon, 1, fx.lat, fx.lon, fix_speed(fx.speed, DS.car_spd, DS.fix_lat, DS.fix_lon, fx.lat, fx.lon, dt_fix), fx.acc, dt_fix, max(sens.imu_mps2, sens.imu_peak), sens.has_imu, to_turn_m, DS.spike_streak);
 				DS.poll_ms = gate.poll_ms;
 				android_hw::hw_set_poll_ms(gate.poll_ms);
 				DS.fix_time_ms = fx.time_ms; if gate.accept >= 0 { DS.dial = if gate.accept > 0 && fx.speed >= 0.0 { fx.speed } else { gate.speed }; }
@@ -1941,7 +1950,7 @@ fn ds_step_motion(dt real, now_s real) {
 					else if sens.has_compass != 0 { DS.fix_brg = sens.compass_deg; }
 					if now_s - DS.last_save_s > 25.0 { DS.last_save_s = now_s; ds_save_all(); }
 				} else if gate.accept < 0 { DS.spike_streak += 1; }
-				else { DS.spike_streak = 0; DS.fix_age = 0.0; }
+				else { DS.spike_streak = 0; DS.fix_age = 0.0; DS.fix_spd = gate.speed; }
 			}
 		}
 		if DS.fix_time_ms > 0 {
@@ -1965,16 +1974,17 @@ fn ds_step_motion(dt real, now_s real) {
 		}
 	}
 	if DS.follow {
-		let pose = follow_camera_pose(DS.car_spd, to_turn_m, if DS.view_mode == 2 { 1 } else { 0 });
+		DS.pace = camera_pace(DS.pace, DS.car_spd, dt);
+		let pose = follow_camera_pose(DS.car_lat, DS.pace, to_turn_m, DS_ROOM.x as real, if DS.view_mode == 2 { 1 } else { 0 });
 		let k = 1.0 - exp(-dt * 4.2);
 		DS.cam_lat += (DS.car_lat - DS.cam_lat) * k;
 		DS.cam_lon += (DS.car_lon - DS.cam_lon) * k;
 		if DS.flown && (DS.nav_active || DS.car_spd > 2.0) { DS.flown = false; DS.zoom_held = 0.0; }
-		let tz = if DS.zoom_held > 0.0 { DS.zoom_held } else if DS.nav_active || DS.car_spd > 2.0 { pose.zoom } else { 16.5 };
+		let tz = if DS.zoom_held > 0.0 { DS.zoom_held } else { pose.zoom };
 		let tp = if DS.view_mode == 0 { 12.0 } else if DS.nav_active || DS.car_spd > 2.0 { pose.pitch } else if DS.view_mode == 2 { 62.0 } else { 52.0 };
 		DS.cam_zoom += (tz - DS.cam_zoom) * (1.0 - exp(-dt * 2.5));
 		DS.cam_pitch += (tp - DS.cam_pitch) * (1.0 - exp(-dt * 3.0));
-		DS.cam_pad_y += ((if DS.nav_active { min(0.29, pose.pad_y) } else { 0.28 }) - DS.cam_pad_y) * k;
+		DS.cam_pad_y += (drive_hud::dh_low(UI.map_w, UI.map_h, DS.nav_active) - DS.cam_pad_y) * k;
 		DS.cam_brg = norm_deg(DS.cam_brg + angle_delta(DS.cam_brg, if DS.cam_zoom < 7.0 { 0.0 } else { DS.car_hdg }) * (k as! f32));
 	}
 	let mph = ds_mph();
@@ -2135,7 +2145,7 @@ fn main() {
 	DS.high_contrast = ds_load_int("hc", 0);
 	DS.onboarded = ds_load_int("onboarded", 0);
 	DS.full_dock = ds_load_int("full_dock", 0);
-	DS.map_theme = ds_load_int("map_theme", 0);
+	let kept = ds_load_int("map_theme", 0); DS.map_pick = clamp(ds_load_int("map_pick", if kept % 10 == 0 { 0 } else { kept + 1 }), 0, 13); ds_map_look();
 	DS.ride_idx = ds_load_int("ride", 1); drive_hud::D.ride = DS.ride_idx; kbd_ensure(); KBD.side = clamp(ds_load_int("kbd_side", 0), 0, 2);
 	var pace byte[>..] = []; if ds_get(0, "pace", pace) { eta::load(pace[..]); }
 	for i in 13 { SPLIT[i] = ds_load_int(str("split", i)[..], 0); }
@@ -2151,7 +2161,8 @@ fn main() {
 	let _ = ds_get(0, "car_ip", DS_CAR_IP);
 	if cli_theme >= 0 { DS.preset_idx = cli_theme; }
 	if cli_layout >= 0 { DS.layout_id = cli_layout; }
-	if cli_mtheme >= 0 { DS.map_theme = cli_mtheme; }
+	if cli_mtheme >= 0 { DS.map_pick = cli_mtheme + 1; }
+	ds_map_look();
 	if cli_ride >= 0 { DS.ride_idx = cli_ride; }
 	if !start { mvt::MVT_WORKER_ON = true; map_net::MN_WORKER_ON = true; }
 	mvt::mvt_init(str(DS_PREF[..], "/tiles")[..]); tile_route::tr_start();
@@ -2324,7 +2335,7 @@ fn main() {
 					let cam = map_gpu::MapCam { lat: DS.cam_lat, lon: DS.cam_lon, zoom: DS.cam_zoom, pitch: DS.cam_pitch, bearing: DS.cam_brg as real, pad_y: DS.cam_pad_y, globe_on: if DS.view_mode == 2 { 1 } else { 0 }, theme_idx: DS.map_theme, ride_idx: DS.ride_idx, time_s: DS.time_s };
 					ds_lane();
 					let start, end = ds_route_window();
-					map_gpu::mg_render(target, mx, my, mw, mh, cam, DS.car_lat, DS.car_lon, DS.car_hdg, DS_LANE.x as real, DS_LANE.y as real, DS_RT_LATS[start..end], DS_RT_LONS[start..end], usec, UI.map_radius, DS.hud_dirty, end == DS_RT_LATS.len);
+					map_gpu::mg_render(target, mx, my, mw, mh, cam, DS.car_lat, DS.car_lon, DS.car_hdg, DS_LANE.x as real, DS_LANE.y as real, DS_ROOM.y, DS_RT_LATS[start..end], DS_RT_LONS[start..end], usec, UI.map_radius, DS.hud_dirty, end == DS_RT_LATS.len);
 				}
 				if drive_hud::D.tour && DS.car_spd > 1.0 && clock() - DS.tour_at > 7.0 { ds_tour(); }
 				let hup = DS.hud_dirty || DS.hud_w != mw || DS.hud_h != mh;
@@ -2342,12 +2353,12 @@ fn main() {
 						tdist = if tt < 14.0 { str("Now") } else { dist_text(tt) };
 						if sti < alt.steps.len && alt.steps[sti].instr.len > 0 { tinstr.append(alt.steps[sti].instr[..]); } else { tinstr.append("Follow route"); }
 						eta = str(ds_hhmm(UI.hour as int * 60 + UI.minute as int + max(1,floor(rem_s / 60.0 + 0.5) as int))[..]," - ",ds_fmt_dur(rem_s)[..]," - ",dist_text(rem_m)[..]);
-							if DS.quiet || DS.off_n >= 3 { drive_hud::D.kind = 0; eta.clear(); tdist = str(if DS.quiet { "Rerouting" } else { "Off route" }); tinstr = str(if DS.quiet || dl_dist_m(DS.fix_lat,DS.fix_lon,DS.dest_lat,DS.dest_lon) > 150.0 { "Finding a new way" } else { "Head back to the green line" }); }
+							if DS.quiet || DS.off_n >= 3 { drive_hud::D.kind = 0; eta.clear(); tdist = str(if DS.quiet { "Rerouting" } else { "Off route" }); tinstr = str(if DS.quiet || dl_dist_m(DS.fix_lat,DS.fix_lon,DS.dest_lat,DS.dest_lon) > 150.0 { "Finding a new way" } else { "Head back to your route" }); }
 					}
 					let mph = ds_mph();
 					drive_hud::D.held = UI.gripping; drive_hud::D.grip = if UI.layout_id == 3 && UI.grip_axis > 0 { float3 { UI.grip.x + UI.grip.z * 0.5 - (mx as f32), UI.grip.y + UI.grip.w * 0.5 - (my as f32), UI.grip.z * 0.37 } } else { float3 { 0.0, 0.0, 0.0 } };
 					let ne_ui i32 = if gmaps_live { 2 } else if DS.nav_engine == 1 { 1 } else { 0 };
-					DS_HUD_CANVAS = drive_hud::dh_render(mw, mh, style_at(DS.map_theme).dark, ne_ui, DS.view_mode, DS.follow, if (UI.live_flags & 2) != 0 { mph } else { -1 }, DS_SEARCH_Q[..], DS.nav_active, tdist[..], tinstr[..], eta[..], DS_HITS[..]);
+					DS_HUD_CANVAS = drive_hud::dh_render(mw, mh, DS.map_theme, ne_ui, DS.view_mode, DS.follow, if (UI.live_flags & 2) != 0 { mph } else { -1 }, DS_SEARCH_Q[..], DS.nav_active, tdist[..], tinstr[..], eta[..], DS_HITS[..]);
 						if DS.fit && (drive_hud::D.page == 3 || drive_hud::D.tour) { ds_fit_view(mw, mh); }
 				}
 				if DS_HUD_CANVAS.px.len >= (mw as int) * (mh as int) * 4 {

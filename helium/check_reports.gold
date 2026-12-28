@@ -14,7 +14,7 @@ import road_news;
 fn check_display() {
 	for w in [235,480,800,1090] {
 		for engine in [0,2] {
-			let _ = drive_hud::dh_render(w as i32,370,true,engine as i32,2,true,48,"",true,"1 mi","Turn left","3 min",DS_HITS[..]);
+			let _ = drive_hud::dh_render(w as i32,370,0,engine as i32,2,true,48,"",true,"1 mi","Turn left","3 min",DS_HITS[..]);
 			var hit = false;
 			for h in drive_hud::DH_HITS {
 				if h.id == 57 { hit = true; }

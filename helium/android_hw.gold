@@ -3,6 +3,7 @@ into android_hw.amni
 import os;
 import math;
 import ffi;
+import route_engine;
 namespace android_hw;
 extern "libSDL3.so.0?" {
 	fn sdl_plat() uint = "SDL_GetPlatform";
@@ -318,17 +319,17 @@ fn hw_poll_location(now_s real) HwFix {
 				if jgood(e, loc) {
 					let tm = jcall_i64(e, 54, loc, m_tm);
 					let ac_m = max(1.0, jcall_f32(e, 57, loc, m_acc) as real);
-					let sc = (tm as real) - ac_m * 150.0;
+					let hs i32 = if jcall_bool(e, 39, loc, m_hsp, 0, 0) { 1 } else { 0 }; let sc = fix_score(tm, ac_m, hs);
 					if sc > best_score && tm >= HW_LAST_FIX.time_ms {
 						best_score = sc;
 						best = HwFix {
 							lat: jcall_f64(e, 60, loc, m_lat),
 							lon: jcall_f64(e, 60, loc, m_lon),
-							speed: max(0.0, jcall_f32(e, 57, loc, m_spd) as real),
+							speed: if hs != 0 { max(0.0, jcall_f32(e, 57, loc, m_spd) as real) } else { -1.0 },
 							bearing: jcall_f32(e, 57, loc, m_brg),
 							acc: ac_m,
 							time_ms: tm,
-							has_speed: if jcall_bool(e, 39, loc, m_hsp, 0, 0) { 1 } else { 0 },
+							has_speed: hs,
 							has_bearing: if jcall_bool(e, 39, loc, m_hbr, 0, 0) { 1 } else { 0 },
 							valid: 1
 						};

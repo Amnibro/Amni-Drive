@@ -1,0 +1,97 @@
+import std;
+import os;
+import math;
+import gfx;
+import net.tls;
+import mvt;
+import map_styles;
+import map_mesh;
+import map_gpu;
+import drive_hud;
+import route_engine;
+import drive_logic;
+let W = 1000;
+let H = 570;
+var RT gfx::Texture;
+struct Spot { lat real, lon real, hdg real, len f32 }
+fn seek(cls i32, near real) Spot {
+	let n = pow(2.0, 14.0); var s = Spot { lat: 0.0, lon: 0.0, hdg: 0.0, len: 0.0 };
+	for t in mvt::MVT_TILES {
+		if t.z != 14 || abs(mg_tile_lat(14, t.y as real) - near) > 0.2 { continue; }
+		for rd in t.roads {
+			if rd.cls != cls || rd.bridge != 0 { continue; }
+			for k in 1..rd.cnt as int {
+				let p = t.road_pts[rd.off as int + k - 1]; let q = t.road_pts[rd.off as int + k]; let dx = q.x - p.x; let dy = p.y - q.y; let l = map_gpu::mg_far(dx, dy); let mx = (p.x + q.x) * 0.5; let my = (p.y + q.y) * 0.5;
+				if l > s.len && l < 0.2 && min(mx, my) > 0.1 && max(mx, my) < 0.9 { s = Spot { lat: mg_tile_lat(14, t.y as real + my), lon: (t.x as real + mx) / n * 360.0 - 180.0, hdg: atan2(dx as real, dy as real) * 180.0 / PI, len: l }; }
+			}
+		}
+	}
+	s
+}
+fn draw(s Spot, pose CamPose, lane map_gpu::MgLane, ride i32) {
+	let step = 0.0027; let r = s.hdg * PI / 180.0; let la real[2] = [s.lat, s.lat + cos(r) * step]; let lo real[2] = [s.lon, s.lon + sin(r) * step / cos(s.lat * PI / 180.0)];
+	let cam = map_gpu::MapCam { lat: s.lat, lon: s.lon, zoom: pose.zoom, pitch: pose.pitch, bearing: s.hdg, pad_y: 0.33, globe_on: 1, theme_idx: 0, ride_idx: ride, time_s: gfx::time() };
+	let _ = gfx::frame(); let _ = mvt::mvt_pump();
+	map_gpu::mg_render(RT, 0, 0, W as i32, H as i32, cam, s.lat, s.lon, s.hdg as f32, lane.shift as real, lane.lane as real, lane.room, la[..], lo[..], 1766511900, 0.0, true, false);
+	gfx::flush();
+}
+fn bend(v real, r real) real {
+	let la = 42.6526; let lo = -73.7562; let ml = 111320.0 * cos(la * PI / 180.0); var worst = 0.0; var h f32 = 0.0; var at = 0.0;
+	for i in 1800 {
+		let t = (i as real) / 60.0; at = if i % 60 == 0 { t } else { at }; let a = v * at / r;
+		let g = glide_step_id(0, 0, 0, 0.0, 1.0 / 60.0, t - at, 0.0, v, la + r * sin(a) / 111320.0, lo + r * (1.0 - cos(a)) / ml, (a * 180.0 / PI) as f32, 0.0, 0.0, 0.0, h, h, 16.4);
+		h = g.heading; let x = (g.lon - lo) * ml - r; let z = (g.lat - la) * 111320.0; worst = max(worst, abs(sqrt(x * x + z * z) - r));
+	}
+	worst
+}
+fn ride(v real, nav i32) i32 {
+	let ml = 111320.0; let kl = ml * cos(42.8 * PI / 180.0); var lat = 42.8; var lon = -73.7; var flat = 42.8; var flon = -73.7; var fv = v; var cv = v; var age = 0.0; var h f32 = 0.0; var cam f32 = 0.0; var zoom = 17.0; var lo = 999.0; var hi = 0.0; var far = 0.0; var tossed i32 = 0; var streak i32 = 0; var along = 0.0; var fs = 0.0;
+	var las real[>..] = [42.8, 42.85, 42.9]; var los real[>..] = [-73.7, -73.7, -73.7]; var cum real[>..] = []; var brg f32[>..] = []; let id = track_register(las, los, cum, brg);
+	for i in 1..2400 {
+		let t = i as real / 60.0; let dt = 1.0 / 60.0; age += dt;
+		if i % 60 == 0 { let raw = 42.8 + (v * t + sin(t * 1.7) * 2.0) / ml; let br = h as real * PI / 180.0; let g = momentum_fix_gate(flat, flon, cv, h as real, flat + fv * cos(br) / ml, flon + fv * sin(br) / kl, 1, raw, -73.7, fix_speed(if i % 180 == 0 { -1.0 } else { v }, cv, flat, flon, raw, -73.7, 1.0), 5.0, 1.0, 0.0, 0, 999.0, streak);
+			if g.accept > 0 { flat = g.lat; flon = g.lon; fv = g.speed; age = 0.0; streak = 0; } else { streak += 1; tossed += 1; } }
+		if nav != 0 { fs = track_nearest_id(id, flat, flon, 0, 2, 0.0, 1).along; }
+		let gl = glide_step_id(id, nav, 0, cum[2], dt, age, fs, fv, flat, flon, 0.0, along, 0.0, 0.0, h, cam, zoom); lat = gl.lat; lon = gl.lon; cv = gl.speed; h = gl.heading; cam = gl.cam_bearing; zoom = gl.cam_zoom; along = gl.along;
+		if t > 7.0 { lo = min(lo, cv); hi = max(hi, cv); far = max(far, abs(lat - 42.8 - v * t / ml) * ml); }
+	}
+	print(if nav != 0 { "route " } else { "free " }, round(v * 2.23694), " mph reads ", round(lo * 2.23694), " to ", round(hi * 2.23694), " off ", far, " m tossed ", tossed, "\n");
+	if lo > v * 0.77 && hi < v * 1.23 && far < 7.0 && tossed == 0 { 0 } else { 1 }
+}
+fn hud() i32 {
+	var bad i32 = 0;
+	for v in [float2 { 870.0, 400.0 }, float2 { 640.0, 370.0 }, float2 { 1880.0, 430.0 }, float2 { 1000.0, 570.0 }, float2 { 560.0, 900.0 }, float2 { 1080.0, 2100.0 }] { for nav in 2 {
+		let low = drive_hud::dh_low(v.x as i32, v.y as i32, nav == 1) as f32; let _ = drive_hud::dh_render(v.x as i32, v.y as i32, 0, 0, 2, true, 52, "", nav == 1, "500 ft", "Turn right", "7 min", []);
+		let cy = v.y * (0.5 + low); let half = v.y * 0.05; let mid = v.x * 0.5; let wide = min(half, v.x * 0.07); var hit i32 = 0;
+		for h in drive_hud::DH_HITS { if h.x < mid + wide && h.x + h.w > mid - wide && h.y < cy + half && h.y + h.h > cy - half { hit = h.id; } }
+		print("screen ", v.x, " by ", v.y, if nav == 1 { " route" } else { " free" }, " car at ", 0.5 + low, " covered by ", hit, "\n"); bad += if hit == 0 && low > 0.2 { 0 } else { 1 };
+	} }
+	bad
+}
+fn main() {
+	let av = args(); let dir const byte[:] = if av.len > 1 { av[1][..] } else { "/tmp" };
+	var p = 0.0; for i in 70 { p = camera_pace(p, 20.0, 0.1); } assert(p > 19.0); for i in 70 { p = camera_pace(p, 0.0, 0.1); } assert(p > 2.0 && p < 7.0);
+	assert(follow_camera_pose(42.0, 0.0, 0.0, 3.7, 1).zoom > follow_camera_pose(42.0, 11.0, 0.0, 3.7, 1).zoom && follow_camera_pose(42.0, 11.0, 0.0, 3.7, 1).zoom > follow_camera_pose(42.0, 11.0, 0.0, 8.0, 1).zoom);
+	assert(follow_camera_pose(42.0, 31.0, 40.0, 8.0, 1).zoom > follow_camera_pose(42.0, 31.0, 0.0, 8.0, 1).zoom && abs(follow_camera_pose(0.0, 11.0, 0.0, 3.7, 1).zoom - follow_camera_pose(60.0, 11.0, 0.0, 3.7, 1).zoom - 1.0) < 0.01);
+	assert(gfx::open_headless(W, H)); map_gpu::mg_init(embed_file("assets/AtkinsonHyperlegible-Bold.ttf")); let _ = net::tls_system_roots(); mvt::mvt_init(str(dir, "/tiles")[..]);
+	RT = gfx::texture(gfx::TextureDesc { format: gfx::texture_info(gfx::screen()).format, usage: gfx::COLOR_TARGET | gfx::SAMPLED, width: W as i32, height: H as i32, samples: 1, .. });
+	let names = ["parked", "street", "avenue", "country", "highway", "manhattan", "midtown"]; let classes i32[7] = [3, 3, 1, 2, 0, 1, 3]; let speeds = [0.0, 11.0, 13.4, 24.0, 31.0, 0.0, 7.0]; var bad = 0; var last = 99.0;
+	var shot byte[>..] = []; shot.resize(W * H * 4, 0);
+	for i in names.len {
+		let home = if i < 5 { Spot { lat: 42.6526, lon: -73.7562, hdg: 0.0, len: 0.0 } } else { Spot { lat: 40.7560, lon: -73.9790, hdg: 0.0, len: 0.0 } }; last = if i != 5 { last } else { 99.0 }; var s = home; let start = clock(); var quiet = 0; var lane = map_gpu::mg_lane(s.lat, s.lon, 0.0); var pose = follow_camera_pose(s.lat, speeds[i], 0.0, 3.7, 1);
+		while quiet < 7 && clock() - start < 27.0 {
+			if s.len == 0.0 { s = seek(classes[i], home.lat); if s.len == 0.0 { s = home; } }
+			lane = map_gpu::mg_lane(s.lat, s.lon, s.hdg as f32); pose = follow_camera_pose(s.lat, speeds[i], 0.0, lane.half as real, 1); draw(s, pose, lane, 1);
+			var ready = map_gpu::MG_TILES.len >= 9 && s.len > 0.0; for t in map_gpu::MG_TILES { if t.asked && t.seen == map_gpu::MG_TICK { ready = false; } }
+			quiet = if ready { quiet + 1 } else { 0 }; sleep_ms(30);
+		}
+		let _ = gfx::save_png(RT, str(dir, "/pace_", names[i], ".png")[..]);
+		let c = map_gpu::MG_CAMS[0]; let near = -(c.eye.x * c.look.x + c.eye.y * c.look.y + c.eye.z * c.look.z); let wide = map_gpu::mg_car_scale(near, lane.room, 1) * 2.3; let px = wide / near * 1.65 * H as f32 * 0.5;
+		assert(gfx::read_texture(RT, gfx::Region{}, shot[..])); var red = 0; var deep = 0.0; for k in W * H { let r = shot[k * 4] as i32; let g = shot[k * 4 + 1] as i32; let b = shot[k * 4 + 2] as i32; if max(r, b) > 110 && g < 90 && abs(r - b) > 70 { red += 1; deep += (k / W) as real; } } deep = deep / max(1, red) as real / H as real;
+		let ok = red > 47 && lane.on && wide <= lane.half * 2.0 && px > H as f32 * 0.07 && deep > 0.75 && deep < 0.89 && pose.zoom < last; last = pose.zoom; bad += if ok { 0 } else { 1 };
+		print(names[i], " zoom ", pose.zoom, " road ", lane.half * 2.0, " m lane ", lane.room, " m car ", wide, " m ", px, " px low ", deep, " near ", near, " seen ", red, if ok { " ok" } else { " BAD" }, "\n");
+	}
+	bad += hud() as int; let drift = bend(29.0, 800.0); bad += if drift < 1.5 { 0 } else { 1 }; print("curve at 65 mph drifts ", drift, " m\n");
+	for v in [11.0, 20.0, 30.0] { bad += (ride(v, 0) + ride(v, 1)) as int; } assert(fix_score(4000, 5.0, 1) > fix_score(6000, 5.0, 0) && fix_score(4000, 5.0, 1) < fix_score(9000, 5.0, 0) && fix_speed(-1.0, 0.0, 42.0, -73.0, 42.1, -73.0, 1.0) < 0.0);
+	gfx::close(); assert(bad == 0); print("pace ok\n");
+}

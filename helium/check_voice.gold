@@ -21,10 +21,10 @@ fn main() {
 	let sizes = [float2 { 470.0,360.0 },float2 { 1100.0,460.0 },float2 { 500.0,700.0 },float2 { 800.0,480.0 },float2 { 1280.0,720.0 }];
 	for v, i in sizes {
 		drive_hud::D.page = 0; drive_hud::D.muted = i % 2 == 1;
-		let c = drive_hud::dh_render(v.x as i32,v.y as i32,true,0,2,true,0,"",true,"500 ft","Turn right onto Main St","7 min - 2.7 mi",[]);
+		let c = drive_hud::dh_render(v.x as i32,v.y as i32,0,0,2,true,0,"",true,"500 ft","Turn right onto Main St","7 min - 2.7 mi",[]);
 		assert(clear_of(62,[3,4,5,7,8,9,21,22,60]) && clear_of(7,[3,4,5,8,9,21,22,60]) && clear_of(3,[4,5,7,8,22]) && spot(63) < 0);
 		assert(write_file(str(DS_PREF[..],"/nav",i,".ppm")[..],ppm(c)[..]));
-		let d = drive_hud::dh_render(v.x as i32,v.y as i32,true,0,2,true,0,"",false,"","","",[]); assert(spot(62) < 0 && clear_of(63,[1,2,3,21,60]) && clear_of(1,[2,63]));
+		let d = drive_hud::dh_render(v.x as i32,v.y as i32,0,0,2,true,0,"",false,"","","",[]); assert(spot(62) < 0 && clear_of(63,[1,2,3,21,60]) && clear_of(1,[2,63]));
 		assert(write_file(str(DS_PREF[..],"/idle",i,".ppm")[..],ppm(d)[..]));
 	}
 	ds_exec_voice("Mute directions"); assert(DS.voice_mute == 1 && drive_hud::D.muted); ds_exec_voice("unmute"); assert(DS.voice_mute == 0 && !drive_hud::D.muted);

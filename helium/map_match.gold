@@ -1,0 +1,73 @@
+into map_match.amni
+```amni
+import std;
+import math;
+import look;
+import map_styles;
+struct RoadTone { fill u32, edge u32, paint u32, center u32 }
+struct HudTone { bg u32, sheet u32, tile u32, fg u32, soft u32, acc u32, on_acc u32, bar u32, end u32, note u32, rim u32, text u32 }
+let MATCH_FIRST = 13;
+let MATCH_ROOM = 97;
+var MATCHED MapStyle[97];
+var MATCH_KEYS u32[4][97];
+var MATCH_N = 0;
+let TONE_WHITE u32 = 0xFFFFFFFF;
+let TONE_BLACK u32 = 0xFF000000;
+fn tone(a u32, b u32, t f32) u32 { lerp_color(a, b, t) }
+fn theme_at(idx i32) MapStyle { if idx >= MATCH_FIRST as i32 && idx as int - MATCH_FIRST < MATCH_N { MATCHED[idx as int - MATCH_FIRST] } else { style_at(idx) } }
+fn style_make(bg u32, acc u32, ink u32, light bool) MapStyle {
+	let red = ((ink >> 16) & 255) as int; let blue = (ink & 255) as int; let hush f32 = if !light && red - blue > 60 { 0.82 } else { 0.0 };
+	let green = tone(0xFF1F9A55, acc, max(hush, 0.13)); let sea = tone(0xFF1F78D0, acc, max(hush, 0.23));
+	if light {
+		let land = tone(tone(bg, acc, 0.03), TONE_BLACK, 0.03); let top = tone(bg, TONE_WHITE, 0.7);
+		return MapStyle { dark: false, free: true, contours: false, icons: 0.45, light_int: 0.67, light_az: 225.0, light_pol: 37.0, route: legible(acc, land, 4.7), bg: bg, land: land, park: tone(tone(land, 0xFF7FCB87, 0.47), acc, 0.05), water: tone(tone(land, 0xFF58A9E0, 0.67), acc, 0.07),
+			bld: tone(tone(land, TONE_BLACK, 0.13), acc, 0.07), bld_top: top, casing: tone(tone(bg, TONE_BLACK, 0.42), acc, 0.13), path: tone(bg, TONE_BLACK, 0.21), minor: TONE_WHITE, major: tone(TONE_WHITE, acc, 0.19), motor: tone(TONE_WHITE, acc, 0.43),
+			rail: tone(bg, TONE_BLACK, 0.35), line: tone(bg, TONE_BLACK, 0.4), label: ink, halo: top, glow: 0, glow_major: 0, trees: tone(0xFF4F9563, acc, 0.1), hill_light: TONE_WHITE, hill_shadow: tone(bg, TONE_BLACK, 0.5), contour_color: tone(bg, TONE_BLACK, 0.3),
+			light_color: tone(TONE_WHITE, bg, 0.35) };
+	}
+	let land = tone(tone(bg, acc, 0.07), ink, 0.02); let lane = tone(tone(bg, acc, 0.17), ink, 0.15); let park = tone(land, green, 0.21); let mid = tone(bg, acc, 0.4);
+	MapStyle { dark: true, free: true, contours: false, icons: 0.7, light_int: 0.65, light_az: 215.0, light_pol: 30.0, route: legible(acc, land, 5.0), bg: bg, land: land, park: park, water: tone(land, sea, 0.31),
+		bld: tone(tone(bg, acc, 0.16), ink, 0.05), bld_top: tone(tone(bg, acc, 0.42), ink, 0.09), casing: tone(bg, TONE_BLACK, 0.47), path: tone(land, ink, 0.09), minor: lane, major: tone(lane, acc, 0.5), motor: tone(acc, ink, 0.33),
+		rail: tone(bg, ink, 0.2), line: mid, label: ink, halo: tone(bg, TONE_BLACK, 0.4), glow: acc, glow_major: tone(acc, bg, 0.4), trees: tone(park, green, 0.4), hill_light: mid, hill_shadow: tone(bg, TONE_BLACK, 0.7), contour_color: tone(acc, bg, 0.5),
+		light_color: tone(TONE_WHITE, acc, max(0.17, hush)) }
+}
+fn style_match(bg u32, acc u32, ink u32, light bool) i32 {
+	let key = [bg, acc, ink, if light { 1 } else { 0 }];
+	for k in MATCH_N { if MATCH_KEYS[k][0] == key[0] && MATCH_KEYS[k][1] == key[1] && MATCH_KEYS[k][2] == key[2] && MATCH_KEYS[k][3] == key[3] { return (MATCH_FIRST + k) as i32; } }
+	if MATCH_N >= MATCH_ROOM { return if light { 10 } else { 0 }; }
+	for i in 4 { MATCH_KEYS[MATCH_N][i] = key[i]; }
+	MATCHED[MATCH_N] = style_make(bg, acc, ink, light); MATCH_N += 1;
+	(MATCH_FIRST + MATCH_N - 1) as i32
+}
+fn tone_road(st const MapStyle&, cls i32) RoadTone {
+	var fill = if st.dark {
+		if cls == 0 { tone(tone(st.minor, st.casing, 0.47), st.motor, 0.22) } else if cls == 1 { tone(tone(st.minor, st.casing, 0.37), st.major, 0.17) } else if cls == 2 { tone(st.minor, st.label, 0.05) } else if cls == 3 { tone(st.minor, st.casing, 0.13) } else { st.path }
+	} else {
+		if cls == 0 { st.motor } else if cls == 1 { st.major } else if cls == 2 { tone(st.minor, st.major, 0.27) } else if cls == 3 { st.minor } else { st.path }
+	};
+	for _ in 9 { if st.dark && contrast(fill, st.route) < 1.9 { fill = tone(fill, st.land, 0.17); } }
+	let edge = if cls == 0 { if st.dark { st.motor } else { tone(st.motor, st.casing, 0.6) } } else if cls == 1 { if st.dark { st.major } else { tone(st.major, st.casing, 0.6) } } else { st.casing };
+	let pale = luminance(fill) > 0.31;
+	RoadTone { fill: fill, edge: edge, paint: legible(if pale { tone(fill, if st.dark { st.casing } else { st.label }, 0.62) } else { tone(if st.dark { st.label } else { TONE_WHITE }, fill, 0.1) }, fill, 3.0), center: if pale { tone(0xFFB07400, st.casing, 0.3) } else { tone(0xFFF7C948, st.light_color, 0.27) } }
+}
+fn tone_water(st const MapStyle&) u32 {
+	if !st.dark { return st.water; }
+	var up u32 = 0xFF000000; for k in [16, 8, 0] { up |= (min(255.0, ((st.water >> k) & 255) as f32 * 1.7) as! u32) << k; }
+	if contrast(up, st.land) > contrast(st.water, st.land) { up } else { st.water }
+}
+fn tone_sky(st const MapStyle&, idx i32, band i32) u32 {
+	if idx == 1 { return if band == 0 { 0xFF1D1135 } else if band == 1 { 0xFF6B2D5C } else { 0xFFE58255 }; }
+	if st.dark { if band == 0 { tone(st.bg, TONE_BLACK, 0.3) } else if band == 1 { tone(tone(st.bg, st.bld, 0.47), if st.glow != 0 { st.glow } else { st.bld_top }, 0.18) } else { tone(st.bg, st.bld_top, 0.23) } }
+	else { if band == 0 { tone(st.water, 0xFF2872C6, 0.27) } else if band == 1 { tone(st.water, TONE_WHITE, 0.37) } else { tone(st.bg, TONE_WHITE, 0.4) } }
+}
+fn tone_stone(st const MapStyle&, shade bool) u32 {
+	if st.dark { if shade { tone(st.casing, st.bld, 0.47) } else { tone(st.casing, tone(st.minor, st.label, 0.5), 0.47) } } else { if shade { tone(st.casing, st.bld, 0.4) } else { tone(st.bld_top, st.casing, 0.23) } }
+}
+fn tone_hud(st const MapStyle&) HudTone {
+	let bg = if st.dark { tone(st.bld, st.bg, 0.27) } else { tone(st.bg, TONE_WHITE, 0.75) };
+	let tile = if st.dark { tone(bg, st.label, 0.12) } else { tone(st.bg, st.bld, 0.57) };
+	let fg = legible(st.label, bg, 9.0); let acc = legible(st.route, bg, 3.2);
+	var bar = if st.dark { tone(tone(st.bg, TONE_BLACK, 0.2), st.route, 0.31) } else { tone(st.route, TONE_BLACK, 0.27) }; for _ in 9 { if contrast(TONE_WHITE, bar) < 5.7 { bar = tone(bar, TONE_BLACK, 0.13); } }
+	HudTone { bg: (bg & 0xFFFFFF) | 0xF5000000, sheet: tone(bg, st.bg, 0.3), tile: tile, fg: fg, soft: legible(tone(fg, bg, 0.27), bg, 5.0), acc: acc, on_acc: if contrast(TONE_WHITE, acc) > contrast(0xFF091525, acc) { TONE_WHITE } else { 0xFF091525 }, bar: (bar & 0xFFFFFF) | 0xFC000000, end: if st.dark { tone(bar, st.route, 0.23) } else { tone(bar, TONE_BLACK, 0.43) }, note: tone(TONE_WHITE, st.route, 0.23), rim: tone(tile, st.route, 0.27), text: legible(if st.dark { st.label } else { TONE_WHITE }, bar, 5.0) }
+}
+```

@@ -28,7 +28,7 @@ fn main() {
 	DS.kbd_open = false; DS_SEARCH_Q.clear(); DS_SEARCH_Q.append("cafe"); drive_hud::D.lat = DS.car_lat; drive_hud::D.lon = DS.car_lon; DS.pending = 778; ds_net_result(reply(778, BODY));
 	assert(drive_hud::D.page == 3 && DS.fit && DS_HITS.len == 2 && DS_HITS[0].name[..] == "Near Cafe" && DS_HITS[0].detail[..] == "7 State Street, Albany, New York");
 	for v in [float2 { 470.0, 360.0 }, float2 { 1100.0, 460.0 }, float2 { 500.0, 700.0 }] {
-		let c = drive_hud::dh_render(v.x as i32, v.y as i32, true, 0, 2, true, 0, "cafe", false, "", "", "", DS_HITS[..]); assert(c.w == v.x as i32);
+		let c = drive_hud::dh_render(v.x as i32, v.y as i32, 0, 0, 2, true, 0, "cafe", false, "", "", "", DS_HITS[..]); assert(c.w == v.x as i32);
 		for id in [10, 11, 19, 80, 81] { var seen = false; for h in drive_hud::DH_HITS { if h.id == id as i32 { seen = drive_hud::dh_hit(h.x + h.w * 0.5 - (if id < 19 { h.w * 0.25 } else { 0.0 }), h.y + h.h * 0.5) == h.id && h.x + h.w <= v.x && h.y + h.h <= v.y; } } assert(seen); }
 	}
 	ds_hud_action(81); assert(places::PL_ALL.len == 1 && places::PL_ALL[0].kind == 3 && drive_hud::D.page == 3);

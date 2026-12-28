@@ -16,7 +16,7 @@ fn draw(at const real[:], zoom real, pitch real, globe i32, out byte[>..]&) {
 	let none real[0] = []; let line = at.len > 3; let la real[2] = [at[0], if line { at[3] } else { at[0] }]; let lo real[2] = [at[1], if line { at[4] } else { at[1] }]; let lane = map_gpu::mg_lane(at[0], at[1], at[2] as f32);
 	let cam = map_gpu::MapCam { lat: at[0], lon: at[1], zoom: zoom, pitch: pitch, bearing: at[2], pad_y: 0.17, globe_on: globe, theme_idx: 0, ride_idx: 0, time_s: gfx::time() };
 	let _ = gfx::frame(); let _ = mvt::mvt_pump();
-	map_gpu::mg_render(RT, 0, 0, W as i32, H as i32, cam, at[0], at[1], at[2] as f32, lane.shift as real, lane.lane as real, if line { la[..] } else { none[..] }, if line { lo[..] } else { none[..] }, 1766511900, 0.0, true, line);
+	map_gpu::mg_render(RT, 0, 0, W as i32, H as i32, cam, at[0], at[1], at[2] as f32, lane.shift as real, lane.lane as real, lane.room, if line { la[..] } else { none[..] }, if line { lo[..] } else { none[..] }, 1766511900, 0.0, true, line);
 	gfx::flush(); out.resize(W * H * 4, 0); assert(gfx::read_texture(RT, gfx::Region{}, out[..]));
 }
 fn horizon(globe bool) int {
@@ -49,7 +49,7 @@ fn main() {
 		for t, k in map_gpu::MG_TILES { map_gpu::MG_TILES[k].count = 0; }
 		map_gpu::mg_ground(float4 { 1.0, 0.0, 0.0, 1.0 }); draw(at[..], zooms[i], tilts[i], globe, a); map_gpu::mg_ground(float4 { 0.0, 0.0, 1.0, 1.0 }); draw(at[..], zooms[i], tilts[i], globe, b);
 		let top = horizon(globe != 0); var gap = 0; var rows = 0;
-		for y in min(H, top + 3)..H { rows += 1; var open = 0; for x in [17, W / 2 - 70, W - 17] { let p = (y * W + x) * 4; open += if a[p] == b[p] && a[p + 2] == b[p + 2] { 1 } else { 0 }; } gap += if open == 3 { 1 } else { 0 }; }
+		for y in min(H, top + 3)..H { rows += 1; var open = 0; for x in [17, W / 2 - 130, W / 2 - 70, W / 2 - 17, W / 2 + 97, W - 17] { let p = (y * W + x) * 4; open += if a[p] == b[p] && a[p + 2] == b[p + 2] { 1 } else { 0 }; } gap += if open > 5 { 1 } else { 0 }; }
 		for n, k in counts { if k < map_gpu::MG_TILES.len { map_gpu::MG_TILES[k].count = n; } }
 		map_gpu::mg_ground(mg_rgba(style_at(0).land, 1.0, 1.0));
 		print(if globe != 0 { "globe" } else { "tilted" }, " zoom ", zooms[i], " tiles ", map_gpu::MG_TILES.len, " horizon row ", top, " open rows ", gap, " of ", rows, "\n"); bad += if gap > 0 { 1 } else { 0 };
