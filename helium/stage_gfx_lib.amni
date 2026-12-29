@@ -1,0 +1,7 @@
+import os;
+import gpu_fallback;
+fn main() {
+	let av = args();
+	if av.len < 3 { print("usage: stage_gfx_lib <src_lib> <out_lib>\n"); exit(1); }
+	if !gpu_fallback::stage_lib(av[1][..], av[2][..]) { print("failed to stage gfx.he fallback\n"); exit(1); }
+}

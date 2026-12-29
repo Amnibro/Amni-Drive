@@ -13,6 +13,16 @@ extern "libSDL3.so.0?" {
 	fn sdl_toast(msg uint, dur i32, grav i32, xo i32, yo i32) bool = "SDL_ShowAndroidToast";
 	fn sdl_open_url(url uint) bool = "SDL_OpenURL";
 	fn sdl_set_hint(name uint, val uint) bool = "SDL_SetHint";
+	fn sdl_num_gpu_drv() i32 = "SDL_GetNumGPUDrivers";
+	fn sdl_gpu_drv(i i32) uint = "SDL_GetGPUDriver";
+	fn sdl_vid_drv() uint = "SDL_GetCurrentVideoDriver";
+	fn sdl_sdk_ver() i32 = "SDL_GetAndroidSDKVersion";
+	fn sdl_vk_load(path uint) bool = "SDL_Vulkan_LoadLibrary";
+	fn sdl_vk_gpa() uint = "SDL_Vulkan_GetVkGetInstanceProcAddr";
+	fn sdl_vk_unload() = "SDL_Vulkan_UnloadLibrary";
+	fn sdl_load_obj(path uint) uint = "SDL_LoadObject";
+	fn sdl_load_fn(obj uint, sym uint) uint = "SDL_LoadFunction";
+	fn sdl_unload_obj(obj uint) = "SDL_UnloadObject";
 }
 extern "libandroid.so?" {
 	fn as_looper(opts i32) uint = "ALooper_prepare";
@@ -492,9 +502,132 @@ fn hw_set_hint(k const byte[:], v const byte[:]) {
 	let hk = str(k, "\0"); let hv = str(v, "\0");
 	let _ = sdl_set_hint(ffi::ptr(hk[..]), ffi::ptr(hv[..]));
 }
+fn hw_vk_missing_str(feats const u32[:]) byte[>..] {
+	let out byte[>..] = [];
+	if feats.len < 38 { out.append("unknown"); return out; }
+	let idxs = [3, 2, 6, 11, 37, 10, 19];
+	let names = ["independentBlend", "imageCubeArray", "sampleRateShading", "depthClamp", "clipDistance", "drawIndirectFirstInstance", "anisotropy"];
+	for i in idxs.len {
+		if feats[idxs[i]] == 0 {
+			if out.len > 0 { out.append(","); }
+			out.append(names[i]);
+		}
+	}
+	out
+}
+fn hw_vk_proc(gpa uint, inst uint, name const byte[:]) uint {
+	let z = str(name, "\0");
+	c_call<uint>(gpa, inst, ffi::ptr(z[..]))
+}
+fn hw_vk_close(dl uint, used_sdl bool) {
+	if used_sdl { sdl_vk_unload(); }
+	else if dl != 0 { sdl_unload_obj(dl); }
+}
+fn hw_vk_probe() byte[>..] {
+	let out byte[>..] = [];
+	var dl uint = 0;
+	var used_sdl = false;
+	var gpa uint = 0;
+	if sdl_vid_drv() != 0 && sdl_vk_load(0) { used_sdl = true; gpa = sdl_vk_gpa(); }
+	if gpa == 0 {
+		if used_sdl { sdl_vk_unload(); used_sdl = false; }
+		let n1 = str("libvulkan.so\0");
+		dl = sdl_load_obj(ffi::ptr(n1[..]));
+		if dl == 0 { let n2 = str("libvulkan.so.1\0"); dl = sdl_load_obj(ffi::ptr(n2[..])); }
+		if dl == 0 { out.append("vk=load_failed"); return out; }
+		let sym = str("vkGetInstanceProcAddr\0");
+		gpa = sdl_load_fn(dl, ffi::ptr(sym[..]));
+	}
+	if gpa == 0 { hw_vk_close(dl, used_sdl); out.append("vk=no_gpa"); return out; }
+	let p_create = hw_vk_proc(gpa, 0, "vkCreateInstance");
+	if p_create == 0 { hw_vk_close(dl, used_sdl); out.append("vk=no_create"); return out; }
+	var ci u32[16];
+	for i in 16 { ci[i] = 0; }
+	ci[0] = 1;
+	var inst u64[1];
+	inst[0] = 0;
+	let rc = c_call<i32>(p_create, ffi::ptr(bytes_of(ci[..])), 0 as uint, ffi::ptr(bytes_of(inst[..])));
+	if rc != 0 || inst[0] == 0 {
+		hw_vk_close(dl, used_sdl);
+		out.append(str("vk=inst_err(", rc, ")")[..]);
+		return out;
+	}
+	let iv = inst[0] as uint;
+	let p_destroy = hw_vk_proc(gpa, iv, "vkDestroyInstance");
+	let p_enum = hw_vk_proc(gpa, iv, "vkEnumeratePhysicalDevices");
+	let p_props = hw_vk_proc(gpa, iv, "vkGetPhysicalDeviceProperties");
+	let p_feats = hw_vk_proc(gpa, iv, "vkGetPhysicalDeviceFeatures");
+	if p_enum == 0 || p_props == 0 || p_feats == 0 {
+		if p_destroy != 0 { c_call(p_destroy, iv, 0 as uint); }
+		hw_vk_close(dl, used_sdl);
+		out.append("vk=no_procs");
+		return out;
+	}
+	var cnt u32[1];
+	cnt[0] = 0;
+	let re1 = c_call<i32>(p_enum, iv, ffi::ptr(bytes_of(cnt[..])), 0 as uint);
+	if re1 != 0 || cnt[0] == 0 {
+		if p_destroy != 0 { c_call(p_destroy, iv, 0 as uint); }
+		hw_vk_close(dl, used_sdl);
+		out.append(str("vk=0_devs(", re1, ")")[..]);
+		return out;
+	}
+	if cnt[0] > 4 { cnt[0] = 4; }
+	var devs u64[4];
+	for i in 4 { devs[i] = 0; }
+	let re2 = c_call<i32>(p_enum, iv, ffi::ptr(bytes_of(cnt[..])), ffi::ptr(bytes_of(devs[..])));
+	if (re2 != 0 && re2 != 5) || devs[0] == 0 {
+		if p_destroy != 0 { c_call(p_destroy, iv, 0 as uint); }
+		hw_vk_close(dl, used_sdl);
+		out.append(str("vk=enum_err(", re2, ")")[..]);
+		return out;
+	}
+	var props u32[256];
+	for i in 256 { props[i] = 0; }
+	c_call(p_props, devs[0] as uint, ffi::ptr(bytes_of(props[..])));
+	var feats u32[64];
+	for i in 64 { feats[i] = 0; }
+	c_call(p_feats, devs[0] as uint, ffi::ptr(bytes_of(feats[..])));
+	let api = props[0];
+	let maj = api >> 22;
+	let min = (api >> 12) & 1023;
+	let pat = api & 4095;
+	let name = ffi::cstr(ffi::ptr(bytes_of(props[..])) + 20);
+	let miss = hw_vk_missing_str(feats[..]);
+	out.append(str("gpu=", name, " vk=", maj, ".", min, ".", pat, " drv=", props[1], " miss=", if miss.len > 0 { miss[..] } else { "none" })[..]);
+	if p_destroy != 0 { c_call(p_destroy, iv, 0 as uint); }
+	hw_vk_close(dl, used_sdl);
+	out
+}
+fn hw_gpu_diag() byte[>..] {
+	let out byte[>..] = [];
+	out.append("v4.1.32(204)");
+	if hw_is_android() { out.append(str(" api=", sdl_sdk_ver())[..]); }
+	let n = sdl_num_gpu_drv();
+	out.append(" drv=");
+	if n <= 0 { out.append("none"); }
+	else {
+		for i in n {
+			if i > 0 { out.append(","); }
+			let dp = sdl_gpu_drv(i as i32);
+			if dp != 0 { out.append(ffi::cstr(dp)); }
+		}
+	}
+	let vp = sdl_vid_drv();
+	if vp != 0 { out.append(str(" vid=", ffi::cstr(vp))[..]); }
+	out.append(" ");
+	out.append(hw_vk_probe()[..]);
+	out
+}
+fn hw_no_graphics_msg(why const byte[:], diag const byte[:]) byte[>..] {
+	if diag.len > 0 { return str("This phone's graphics could not start, so Amni-Drive cannot open here. Send this to Amniscient: ", why, " [", diag, "]"); }
+	str("This phone's graphics could not start, so Amni-Drive cannot open here. Send this to Amniscient: ", why)
+}
 fn hw_no_graphics(why const byte[:]) {
-	print("Drive window unavailable ", why, "\n");
-	let t = str("Amni-Drive\0"); let m = str("This phone's graphics could not start, so Amni-Drive cannot open here. Send this to Amniscient: ", why, "\0");
+	let diag = hw_gpu_diag();
+	let msg = hw_no_graphics_msg(why, diag[..]);
+	print("Drive window unavailable ", msg, "\n");
+	let t = str("Amni-Drive\0"); let m = str(msg, "\0");
 	let _ = sdl_msgbox(16, ffi::ptr(t[..]), ffi::ptr(m[..]), 0);
 }
 fn hw_pre_open() {

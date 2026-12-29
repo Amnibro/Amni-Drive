@@ -1,0 +1,53 @@
+import os;
+namespace gpu_fallback;
+fn has_sub(hay const byte[:], needle const byte[:]) bool {
+	if needle.len == 0 { return true; }
+	if needle.len > hay.len { return false; }
+	for i in hay.len - needle.len + 1 {
+		if hay[i..i + needle.len] == needle { return true; }
+	}
+	false
+}
+fn find_sub(hay const byte[:], needle const byte[:]) int {
+	if needle.len == 0 { return 0; }
+	if needle.len > hay.len { return -1; }
+	for i in hay.len - needle.len + 1 {
+		if hay[i..i + needle.len] == needle { return i; }
+	}
+	-1
+}
+fn replace_once(src const byte[:], old const byte[:], rep const byte[:]) byte[>..] {
+	let idx = find_sub(src, old);
+	let out byte[>..] = [];
+	if idx < 0 { out.append(src); return out; }
+	out.append(src[..idx]);
+	out.append(rep);
+	out.append(src[idx + old.len..]);
+	out
+}
+fn has_fallback(src const byte[:]) bool {
+	has_sub(src, "SDL_CreateGPUDeviceWithProperties")
+}
+fn patch_gfx(src const byte[:]) byte[>..] {
+	var cur byte[>..] = [];
+	cur.append(src);
+	if has_fallback(cur[..]) { return cur; }
+	let ext_old = "	s_mkdev(f u32, dbg bool, name uint) uint = \"SDL_CreateGPUDevice\";\n";
+	let ext_new = "	s_mkdev(f u32, dbg bool, name uint) uint = \"SDL_CreateGPUDevice\";\n	s_mkdevp(p u32) uint = \"SDL_CreateGPUDeviceWithProperties\";\n	s_mkprop() u32 = \"SDL_CreateProperties\";\n	s_setpb(p u32, n uint, v bool) bool = \"SDL_SetBooleanProperty\";\n	s_rmprop(p u32) = \"SDL_DestroyProperties\";\n";
+	cur = replace_once(cur[..], ext_old, ext_new);
+	cur = replace_once(cur[..], "var DEV uint = 0\n", "var DEV uint = 0\nvar LEAN = 0\n");
+	let start_old = "start(win0 bool, title const byte[:], width int, height int, flags int) bool:\n";
+	let mkdev_fn = "mkdev(debug bool) uint:\n	lv byte[>..] ~= []; d ~= if env(\"HELIUM_GFX_LEAN\", lv) && atoi(lv[..]) != 0 { 0 as uint } else { s_mkdev(18, debug, 0) }; LEAN = 0\n	for k 2:\n		if d != 0: break\n		p := s_mkprop(); LEAN = k + 1\n		s_setpb(p as u32, ffi::ptr(\"SDL.gpu.device.create.debugmode\\0\"), debug)\n		for n [\"SDL.gpu.device.create.shaders.spirv\\0\", \"SDL.gpu.device.create.shaders.msl\\0\"] { s_setpb(p as u32, ffi::ptr(n), true) }\n		for n [\"SDL.gpu.device.create.feature.clip_distance\\0\", \"SDL.gpu.device.create.feature.depth_clamping\\0\", \"SDL.gpu.device.create.feature.indirect_draw_first_instance\\0\"] { s_setpb(p as u32, ffi::ptr(n), false) }\n		s_setpb(p as u32, ffi::ptr(\"SDL.gpu.device.create.feature.anisotropy\\0\"), k == 0)\n		d = s_mkdevp(p as u32); s_rmprop(p as u32)\n	d\n";
+	cur = replace_once(cur[..], start_old, str(mkdev_fn, start_old)[..]);
+	cur = replace_once(cur[..], "	DEV = s_mkdev(18, debug, 0)\n", "	DEV = mkdev(debug)\n");
+	cur = replace_once(cur[..], "d.max_anisotropy > 1.0, d.compare != 0", "d.max_anisotropy > 1.0 && LEAN < 2, d.compare != 0");
+	cur
+}
+fn stage_lib(src_lib const byte[:], out_lib const byte[:]) bool {
+	let src byte[>..] = [];
+	if !read_file(str(src_lib, "/gfx.he")[..], src) { return false; }
+	let patched = patch_gfx(src[..]);
+	if !has_fallback(patched[..]) { return false; }
+	if run_command(str("rm -rf ", out_lib, " && mkdir -p ", out_lib, " && for e in ", src_lib, "/*; do b=$(basename \"$e\"); [ \"$b\" = \"gfx.he\" ] || ln -s \"$e\" ", out_lib, "/\"$b\"; done")[..]) != 0 { return false; }
+	write_file_atomic(str(out_lib, "/gfx.he")[..], patched[..])
+}

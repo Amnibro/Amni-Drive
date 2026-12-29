@@ -21,8 +21,11 @@ fn build_apk(b const byte[:], manifest const byte[:], out_apk const byte[:]) {
 fn main() {
 	let b = "build_pure";
 	run(str("rm -rf ", b, " && mkdir -p ", b, "/java ", b, "/stage/lib/arm64-v8a ", b, "/stage/lib/x86_64 release"));
-	run(str("cd helium && ", HC, " build drive_app.amni --c --static -o ../", b, "/drive_app.c"));
+	run(str("cd helium && ", HC, " run stage_gfx_lib.amni -- ${HC_LIB:-/home/anmire/ai/amni-lang/helium/hc/lib} ../", b, "/hc_lib"));
+	run(str("cd helium && HC_LIB=../", b, "/hc_lib ", HC, " build drive_app.amni --c --static -o ../", b, "/drive_app.c"));
 	run(str("grep -q SDL_CreateGPUDevice ", b, "/drive_app.c"));
+	run(str("grep -q SDL_CreateGPUDeviceWithProperties ", b, "/drive_app.c"));
+	run(str("grep -q SDL.gpu.device.create.feature.depth_clamping ", b, "/drive_app.c"));
 	run(str("cd helium && ", HC, " build amni_angel.amni --c --static -o ../", b, "/amni_angel.c"));
 	run(str("cc -O2 -w -fwrapv -I", HC_INC, " ", b, "/drive_app.c -lSDL3 -lm -lpthread -ldl -o release/amni-drive-desktop"));
 	run(str("cp ", SDL_CACHE, "/arm64-v8a/libSDL3.so ", b, "/stage/lib/arm64-v8a/ && cp ", SDL_CACHE, "/x86_64/libSDL3.so ", b, "/stage/lib/x86_64/"));

@@ -1,0 +1,42 @@
+import os;
+import gpu_fallback;
+import android_hw;
+fn main() {
+	let asm byte[>..] = [];
+	assert(read_file("../assemble.amni", asm));
+	assert(gpu_fallback::has_sub(asm[..], "SDL_CreateGPUDeviceWithProperties"));
+	assert(gpu_fallback::has_sub(asm[..], "stage_gfx_lib.amni"));
+	let hw byte[>..] = [];
+	assert(read_file("android_hw.amni", hw));
+	assert(gpu_fallback::has_sub(hw[..], "hw_gpu_diag"));
+	let gfx_raw byte[>..] = [];
+	assert(read_file("/home/anmire/ai/amni-lang/helium/hc/lib/gfx.he", gfx_raw));
+	let patched = gpu_fallback::patch_gfx(gfx_raw[..]);
+	assert(gpu_fallback::has_fallback(patched[..]));
+	assert(gpu_fallback::has_sub(patched[..], "SDL.gpu.device.create.feature.depth_clamping"));
+	assert(gpu_fallback::has_sub(patched[..], "SDL.gpu.device.create.feature.clip_distance"));
+	assert(gpu_fallback::has_sub(patched[..], "SDL.gpu.device.create.feature.indirect_draw_first_instance"));
+	assert(gpu_fallback::has_sub(patched[..], "SDL.gpu.device.create.feature.anisotropy"));
+	assert(gpu_fallback::has_sub(patched[..], "DEV = mkdev(debug)"));
+	assert(gpu_fallback::has_sub(patched[..], "d.max_anisotropy > 1.0 && LEAN < 2, d.compare != 0"));
+	let patched2 = gpu_fallback::patch_gfx(patched[..]);
+	assert(patched2[..] == patched[..]);
+	var all_ok u32[64];
+	for i in 64 { all_ok[i] = 1; }
+	assert(android_hw::hw_vk_missing_str(all_ok[..]).len == 0);
+	all_ok[11] = 0;
+	all_ok[37] = 0;
+	let m2 = android_hw::hw_vk_missing_str(all_ok[..]);
+	assert(m2[..] == "depthClamp,clipDistance");
+	all_ok[3] = 0;
+	let m3 = android_hw::hw_vk_missing_str(all_ok[..]);
+	assert(m3[..] == "independentBlend,depthClamp,clipDistance");
+	let msg = android_hw::hw_no_graphics_msg("no GPU device: No supported SDL_GPU backend found!", "v4.1.32(204) drv=vulkan gpu=Mali-G52 vk=1.1.0 miss=depthClamp");
+	assert(gpu_fallback::has_sub(msg[..], "no GPU device: No supported SDL_GPU backend found!"));
+	assert(gpu_fallback::has_sub(msg[..], "Mali-G52"));
+	assert(gpu_fallback::has_sub(msg[..], "miss=depthClamp"));
+	let live = android_hw::hw_gpu_diag();
+	assert(gpu_fallback::has_sub(live[..], "v4.1.32(204)"));
+	assert(gpu_fallback::has_sub(live[..], "drv="));
+	print("gpu fallback checks passed: ", live, "\n");
+}
