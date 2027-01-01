@@ -27,12 +27,26 @@ fn main() {
 		net::http_client_close(cl);
 	}
 	dispatch_hit(97, 0); assert(ui_poll_action() >> 16 == 97, "a tap on the update banner reaches the updater");
-	drive_ota::STARTED = true; drive_ota::STATE = drive_ota::READY; drive_ota::WAIT = 0.0;
+	drive_ota::STARTED = false; drive_ota::NEXT = 10.0; drive_ota::tap(); assert(drive_ota::WANT_TAP && drive_ota::NEXT == 0.0, "early tap queues immediate check");
+	drive_ota::WANT_TAP = false; drive_ota::STARTED = true; drive_ota::STATE = drive_ota::READY; drive_ota::WAIT = 0.0; drive_ota::DIRTY = false;
+	drive_ota::NEED_PERM = true; drive_ota::tap(); assert(drive_ota::STATE == drive_ota::READY && drive_ota::RESUME_INSTALL, "missing install permission opens settings and waits to resume");
+	drive_ota::NEED_PERM = false; drive_ota::NEXT = 9999.0; let chg = drive_ota::tick(1.0, "", false); assert(chg && drive_ota::STATE == drive_ota::INSTALLING && !drive_ota::RESUME_INSTALL, "returning with permission auto-starts install");
+	let j_auto, got_auto = qpoll<drive_ota::Job>(); assert(got_auto && j_auto.kind == drive_ota::INSTALL, "auto-resume queued install job");
+	drive_ota::PROMPTED = true; drive_ota::rest(2.0, true); assert(drive_ota::WENT_BG, "entering background during prompt marks went_bg");
+	let _ = drive_ota::tick(3.0, "", false); assert(drive_ota::STATE == drive_ota::INSTALLING && drive_ota::BACK_AT > 3.0, "return from prompt sets short grace timer");
+	let rec = drive_ota::tick(7.0, "", false); assert(rec && drive_ota::STATE == drive_ota::READY && !drive_ota::PROMPTED, "dismissing install prompt recovers cleanly");
+	drive_ota::WAIT = 0.0; drive_ota::TRIED = false;
 	drive_ota::rest(1.0, false); drive_ota::rest(7.0, true); let _, early = qpoll<drive_ota::Job>(); assert(!early, "waits seven seconds after a car or route");
 	drive_ota::rest(8.1, true); let job, due = qpoll<drive_ota::Job>(); assert(due && job.kind == drive_ota::QUIET, "updates on its own once left alone");
-	qput(drive_ota::Note { kind: drive_ota::QUIET, state: drive_ota::STAGED, name: [] }); drive_ota::rest(8.2, false); let held, told = qpoll<drive_ota::Go>(); assert(told && !held.ok, "a car plugged in stops the install");
-	qput(drive_ota::Note { kind: drive_ota::QUIET, state: drive_ota::READY, name: [] }); drive_ota::rest(8.3, true); drive_ota::rest(99.0, true); let _, again = qpoll<drive_ota::Job>(); assert(!again, "a stopped update rests until the app is used again");
+	qput(drive_ota::Note { kind: drive_ota::QUIET, state: drive_ota::STAGED, code: 0, name: [] }); drive_ota::rest(8.2, false); let held, told = qpoll<drive_ota::Go>(); assert(told && !held.ok, "a car plugged in stops the install");
+	qput(drive_ota::Note { kind: drive_ota::QUIET, state: drive_ota::READY, code: 0, name: [] }); drive_ota::rest(8.3, true); drive_ota::rest(99.0, true); let _, again = qpoll<drive_ota::Job>(); assert(!again, "a stopped update rests until the app is used again");
 	drive_ota::WAIT = 0.0; drive_ota::rest(107.0, true); let _, retry = qpoll<drive_ota::Job>(); assert(retry, "tries again after the next use");
-	qput(drive_ota::Note { kind: drive_ota::QUIET, state: drive_ota::STAGED, name: [] }); drive_ota::rest(107.1, true); let clear, asked = qpoll<drive_ota::Go>(); assert(asked && clear.ok, "installs when nothing is connected");
+	qput(drive_ota::Note { kind: drive_ota::QUIET, state: drive_ota::STAGED, code: 0, name: [] }); drive_ota::rest(107.1, true); let clear, asked = qpoll<drive_ota::Go>(); assert(asked && clear.ok, "installs when nothing is connected");
+	var bg_name byte[>..] = []; bg_name.append("4.1.33");
+	drive_ota::STATE = drive_ota::CHECKING; drive_ota::DIRTY = false; drive_ota::TRIED = true; drive_ota::WAIT = 120.0;
+	qput(drive_ota::Note { kind: drive_ota::CHECK, state: drive_ota::READY, code: 205, name: copy(bg_name) });
+	drive_ota::rest(108.0, true); assert(drive_ota::STATE == drive_ota::READY && drive_ota::DIRTY && !drive_ota::TRIED, "background ready marks dirty and resets tried for newer release");
+	drive_ota::rest(121.0, true); let jq2, got_q2 = qpoll<drive_ota::Job>(); assert(got_q2 && jq2.kind == drive_ota::QUIET, "newer release retries quiet install after wait");
+	let bg_sync = drive_ota::tick(122.0, "", false); assert(bg_sync && !drive_ota::DIRTY, "foreground tick flushes dirty state changed in background");
 	print("ota ok\n");
 }

@@ -601,7 +601,7 @@ fn hw_vk_probe() byte[>..] {
 }
 fn hw_gpu_diag() byte[>..] {
 	let out byte[>..] = [];
-	out.append("v4.1.32(204)");
+	out.append("v4.1.33(205)");
 	if hw_is_android() { out.append(str(" api=", sdl_sdk_ver())[..]); }
 	let n = sdl_num_gpu_drv();
 	out.append(" drv=");
