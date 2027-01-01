@@ -17,7 +17,7 @@ let EARTH_FS = "layout(location=0) in vec4 v_col;layout(location=1) in vec4 v_w;
 let BLIT_VS = "layout(location=0) in vec2 pos;layout(location=1) in vec2 uv;layout(location=0) out vec2 v_uv;void main(){v_uv=uv;gl_Position=vec4(pos,0.0,1.0);}";
 let BLIT_FS = "layout(location=0) in vec2 v_uv;layout(set=2,binding=0) uniform sampler2D tex;layout(set=3,binding=0) uniform Clip{vec4 panel;vec4 button;vec4 press;};layout(location=0) out vec4 out_c;float bevel(vec2 p,vec2 h,float r){vec2 q=abs(p)-h+r;return min(max(q.x,q.y),0.)+length(max(q,0.))-r;}void main(){out_c=texture(tex,v_uv);if(press.x>0.){vec2 h=button.zw*.5;vec2 p=v_uv*panel.xy-button.xy-h;if(all(lessThan(abs(p),h+2.))){float s=min(h.x,h.y),r=s*press.w;float depth=press.x,lean=press.y;vec2 n=p/h;vec2 q=vec2(p.x,p.y-s*.075*depth)*(1.+depth*.055+lean*(n.y*.042+n.x*press.z*.037));float d=bevel(q,h,r);float mask=1.-smoothstep(-1.,.5,d);float outer=1.-smoothstep(-.5,1.,bevel(p,h,r));vec4 face=texture(tex,(q+button.xy+h)/panel.xy);float edge=1.-smoothstep(.5,max(2.,s*.125),abs(d));float shine=pow(max(0.,1.-abs(n.y+.53+press.z*n.x*.25)),3.);float light=.14*(1.-n.y)+.17*shine+edge*(.4-.5*n.y);vec3 lit=face.rgb*(1.-depth*.12)+vec3(.48,.81,1.)*light*depth*face.a;vec3 lip=out_c.rgb*mix(1.,.28,outer*depth);out_c.rgb=mix(lip,lit,mask);}}if(panel.z>0.){vec2 d=abs(v_uv-.5)*panel.xy-.5*panel.xy+panel.z;float a=clamp(panel.z+.5-length(max(d,0.)),0.,1.);out_c.a*=a;if(panel.w>0.)out_c.rgb*=a;}}";
 let PIN_VS = "layout(location=0) in vec2 pos;layout(location=1) in vec2 uv;layout(location=2) in vec4 col;layout(location=0) out vec2 v_uv;layout(location=1) out vec4 v_c;void main(){v_uv=uv;v_c=col;gl_Position=vec4(pos,0.0,1.0);}";
-let PIN_FS = "layout(location=0) in vec2 v_uv;layout(location=1) in vec4 v_c;layout(location=0) out vec4 o;float star(vec2 p){p.y=-p.y;const vec2 k1=vec2(0.809017,-0.587785);const vec2 k2=vec2(-k1.x,k1.y);p.x=abs(p.x);p-=2.0*max(dot(k1,p),0.0)*k1;p-=2.0*max(dot(k2,p),0.0)*k2;p.x=abs(p.x);p.y-=0.52;vec2 ba=0.45*vec2(-k1.y,k1.x)-vec2(0.0,1.0);float h=clamp(dot(p,ba)/dot(ba,ba),0.0,0.52);return length(p-ba*h)*sign(p.y*ba.x-p.x*ba.y);}void main(){float w=max(fwidth(v_uv.x),0.001);vec2 p=vec2(abs(v_uv.x),v_uv.y);float b=0.80/1.45;float a=sqrt(1.0-b*b);float k=dot(p,vec2(-b,a));float d=length(p)-0.86;if(v_c.w<2.5&&k>0.0){d=k>a*1.45?length(p-vec2(0.0,1.45))-0.06:dot(p,vec2(a,b))-0.86;}float aa=clamp(0.5-d/w,0.0,1.0);float inner=clamp(0.5-(d+0.15)/w,0.0,1.0);vec3 c=mix(vec3(1.0),v_c.rgb,inner);if(v_c.w>1.5&&v_c.w<2.5){c=mix(c,vec3(1.0),clamp(0.5-star(v_uv)/w,0.0,1.0));}float sh=0.33*exp(-max(d,0.0)*7.0);o=vec4(c*aa,max(aa,sh));}";
+let PIN_FS = "layout(location=0) in vec2 v_uv;layout(location=1) in vec4 v_c;layout(location=0) out vec4 o;float star(vec2 p){p.y=-p.y;const vec2 k1=vec2(0.809017,-0.587785);const vec2 k2=vec2(-k1.x,k1.y);p.x=abs(p.x);p-=2.0*max(dot(k1,p),0.0)*k1;p-=2.0*max(dot(k2,p),0.0)*k2;p.x=abs(p.x);p.y-=0.52;vec2 ba=0.45*vec2(-k1.y,k1.x)-vec2(0.0,1.0);float h=clamp(dot(p,ba)/dot(ba,ba),0.0,0.52);return length(p-ba*h)*sign(p.y*ba.x-p.x*ba.y);}void main(){if(v_c.w>3.5){float hx=v_c.w-4.0;vec2 q=abs(v_uv)-vec2(max(0.0,hx-0.75),0.25);float dp=length(max(q,0.0))+min(max(q.x,q.y),0.0)-0.75;float fw=max(fwidth(v_uv.y),0.002);float paa=clamp(0.5-dp/fw,0.0,1.0);float pin=clamp(0.5-(dp+0.14)/fw,0.0,1.0);vec3 pc=mix(vec3(0.95),v_c.rgb,pin);float psh=0.37*exp(-max(dp,0.0)*5.0);o=vec4(pc*paa,max(paa,psh));return;}float w=max(fwidth(v_uv.x),0.001);vec2 p=vec2(abs(v_uv.x),v_uv.y);float b=0.80/1.45;float a=sqrt(1.0-b*b);float k=dot(p,vec2(-b,a));float d=length(p)-0.86;if(v_c.w<2.5&&k>0.0){d=k>a*1.45?length(p-vec2(0.0,1.45))-0.06:dot(p,vec2(a,b))-0.86;}float aa=clamp(0.5-d/w,0.0,1.0);float inner=clamp(0.5-(d+0.15)/w,0.0,1.0);vec3 c=mix(vec3(1.0),v_c.rgb,inner);if(v_c.w>1.5&&v_c.w<2.5){c=mix(c,vec3(1.0),clamp(0.5-star(v_uv)/w,0.0,1.0));}float sh=0.33*exp(-max(d,0.0)*7.0);o=vec4(c*aa,max(aa,sh));}";
 struct BlitUbo { panel float4, button float4, press float4 }
 var MG_BUTTON float4;
 var MG_PRESS float4;
@@ -32,6 +32,9 @@ struct LabelBox { x f32, y f32, w f32, h f32 }
 struct MapPin { lat real, lon real, kind i32, tag byte[..3], on bool }
 struct PinVtx { p float2, uv float2, c float4 }
 struct PinSpot { x f32, y f32, id i32 }
+struct AltLine { lats real[>..], lons real[>..], label byte[..23], idx i32 }
+struct AltSpot { x f32, y f32, w f32, h f32, idx i32 }
+struct AltSeg { x0 f32, y0 f32, x1 f32, y1 f32, idx i32 }
 var MG_READY = false;
 var MG_OPEN_GEN = -1;
 var MG_PIPE_3D gfx::Pipeline;
@@ -84,6 +87,15 @@ var MG_LAST_CAM MapCam;
 var MG_LAST_CAR float4;
 var MG_LAST_LIFT f32 = 0.0;
 var MG_LAST_ROUTE = -1;
+var MG_ALT_LINES AltLine[>..] = [];
+var MG_ALT_GEN i32 = 0;
+var MG_LAST_ALT_GEN i32 = -1;
+var MG_ALT_SPOTS AltSpot[>..] = [];
+var MG_ALT_SEGS AltSeg[>..] = [];
+var MG_PAD_X real = 0.0;
+var MG_LAST_PAD_X real = 0.0;
+var MG_HUD_BOX float4 = float4 { 0.0, 0.0, 0.0, 0.0 };
+var MG_HUD_PAD float4 = float4 { 10.0, 10.0, 10.0, 10.0 };
 var MG_ANCHOR_LAT real = 42.6526;
 var MG_ANCHOR_LON real = -73.7562;
 var MG_LBL_UI TextVtx[>..] = [];
@@ -92,9 +104,9 @@ var MG_SPOTS PinSpot[>..] = [];
 var MG_PIN_UI TextVtx[>..] = [];
 var MG_PIPE_PIN gfx::Pipeline;
 var MG_BUF_PIN gfx::Buffer;
-let MG_PIN_MAX = 54;
+let MG_PIN_MAX = 70;
 let MG_FMT u8[16] = [gfx::VERTEX_FLOAT4, gfx::VERTEX_UBYTE4_NORM, gfx::VERTEX_BYTE4_NORM, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-let MG_MAX_DYN = 70000;
+let MG_MAX_DYN = 120000;
 fn mg_lon_tx(lon real, z i32) real { (lon + 180.0) / 360.0 * pow(2.0, z as real) }
 fn mg_lat_ty(lat real, z i32) real { let r = clamp(lat, -85.05, 85.05) * PI / 180.0; (1.0 - log(tan(r) + 1.0 / cos(r)) / PI) * 0.5 * pow(2.0, z as real) }
 fn mg_geo_x(lon real) f32 { ((lon - MG_ANCHOR_LON) * mg_m_per_lon(MG_ANCHOR_LAT)) as! f32 }
@@ -482,10 +494,81 @@ fn mg_pin_quad(dst PinVtx[>..]&, x f32, y f32, r f32, w f32, h f32, col u32, sha
 		dst.push(PinVtx { p: float2 { (x + u * r) / w * 2.0 - 1.0, 1.0 - (y + v * r) / h * 2.0 }, uv: float2 { u, v }, c: c });
 	}
 }
-fn mg_draw_pins(dst gfx::Texture, dsw i32, dsh i32, dvx i32, dvy i32, vw i32, vh i32, cam CamUbo, car_lat real, car_lon real, cam_dist real, car_col u32) {
-	MG_SPOTS.clear(); MG_PIN_UI.clear();
-	let w = vw as f32; let h = vh as f32; let size = clamp(min(w, h) * 0.036, 15.0, 47.0);
+fn mg_pill_quad(dst PinVtx[>..]&, x f32, y f32, hw f32, hh f32, w f32, h f32, col u32) {
+	let aspect = max(1.0, hw / max(1.0, hh));
+	let c = float4 { ((col >> 16) & 255) as f32 / 255.0, ((col >> 8) & 255) as f32 / 255.0, (col & 255) as f32 / 255.0, 4.0 + aspect };
+	let pd = max(4.0, hh * 0.35);
+	let ox = hw + pd; let oy = hh + pd;
+	let ux = ox / max(1.0, hh); let uy = oy / max(1.0, hh);
+	for k in [0, 1, 2, 0, 2, 3] {
+		let sx f32 = if k == 0 || k == 3 { -1.0 } else { 1.0 }; let sy f32 = if k < 2 { -1.0 } else { 1.0 };
+		dst.push(PinVtx { p: float2 { (x + sx * ox) / w * 2.0 - 1.0, 1.0 - (y + sy * oy) / h * 2.0 }, uv: float2 { sx * ux, sy * uy }, c: c });
+	}
+}
+fn mg_alt_at(x f32, y f32, reach f32) i32 {
+	for s in MG_ALT_SPOTS {
+		if x >= s.x - 8.0 && x <= s.x + s.w + 8.0 && y >= s.y - 8.0 && y <= s.y + s.h + 8.0 { return s.idx; }
+	}
+	var best i32 = -1; var far = reach * reach;
+	for g in MG_ALT_SEGS {
+		let dx = g.x1 - g.x0; let dy = g.y1 - g.y0; let l2 = dx * dx + dy * dy;
+		let t = if l2 < 0.01 { 0.0 } else { clamp(((x - g.x0) * dx + (y - g.y0) * dy) / l2, 0.0, 1.0) };
+		let px = g.x0 + dx * t - x; let py = g.y0 + dy * t - y; let d2 = px * px + py * py;
+		if d2 <= far { far = d2; best = g.idx; }
+	}
+	best
+}
+fn mg_draw_pins(dst gfx::Texture, dsw i32, dsh i32, dvx i32, dvy i32, vw i32, vh i32, cam CamUbo, car_lat real, car_lon real, cam_dist real, car_col u32, rt_lats const real[:], rt_lons const real[:], dark bool, bg_col u32, fg_col u32) {
+	MG_SPOTS.clear(); MG_PIN_UI.clear(); MG_ALT_SPOTS.clear(); MG_ALT_SEGS.clear();
+	let w = vw as f32; let h = vh as f32; let size = clamp(min(w, h) * 0.037, 15.0, 47.0);
 	var verts PinVtx[>..] = []; var sx f32 = 0.0; var sy f32 = 0.0;
+	if MG_ALT_LINES.len > 0 {
+		var r_la real[>..] = []; var r_lo real[>..] = [];
+		let rn = min(rt_lats.len, rt_lons.len);
+		if rn > 0 { let rstep = max(1, rn / 35); var ri = 0; while ri < rn { r_la.push(rt_lats[ri]); r_lo.push(rt_lons[ri]); ri += rstep; } }
+		let ts = clamp(min(w, h) * 0.027, 13.0, 21.0);
+		let pad_l = max(10.0, MG_HUD_PAD.x); let pad_t = max(10.0, MG_HUD_PAD.y); let pad_r = max(10.0, MG_HUD_PAD.z); let pad_b = max(10.0, MG_HUD_PAD.w);
+		let pill_bg = if dark { mg_mix_col(bg_col, 0xFF152033, 0.5) & 0xFFFFFF } else { mg_mix_col(bg_col, 0xFFFFFFFF, 0.7) & 0xFFFFFF };
+		let t_col byte[4] = if dark { [245 as! byte, 249 as! byte, 255 as! byte, 255 as! byte] } else { [((fg_col >> 16) & 255) as! byte, ((fg_col >> 8) & 255) as! byte, (fg_col & 255) as! byte, 255 as! byte] };
+		for al in MG_ALT_LINES {
+			let an = min(al.lats.len, al.lons.len);
+			if an < 2 { continue; }
+			let step = max(1, an / 35);
+			var has_prev = false; var prev_x f32 = 0.0; var prev_y f32 = 0.0;
+			var best_sep real = -1.0; var best_x f32 = 0.0; var best_y f32 = 0.0; var have_pt = false;
+			var ai = 0;
+			while ai < an {
+				let ok_p = mg_project(cam, mg_place(al.lats[ai], al.lons[ai], 0.8), w, h, sx, sy);
+				if ok_p {
+					if has_prev { MG_ALT_SEGS.push(AltSeg { x0: prev_x, y0: prev_y, x1: sx, y1: sy, idx: al.idx }); }
+					prev_x = sx; prev_y = sy; has_prev = true;
+					let in_hud = MG_HUD_BOX.z > 0.0 && sx >= MG_HUD_BOX.x - 10.0 && sx <= MG_HUD_BOX.x + MG_HUD_BOX.z + 10.0 && sy >= MG_HUD_BOX.y - 10.0 && sy <= MG_HUD_BOX.y + MG_HUD_BOX.w + 10.0;
+					if !in_hud && ai >= an / 10 && ai <= an * 9 / 10 && sx > pad_l + 14.0 && sx < w - pad_r - 14.0 && sy > pad_t + 12.0 && sy < h - pad_b - 12.0 {
+						var near_d real = 1e18;
+						for rk in r_la.len {
+							let dla = al.lats[ai] - r_la[rk]; let dlo = (al.lons[ai] - r_lo[rk]) * 0.75;
+							near_d = min(near_d, dla * dla + dlo * dlo);
+						}
+						if near_d > best_sep { best_sep = near_d; best_x = sx; best_y = sy; have_pt = true; }
+					}
+				} else { has_prev = false; }
+				if ai == an - 1 { break; }
+				ai = min(an - 1, ai + step);
+			}
+			if have_pt && best_sep >= 4e-7 && al.label.len > 0 && verts.len + 6 <= MG_PIN_MAX * 6 {
+				let tw = sdf_text_w(al.label[..], ts);
+				let hw = max(ts * 1.5, tw * 0.5 + ts * 0.75); let hh = ts * 0.87;
+				let lo_x = min(w * 0.5, pad_l + hw); let hi_x = max(lo_x, w - pad_r - hw);
+				let lo_y = min(h * 0.5, pad_t + hh); let hi_y = max(lo_y, h - pad_b - hh);
+				var px = clamp(best_x, lo_x, hi_x);
+				var py = clamp(best_y, lo_y, hi_y);
+				for sp in MG_ALT_SPOTS { if abs(px - (sp.x + sp.w * 0.5)) < hw + sp.w * 0.5 + 4.0 && abs(py - (sp.y + sp.h * 0.5)) < hh + sp.h * 0.5 + 4.0 { py = clamp(py + hh * 2.4, lo_y, hi_y); } }
+				mg_pill_quad(verts, px, py, hw, hh, w, h, pill_bg);
+				MG_ALT_SPOTS.push(AltSpot { x: px - hw, y: py - hh, w: hw * 2.0, h: hh * 2.0, idx: al.idx });
+				sdf_text(MG_PIN_UI, (dvx as f32) + px - tw * 0.5, (dvy as f32) + py - ts * 0.45, ts, al.label[..], t_col, 1, false);
+			}
+		}
+	}
 	if cam_dist > 1100.0 && mg_project(cam, mg_place(car_lat, car_lon, 1.0), w, h, sx, sy) { mg_pin_quad(verts, sx, sy, size * 0.62, w, h, car_col & 0xFFFFFF, 3.0); }
 	if MG_PLANET && MG_GOAL_ON && mg_project(cam, mg_place(MG_GOAL[0], MG_GOAL[1], 1.0), w, h, sx, sy) { mg_pin_quad(verts, sx, sy - size * 1.5, size, w, h, 0xE5383B, 2.0); }
 	for on in [false, true] { for i in MG_PINS.len {
@@ -512,15 +595,16 @@ fn mg_pin_at(x f32, y f32, reach f32) i32 {
 	for s in MG_SPOTS { let d = mg_len(s.x - x, s.y - y); if d <= far { far = d; best = s.id; } }
 	best
 }
-fn mg_fit(lats const real[:], lons const real[:], vw i32, vh i32, top real, bottom real, left real) MapCam {
+fn mg_fit_ex(lats const real[:], lons const real[:], vw i32, vh i32, top real, bottom real, left real, right real) MapCam {
 	var la0 = 90.0; var la1 = -90.0; var lo0 = 180.0; var lo1 = -180.0;
 	for v in lats { la0 = min(la0, v); la1 = max(la1, v); }
 	for v in lons { lo0 = min(lo0, v); lo1 = max(lo1, v); }
 	let lat = (la0 + la1) * 0.5; let mpl = max(1000.0, 111320.0 * cos(lat * PI / 180.0)); let w = max(1.0, vw as real); let h = max(1.0, vh as real);
-	let room = max(0.27, 1.0 - (top + bottom) / h); let side = max(0.27, 1.0 - left / w);
+	let room = max(0.27, 1.0 - (top + bottom) / h); let side = max(0.27, 1.0 - (left + right) / w);
 	let want = max((lo1 - lo0) * mpl * 1.65 * h / w / side / 1.47, (la1 - la0) * 111320.0 * 1.65 / (2.0 * room * 0.77)) * 1.07; let dist = clamp(want, 470.0, 9000000.0);
-	MapCam { lat: lat - (bottom - top) / h * dist / 1.65 / 111320.0, lon: (lo0 + lo1) * 0.5 - left / h * dist / 1.65 / mpl, zoom: log(40075016.686 * max(0.2, cos(lat * PI / 180.0)) * 0.48 / dist) / log(2.0), pitch: 10.0, bearing: 0.0, pad_y: 0.0, globe_on: 0, theme_idx: 0, ride_idx: 0, time_s: want }
+	MapCam { lat: lat - (bottom - top) / h * dist / 1.65 / 111320.0, lon: (lo0 + lo1) * 0.5 - (left - right) / h * dist / 1.65 / mpl, zoom: log(40075016.686 * max(0.2, cos(lat * PI / 180.0)) * 0.48 / dist) / log(2.0), pitch: 10.0, bearing: 0.0, pad_y: 0.0, globe_on: 0, theme_idx: 0, ride_idx: 0, time_s: want }
 }
+fn mg_fit(lats const real[:], lons const real[:], vw i32, vh i32, top real, bottom real, left real) MapCam { mg_fit_ex(lats, lons, vw, vh, top, bottom, left, 0.0) }
 fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, car_lat real, car_lon real, car_hdg f32, lane_off_m real, route_off real, room f32, rt_lats const real[:], rt_lons const real[:], unix_sec i64, radius f32, dirty bool, destination bool) {
 	if !MG_READY || vw < 16 || vh < 16 { return; }
 	let sw = gfx::texture_info(target).width;
@@ -545,12 +629,12 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	if span_m < 1700.0 { mg_gather(1700.0); } else { MG_DECKS.clear(); }
 	let car_rad = (car_hdg as real) * PI / 180.0; let car_x = car.x + (cos(car_rad) * lane_off_m) as! f32; let car_z = car.y - (sin(car_rad) * lane_off_m) as! f32;
 	let goal_lift = if MG_ON_DECK { mg_lift(car_x, car_z, sin(car_rad) as! f32, cos(car_rad) as! f32, 15.0) } else { 0.0 }; MG_CAR_LIFT = if abs(goal_lift - MG_CAR_LIFT) < 0.05 { goal_lift } else { MG_CAR_LIFT + (goal_lift - MG_CAR_LIFT) * 0.17 };
-	let still = MG_LAST_ROUTE == rt_lats.len && abs(cam.lat - MG_LAST_CAM.lat) + abs(cam.lon - MG_LAST_CAM.lon) < 0.0000004 && abs(cam.bearing - MG_LAST_CAM.bearing) < 0.04 && abs(cam.pitch - MG_LAST_CAM.pitch) < 0.04 && abs(cam.pad_y - MG_LAST_CAM.pad_y) < 0.0004 && abs(cam.zoom - MG_LAST_CAM.zoom) < 0.001 && cam.globe_on == MG_LAST_CAM.globe_on && cam.theme_idx == MG_LAST_CAM.theme_idx && cam.ride_idx == MG_LAST_CAM.ride_idx && abs(car.x - MG_LAST_CAR.x) + abs(car.y - MG_LAST_CAR.y) < 0.07 && abs(car.z - MG_LAST_CAR.z) < 0.1 && car.w == MG_LAST_CAR.w && abs(room - MG_LAST_ROOM) < 0.02 && MG_CAR_LIFT == MG_LAST_LIFT;
+	let still = MG_LAST_ROUTE == rt_lats.len && MG_LAST_ALT_GEN == MG_ALT_GEN && abs(MG_PAD_X - MG_LAST_PAD_X) < 0.0004 && abs(cam.lat - MG_LAST_CAM.lat) + abs(cam.lon - MG_LAST_CAM.lon) < 0.0000004 && abs(cam.bearing - MG_LAST_CAM.bearing) < 0.04 && abs(cam.pitch - MG_LAST_CAM.pitch) < 0.04 && abs(cam.pad_y - MG_LAST_CAM.pad_y) < 0.0004 && abs(cam.zoom - MG_LAST_CAM.zoom) < 0.001 && cam.globe_on == MG_LAST_CAM.globe_on && cam.theme_idx == MG_LAST_CAM.theme_idx && cam.ride_idx == MG_LAST_CAM.ride_idx && abs(car.x - MG_LAST_CAR.x) + abs(car.y - MG_LAST_CAR.y) < 0.07 && abs(car.z - MG_LAST_CAR.z) < 0.1 && car.w == MG_LAST_CAR.w && abs(room - MG_LAST_ROOM) < 0.02 && MG_CAR_LIFT == MG_LAST_LIFT;
 	MG_DREW = !still;
 	if sub && !dirty && !resized && MG_LAST_MAP >= 0.0 && cam.time_s - MG_LAST_MAP < 0.45 && still {
 		mg_blit_tex(target, MG_OUT, vx, vy, vw, vh, radius, false); return;
 	}
-	MG_LAST_CAM = cam; MG_LAST_CAR = car; MG_LAST_LIFT = MG_CAR_LIFT; MG_LAST_ROOM = room; MG_LAST_MAP = if sub { cam.time_s } else { -1.0 }; MG_LAST_ROUTE = rt_lats.len;
+	MG_LAST_CAM = cam; MG_LAST_CAR = car; MG_LAST_LIFT = MG_CAR_LIFT; MG_LAST_ROOM = room; MG_LAST_MAP = if sub { cam.time_s } else { -1.0 }; MG_LAST_ROUTE = rt_lats.len; MG_LAST_ALT_GEN = MG_ALT_GEN; MG_LAST_PAD_X = MG_PAD_X;
 	let st = theme_at(cam.theme_idx);
 	let sky = compute_sky_state(cam.lat, cam.lon, unix_sec * 1000, cam.pitch as f32, (vw as f32) / max(1.0, vh as f32), if st.dark { 1 } else { 0 });
 	let pitch_r = clamp(cam.pitch, 10.0, 72.0) * (1.0 - space) * PI / 180.0;
@@ -564,8 +648,12 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	let depth = sqrt(behind * behind + ey * ey);
 	let offset_y = clamp(cam.pad_y, 0.0, 0.37) * (1.0 - space);
 	let ahead = 2.0 * offset_y * depth * depth / ((fov_y as real) * ey + 2.0 * offset_y * behind);
-	let tgt_x = mg_geo_x(cam.lon) as real + fx * ahead;
-	let tgt_z = mg_geo_z(cam.lat) as real + fz * ahead;
+	let fov_x f32 = fov_y * (vh as f32) / max(1.0, vw as f32);
+	let near_depth_r = depth - ahead * behind / depth;
+	let offset_x = clamp(MG_PAD_X, -0.25, 0.25) * (1.0 - space);
+	let side_m = 2.0 * offset_x * near_depth_r / max(0.1, fov_x as real);
+	let tgt_x = mg_geo_x(cam.lon) as real + fx * ahead - rx * side_m;
+	let tgt_z = mg_geo_z(cam.lat) as real + fz * ahead - rz * side_m;
 	let ex = tgt_x - fx * behind;
 	let ez = tgt_z - fz * behind;
 	let lx0 = tgt_x - ex; let ly0 = -ey; let lz0 = tgt_z - ez;
@@ -575,7 +663,6 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	let uyv = lzv * rx - lxv * rz;
 	let uzv = lxv * 0.0 - lyv * rx;
 	let ul = max(0.001, sqrt(uxv * uxv + uyv * uyv + uzv * uzv));
-	let fov_x f32 = fov_y * (vh as f32) / max(1.0, vw as f32);
 	let globe_inv f32 = if cam.globe_on != 0 && !MG_PLANET { ((0.00011 + clamp((cam.pitch - 45.0) / 30.0, 0.0, 1.0) * 0.00009) * min(1.0, 1000.0 / cam_dist)) as! f32 } else { 0.0 };
 	let cam_u = CamUbo {
 		eye: float4 { ex as! f32, (ey as! f32) + (if abs(cam.lat - car_lat) + abs(cam.lon - car_lon) < 0.0004 { MG_CAR_LIFT } else { 0.0 }), ez as! f32, globe_inv },
@@ -607,6 +694,25 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	let car_sc = mg_car_scale(near_depth, room, cam.ride_idx);
 	if !MG_PLANET { mg_add_vehicle(MG_DYN_VERTS, MG_ALPHA_VERTS, car_x, car_z, car_hdg, cam.ride_idx, st.route, st.dark, car_sc); }
 	if MG_CAR_LIFT > 0.0 { let hoist = (clamp(MG_CAR_LIFT / 15.0, 0.0, 1.0) * 127.0) as! u32 << 24; for i in 3..MG_DYN_VERTS.len { MG_DYN_VERTS[i].n = (MG_DYN_VERTS[i].n & 0xFFFFFF) | hoist; } for i in MG_ALPHA_VERTS.len { MG_ALPHA_VERTS[i].n = (MG_ALPHA_VERTS[i].n & 0xFFFFFF) | hoist; } }
+	let r_off = route_off as! f32;
+	let ease = clamp((near_depth - 130.0) / 300.0, 0.0, 1.0); let rw = max(max(clamp(room * 0.45, 1.5, 2.2), min(near_depth * (0.0185 + 0.0185 * ease), 17.5)), near_depth * 0.0077); let up = if MG_PLANET { 0.0 } else { max(0.0, near_depth - 1700.0) * 0.0021 }; let big = max(1.0, near_depth / 170.0);
+	if MG_ALT_LINES.len > 0 {
+		let alt_fill_c = if st.dark { mg_mix_col(mg_mix_col(st.land, st.label, 0.45), st.route, 0.27) } else { mg_mix_col(mg_mix_col(st.land, st.label, 0.48), st.route, 0.25) };
+		let alt_edge_c = if st.dark { mg_mix_col(st.bg, st.route, 0.18) } else { mg_mix_col(st.label, st.route, 0.22) };
+		let alt_dash_c = mg_mix_col(alt_fill_c, if st.dark { 0xFFFFFFFF } else { st.bg }, 0.35);
+		let a_edge = mg_rgba(alt_edge_c, 1.0, 1.0); let a_fill = mg_rgba(alt_fill_c, 1.0, 1.0); let a_dash = mg_rgba(alt_dash_c, 1.0, 1.0);
+		for al in MG_ALT_LINES {
+			if al.lats.len < 2 || al.lons.len != al.lats.len { continue; }
+			var axs f32[>..] = []; var azs f32[>..] = [];
+			mg_route(al.lats[..], al.lons[..], near_depth, axs, azs);
+			if axs.len < 2 { continue; }
+			var alf f32[>..] = [];
+			if MG_DECKS.len > 0 { for i in axs.len { let a = max(0, i - 1); let b = min(axs.len - 1, i + 1); let ux = axs[b] - axs[a]; let uz = azs[b] - azs[a]; let ul = max(0.01, mg_far(ux, uz)); alf.push(mg_lift(axs[i], azs[i], ux / ul, uz / ul, 5.0)); } }
+			mg_add_ribbon(MG_DYN_VERTS, axs[..], azs[..], alf[..], 0.73, rw * 1.05, r_off, 5.0, a_edge, false, 0.0, true);
+			mg_add_ribbon(MG_DYN_VERTS, axs[..], azs[..], alf[..], 0.77, rw * 0.78, r_off, 5.0, a_fill, false, 0.0, true);
+			mg_add_ribbon(MG_DYN_VERTS, axs[..], azs[..], alf[..], 0.79, rw * 0.22, r_off, 5.0, a_dash, true, 7.5 * big, false);
+		}
+	}
 	if rt_lats.len >= 2 && rt_lons.len == rt_lats.len {
 		var rxs f32[>..] = []; var rzs f32[>..] = [];
 		mg_route(rt_lats, rt_lons, near_depth, rxs, rzs); var rl f32[>..] = [];
@@ -614,8 +720,6 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 		let r_core = mg_rgba(st.route, 1.0, 1.0);
 		let r_hi = mg_rgba(mg_mix_col(st.route, 0xFFFFFFFF, 0.45), 1.0, 1.0);
 		let r_halo = mg_rgba(st.route, 1.0, 0.28);
-		let r_off = route_off as! f32;
-		let ease = clamp((near_depth - 130.0) / 300.0, 0.0, 1.0); let rw = max(max(clamp(room * 0.45, 1.5, 2.2), min(near_depth * (0.0185 + 0.0185 * ease), 17.5)), near_depth * 0.0077); let up = if MG_PLANET { 0.0 } else { max(0.0, near_depth - 1700.0) * 0.0021 }; let big = max(1.0, near_depth / 170.0);
 		if !MG_PLANET { mg_add_ribbon(MG_ALPHA_VERTS, rxs[..], rzs[..], rl[..], 0.85 + up, rw * 1.55, r_off, 5.0, r_halo, false, 0.0, true); }
 		mg_add_ribbon(MG_DYN_VERTS, rxs[..], rzs[..], rl[..], 0.89 + up, rw, r_off, 5.0, r_core, false, 0.0, true);
 		mg_add_ribbon(MG_DYN_VERTS, rxs[..], rzs[..], rl[..], 0.93 + up, rw * 0.3, r_off, 5.0, r_hi, true, 5.5 * big, false);
@@ -662,7 +766,8 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 	}
 	MG_LBL_UI.clear();
 	var boxes LabelBox[>..] = [];
-	if !MG_PLANET && abs(cam.lat - car_lat) + abs(cam.lon - car_lon) < 0.0001 { boxes.push(LabelBox { x: vw as f32 * 0.5 - vh as f32 * 0.1, y: vh as f32 * ((offset_y as! f32) + 0.37), w: vh as f32 * 0.2, h: vh as f32 * 0.22 }); }
+	if !MG_PLANET && abs(cam.lat - car_lat) + abs(cam.lon - car_lon) < 0.0001 { boxes.push(LabelBox { x: vw as f32 * (0.5 + (offset_x as! f32)) - vh as f32 * 0.1, y: vh as f32 * ((offset_y as! f32) + 0.37), w: vh as f32 * 0.2, h: vh as f32 * 0.22 }); }
+	if MG_HUD_BOX.z > 0.0 { boxes.push(LabelBox { x: (dvx as f32) + MG_HUD_BOX.x, y: (dvy as f32) + MG_HUD_BOX.y, w: MG_HUD_BOX.z, h: MG_HUD_BOX.w }); }
 	let lbl_col byte[4] = [((st.label >> 16) & 255) as! byte, ((st.label >> 8) & 255) as! byte, (st.label & 255) as! byte, 245 as! byte];
 	let px_city f32 = clamp((vw as f32) * 0.024, 17.0, 35.0);
 	let px_road f32 = clamp((vw as f32) * 0.019, 14.0, 27.0);
@@ -700,7 +805,7 @@ fn mg_render(target gfx::Texture, vx i32, vy i32, vw i32, vh i32, cam MapCam, ca
 		}
 	}
 	if MG_LBL_UI.len > 0 { sdf_draw(dst, dsw as int, dsh as int, MG_LBL_UI); }
-	mg_draw_pins(dst, dsw, dsh, dvx, dvy, vw, vh, cam_u, car_lat, car_lon, cam_dist, st.route);
+	mg_draw_pins(dst, dsw, dsh, dvx, dvy, vw, vh, cam_u, car_lat, car_lon, cam_dist, st.route, rt_lats, rt_lons, st.dark, st.bg, st.label);
 	if sub { mg_blit_tex(target, MG_OUT, vx, vy, vw, vh, radius, false); }
 }
 fn mg_blit_rgba(target gfx::Texture, tex gfx::Texture&, tw i32&, th i32&, w i32, h i32, px const byte[:], upload bool, vx i32, vy i32, vw i32, vh i32, premul bool, radius f32) {

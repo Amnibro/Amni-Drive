@@ -126,6 +126,7 @@ struct DriveState {
 	cam_pitch real = 62.0,
 	cam_brg f32 = 325.0,
 	cam_pad_y real = 0.28,
+	cam_pad_x real = 0.0,
 	follow bool = true,
 	time_s real = 0.0,
 	feedback_type int = 0,
@@ -392,12 +393,45 @@ fn ds_clear_route() {
 	DS.track_total = 0.0;
 	DS.along = 0.0;
 	DS.step_idx = 0;
-	DS_ALTS.clear();
+	DS_ALTS.clear(); DS_ROUTES.clear();
 	DS_RT_LATS.clear();
 	DS_RT_LONS.clear();
 	DS_RT_CUM.clear();
 	DS_RT_BRG.clear(); DS_SECS.clear(); DS_RAW.clear(); DS_ROAD_AT.clear(); DS_TOLD.clear(); DS_TRIP = eta::Trip { .. };
+	drive_hud::D.exit_num.clear(); ds_sync_alts();
 	DS.hud_dirty = true;
+}
+fn ds_alt_tag(dur_s real, base_s real, num i32) byte[>..] {
+	let diff = floor((dur_s - base_s) / 60.0 + 0.5) as int;
+	let d = if diff > 0 { str("+", diff, " min") } else if diff < 0 { str(diff, " min") } else { str("Same ETA") };
+	if num > 0 { str("#", num, " ", d[..]) } else { d }
+}
+fn ds_sync_alts() {
+	map_gpu::MG_ALT_LINES.clear();
+	if drive_hud::D.page == 14 && DS_ROUTES.len > 1 {
+		let pick = drive_hud::D.pick as int;
+		let base = DS_ROUTES[clamp(pick, 0, DS_ROUTES.len - 1)].dur_s;
+		for r, i in DS_ROUTES {
+			if i == pick || r.lats.len < 2 { continue; }
+			var al = map_gpu::AltLine { lats: [], lons: [], label: [], idx: i as i32 };
+			al.lats.append(r.lats[..]); al.lons.append(r.lons[..]);
+			let tag = ds_alt_tag(r.dur_s, base, (i + 1) as i32);
+			al.label.append(tag[..min(tag.len, 23)]);
+			map_gpu::MG_ALT_LINES.push(copy(al));
+		}
+	} else if DS.nav_active && DS_ALTS.len > 1 {
+		let base = DS_ALTS[0].dur_s;
+		for i in 1..DS_ALTS.len {
+			let r = &DS_ALTS[i];
+			if r.lats.len < 2 { continue; }
+			var al = map_gpu::AltLine { lats: [], lons: [], label: [], idx: i as i32 };
+			al.lats.append(r.lats[..]); al.lons.append(r.lons[..]);
+			let tag = ds_alt_tag(r.dur_s, base, 0);
+			al.label.append(tag[..min(tag.len, 23)]);
+			map_gpu::MG_ALT_LINES.push(copy(al));
+		}
+	}
+	map_gpu::MG_ALT_GEN += 1;
 }
 fn ds_mph() i32 { let v = if DS.fix_time_ms > 0 && DS.demo_on == 0 && DS.fix_age < 7.0 { DS.dial } else if DS.fix_time_ms > 0 && DS.demo_on == 0 { min(DS.dial,DS.car_spd) } else { DS.car_spd }; if v < 0.7 { 0 } else { floor(v * 2.23694 + 0.5) as i32 } }
 fn ds_busy() int { eta::rush(DS_DAY as i32, UI.hour) }
@@ -439,7 +473,7 @@ fn ds_activate_route(demo bool) {
 		DS.cam_lat = DS.car_lat; DS.cam_lon = DS.car_lon; DS.cam_brg = DS.car_hdg;
 		DS.car_spd = 14.5;
 	}
-	ds_road_mark(); DS.hud_dirty = true;
+	ds_road_mark(); ds_sync_alts(); DS.hud_dirty = true;
 }
 struct RoadReport { pin drive_reports::Pin,state i32 }
 var DS_REPORTS RoadReport[>..] = [];
@@ -495,31 +529,51 @@ fn ds_offer(alts const map_net::RouteAlt[:]) {
 		if own.len == 0 { own.append(a.summary[..]); } let bad = ds_trouble(a); let note = if bad == 43 { str("Road closed  ") } else if bad > 0 { str(drive_hud::dh_choice(bad)," ahead  ") } else { str("") }; let d = str(note[..],dist_text(a.dist_m)[..],if own.len > 0 { " via " } else { "" },own[..]);
 		e.name.append(t[..min(t.len,79)]); e.detail.append(d[..min(d.len,127)]); DS_HITS.push(e);
 	}
-	ds_show(14,""); drive_hud::D.pick = mine; ds_tour();
+	ds_show(14,""); drive_hud::D.pick = mine; ds_sync_alts(); ds_tour();
 }
 fn ds_take(i int) {
-	if i >= DS_ROUTES.len { return; }
-	DS_ALTS.clear(); DS_ALTS.push(copy(DS_ROUTES[i])); DS.stop_on = false; ds_activate_route(false);
-	drive_hud::D.pick = i as i32; ds_tour();
+	if i < 0 || i >= DS_ROUTES.len { return; }
+	DS_ALTS.clear(); DS_ALTS.push(copy(DS_ROUTES[i]));
+	for r, k in DS_ROUTES { if k != i { DS_ALTS.push(copy(r)); } }
+	DS.stop_on = false; drive_hud::D.pick = i as i32; ds_activate_route(false); ds_tour();
+}
+fn ds_switch_alt(idx i32) {
+	if drive_hud::D.page == 14 { ds_take(idx as int); return; }
+	let k = idx as int;
+	if !DS.nav_active || k <= 0 || k >= DS_ALTS.len { return; }
+	let was_follow = DS.follow; let was_tour = drive_hud::D.tour;
+	let chosen = copy(DS_ALTS[k]); DS_ALTS[k] = copy(DS_ALTS[0]); DS_ALTS[0] = copy(chosen);
+	DS.stop_on = false; ds_activate_route(DS.demo_on != 0);
+	DS.follow = was_follow; if was_tour { ds_tour(); }
 }
 fn ds_fit_view(w i32, h i32) {
 	DS.fit = false;
 	var la real[>..] = []; var lo real[>..] = []; let b = drive_hud::D.box; let open = drive_hud::D.page != 0; let side = open && (b.w < (h as f32) * 0.05 || b.z < (w as f32) * 0.6 && b.w > (h as f32) * 0.8);
-	let top = (h as real) * (if open { 0.07 } else { 0.27 }); let bottom = if side { (h as real) * 0.07 } else if !open { (h as real) * 0.17 } else { (h as real) - (b.y as real) + 21.0 }; let left = if side { (b.x + b.z) as real } else { 0.0 };
+	let s = drive_hud::dh_unit(max(120.0, w as f32), max(120.0, h as f32)); let side_nav = drive_hud::dh_side_nav(w as f32, h as f32);
+	let top = if open { (h as real) * 0.07 } else if side_nav { (h as real) * 0.07 } else if DS.nav_active { max((h as real) * 0.23, (drive_hud::D.nav_box.y + drive_hud::D.nav_box.w) as real + 17.0) } else { (h as real) * 0.17 };
+	let bottom = if side { (h as real) * 0.07 } else if !open { (h as real) * 0.17 } else { (h as real) - (b.y as real) + 21.0 };
+	let left = if side { (b.x + b.z) as real + 12.0 } else if !open && side_nav && DS.nav_active { (13.0 * s + drive_hud::dh_nav_w(w as f32, h as f32, s)) as real + 12.0 } else { 0.0 };
+	let right = if open { 14.0 } else { (13.0 * s + 52.0 * s) as real };
 	if drive_hud::D.tour {
 		let n = min(DS_RT_LATS.len,DS_RT_LONS.len); var k = if DS_RT_CUM.len == n && n > 1 { track_idx(DS_RT_CUM[..],DS.track_total,DS.along) as int } else { 0 }; let gap = max(1,(n - k) / 77);
 		la.push(DS.car_lat); lo.push(DS.car_lon);
 		while k < n { la.push(DS_RT_LATS[k]); lo.push(DS_RT_LONS[k]); k += gap; }
 		if n > 0 { la.push(DS_RT_LATS[n - 1]); lo.push(DS_RT_LONS[n - 1]); }
+		for al in map_gpu::MG_ALT_LINES {
+			let an = min(al.lats.len, al.lons.len); if an < 2 { continue; }
+			let ag = max(1, an / 35); var ai = 0;
+			while ai < an { la.push(al.lats[ai]); lo.push(al.lons[ai]); ai += ag; }
+			la.push(al.lats[an - 1]); lo.push(al.lons[an - 1]);
+		}
 	} else if dl_dist_m(drive_hud::D.lat, drive_hud::D.lon, DS.car_lat, DS.car_lon) < 40000.0 && !DS.roam { la.push(DS.car_lat); lo.push(DS.car_lon); }
 	for k, i in DS_HITS {
 		if drive_hud::D.tour || (i > 4 && la.len > 5) { break; }
 		la.push(k.lat); lo.push(k.lon);
-		if la.len > 1 && map_gpu::mg_fit(la[..], lo[..], w, h, top, bottom, left).time_s > 470000.0 { if i == 0 { la.clear(); lo.clear(); la.push(k.lat); lo.push(k.lon); } else { la.pop(); lo.pop(); } }
+		if la.len > 1 && map_gpu::mg_fit_ex(la[..], lo[..], w, h, top, bottom, left, right).time_s > 470000.0 { if i == 0 { la.clear(); lo.clear(); la.push(k.lat); lo.push(k.lon); } else { la.pop(); lo.pop(); } }
 	}
 	if la.len == 0 { return; }
-	let c = map_gpu::mg_fit(la[..], lo[..], w, h, top, bottom, left);
-	DS.cam_lat = c.lat; DS.cam_lon = c.lon; DS.cam_zoom = c.zoom; DS.cam_pitch = c.pitch; DS.cam_brg = 0.0; DS.cam_pad_y = 0.0;
+	let c = map_gpu::mg_fit_ex(la[..], lo[..], w, h, top, bottom, left, right);
+	DS.cam_lat = c.lat; DS.cam_lon = c.lon; DS.cam_zoom = c.zoom; DS.cam_pitch = c.pitch; DS.cam_brg = 0.0; DS.cam_pad_y = 0.0; DS.cam_pad_x = 0.0;
 	if DS.follow { DS.framed = true; } DS.follow = false;
 }
 fn ds_blank() {
@@ -592,7 +646,7 @@ fn ds_net_clear() { DS.pending = 0; DS.choosing = 0; DS.loading = false; DS.quie
 fn ds_cancel_search() {
 	ds_net_clear(); DS.auto_route_first = false; DS_HITS.clear();
 	if !DS.nav_active { DS_SEARCH_Q.clear(); }
-	drive_hud::D.via = false; drive_hud::D.save = 0; ds_unframe(); ds_show(0,"");
+	drive_hud::D.via = false; drive_hud::D.save = 0; ds_unframe(); ds_show(0,""); ds_sync_alts();
 }
 fn ds_google(q const byte[:], directions bool) {
 	let pkg = "com.google.android.apps.maps";
@@ -615,7 +669,7 @@ fn ds_google(q const byte[:], directions bool) {
 fn ds_own_ask() {
 	let far = dl_dist_m(DS.car_lat,DS.car_lon,DS.next_lat,DS.next_lon); DS.own_got = 0; DS.own_seq = 0;
 	if !DS.own_lost && far > 70000.0 { return; }
-	var q = tile_route::TrReq { seq: DS.pending, many: DS.choosing != 0, hdg: if DS.car_spd > 2.0 { DS.car_hdg as i32 } else { -1 }, lat0: DS.car_lat, lon0: DS.car_lon, lat1: DS.next_lat, lon1: DS.next_lon, dir: [], out_path: [] };
+	var q = tile_route::TrReq { seq: DS.pending, many: true, hdg: if DS.car_spd > 2.0 { DS.car_hdg as i32 } else { -1 }, lat0: DS.car_lat, lon0: DS.car_lon, lat1: DS.next_lat, lon1: DS.next_lon, dir: [], out_path: [] };
 	q.dir.append(mvt::MVT_CACHE_DIR[..min(mvt::MVT_CACHE_DIR.len,255)]); let p = str(DS_PREF[..],"/own_route.json"); q.out_path.append(p[..min(p.len,255)]); tile_route::tr_ask(q); DS.own_seq = DS.pending;
 }
 fn ds_own_drop() { let many = DS.choosing != 0; let hush = DS.quiet; ds_net_clear(); if hush { return; } if many { ds_show(11,"No other routes found"); } else { ds_show(4,if dl_dist_m(DS.car_lat,DS.car_lon,DS.next_lat,DS.next_lon) > 117000.0 { "Too far to plan without a connection" } else { "Route unavailable" }); } }
@@ -1736,7 +1790,11 @@ fn ds_pin_tap(x f32, y f32, reach f32) {
 	let hit = map_gpu::mg_pin_at(x, y, reach); let code = if hit >= 0 && (hit as int) < DS_PIN_ACT.len { DS_PIN_ACT[hit as int] } else { 0 };
 	if code >= 21000 { ds_saved(code - 21000); }
 	else if code >= 20000 { ds_show(3, ""); drive_hud::D.pick = code - 20000; drive_hud::D.first = drive_hud::D.pick / max(1, drive_hud::D.rows) * max(1, drive_hud::D.rows); ds_pins(); }
-	else if drive_hud::D.page == 0 && abs(x - map_gpu::MG_CAR_SPOT.x) < reach && abs(y - map_gpu::MG_CAR_SPOT.y) < reach { ds_hud_action(72); }
+	else {
+		let alt_i = map_gpu::mg_alt_at(x, y, reach);
+		if alt_i >= 0 { ds_switch_alt(alt_i); }
+		else if drive_hud::D.page == 0 && abs(x - map_gpu::MG_CAR_SPOT.x) < reach && abs(y - map_gpu::MG_CAR_SPOT.y) < reach { ds_hud_action(72); }
+	}
 }
 fn ds_pointer(act i32, x f32, y f32, sw i32, sh i32, dx f32, dy f32) {
 	DS.clock_since = -1.0;
@@ -1985,6 +2043,7 @@ fn ds_step_motion(dt real, now_s real) {
 		DS.cam_zoom += (tz - DS.cam_zoom) * (1.0 - exp(-dt * 2.5));
 		DS.cam_pitch += (tp - DS.cam_pitch) * (1.0 - exp(-dt * 3.0));
 		DS.cam_pad_y += (drive_hud::dh_low(UI.map_w, UI.map_h, DS.nav_active) - DS.cam_pad_y) * k;
+		DS.cam_pad_x += (drive_hud::dh_shift(UI.map_w, UI.map_h, DS.nav_active) - DS.cam_pad_x) * k;
 		DS.cam_brg = norm_deg(DS.cam_brg + angle_delta(DS.cam_brg, if DS.cam_zoom < 7.0 { 0.0 } else { DS.car_hdg }) * (k as! f32));
 	}
 	let mph = ds_mph();
@@ -2333,6 +2392,10 @@ fn main() {
 					map_gpu::mg_blit_rgba(target, DS_SLOT_TEX[2], DS_SLOT_TW[2], DS_SLOT_TH[2], drive_apps::DA_SLOT_W[2], drive_apps::DA_SLOT_H[2], drive_apps::DA_FRAME_2[..], up, mx, my, mw, mh, false, UI.map_radius);
 				} else {
 					let cam = map_gpu::MapCam { lat: DS.cam_lat, lon: DS.cam_lon, zoom: DS.cam_zoom, pitch: DS.cam_pitch, bearing: DS.cam_brg as real, pad_y: DS.cam_pad_y, globe_on: if DS.view_mode == 2 { 1 } else { 0 }, theme_idx: DS.map_theme, ride_idx: DS.ride_idx, time_s: DS.time_s };
+					map_gpu::MG_PAD_X = DS.cam_pad_x;
+					let hs = drive_hud::dh_unit(max(120.0, mw as f32), max(120.0, mh as f32));
+					map_gpu::MG_HUD_BOX = if drive_hud::D.page != 0 { drive_hud::D.box } else { drive_hud::D.nav_box };
+					map_gpu::MG_HUD_PAD = if drive_hud::D.page != 0 { float4 { 10.0, 10.0, 10.0, 10.0 } } else { float4 { 13.0 * hs, 13.0 * hs, 70.0 * hs, 70.0 * hs } };
 					ds_lane();
 					let start, end = ds_route_window();
 					map_gpu::mg_render(target, mx, my, mw, mh, cam, DS.car_lat, DS.car_lon, DS.car_hdg, DS_LANE.x as real, DS_LANE.y as real, DS_ROOM.y, DS_RT_LATS[start..end], DS_RT_LONS[start..end], usec, UI.map_radius, DS.hud_dirty, end == DS_RT_LATS.len);
@@ -2343,6 +2406,7 @@ fn main() {
 						if drive_hud::D.page == 13 { drive_hud::D.lat = DS.car_lat; drive_hud::D.lon = DS.car_lon; }
 						DS.hud_w = mw; DS.hud_h = mh; DS.hud_dirty = false;
 					var tdist byte[>..] = []; var tinstr byte[>..] = []; var eta byte[>..] = [];
+					drive_hud::D.exit_num.clear();
 					if DS.nav_active && DS_ALTS.len > 0 {
 						let alt = &DS_ALTS[0];
 						let rem_m = max(0.0, DS.track_total - DS.along);
@@ -2350,10 +2414,11 @@ fn main() {
 						let sti = guide::next_turn(alt.steps[..],DS.along,DS.step_idx) as int;
 						let tt = if sti < alt.steps.len { max(0.0,alt.steps[sti].along-DS.along) } else { rem_m };
 						drive_hud::D.kind = if sti < alt.steps.len { alt.steps[sti].kind } else { 0 };
+						if sti < alt.steps.len && alt.steps[sti].exit_num.len > 0 { drive_hud::D.exit_num.append(alt.steps[sti].exit_num[..]); }
 						tdist = if tt < 14.0 { str("Now") } else { dist_text(tt) };
 						if sti < alt.steps.len && alt.steps[sti].instr.len > 0 { tinstr.append(alt.steps[sti].instr[..]); } else { tinstr.append("Follow route"); }
 						eta = str(ds_hhmm(UI.hour as int * 60 + UI.minute as int + max(1,floor(rem_s / 60.0 + 0.5) as int))[..]," - ",ds_fmt_dur(rem_s)[..]," - ",dist_text(rem_m)[..]);
-							if DS.quiet || DS.off_n >= 3 { drive_hud::D.kind = 0; eta.clear(); tdist = str(if DS.quiet { "Rerouting" } else { "Off route" }); tinstr = str(if DS.quiet || dl_dist_m(DS.fix_lat,DS.fix_lon,DS.dest_lat,DS.dest_lon) > 150.0 { "Finding a new way" } else { "Head back to your route" }); }
+							if DS.quiet || DS.off_n >= 3 { drive_hud::D.kind = 0; drive_hud::D.exit_num.clear(); eta.clear(); tdist = str(if DS.quiet { "Rerouting" } else { "Off route" }); tinstr = str(if DS.quiet || dl_dist_m(DS.fix_lat,DS.fix_lon,DS.dest_lat,DS.dest_lon) > 150.0 { "Finding a new way" } else { "Head back to your route" }); }
 					}
 					let mph = ds_mph();
 					drive_hud::D.held = UI.gripping; drive_hud::D.grip = if UI.layout_id == 3 && UI.grip_axis > 0 { float3 { UI.grip.x + UI.grip.z * 0.5 - (mx as f32), UI.grip.y + UI.grip.w * 0.5 - (my as f32), UI.grip.z * 0.37 } } else { float3 { 0.0, 0.0, 0.0 } };

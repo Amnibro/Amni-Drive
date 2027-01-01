@@ -1,0 +1,141 @@
+into check_nav_directions.amni
+```amni
+import std;
+import os;
+import math;
+import gfx;
+import mvt;
+import map_styles;
+import map_match;
+import map_mesh;
+import map_gpu;
+import cockpit_render;
+import drive_hud;
+import map_net;
+import guide;
+var BAD i32 = 0;
+fn check(name const byte[:], ok bool) { if !ok { BAD += 1; print("FAIL ", name, "\n"); } }
+fn check_parsing() {
+	let body = "{\"code\":\"Ok\",\"routes\":[{\"duration\":2585,\"distance\":56547,\"geometry\":\"_etzoA~}rflC_}@?_}@?_}@?_}@?\",\"legs\":[{\"summary\":\"I 787 North, I 87 North\",\"steps\":[{\"name\":\"Washington Avenue\",\"ref\":\"NY 5\",\"duration\":30,\"distance\":218,\"maneuver\":{\"type\":\"depart\",\"modifier\":\"straight\",\"location\":[-73.756,42.652]}},{\"name\":\"\",\"ref\":\"NY 5\",\"duration\":23,\"distance\":155,\"maneuver\":{\"type\":\"fork\",\"modifier\":\"slight left\",\"location\":[-73.749,42.646]}},{\"name\":\"\",\"ref\":\"I 787 North\",\"destinations\":\"I 787 North: Troy\",\"duration\":79,\"distance\":1165,\"maneuver\":{\"type\":\"on ramp\",\"modifier\":\"slight left\",\"location\":[-73.747,42.651]}},{\"exits\":\"9W\",\"destinations\":\"NY 7 West, I 87: Schenectady, Saratoga Springs\",\"name\":\"\",\"ref\":\"NY 7\",\"duration\":216,\"distance\":5415,\"maneuver\":{\"type\":\"off ramp\",\"modifier\":\"slight right\",\"location\":[-73.697,42.742]}},{\"destinations\":\"I 87 North: Saratoga Springs, Glens Falls\",\"name\":\"Adirondack Northway\",\"ref\":\"I 87 North\",\"duration\":1105,\"distance\":30531,\"maneuver\":{\"type\":\"off ramp\",\"modifier\":\"slight right\",\"location\":[-73.752,42.759]}},{\"exits\":\"13N\",\"destinations\":\"US 9 North: Saratoga Springs\",\"name\":\"\",\"ref\":\"US 9\",\"duration\":523,\"distance\":7655,\"maneuver\":{\"type\":\"off ramp\",\"modifier\":\"slight right\",\"location\":[-73.791,43.021]}},{\"rotary_name\":\"Latham Circle\",\"name\":\"Troy Schenectady Road\",\"ref\":\"NY 2\",\"duration\":13,\"distance\":117,\"maneuver\":{\"type\":\"rotary\",\"modifier\":\"right\",\"exit\":2,\"location\":[-73.760,42.747]}},{\"name\":\"\",\"ref\":\"US 9\",\"duration\":438,\"distance\":7033,\"maneuver\":{\"type\":\"turn\",\"modifier\":\"straight\",\"location\":[-73.791,43.021]}},{\"exits\":\"24;25\",\"destinations\":\"I 90 West: Buffalo\",\"name\":\"\",\"ref\":\"I 90\",\"duration\":90,\"distance\":800,\"maneuver\":{\"type\":\"off ramp\",\"modifier\":\"slight right\",\"location\":[-73.81,42.69]}},{\"name\":\"Lake Avenue\",\"ref\":\"NY 29\",\"duration\":0,\"distance\":0,\"maneuver\":{\"type\":\"arrive\",\"modifier\":\"right\",\"location\":[-73.784,43.083]}}]}]}]}";
+	var alts map_net::RouteAlt[>..] = [];
+	map_net::mn_parse_osrm(body, alts);
+	check("parsed route", alts.len == 1 && alts[0].steps.len == 10);
+	if alts.len != 1 || alts[0].steps.len != 10 { return; }
+	let s = alts[0].steps[..];
+	for st, i in s { print("  step ", i, " exit=[", st.exit_num[..], "] road=[", st.road[..], "] instr=[", st.instr[..], "]\n"); }
+	check("depart street", s[0].instr[..] == "Head on Washington Avenue");
+	check("fork ref fallback", s[1].road[..] == "NY 5" && s[1].instr[..] == "Keep left onto NY 5");
+	check("on ramp hwy + toward", find(s[2].instr[..], "I 787 North") >= 0 && find(s[2].instr[..], "Troy") >= 0);
+	check("exit 9W badge", s[3].exit_num[..] == "9W");
+	check("exit 9W instr + hwy + toward", find(s[3].instr[..], "exit 9W") >= 0 && find(s[3].instr[..], "NY 7 West") >= 0 && find(s[3].instr[..], "Schenectady") >= 0);
+	check("off ramp without exit num", find(s[4].instr[..], "Exit right") >= 0 && find(s[4].instr[..], "I 87 North") >= 0 && find(s[4].instr[..], "Saratoga Springs") >= 0);
+	check("exit 13N badge + road", s[5].exit_num[..] == "13N" && find(s[5].instr[..], "exit 13N") >= 0 && find(s[5].instr[..], "US 9 North") >= 0);
+	check("roundabout 2nd exit + road", s[6].exit_num[..] == "2nd" && find(s[6].instr[..], "2nd exit") >= 0 && find(s[6].instr[..], "Troy Schenectady Road") >= 0);
+	check("spoken roundabout", find(guide::wording(s[6].instr[..], false)[..], "enter the roundabout, take the 2nd exit onto Troy Schenectady Road.") == 0);
+	check("spoken exit 13N", find(guide::wording(s[5].instr[..], false)[..], "take exit 13N onto US 9 North") == 0);
+	check("straight ref fallback", s[7].road[..] == "US 9" && s[7].instr[..] == "Continue on US 9");
+	check("multi exit clean", s[8].exit_num[..] == "24/25" && find(s[8].instr[..], "exit 24/25") >= 0 && find(s[8].instr[..], "I 90 West") >= 0);
+	check("arrive clean", s[9].instr[..] == "Arrive");
+}
+fn check_hud_clearance() {
+	let sizes = [float2 { 450.0, 335.0 }, float2 { 470.0, 360.0 }, float2 { 560.0, 475.0 }, float2 { 640.0, 370.0 }, float2 { 720.0, 475.0 }, float2 { 870.0, 400.0 }, float2 { 1000.0, 570.0 }, float2 { 1092.0, 470.0 }, float2 { 1880.0, 430.0 }, float2 { 500.0, 700.0 }, float2 { 560.0, 880.0 }, float2 { 1080.0, 2100.0 }];
+	for v in sizes {
+		let w = v.x as i32; let h = v.y as i32;
+		drive_hud::D.page = 0; drive_hud::D.kind = 1; drive_hud::D.exit_num.clear(); drive_hud::D.exit_num.append("13N");
+		let _ = drive_hud::dh_render(w, h, 11, 0, 2, true, 52, "", true, "0.4 mi", "Take exit 13N onto US 9 North toward Saratoga Springs", "1:57 PM - 43 min - 35.1 mi", []);
+		let nb = drive_hud::D.nav_box;
+		let shift = drive_hud::dh_shift(w, h, true) as f32;
+		let low = drive_hud::dh_low(w, h, true) as f32;
+		let car_x = v.x * (0.5 + shift); let car_y = v.y * (0.5 + low);
+		if drive_hud::dh_side_nav(v.x, v.y) {
+			check(str("landscape bar left of center ", w, "x", h)[..], nb.x + nb.z < v.x * 0.45);
+			check(str("landscape shift puts car right of bar ", w, "x", h)[..], car_x > nb.x + nb.z + 40.0);
+			for bh in drive_hud::DH_HITS {
+				if bh.id == 21 || bh.id == 60 { check(str("stops/saved left of center ", w, "x", h)[..], bh.x + bh.w < v.x * 0.45); }
+			}
+		} else {
+			check(str("portrait bar compact ", w, "x", h)[..], nb.y + nb.w < v.y * 0.27);
+			for bh in drive_hud::DH_HITS {
+				if bh.id == 21 || bh.id == 60 { check(str("portrait stops/saved clear of center ", w, "x", h)[..], bh.x + bh.w < v.x * 0.44); }
+			}
+		}
+		for bh, i in drive_hud::DH_HITS {
+			check(str("btn in bounds ", bh.id, " at ", w, "x", h)[..], bh.x >= -0.5 && bh.y >= -0.5 && bh.x + bh.w <= v.x + 0.5 && bh.y + bh.h <= v.y + 0.5);
+			for bh2, j in drive_hud::DH_HITS {
+				if j <= i { continue; }
+				let ov = bh.x < bh2.x + bh2.w - 0.5 && bh2.x < bh.x + bh.w - 0.5 && bh.y < bh2.y + bh2.h - 0.5 && bh2.y < bh.y + bh.h - 0.5;
+				check(str("no overlap ", bh.id, "/", bh2.id, " at ", w, "x", h)[..], !ov);
+			}
+			let car_hit = bh.x < car_x + 12.0 && bh.x + bh.w > car_x - 12.0 && bh.y < car_y + 12.0 && bh.y + bh.h > car_y - 12.0;
+			check(str("car clear of btn ", bh.id, " at ", w, "x", h)[..], !car_hit);
+		}
+	}
+}
+fn render_case(w i32, h i32, page i32, out const byte[:]) int {
+	let fmt = gfx::texture_info(gfx::screen()).format;
+	let rt = gfx::texture(gfx::TextureDesc { format: fmt, usage: gfx::COLOR_TARGET | gfx::SAMPLED, width: w, height: h, samples: 1, .. });
+	let la real[7] = [42.6526, 42.6565, 42.6605, 42.6650, 42.6710, 42.6780, 42.6850];
+	let lo real[7] = [-73.7562, -73.7595, -73.7625, -73.7660, -73.7705, -73.7755, -73.7810];
+	var alt1 = map_gpu::AltLine { lats: [42.6526, 42.6570, 42.6640, 42.6720, 42.6790, 42.6850], lons: [-73.7562, -73.7490, -73.7475, -73.7540, -73.7670, -73.7810], label: [], idx: 1 };
+	alt1.label.append(if page == 14 { "#2 +3 min" } else { "+3 min" });
+	var alt2 = map_gpu::AltLine { lats: [42.6526, 42.6540, 42.6610, 42.6715, 42.6805, 42.6850], lons: [-73.7562, -73.7670, -73.7785, -73.7860, -73.7875, -73.7810], label: [], idx: 2 };
+	alt2.label.append(if page == 14 { "#3 +5 min" } else { "+5 min" });
+	map_gpu::MG_ALT_LINES.clear(); map_gpu::MG_ALT_LINES.push(copy(alt1)); map_gpu::MG_ALT_LINES.push(copy(alt2)); map_gpu::MG_ALT_GEN += 1;
+	drive_hud::D.page = page; drive_hud::D.kind = 1; drive_hud::D.pick = 0; drive_hud::D.exit_num.clear(); drive_hud::D.exit_num.append("13N");
+	var hits map_net::SearchHit[>..] = [];
+	if page == 14 {
+		var h0 = map_net::SearchHit { lat: 0.0, lon: 0.0, .. }; h0.name.append("43 min  fastest  (yours)"); h0.detail.append("35.1 mi via I 787 North, I 87 North"); hits.push(h0);
+		var h1 = map_net::SearchHit { lat: 0.0, lon: 0.0, .. }; h1.name.append("47 min  +3 min"); h1.detail.append("37.1 mi via US 9, I 87 North"); hits.push(h1);
+		var h2 = map_net::SearchHit { lat: 0.0, lon: 0.0, .. }; h2.name.append("48 min  +5 min"); h2.detail.append("37.4 mi via NY 5, I 87 North"); hits.push(h2);
+	}
+	let c = drive_hud::dh_render(w, h, 11, 0, 2, true, 52, "", true, "0.4 mi", "Take exit 13N onto US 9 North toward Saratoga Springs", "1:57 PM - 43 min - 35.1 mi", hits[..]);
+	let hs = drive_hud::dh_unit(max(120.0, w as f32), max(120.0, h as f32));
+	map_gpu::MG_HUD_BOX = if page != 0 { drive_hud::D.box } else { drive_hud::D.nav_box };
+	map_gpu::MG_HUD_PAD = if page != 0 { float4 { 10.0, 10.0, 10.0, 10.0 } } else { float4 { 13.0 * hs, 13.0 * hs, 70.0 * hs, 70.0 * hs } };
+	var all_la real[>..] = []; var all_lo real[>..] = [];
+	for v in la { all_la.push(v); } for v in lo { all_lo.push(v); }
+	for a in map_gpu::MG_ALT_LINES { for v in a.lats { all_la.push(v); } for v in a.lons { all_lo.push(v); } }
+	let cam = if page == 14 { map_gpu::MG_PAD_X = 0.0; map_gpu::mg_fit_ex(all_la[..], all_lo[..], w, h, (h as real) * 0.07, (h as real) * 0.07, (drive_hud::D.box.x + drive_hud::D.box.z) as real + 12.0, 14.0) }
+		else { map_gpu::MG_PAD_X = drive_hud::dh_shift(w, h, true); map_gpu::MapCam { lat: 42.6526, lon: -73.7562, zoom: 15.8, pitch: 62.0, bearing: 325.0, pad_y: drive_hud::dh_low(w, h, true), globe_on: 1, theme_idx: 11, ride_idx: 1, time_s: 1.0 } };
+	for _ in 5 {
+		let _ = gfx::frame(); let _ = mvt::mvt_pump();
+		map_gpu::mg_render(rt, 0, 0, w, h, cam, 42.6526, -73.7562, 325.0, 1.75, 1.75, 3.5, la[..], lo[..], 1766511900, 0.0, true, true);
+		gfx::flush(); sleep_ms(17);
+	}
+	let spots = map_gpu::MG_ALT_SPOTS.len; let segs = map_gpu::MG_ALT_SEGS.len;
+	if page == 14 {
+		check("alts callouts drawn in chooser", spots == 2 && segs > 4);
+		if spots >= 1 {
+			let sp = map_gpu::MG_ALT_SPOTS[0];
+			check("tap alt pill hits alt", map_gpu::mg_alt_at(sp.x + sp.w * 0.5, sp.y + sp.h * 0.5, 27.0) == sp.idx);
+		}
+		if segs >= 1 {
+			let sg = map_gpu::MG_ALT_SEGS[segs / 2];
+			check("tap alt polyline hits alt", map_gpu::mg_alt_at((sg.x0 + sg.x1) * 0.5, (sg.y0 + sg.y1) * 0.5, 27.0) == sg.idx);
+		}
+	}
+	var ht gfx::Texture; var hw i32 = 0; var hh i32 = 0;
+	map_gpu::mg_blit_rgba(rt, ht, hw, hh, w, h, c.px[..], true, 0, 0, w, h, true, 0.0);
+	gfx::flush();
+	if out.len > 0 { let _ = gfx::save_png(rt, out); }
+	gfx::release(ht); gfx::release(rt);
+	spots
+}
+fn main() {
+	let av = args(); let dir const byte[:] = if av.len > 1 { av[1][..] } else { "" };
+	assert(gfx::open_headless(1280, 720));
+	let f = embed_file("assets/AtkinsonHyperlegible-Bold.ttf");
+	assert(load_font_bytes(f));
+	map_gpu::mg_init(f);
+	mvt::mvt_init("/home/anmire/.local/share/AmniScient/AmniDrive/tiles");
+	check_parsing();
+	check_hud_clearance();
+	let p1 = if dir.len > 0 { str(dir, "/after_nav_720x475.png") } else { str("") }; let _ = render_case(720, 475, 0, p1[..]);
+	let p2 = if dir.len > 0 { str(dir, "/after_nav_560x475.png") } else { str("") }; let _ = render_case(560, 475, 0, p2[..]);
+	let p3 = if dir.len > 0 { str(dir, "/after_nav_portrait.png") } else { str("") }; let _ = render_case(560, 880, 0, p3[..]);
+	let p4 = if dir.len > 0 { str(dir, "/after_alts_720x475.png") } else { str("") }; let _ = render_case(720, 475, 14, p4[..]);
+	gfx::close();
+	print(if BAD == 0 { "check_nav_directions ok\n" } else { "check_nav_directions FAILED\n" });
+	exit(BAD);
+}
+```

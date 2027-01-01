@@ -1,5 +1,4 @@
 into tile_route.amni
-use std, os, math, vec, net.http_client, codec.deflate
 ```amni
 import std;
 import os;
@@ -223,8 +222,11 @@ fn tr_find(g const TrGraph&, from const TrSnap[:], to const TrSnap[:], pen const
 }
 fn tr_spot(g const TrGraph&, s TrSnap) float2 { let p, _ = tr_at(g, g.edges[s.edge as int / 2].road, s.s); p }
 fn tr_called(g const TrGraph&, p float2, brg f32, road TrRoad) byte[..63] {
-	var best = 49.0 as f32; var who = -1; let key = tr_cell(p.x, p.y) << 24; var c = tr_low(g.ncells[..], key);
-	while c < g.ncells.len && (g.ncells[c] >> 24) == (key >> 24) { let i = (g.ncells[c] & 0xFFFFFF) as int; c += 1; let a = g.npts[i - 1]; let d = g.npts[i] - a; let l2 = max(d.x * d.x + d.y * d.y, 0.0001); let t = clamp(((p.x - a.x) * d.x + (p.y - a.y) * d.y) / l2, 0.0, 1.0); let ex = a.x + d.x * t - p.x; let ey = a.y + d.y * t - p.y; let off = abs(sin((tr_brg(a, g.npts[i]) - brg) as real)); let n = &g.names[g.nown[i] as int]; let far = ex * ex + ey * ey + (if n.cls == road.cls { 0.0 } else { 23.0 }) + (if n.lvl == sign(road.lvl) { 0.0 } else { 17.0 }); if off < 0.5 && far < best { best = far; who = g.nown[i] as int; } }
+	var best = 81.0 as f32; var who = -1; let base_x = max(0.0, p.x); let base_y = max(0.0, p.y);
+	for dy in 3 { for dx in 3 {
+		let key = tr_cell(base_x + (dx - 1) as f32 * 64.0, base_y + (dy - 1) as f32 * 64.0) << 24; var c = tr_low(g.ncells[..], key);
+		while c < g.ncells.len && (g.ncells[c] >> 24) == (key >> 24) { let i = (g.ncells[c] & 0xFFFFFF) as int; c += 1; let a = g.npts[i - 1]; let d = g.npts[i] - a; let l2 = max(d.x * d.x + d.y * d.y, 0.0001); let t = clamp(((p.x - a.x) * d.x + (p.y - a.y) * d.y) / l2, 0.0, 1.0); let ex = a.x + d.x * t - p.x; let ey = a.y + d.y * t - p.y; let off = abs(sin((tr_brg(a, g.npts[i]) - brg) as real)); let n = &g.names[g.nown[i] as int]; let far = ex * ex + ey * ey + (if n.cls == road.cls { 0.0 } else { 23.0 }) + (if n.lvl == sign(road.lvl) { 0.0 } else { 17.0 }); if off < 0.7 && far < best { best = far; who = g.nown[i] as int; } }
+	} }
 	if who >= 0 { g.names[who].text } else { [] }
 }
 fn tr_poly(o byte[>..]&, v i64) { var u = if v < 0 { ((-v) << 1) - 1 } else { v << 1 }; while u >= 32 { o.push(((32 | (u & 31)) + 63) as! byte); u >>= 5; } o.push((u + 63) as! byte); }
@@ -245,7 +247,8 @@ fn tr_json(g const TrGraph&, path const i32[:], from TrSnap, to TrSnap, line flo
 		let last = i == path.len; let mi = if last { line.len - 1 } else { mark[i] - 1 }; var turn i32 = 0; var nt byte[..15] = []; var nm byte[..15] = []; var nroad byte[..63] = [];
 		if last { nt.append("arrive"); } else {
 			let x = path[i - 1]; let y = path[i]; let n = tr_head(g, x) as int; let ways = g.first[n + 1] - g.first[n]; let rx = g.roads[g.edges[x as int / 2].road as int]; let ry = g.roads[g.edges[y as int / 2].road as int]; let brg = tr_dir(g, y, false); let d = tr_wrap(brg - tr_dir(g, x, true)) * 57.29578; let a = abs(d);
-			var j = mi; while j + 1 < line.len && dist[j] - dist[mi] < 30.0 { j += 1; } var h = i; while h + 1 < path.len && g.roads[g.edges[path[h] as int / 2].road as int].link { h += 1; } if h > i { j = mark[h]; while j + 1 < line.len && dist[j] - dist[mark[h]] < 30.0 { j += 1; } } nroad = tr_called(g, line[j], tr_brg(line[max(mi, j - 1)], line[j]), g.roads[g.edges[path[h] as int / 2].road as int]); let same = nroad.len == 0 || nroad[..] == road[..];
+			var j = mi; while j + 1 < line.len && dist[j] - dist[mi] < 30.0 { j += 1; } var h = i; while h + 1 < path.len && g.roads[g.edges[path[h] as int / 2].road as int].link { h += 1; } if h > i { j = mark[h]; while j + 1 < line.len && dist[j] - dist[mark[h]] < 30.0 { j += 1; } } let r_obj = g.roads[g.edges[path[h] as int / 2].road as int]; nroad = tr_called(g, line[j], tr_brg(line[max(mi, j - 1)], line[j]), r_obj);
+			if nroad.len == 0 { var j2 = j; let lim = if h + 1 < path.len { mark[h + 1] - 1 } else { line.len - 1 }; while j2 < lim && dist[j2] - dist[mi] < 110.0 { j2 += 1; } if j2 > j { nroad = tr_called(g, line[j2], tr_brg(line[max(mi, j2 - 1)], line[j2]), r_obj); } } let same = nroad.len == 0 || nroad[..] == road[..];
 			let side = if d < 0.0 { "left" } else { "right" };
 			if a > 150.0 { nt.append("turn"); nm.append("uturn"); } else if a > 42.0 && ways > 1 { nt.append("turn"); nm.append(side); } else if rx.cls == 0 && !rx.link && ry.link { nt.append("off ramp"); nm.append("slight "); nm.append(side); } else if rx.link && ry.cls < 2 && !ry.link && !same { nt.append("merge"); nm.append("slight "); nm.append(side); } else if ways > 1 && a > 20.0 && !same { nt.append("turn"); nm.append("slight "); nm.append(side); } else if ways > 1 && !same && road.len > 0 { nt.append("new name"); nm.append("straight"); }
 			if nt.len == 0 { if road.len == 0 && nroad.len > 0 { road = nroad; } continue; }

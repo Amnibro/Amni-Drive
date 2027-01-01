@@ -12,7 +12,7 @@ import biz_search;
 import hours_and_nodes;
 namespace map_net;
 struct SearchHit { name byte[..79], detail byte[..127], lat real, lon real }
-struct RouteStep { lat real, lon real, along real, dist_m real, kind i32, lanes i32, valid_mask i32, road byte[..79], instr byte[..95] }
+struct RouteStep { lat real, lon real, along real, dist_m real, kind i32, lanes i32, valid_mask i32, road byte[..79], exit_num byte[..15], instr byte[..127] }
 struct RouteAlt {
 	dur_s real, dist_m real, summary byte[..95],
 	lats real[>..], lons real[>..],
@@ -134,25 +134,89 @@ fn mn_skip_val(s const byte[:], p int&) {
 fn mn_kind_from_mod(typ const byte[:], m const byte[:]) i32 {
 	if typ == "arrive" { 5 }
 	else if m == "uturn" { 7 }
-	else if typ == "roundabout" || typ == "rotary" { 8 }
+	else if typ == "roundabout" || typ == "rotary" || typ == "roundabout turn" { 8 }
 	else if m == "sharp right" || m == "right" { 2 }
 	else if m == "slight right" { 1 }
 	else if m == "sharp left" || m == "left" { 4 }
 	else if m == "slight left" { 3 }
+	else if typ == "off ramp" { 1 }
 	else { 0 }
 }
-fn mn_build_instr(typ const byte[:], m const byte[:], road const byte[:], out byte[>..]&) {
+fn mn_ord(n i32) byte[>..] {
+	let rem = n % 100; let d = n % 10;
+	let suf = if rem >= 11 && rem <= 13 { "th" } else if d == 1 { "st" } else if d == 2 { "nd" } else if d == 3 { "rd" } else { "th" };
+	str(n, suf)
+}
+fn mn_first_tok(s const byte[:], sep byte) byte[>..] {
+	let t = trim(s); var cut = find(t, str([sep])[..]);
+	str(trim(if cut > 0 { t[..cut] } else { t }))
+}
+fn mn_clean_exits(raw const byte[:], out byte[>..]&) {
+	out.clear(); let t = trim(raw); var prev_sep = false;
+	for b in t {
+		if b == ';' || b == ',' { if out.len > 0 && !prev_sep && out.len < 14 { out.push('/'); prev_sep = true; } }
+		else if b == ' ' { if out.len > 0 && !prev_sep && out.len < 14 { out.push(' '); prev_sep = true; } }
+		else if out.len < 15 { out.push(b); prev_sep = false; }
+	}
+	while out.len > 0 && (out[out.len - 1] == '/' || out[out.len - 1] == ' ') { out.resize(out.len - 1); }
+}
+fn mn_dest_split(raw const byte[:], d_ref byte[>..]&, d_place byte[>..]&) {
+	d_ref.clear(); d_place.clear(); let t = trim(raw); if t.len == 0 { return; }
+	let col = find(t, ":");
+	if col > 0 {
+		let a = mn_first_tok(mn_first_tok(t[..col], ';')[..], ',');
+		let b = mn_first_tok(mn_first_tok(t[col + 1..], ';')[..], ',');
+		d_ref.append(a[..]); d_place.append(b[..]);
+	} else {
+		let a = mn_first_tok(mn_first_tok(t, ';')[..], ',');
+		d_ref.append(a[..]);
+	}
+}
+fn mn_is_hwy(s const byte[:]) bool {
+	(s.len >= 3 && s[0] == 'I' && (s[1] == ' ' || s[1] == '-')) || (s.len >= 4 && s[0] == 'U' && s[1] == 'S' && (s[2] == ' ' || s[2] == '-'))
+}
+fn mn_build_instr(typ const byte[:], m const byte[:], road const byte[:], ex const byte[:], m_exit i32, toward const byte[:], out byte[>..]&) {
 	out.clear();
+	let is_rb = typ == "roundabout" || typ == "rotary" || typ == "roundabout turn";
+	let is_ex_rb = typ == "exit roundabout" || typ == "exit rotary";
+	let is_off = typ == "off ramp";
+	let is_on = typ == "on ramp";
+	let is_merge = typ == "merge";
+	let is_left = m == "left" || m == "sharp left" || m == "slight left";
+	let is_right = m == "right" || m == "sharp right" || m == "slight right";
 	if typ == "depart" { out.append("Head"); }
 	else if typ == "arrive" { out.append("Arrive"); }
-	else if typ == "roundabout" || typ == "rotary" { out.append("Roundabout"); }
-	else if m == "right" || m == "sharp right" { out.append("Turn right"); }
+	else if is_rb {
+		out.append("Roundabout");
+		if m_exit > 0 { out.append(", take the "); let o = mn_ord(m_exit); out.append(o[..]); out.append(" exit"); }
+	} else if is_ex_rb {
+		out.append("Exit roundabout");
+	} else if is_off {
+		if ex.len > 0 { out.append("Take exit "); out.append(ex); }
+		else if is_left { out.append("Exit left"); }
+		else if is_right { out.append("Exit right"); }
+		else { out.append("Take the exit"); }
+	} else if is_on {
+		if is_left { out.append("Take ramp left"); }
+		else if is_right { out.append("Take ramp right"); }
+		else { out.append("Take the ramp"); }
+	} else if is_merge {
+		if is_left { out.append("Merge left"); }
+		else if is_right { out.append("Merge right"); }
+		else { out.append("Merge"); }
+	} else if m == "right" || m == "sharp right" { out.append("Turn right"); }
 	else if m == "slight right" { out.append("Keep right"); }
 	else if m == "left" || m == "sharp left" { out.append("Turn left"); }
 	else if m == "slight left" { out.append("Keep left"); }
 	else if m == "uturn" { out.append("Make a U-turn"); }
 	else { out.append("Continue"); }
-	if road.len > 0 && typ != "arrive" { out.append(if typ == "depart" || m == "straight" { " on " } else { " onto " }); out.append(road[..min(road.len, 55)]); }
+	if road.len > 0 && typ != "arrive" {
+		let prep = if typ == "depart" || (m == "straight" && !is_rb && !is_off && !is_on && !is_merge && !is_ex_rb) { " on " } else { " onto " };
+		out.append(prep); out.append(road[..min(road.len, 55)]);
+	}
+	if toward.len > 0 && typ != "arrive" && (is_off || is_on || is_merge || typ == "fork") && find(mn_low(road)[..], mn_low(toward)[..]) < 0 && out.len + toward.len + 8 <= 125 {
+		out.append(" toward "); out.append(toward[..min(toward.len, 35)]);
+	}
 }
 fn mn_nums(s const byte[:], p int&, out real[>..]&) {
 	out.clear(); mn_skip_ws(s, p); if p >= s.len || s[p] != '[' { mn_skip_val(s, p); return; }
@@ -178,8 +242,9 @@ fn mn_pace(lats const real[:], lons const real[:], segs const real[:], own bool,
 }
 fn mn_parse_step_obj(s const byte[:], p int&, along_acc real&, spent real&, ticks RouteTick[>..]&) RouteStep {
 	var took real = 0.0; var marks RouteTick[>..] = [];
-	var st = RouteStep { lat: 0.0, lon: 0.0, along: along_acc, dist_m: 0.0, kind: 0, lanes: 0, valid_mask: 0, road: [], instr: [] };
+	var st = RouteStep { lat: 0.0, lon: 0.0, along: along_acc, dist_m: 0.0, kind: 0, lanes: 0, valid_mask: 0, road: [], exit_num: [], instr: [] };
 	var typ byte[>..] = []; var md byte[>..] = []; var k byte[>..] = []; var v byte[>..] = [];
+	var name_s byte[>..] = []; var ref_s byte[>..] = []; var exits_s byte[>..] = []; var dest_s byte[>..] = []; var rot_s byte[>..] = []; var m_exit i32 = 0;
 	mn_skip_ws(s, p);
 	if p >= s.len || s[p] != '{' { mn_skip_val(s, p); return st; }
 	p += 1;
@@ -190,7 +255,15 @@ fn mn_parse_step_obj(s const byte[:], p int&, along_acc real&, spent real&, tick
 		mn_skip_ws(s, p); if p < s.len && s[p] == ':' { p += 1; }
 		mn_skip_ws(s, p);
 		if k[..] == "name" {
-			if mn_read_str(s, p, v) { let cut = find(v[..], ";"); st.road.clear(); st.road.append(v[..min(if cut > 0 { cut as int } else { v.len }, 79)]); }
+			if mn_read_str(s, p, v) { name_s = mn_first_tok(v[..], ';'); } else { mn_skip_val(s, p); }
+		} else if k[..] == "ref" {
+			if mn_read_str(s, p, v) { ref_s = mn_first_tok(v[..], ';'); } else { mn_skip_val(s, p); }
+		} else if k[..] == "exits" {
+			if mn_read_str(s, p, v) { mn_clean_exits(v[..], exits_s); } else { mn_skip_val(s, p); }
+		} else if k[..] == "destinations" {
+			if mn_read_str(s, p, v) { dest_s.clear(); dest_s.append(v[..]); } else { mn_skip_val(s, p); }
+		} else if k[..] == "rotary_name" {
+			if mn_read_str(s, p, v) { rot_s = mn_first_tok(v[..], ';'); } else { mn_skip_val(s, p); }
 		} else if k[..] == "duration" { took = mn_read_num(s, p);
 		} else if k[..] == "distance" {
 			st.dist_m = mn_read_num(s, p);
@@ -203,8 +276,9 @@ fn mn_parse_step_obj(s const byte[:], p int&, along_acc real&, spent real&, tick
 				if !mn_read_str(s, p, mk) { break; }
 				mn_skip_ws(s, p); if p < s.len && s[p] == ':' { p += 1; }
 				mn_skip_ws(s, p);
-				if mk[..] == "type" { let _ = mn_read_str(s, p, typ); }
-				else if mk[..] == "modifier" { let _ = mn_read_str(s, p, md); }
+				if mk[..] == "type" { if !mn_read_str(s, p, typ) { mn_skip_val(s, p); } }
+				else if mk[..] == "modifier" { if !mn_read_str(s, p, md) { mn_skip_val(s, p); } }
+				else if mk[..] == "exit" { m_exit = mn_read_num(s, p) as i32; }
 				else if mk[..] == "location" && p < s.len && s[p] == '[' {
 					p += 1; st.lon = mn_read_num(s, p);
 					mn_skip_ws(s, p); if p < s.len && s[p] == ',' { p += 1; }
@@ -236,10 +310,24 @@ fn mn_parse_step_obj(s const byte[:], p int&, along_acc real&, spent real&, tick
 		} else { mn_skip_val(s, p); }
 		mn_skip_ws(s, p); if p < s.len && s[p] == ',' { p += 1; }
 	}
+	var d_ref byte[>..] = []; var d_place byte[>..] = [];
+	mn_dest_split(dest_s[..], d_ref, d_place);
+	let rampish = typ[..] == "off ramp" || typ[..] == "on ramp" || typ[..] == "merge" || typ[..] == "fork";
+	var best_road byte[>..] = [];
+	if rampish && d_ref.len > 0 { best_road.append(d_ref[..]); }
+	else if rampish && ref_s.len > 0 && (name_s.len == 0 || mn_is_hwy(ref_s[..])) { best_road.append(ref_s[..]); }
+	else if name_s.len > 0 { best_road.append(name_s[..]); }
+	else if d_ref.len > 0 { best_road.append(d_ref[..]); }
+	else if ref_s.len > 0 { best_road.append(ref_s[..]); }
+	else if rot_s.len > 0 { best_road.append(rot_s[..]); }
+	else if d_place.len > 0 { best_road.append(d_place[..]); d_place.clear(); }
+	st.road.clear(); st.road.append(best_road[..min(best_road.len, 79)]);
 	st.kind = mn_kind_from_mod(typ[..], md[..]);
+	if exits_s.len > 0 { st.exit_num.append(exits_s[..min(exits_s.len, 15)]); }
+	else if st.kind == 8 && m_exit > 0 { let o = mn_ord(m_exit); st.exit_num.append(o[..min(o.len, 15)]); }
 	var ins byte[>..] = [];
-	mn_build_instr(typ[..], md[..], st.road[..], ins);
-	st.instr.append(ins[..min(ins.len, 95)]);
+	mn_build_instr(typ[..], md[..], st.road[..], exits_s[..], m_exit, d_place[..], ins);
+	st.instr.append(ins[..min(ins.len, 127)]);
 	along_acc += st.dist_m;
 	var all real = 0.0; for m in marks { all += m.s; } var run real = 0.0;
 	for m in marks { ticks.push(RouteTick { at: m.at, s: spent + took * run / max(0.01, all) }); run += m.s; }
@@ -476,7 +564,7 @@ fn mn_census(cl net::HttpClient&, req NetReq, bare bool) net::HttpRes {
 	if !bare || !mn_fine(got) || find(got.body[..], "\"matchedAddress\"") >= 0 { return got; }
 	let spot = net::http_client_get(cl, str(MN_CENSUS, "/geographies/coordinates?benchmark=Public_AR_Current&vintage=Current_Current&format=json&layers=Incorporated%20Places,States,County%20Subdivisions&x=", floor(req.lon0 * 100.0 + 0.5) / 100.0, "&y=", floor(req.lat0 * 100.0 + 0.5) / 100.0)[..], 2500);
 	if !mn_fine(spot) { return got; }
-	let st = mn_field(spot.body[..], "\"STUSAB\":\""); 
+	let st = mn_field(spot.body[..], "\"STUSAB\":\"");
 	for layer in ["\"Incorporated Places\":[", "\"County Subdivisions\":["] {
 		let at = find(spot.body[..], layer); if at < 0 { continue; }
 		let town = mn_field(spot.body[at..], "\"BASENAME\":\""); if town.len == 0 { continue; }

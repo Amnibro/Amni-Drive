@@ -125,6 +125,8 @@ struct Sheet {
 	ride i32 = 0,
 	held bool = false,
 	grip float3 = float3 { 0.0, 0.0, 0.0 },
+	exit_num byte[..15],
+	nav_box float4 = float4 { 0.0, 0.0, 0.0, 0.0 }
 }
 var D = Sheet { .. };
 fn dh_ring(c Canvas&, x f32,y f32,r f32,th f32,col u32) {
@@ -260,10 +262,11 @@ fn dh_speed(c Canvas&, x f32,y f32,s f32,mph i32) {
 	dh_text(c,"MPH",x,y+21.0*s,13.5*s,mint,true,37.0*s);
 }
 fn dh_action(c Canvas&,x f32,y f32,w f32,s f32,icon i32,label const byte[:],id i32,bg u32,fg u32) {
-	let h = 47.0*s;
+	let h = 45.0*s;
 	dh_rrect(c,x,y,w,h,h*0.5,bg,0,0.0);
-	dh_glyph(c,icon,x+23.0*s,y+h*0.5,0.85*s,fg);
-	dh_text(c,label,x+41.0*s,y+h*0.5,17.0*s,fg,false,w-51.0*s);
+	let ix = min(23.0*s, w*0.24);
+	dh_glyph(c,icon,x+ix,y+h*0.5,0.82*s,fg);
+	dh_text(c,label,x+ix+17.0*s,y+h*0.5,17.0*s,fg,false,max(20.0,w-ix-25.0*s));
 	dh_push(x,y,w,h,id);
 }
 fn dh_ride(i i32) const byte[:] {
@@ -385,10 +388,37 @@ fn dh_theme(c Canvas&,x f32,y f32,w f32,h f32,s f32,bg u32,fg u32) {
 	dh_push(x,y,w,h,65);
 }
 fn dh_unit(w f32,h f32) f32 { min(2.7,min(w/395.0,h/375.0)) }
+fn dh_side_nav(wf f32,hf f32) bool { wf > hf*1.15 }
+fn dh_nav_w(wf f32,hf f32,s f32) f32 {
+	let mg = 13.0*s;
+	if dh_side_nav(wf,hf) { min(wf*0.44-mg,330.0*s) } else { wf-mg*2.0 }
+}
+fn dh_shift(w i32,h i32,nav bool) real {
+	let wf = max(120.0,w as f32); let hf = max(120.0,h as f32);
+	if !nav || !dh_side_nav(wf,hf) { return 0.0; }
+	let s = dh_unit(wf,hf); let mg = 13.0*s;
+	let xl = mg+dh_nav_w(wf,hf,s); let xr = wf-mg-47.0*s;
+	clamp((((xl+xr)*0.5)/wf-0.5) as real,0.0,0.22)
+}
 fn dh_low(w i32,h i32,nav bool) real {
 	let wf = max(120.0,w as f32); let hf = max(120.0,h as f32); let s = dh_unit(wf,hf); let half = hf*0.05;
-	let open = wf*0.5-half > (if nav { 401.0 } else { 347.0 })*s && wf*0.5-half > 105.0*s;
-	(if open { 0.33 } else { clamp(1.0-67.0*s/hf-0.07,0.55,0.83)-0.5 }) as real
+	let cx = wf*(0.5+dh_shift(w,h,nav) as f32);
+	let need_r = (if nav { 401.0 } else { 347.0 })*s;
+	let open = wf*0.5-half > need_r && wf*0.5-half > 105.0*s && (wf-cx)-half > need_r && cx-half > 105.0*s;
+	(if open { 0.33 } else { clamp(1.0-70.0*s/hf-0.07,0.55,0.83)-0.5 }) as real
+}
+fn dh_wrap2(txt const byte[:],px_h f32,max_w f32,a byte[>..]&,b byte[>..]&) {
+	a.clear(); b.clear(); let t = trim(txt);
+	if t.len == 0 { return; }
+	if !FONT_READY || max_w <= 4.0 || measure_ttf(t,px_h) <= max_w { a.append(t); return; }
+	var cut = -1;
+	for i in t.len { if t[i] == ' ' && i > 0 && measure_ttf(t[..i],px_h) <= max_w { cut = i; } }
+	if cut < 0 {
+		var best = 1e9;
+		for i in t.len { if t[i] == ' ' && i > 0 && i+1 < t.len { let diff = abs(measure_ttf(t[..i],px_h)-measure_ttf(t[i+1..],px_h)); if diff < best { best = diff; cut = i; } } }
+	}
+	if cut > 0 && cut+1 < t.len { a.append(trim(t[..cut])); b.append(trim(t[cut+1..])); }
+	else { a.append(t); }
 }
 fn dh_render(w i32,h i32,theme i32,nav_engine i32,view_mode i32,follow bool,mph i32,search_q const byte[:],nav_active bool,turn_dist const byte[:],turn_instr const byte[:],eta_txt const byte[:],hits const map_net::SearchHit[:]) Canvas {
 	DH_HITS.clear();
@@ -400,37 +430,59 @@ fn dh_render(w i32,h i32,theme i32,nav_engine i32,view_mode i32,follow bool,mph 
 	DH_TONE = tone_hud(theme_at(theme));
 	let bg = DH_TONE.bg; let fg = DH_TONE.fg; let soft = DH_TONE.soft; let tile = DH_TONE.tile; let gold = DH_TONE.acc; let ink = DH_TONE.on_acc;
 	if D.page != 0 {
+		D.nav_box = float4 { 0.0, 0.0, 0.0, 0.0 };
 		dh_sheet(c,s,nav_active,search_q,hits,DH_TONE.sheet,fg,soft,tile);
 		return c;
 	}
-	let tall f32 = if eta_txt.len > 0 { 105.0*s } else { 83.0*s }; let top = mg+(if nav_active { tall } else { 49.0*s });
-	let ay = if nav_engine == 2 { hf-77.0*s } else { top+67.0*s };
+	let edge = wf-mg; let wide = wf >= 470.0*s; let side_nav = dh_side_nav(wf,hf);
+	let bar = if nav_active { dh_nav_w(wf,hf,s) } else if wide { clamp(wf*0.6,370.0*s,430.0*s) } else { wf-mg*2.0 }; let end = mg+bar;
+	let pd = 11.0*s; let instr_h = if side_nav { 17.5*s } else { 19.0*s };
+	var l1 byte[>..] = []; var l2 byte[>..] = [];
+	if nav_active { dh_wrap2(turn_instr,instr_h,max(40.0,bar-pd*2.0),l1,l2); }
+	let two = l2.len > 0;
+	let tall f32 = if !nav_active { 49.0*s } else { (if two { 88.0 } else { 70.0 })*s+(if eta_txt.len > 0 { 19.0*s } else { 0.0 }) };
+	let top = mg+tall;
+	D.nav_box = if nav_active && nav_engine != 2 { float4 { mg, mg, bar, tall } } else { float4 { 0.0, 0.0, 0.0, 0.0 } };
+	let act_stack = nav_active && !side_nav;
+	let ay = if nav_engine == 2 { hf-77.0*s } else { min(top+(if act_stack { 117.0 } else { 59.0 })*s,max(top+8.0*s,hf-mg-150.0*s)) };
 	if D.alert.len > 0 {
-		let aw = if D.nearby.len > 14 { min(235.0*s,wf-mg*2.0-57.0*s) } else { 175.0*s };
+		let aw = min(if D.nearby.len > 14 { 235.0*s } else { 175.0*s },if side_nav && nav_active { bar } else { wf-mg*2.0-57.0*s });
 		dh_rrect(c,mg,ay,aw,57.0*s,17.0*s,gold,0,0.0);
 		dh_glyph(c,22,mg+23.0*s,ay+28.5*s,s,ink);
 		dh_text(c,D.alert[..],mg+45.0*s,ay+17.0*s,21.0*s,ink,false,aw-55.0*s);
 		dh_text(c,D.nearby[..],mg+45.0*s,ay+39.0*s,17.0*s,ink,false,aw-55.0*s);
 		dh_push(mg,ay,aw,57.0*s,57);
 	} else if D.nearby.len > 0 {
-		dh_btn(c,mg,ay,185.0*s,45.0*s,17.0*s,bg,gold,D.nearby[..],17.0*s,fg,45);
+		let aw = min(185.0*s,if side_nav && nav_active { bar } else { wf-mg*2.0-57.0*s });
+		dh_btn(c,mg,ay,aw,45.0*s,17.0*s,bg,gold,D.nearby[..],17.0*s,fg,45);
 	}
 	if nav_engine == 2 {
 		dh_btn(c,wf-137.0*s,hf-57.0*s,125.0*s,45.0*s,21.0*s,bg,0,"Amni-Map",17.0*s,fg,2);
 		dh_theme(c,wf-193.0*s,hf-57.0*s,47.0*s,45.0*s,s,bg,fg);
 		return c;
 	}
-	let edge = wf-mg; let wide = wf >= 470.0*s;
-	let bar = if wide { clamp(wf*0.6,370.0*s,430.0*s) } else { wf-mg*2.0 }; let end = mg+bar;
 	if nav_active {
 		let white = DH_TONE.text;
-		dh_rrect(c,mg,mg,bar,tall,21.0*s,DH_TONE.bar,DH_TONE.rim,1.3*s);
-		dh_turn(c,mg+35.0*s,mg+41.0*s,s);
-		let tx = mg+71.0*s; let tw = end-78.0*s-tx;
-		dh_text(c,turn_dist,tx,mg+25.0*s,27.0*s,white,false,tw);
-		if eta_txt.len > 0 { dh_text(c,eta_txt,mg+17.0*s,mg+86.0*s,19.0*s,DH_TONE.note,false,bar-34.0*s); }
-		dh_text(c,turn_instr,tx,mg+57.0*s,if wide { 19.0*s } else { 22.0*s },white,false,tw);
-		dh_btn(c,end-71.0*s,mg+13.0*s,59.0*s,47.0*s,15.0*s,DH_TONE.end,0,"End",17.0*s,white,9);
+		dh_rrect(c,mg,mg,bar,tall,19.0*s,DH_TONE.bar,DH_TONE.rim,1.3*s);
+		dh_turn(c,mg+22.0*s,mg+23.0*s,0.75*s);
+		let end_w = 47.0*s; let end_x = end-end_w-8.0*s;
+		let tx = mg+41.0*s; let dist_max = max(35.0,end_x-tx-7.0*s);
+		let dist_h = 22.0*s;
+		let dist_w = if FONT_READY { min(measure_ttf(turn_dist,dist_h),dist_max) } else { dist_max*0.45 };
+		var ex_badge byte[>..] = [];
+		if D.exit_num.len > 0 { ex_badge = if D.kind == 8 { str(D.exit_num[..]," EXIT") } else { str("EXIT ",D.exit_num[..]) }; }
+		let bx_ex = tx+dist_w+5.0*s; let avail_ex = end_x-5.0*s-bx_ex;
+		let show_ex = ex_badge.len > 0 && avail_ex >= 37.0*s;
+		dh_text(c,turn_dist,tx,mg+23.0*s,dist_h,white,false,if show_ex { dist_w+2.0 } else { dist_max });
+		if show_ex {
+			let eh = 22.0*s; let ew = min(avail_ex,if FONT_READY { measure_ttf(ex_badge[..],12.5*s)+10.0*s } else { 52.0*s });
+			dh_rrect(c,bx_ex,mg+12.0*s,ew,eh,8.0*s,gold,0,0.0);
+			dh_text(c,ex_badge[..],bx_ex+ew*0.5,mg+23.0*s,12.5*s,ink,true,ew-7.0*s);
+		}
+		dh_text(c,l1[..],mg+pd,mg+53.0*s,instr_h,white,false,bar-pd*2.0);
+		if two { dh_text(c,l2[..],mg+pd,mg+72.0*s,instr_h,white,false,bar-pd*2.0); }
+		if eta_txt.len > 0 { dh_text(c,eta_txt,mg+pd,mg+(if two { 93.0 } else { 75.0 })*s,15.0*s,DH_TONE.note,false,bar-pd*2.0); }
+		dh_btn(c,end_x,mg+7.0*s,end_w,34.0*s,12.0*s,DH_TONE.end,0,"End",15.5*s,white,9);
 	} else {
 		let field = bar-131.0*s;
 		dh_rrect(c,mg,mg,field,49.0*s,24.5*s,bg,0,0.0);
@@ -443,7 +495,7 @@ fn dh_render(w i32,h i32,theme i32,nav_engine i32,view_mode i32,follow bool,mph 
 	}
 	let by = hf-mg-47.0*s;
 	let btn = 47.0*s;
-	let ry0 = if wide { mg } else { top+10.0*s };
+	let ry0 = if wide || (nav_active && side_nav) { mg } else { top+10.0*s };
 	var rx = edge-btn; var ry = ry0;
 	for id in [4,5,66,67,7] {
 		if !nav_active && (id == 66 || id == 67) { continue; }
@@ -462,8 +514,17 @@ fn dh_render(w i32,h i32,theme i32,nav_engine i32,view_mode i32,follow bool,mph 
 		dh_push(bx,by,btn,btn,id as i32);
 		bx -= 54.0*s;
 	}
-	dh_action(c,mg,top+10.0*s,105.0*s,s,1,if nav_active { "Stops" } else { "Nearby" },21,bg,fg);
-	dh_action(c,mg+112.0*s,top+10.0*s,103.0*s,s,60,"Saved",60,bg,fg);
+	if act_stack {
+		dh_action(c,mg,top+10.0*s,103.0*s,s,1,"Stops",21,bg,fg);
+		dh_action(c,mg,top+59.0*s,103.0*s,s,60,"Saved",60,bg,fg);
+	} else if nav_active && side_nav {
+		let aw = min(105.0*s,(bar-7.0*s)*0.5);
+		dh_action(c,mg,top+8.0*s,aw,s,1,"Stops",21,bg,fg);
+		dh_action(c,mg+aw+7.0*s,top+8.0*s,aw,s,60,"Saved",60,bg,fg);
+	} else {
+		dh_action(c,mg,top+10.0*s,105.0*s,s,1,if nav_active { "Stops" } else { "Nearby" },21,bg,fg);
+		dh_action(c,mg+112.0*s,top+10.0*s,103.0*s,s,60,"Saved",60,bg,fg);
+	}
 	dh_action(c,edge-109.0*s,by,109.0*s,s,22,"Report",22,gold,ink);
 	dh_speed(c,mg+43.0*s,hf-mg-43.0*s,s,mph);
 	if D.grip.z > 0.0 { fill_circle_pod(c,D.grip.x,D.grip.y,D.grip.z,if D.held { gold } else { bg },0,0.0,false); for k in [-1.0,1.0] { let u = k as f32*D.grip.z*0.45; draw_line(c,D.grip.x-u,D.grip.y-u,D.grip.x-u*0.2,D.grip.y-u,2.0*s,fg); draw_line(c,D.grip.x-u,D.grip.y-u,D.grip.x-u,D.grip.y-u*0.2,2.0*s,fg); draw_line(c,D.grip.x-u,D.grip.y-u,D.grip.x,D.grip.y,2.0*s,fg); } }
